@@ -1,0 +1,413 @@
+package com.soluce.openmailbox.feature.inbox
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.MarkEmailRead
+import androidx.compose.material.icons.outlined.MarkEmailUnread
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.soluce.openmailbox.core.ThreadSummary
+import com.soluce.openmailbox.data.SwipeAction
+import com.soluce.openmailbox.data.TimeFormatPreference
+import com.soluce.openmailbox.theme.OpenMailboxSpacing
+import com.soluce.openmailbox.ui.components.AccountAvatar
+
+/**
+ * Swipeable conversation row matching `stitch_design_spec.md` §5.1:
+ * 40dp avatar (with optional 8dp account dot in Unified Inbox), bold unread hierarchy,
+ * tabular timestamp, attachment/flag/reminder badges, long-press multi-select, and
+ * configurable `SwipeToDismissBox` actions.
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable
+fun ThreadRow(
+    thread: ThreadSummary,
+    isSelected: Boolean,
+    isSelectionMode: Boolean,
+    accountDotColor: Color?,
+    showContactPicture: Boolean,
+    timeFormat: TimeFormatPreference,
+    swipeLeftAction: SwipeAction,
+    swipeRightAction: SwipeAction,
+    hapticsEnabled: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onToggleFlag: () -> Unit,
+    onSwipeAction: (SwipeAction) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = LocalHapticFeedback.current
+    val dismissState = rememberSwipeToDismissBoxState()
+
+    LaunchedEffect(dismissState.currentValue) {
+        when (dismissState.currentValue) {
+            SwipeToDismissBoxValue.EndToStart -> {
+                if (swipeLeftAction != SwipeAction.NONE) {
+                    if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onSwipeAction(swipeLeftAction)
+                }
+                dismissState.snapTo(SwipeToDismissBoxValue.Settled)
+            }
+            SwipeToDismissBoxValue.StartToEnd -> {
+                if (swipeRightAction != SwipeAction.NONE) {
+                    if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onSwipeAction(swipeRightAction)
+                }
+                dismissState.snapTo(SwipeToDismissBoxValue.Settled)
+            }
+            SwipeToDismissBoxValue.Settled -> Unit
+        }
+    }
+
+    val enableStartToEnd = !isSelectionMode && swipeRightAction != SwipeAction.NONE
+    val enableEndToStart = !isSelectionMode && swipeLeftAction != SwipeAction.NONE
+
+    SwipeToDismissBox(
+        state = dismissState,
+        enableDismissFromStartToEnd = enableStartToEnd,
+        enableDismissFromEndToStart = enableEndToStart,
+        backgroundContent = {
+            SwipeBackground(
+                direction = dismissState.dismissDirection,
+                startToEndAction = swipeRightAction,
+                endToStartAction = swipeLeftAction,
+                isUnread = thread.unreadCount > 0,
+            )
+        },
+        modifier = modifier,
+    ) {
+        ThreadRowContent(
+            thread = thread,
+            isSelected = isSelected,
+            accountDotColor = accountDotColor,
+            showContactPicture = showContactPicture,
+            timeFormat = timeFormat,
+            onClick = onClick,
+            onLongClick = {
+                if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                onLongClick()
+            },
+            onToggleFlag = onToggleFlag,
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ThreadRowContent(
+    thread: ThreadSummary,
+    isSelected: Boolean,
+    accountDotColor: Color?,
+    showContactPicture: Boolean,
+    timeFormat: TimeFormatPreference,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onToggleFlag: () -> Unit,
+) {
+    val isUnread = thread.unreadCount > 0
+    val containerColor by animateColorAsState(
+        targetValue = if (isSelected) {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        label = "threadRowBg",
+    )
+
+    val senderName = primarySenderLabel(thread.latest.from)
+    val senderEmail = primarySenderEmail(thread.latest.from)
+    val timestamp = formatThreadTimestamp(thread.lastReceivedAt, timeFormat = timeFormat)
+    val subject = thread.latest.subject?.takeIf { it.isNotBlank() } ?: "(No subject)"
+    val preview = thread.latest.preview.orEmpty()
+
+    Surface(
+        color = containerColor,
+        shape = if (isSelected) MaterialTheme.shapes.medium else MaterialTheme.shapes.extraSmall,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = if (isSelected) OpenMailboxSpacing.sm else 0.dp)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+            ),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    horizontal = OpenMailboxSpacing.lg,
+                    vertical = OpenMailboxSpacing.md,
+                ),
+            verticalAlignment = Alignment.Top,
+        ) {
+            if (isSelected) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = "Selected",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            } else {
+                AccountAvatar(
+                    name = senderName,
+                    email = senderEmail,
+                    size = 40.dp,
+                    accountDotColor = accountDotColor,
+                    showContactPicture = showContactPicture,
+                )
+            }
+
+            Spacer(modifier = Modifier.width(OpenMailboxSpacing.md))
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                ) {
+                    if (isUnread) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary),
+                        )
+                    }
+                    Text(
+                        text = senderName,
+                        style = if (isUnread) {
+                            MaterialTheme.typography.titleMedium
+                        } else {
+                            MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+                        },
+                        color = if (isUnread) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (thread.messageCount > 1) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        ) {
+                            Text(
+                                text = thread.messageCount.toString(),
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = timestamp,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (isUnread) FontWeight.SemiBold else FontWeight.Normal,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = if (isUnread) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                ) {
+                    Text(
+                        text = subject,
+                        style = if (isUnread) {
+                            MaterialTheme.typography.titleSmall
+                        } else {
+                            MaterialTheme.typography.bodyMedium
+                        },
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (thread.remindAt != null || thread.reminded) {
+                        Icon(
+                            imageVector = Icons.Outlined.Alarm,
+                            contentDescription = "Reminder set",
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                    if (thread.hasAttachment) {
+                        Icon(
+                            imageVector = Icons.Outlined.AttachFile,
+                            contentDescription = "Has attachment",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                ) {
+                    Text(
+                        text = preview,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(
+                        imageVector = if (thread.isFlagged) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                        contentDescription = if (thread.isFlagged) "Unflag" else "Flag",
+                        tint = if (thread.isFlagged) {
+                            MaterialTheme.colorScheme.tertiary
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant
+                        },
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .combinedClickable(onClick = onToggleFlag),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwipeBackground(
+    direction: SwipeToDismissBoxValue,
+    startToEndAction: SwipeAction,
+    endToStartAction: SwipeAction,
+    isUnread: Boolean,
+) {
+    val action = when (direction) {
+        SwipeToDismissBoxValue.StartToEnd -> startToEndAction
+        SwipeToDismissBoxValue.EndToStart -> endToStartAction
+        SwipeToDismissBoxValue.Settled -> SwipeAction.NONE
+    }
+    if (action == SwipeAction.NONE) {
+        Box(modifier = Modifier.fillMaxSize())
+        return
+    }
+
+    val (bgColor, tintColor, icon) = swipeActionStyle(action, isUnread)
+    val alignment = when (direction) {
+        SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
+        else -> Alignment.CenterEnd
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(bgColor)
+            .padding(horizontal = OpenMailboxSpacing.xl),
+        contentAlignment = alignment,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = action.name,
+            tint = tintColor,
+            modifier = Modifier.size(24.dp),
+        )
+    }
+}
+
+@Composable
+private fun swipeActionStyle(
+    action: SwipeAction,
+    isUnread: Boolean,
+): Triple<Color, Color, ImageVector> = when (action) {
+    SwipeAction.ARCHIVE -> Triple(
+        MaterialTheme.colorScheme.primaryContainer,
+        MaterialTheme.colorScheme.onPrimaryContainer,
+        Icons.Outlined.Archive,
+    )
+    SwipeAction.DELETE -> Triple(
+        MaterialTheme.colorScheme.errorContainer,
+        MaterialTheme.colorScheme.onErrorContainer,
+        Icons.Outlined.DeleteOutline,
+    )
+    SwipeAction.MARK_READ -> Triple(
+        MaterialTheme.colorScheme.secondaryContainer,
+        MaterialTheme.colorScheme.onSecondaryContainer,
+        if (isUnread) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread,
+    )
+    SwipeAction.FLAG -> Triple(
+        MaterialTheme.colorScheme.tertiaryContainer,
+        MaterialTheme.colorScheme.onTertiaryContainer,
+        Icons.Outlined.StarOutline,
+    )
+    SwipeAction.REMIND -> Triple(
+        MaterialTheme.colorScheme.tertiaryContainer,
+        MaterialTheme.colorScheme.onTertiaryContainer,
+        Icons.Outlined.Alarm,
+    )
+    SwipeAction.NONE -> Triple(
+        Color.Transparent,
+        Color.Transparent,
+        Icons.Outlined.Archive,
+    )
+}

@@ -1,0 +1,438 @@
+package com.soluce.openmailbox.feature.search
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SearchOff
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.soluce.openmailbox.core.SearchHit
+import com.soluce.openmailbox.data.MailRepository
+import com.soluce.openmailbox.data.SettingsRepository
+import com.soluce.openmailbox.data.TimeFormatPreference
+import com.soluce.openmailbox.feature.inbox.formatThreadTimestamp
+import com.soluce.openmailbox.feature.inbox.primarySenderEmail
+import com.soluce.openmailbox.feature.inbox.primarySenderLabel
+import com.soluce.openmailbox.theme.OpenMailboxSpacing
+import com.soluce.openmailbox.theme.accountColorFromArgb
+import com.soluce.openmailbox.ui.components.AccountAvatar
+import com.soluce.openmailbox.ui.components.EmptyState
+import com.soluce.openmailbox.ui.components.ExpressiveLoadingIndicator
+
+/**
+ * Full-screen offline SQLite FTS5 search screen with instant results,
+ * query match highlighting, scope chips, and recent searches.
+ */
+@Composable
+fun SearchScreen(
+    mailRepository: MailRepository,
+    settingsRepository: SettingsRepository,
+    initialMailboxId: String? = null,
+    onBack: () -> Unit,
+    onOpenThread: (threadId: String, mailboxId: String) -> Unit,
+    modifier: Modifier = Modifier,
+    viewModel: SearchViewModel = viewModel(
+        factory = SearchViewModel.Factory(mailRepository, settingsRepository, initialMailboxId),
+    ),
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val accounts by viewModel.accounts.collectAsStateWithLifecycle()
+    val mailboxes by viewModel.mailboxes.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+
+    val focusRequester = remember { FocusRequester() }
+    val accountById = remember(accounts) { accounts.associateBy { it.id } }
+    val initialMailboxName = remember(initialMailboxId, mailboxes) {
+        initialMailboxId?.let { id -> mailboxes.firstOrNull { it.id == id }?.name }
+    }
+
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.surface,
+        topBar = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.sm),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = OpenMailboxSpacing.xs),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = "Back",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = OpenMailboxSpacing.xs),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (uiState.query.isEmpty()) {
+                                Text(
+                                    text = "Search mail",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            BasicTextField(
+                                value = uiState.query,
+                                onValueChange = viewModel::onQueryChange,
+                                singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                ),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(
+                                    onSearch = { viewModel.submitQuery() },
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .focusRequester(focusRequester),
+                            )
+                        }
+                        if (uiState.query.isNotEmpty()) {
+                            IconButton(onClick = viewModel::clearQuery) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Clear search",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (initialMailboxId != null && initialMailboxName != null) {
+                    Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                    ) {
+                        FilterChip(
+                            selected = uiState.scopeToMailboxId == null,
+                            onClick = { viewModel.setMailboxScope(null) },
+                            label = { Text("All mail") },
+                            shape = MaterialTheme.shapes.extraSmall,
+                        )
+                        FilterChip(
+                            selected = uiState.scopeToMailboxId == initialMailboxId,
+                            onClick = { viewModel.setMailboxScope(initialMailboxId) },
+                            label = { Text(initialMailboxName) },
+                            shape = MaterialTheme.shapes.extraSmall,
+                        )
+                    }
+                }
+            }
+        },
+        modifier = modifier,
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            when {
+                uiState.isSearching -> {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        ExpressiveLoadingIndicator(size = 44.dp, contained = true)
+                    }
+                }
+
+                uiState.query.isBlank() -> {
+                    if (uiState.recentQueries.isEmpty()) {
+                        EmptyState(
+                            icon = Icons.Outlined.Search,
+                            title = "Search your mail",
+                            subtitle = "Instant offline search across subjects, senders, and message bodies.",
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(vertical = OpenMailboxSpacing.sm),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            item(key = "recent_header") {
+                                Text(
+                                    text = "Recent searches",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(
+                                        horizontal = OpenMailboxSpacing.lg,
+                                        vertical = OpenMailboxSpacing.sm,
+                                    ),
+                                )
+                            }
+                            items(
+                                items = uiState.recentQueries,
+                                key = { "recent_$it" },
+                            ) { recent ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { viewModel.submitQuery(recent) }
+                                        .padding(
+                                            horizontal = OpenMailboxSpacing.lg,
+                                            vertical = OpenMailboxSpacing.md,
+                                        ),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.History,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Spacer(modifier = Modifier.width(OpenMailboxSpacing.md))
+                                    Text(
+                                        text = recent,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    IconButton(onClick = { viewModel.removeRecentQuery(recent) }) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = "Remove recent search",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                uiState.results.isEmpty() -> {
+                    EmptyState(
+                        icon = Icons.Outlined.SearchOff,
+                        title = "No results found",
+                        subtitle = "No messages matched \"${uiState.query}\".",
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
+                else -> {
+                    LazyColumn(
+                        contentPadding = PaddingValues(bottom = OpenMailboxSpacing.xl),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        items(
+                            items = uiState.results,
+                            key = { "${it.mailboxId}:${it.email.id}" },
+                        ) { hit ->
+                            val dotColor = if (accounts.size > 1) {
+                                accountById[hit.email.accountId]?.let { accountColorFromArgb(it.color) }
+                            } else {
+                                null
+                            }
+                            SearchHitRow(
+                                hit = hit,
+                                query = uiState.query,
+                                accountDotColor = dotColor,
+                                showContactPicture = settings.contactPictures,
+                                timeFormat = settings.timeFormat,
+                                onClick = {
+                                    viewModel.submitQuery(uiState.query)
+                                    onOpenThread(hit.email.threadId, hit.mailboxId)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchHitRow(
+    hit: SearchHit,
+    query: String,
+    accountDotColor: androidx.compose.ui.graphics.Color?,
+    showContactPicture: Boolean,
+    timeFormat: TimeFormatPreference,
+    onClick: () -> Unit,
+) {
+    val email = hit.email
+    val isUnread = !email.isSeen
+    val senderName = primarySenderLabel(email.from)
+    val senderEmail = primarySenderEmail(email.from)
+    val subject = email.subject?.takeIf { it.isNotBlank() } ?: "(No subject)"
+    val preview = email.preview.orEmpty()
+    val timestamp = formatThreadTimestamp(email.receivedAt, timeFormat = timeFormat)
+    val highlightBg = MaterialTheme.colorScheme.primaryContainer
+    val highlightFg = MaterialTheme.colorScheme.onPrimaryContainer
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
+        verticalAlignment = Alignment.Top,
+    ) {
+        AccountAvatar(
+            name = senderName,
+            email = senderEmail,
+            size = 40.dp,
+            accountDotColor = accountDotColor,
+            showContactPicture = showContactPicture,
+        )
+        Spacer(modifier = Modifier.width(OpenMailboxSpacing.md))
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+            ) {
+                Text(
+                    text = highlightQuery(senderName, query, highlightBg, highlightFg),
+                    style = if (isUnread) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = timestamp,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+            ) {
+                Text(
+                    text = highlightQuery(subject, query, highlightBg, highlightFg),
+                    style = if (isUnread) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (email.hasAttachment) {
+                    Icon(
+                        imageVector = Icons.Outlined.AttachFile,
+                        contentDescription = "Has attachment",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+            if (preview.isNotBlank()) {
+                Text(
+                    text = highlightQuery(preview, query, highlightBg, highlightFg),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+private fun highlightQuery(
+    text: String,
+    query: String,
+    background: androidx.compose.ui.graphics.Color,
+    foreground: androidx.compose.ui.graphics.Color,
+): AnnotatedString {
+    val needle = query.trim()
+    if (needle.isEmpty()) return AnnotatedString(text)
+    return buildAnnotatedString {
+        var cursor = 0
+        while (cursor < text.length) {
+            val match = text.indexOf(needle, startIndex = cursor, ignoreCase = true)
+            if (match < 0) {
+                append(text.substring(cursor))
+                break
+            }
+            if (match > cursor) {
+                append(text.substring(cursor, match))
+            }
+            withStyle(
+                SpanStyle(
+                    background = background,
+                    color = foreground,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+            ) {
+                append(text.substring(match, match + needle.length))
+            }
+            cursor = match + needle.length
+        }
+    }
+}

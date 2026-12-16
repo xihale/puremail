@@ -1,0 +1,928 @@
+package com.soluce.openmailbox.feature.thread
+
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.automirrored.outlined.Forward
+import androidx.compose.material.icons.automirrored.outlined.Label
+import androidx.compose.material.icons.automirrored.outlined.Reply
+import androidx.compose.material.icons.automirrored.outlined.ReplyAll
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.Alarm
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.HideImage
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.MarkEmailUnread
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.Unsubscribe
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.HorizontalFloatingToolbar
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SplitButtonDefaults
+import androidx.compose.material3.SplitButtonLayout
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.soluce.openmailbox.core.Address
+import com.soluce.openmailbox.core.Attachment
+import com.soluce.openmailbox.core.Category
+import com.soluce.openmailbox.core.EmailSummary
+import com.soluce.openmailbox.core.RenderedBody
+import com.soluce.openmailbox.data.MailRepository
+import com.soluce.openmailbox.data.SettingsRepository
+import com.soluce.openmailbox.data.TimeFormatPreference
+import com.soluce.openmailbox.feature.inbox.MoveToMailboxSheet
+import com.soluce.openmailbox.feature.inbox.formatFileSize
+import com.soluce.openmailbox.feature.inbox.formatFullDateTime
+import com.soluce.openmailbox.feature.inbox.formatThreadTimestamp
+import com.soluce.openmailbox.feature.inbox.primarySenderEmail
+import com.soluce.openmailbox.feature.inbox.primarySenderLabel
+import com.soluce.openmailbox.feature.remind.RemindSheet
+import com.soluce.openmailbox.theme.OpenMailboxSpacing
+import com.soluce.openmailbox.ui.components.AccountAvatar
+import com.soluce.openmailbox.ui.components.EmptyState
+import com.soluce.openmailbox.ui.components.ExpressiveLoadingIndicator
+import com.soluce.openmailbox.ui.components.FullScreenExpressiveLoading
+import com.soluce.openmailbox.ui.components.displayLabel
+import java.io.File
+
+/**
+ * Conversation detail screen matching `stitch_design_spec.md` §5.3:
+ * TopAppBar with archive/delete/unread/overflow, bold subject header,
+ * collapsible message cards with sandboxed HTML WebView, remote image banner,
+ * List-Unsubscribe pill, calendar invite card, attachment chips, and a centered
+ * M3 Expressive HorizontalFloatingToolbar with cerulean SplitButtonLayout (Reply/Reply All/Forward).
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun ThreadScreen(
+    mailRepository: MailRepository,
+    settingsRepository: SettingsRepository,
+    threadId: String,
+    mailboxId: String,
+    onBack: () -> Unit,
+    onReply: (emailId: String, replyAll: Boolean) -> Unit,
+    onForward: (emailId: String) -> Unit,
+    onOpenAttachment: (emailId: String, attachment: Attachment) -> Unit,
+    modifier: Modifier = Modifier,
+    viewModel: ThreadViewModel = viewModel(
+        factory = ThreadViewModel.Factory(mailRepository, settingsRepository, threadId, mailboxId),
+    ),
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val mailboxes by viewModel.mailboxes.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+
+    val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    var overflowExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        viewModel.events.collect { event ->
+            when (event) {
+                is ThreadEvent.NavigateBack -> onBack()
+                is ThreadEvent.OpenUrl -> {
+                    runCatching {
+                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(event.url))
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        context.startActivity(intent)
+                    }
+                }
+                is ThreadEvent.ShowMessage -> {
+                    snackbarHostState.showSnackbar(event.message)
+                }
+                is ThreadEvent.ShareSourceFile -> {
+                    runCatching {
+                        val file = File(event.path)
+                        val uri = FileProvider.getUriForFile(
+                            context,
+                            "${context.packageName}.fileprovider",
+                            file,
+                        )
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "message/rfc822"
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, "Share message source"))
+                    }.onFailure {
+                        snackbarHostState.showSnackbar("Saved source to ${event.path}")
+                    }
+                }
+            }
+        }
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.surface,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        topBar = {
+            TopAppBar(
+                title = {},
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Back",
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(onClick = viewModel::archive) {
+                        Icon(Icons.Outlined.Archive, contentDescription = "Archive")
+                    }
+                    IconButton(onClick = viewModel::delete) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete")
+                    }
+                    IconButton(onClick = viewModel::markUnread) {
+                        Icon(Icons.Outlined.MarkEmailUnread, contentDescription = "Mark unread")
+                    }
+                    Box {
+                        IconButton(onClick = { overflowExpanded = true }) {
+                            Icon(Icons.Outlined.MoreVert, contentDescription = "More options")
+                        }
+                        DropdownMenu(
+                            expanded = overflowExpanded,
+                            onDismissRequest = { overflowExpanded = false },
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Move to folder") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, contentDescription = null) },
+                                onClick = {
+                                    overflowExpanded = false
+                                    viewModel.openMoveSheet()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Change category") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Label, contentDescription = null) },
+                                onClick = {
+                                    overflowExpanded = false
+                                    viewModel.openCategorySheet()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Remind me") },
+                                leadingIcon = { Icon(Icons.Outlined.Alarm, contentDescription = null) },
+                                onClick = {
+                                    overflowExpanded = false
+                                    viewModel.openRemindSheet()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Export message source (.eml)") },
+                                leadingIcon = { Icon(Icons.Outlined.Code, contentDescription = null) },
+                                onClick = {
+                                    overflowExpanded = false
+                                    val dir = File(context.cacheDir, "eml").apply { mkdirs() }
+                                    viewModel.exportSource(dir.absolutePath)
+                                },
+                            )
+                        }
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                ),
+            )
+        },
+        modifier = modifier,
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+        ) {
+            when {
+                uiState.isLoading && uiState.emails.isEmpty() -> {
+                    FullScreenExpressiveLoading(message = "Loading conversation…")
+                }
+                uiState.emails.isEmpty() -> {
+                    EmptyState(
+                        icon = Icons.Outlined.MarkEmailUnread,
+                        title = "Conversation unavailable",
+                        subtitle = uiState.errorMessage ?: "This conversation may have been moved or deleted.",
+                        actionLabel = "Go back",
+                        onAction = onBack,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                else -> {
+                    LazyColumn(
+                        contentPadding = PaddingValues(
+                            start = OpenMailboxSpacing.lg,
+                            end = OpenMailboxSpacing.lg,
+                            top = OpenMailboxSpacing.xs,
+                            bottom = 112.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        item(key = "subject_header") {
+                            ThreadSubjectHeader(
+                                subject = uiState.subject,
+                                isFlagged = uiState.isFlagged,
+                                remindAt = uiState.reminder.remindAt,
+                                timeFormat = settings.timeFormat,
+                                onToggleFlag = viewModel::toggleFlag,
+                                onOpenCategory = viewModel::openCategorySheet,
+                                onOpenRemind = viewModel::openRemindSheet,
+                            )
+                        }
+
+                        items(
+                            items = uiState.emails,
+                            key = { it.id },
+                        ) { email ->
+                            val isExpanded = email.id in uiState.expandedEmailIds
+                            val body = uiState.bodies[email.id]
+                            val isBodyLoading = email.id in uiState.loadingBodyIds
+                            val allowRemoteImages = settings.loadRemoteImages ||
+                                email.id in uiState.remoteImagesAllowedIds
+
+                            MessageCard(
+                                email = email,
+                                body = body,
+                                isExpanded = isExpanded,
+                                isBodyLoading = isBodyLoading,
+                                allowRemoteImages = allowRemoteImages,
+                                isUnsubscribing = uiState.unsubscribingEmailId == email.id,
+                                isUnsubscribed = email.id in uiState.unsubscribedEmailIds,
+                                inviteAnswer = settings.inviteAnswers[email.id],
+                                showContactPicture = settings.contactPictures,
+                                timeFormat = settings.timeFormat,
+                                onToggleExpand = { viewModel.toggleExpand(email.id) },
+                                onAllowRemoteImages = { viewModel.allowRemoteImages(email.id) },
+                                onUnsubscribe = { viewModel.unsubscribe(email.id) },
+                                onAnswerInvite = { answer -> viewModel.answerCalendarInvite(email.id, answer) },
+                                onOpenAttachment = { attachment -> onOpenAttachment(email.id, attachment) },
+                            )
+                        }
+                    }
+
+                    // Bottom centered M3 Expressive HorizontalFloatingToolbar with SplitButton
+                    val latestId = uiState.latestEmail?.id
+                    if (latestId != null) {
+                        ThreadBottomToolbar(
+                            onReply = { onReply(latestId, false) },
+                            onReplyAll = { onReply(latestId, true) },
+                            onForward = { onForward(latestId) },
+                            onRemind = viewModel::openRemindSheet,
+                            onMove = viewModel::openMoveSheet,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                                .padding(bottom = OpenMailboxSpacing.lg),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (uiState.showRemindSheet) {
+        RemindSheet(
+            hasExistingReminder = uiState.reminder.remindAt != null || uiState.reminder.reminded,
+            onSelectRemindAt = viewModel::setReminder,
+            onClearReminder = viewModel::clearReminder,
+            onDismiss = viewModel::dismissRemindSheet,
+        )
+    }
+
+    if (uiState.showMoveSheet) {
+        val accountId = uiState.latestEmail?.accountId
+        val destinations = mailboxes.filter { mb ->
+            mb.selectable && (accountId == null || mb.accountId == accountId)
+        }
+        MoveToMailboxSheet(
+            mailboxes = destinations,
+            onSelectDestination = viewModel::moveThread,
+            onDismiss = viewModel::dismissMoveSheet,
+        )
+    }
+
+    if (uiState.showCategorySheet) {
+        CategoryPickerSheet(
+            onSelect = viewModel::setSenderCategory,
+            onDismiss = viewModel::dismissCategorySheet,
+        )
+    }
+}
+
+@Composable
+private fun ThreadSubjectHeader(
+    subject: String,
+    isFlagged: Boolean,
+    remindAt: Double?,
+    timeFormat: TimeFormatPreference,
+    onToggleFlag: () -> Unit,
+    onOpenCategory: () -> Unit,
+    onOpenRemind: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+        ) {
+            Text(
+                text = subject,
+                style = MaterialTheme.typography.headlineMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            IconToggleButton(
+                checked = isFlagged,
+                onCheckedChange = { onToggleFlag() },
+            ) {
+                Icon(
+                    imageVector = if (isFlagged) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                    contentDescription = if (isFlagged) "Unflag conversation" else "Flag conversation",
+                    tint = if (isFlagged) {
+                        MaterialTheme.colorScheme.tertiary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SuggestionChip(
+                onClick = onOpenCategory,
+                label = { Text("Category") },
+                icon = {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Outlined.Label,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+                shape = MaterialTheme.shapes.extraSmall,
+            )
+            if (remindAt != null) {
+                SuggestionChip(
+                    onClick = onOpenRemind,
+                    label = {
+                        Text(
+                            text = "Remind · ${formatThreadTimestamp(remindAt, timeFormat = timeFormat)}",
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Alarm,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    shape = MaterialTheme.shapes.extraSmall,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MessageCard(
+    email: EmailSummary,
+    body: RenderedBody?,
+    isExpanded: Boolean,
+    isBodyLoading: Boolean,
+    allowRemoteImages: Boolean,
+    isUnsubscribing: Boolean,
+    isUnsubscribed: Boolean,
+    inviteAnswer: String?,
+    showContactPicture: Boolean,
+    timeFormat: TimeFormatPreference,
+    onToggleExpand: () -> Unit,
+    onAllowRemoteImages: () -> Unit,
+    onUnsubscribe: () -> Unit,
+    onAnswerInvite: (String) -> Unit,
+    onOpenAttachment: (Attachment) -> Unit,
+) {
+    val senderName = primarySenderLabel(email.from)
+    val senderEmail = primarySenderEmail(email.from)
+    var showRecipients by remember { mutableStateOf(false) }
+
+    Surface(
+        shape = if (isExpanded) MaterialTheme.shapes.large else MaterialTheme.shapes.medium,
+        color = if (isExpanded) {
+            MaterialTheme.colorScheme.surfaceContainerLowest
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .animateContentSize(),
+    ) {
+        if (!isExpanded) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpand)
+                    .padding(OpenMailboxSpacing.lg),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+            ) {
+                AccountAvatar(
+                    name = senderName,
+                    email = senderEmail,
+                    size = 32.dp,
+                    showContactPicture = showContactPicture,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = senderName,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = email.preview.orEmpty(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text = formatThreadTimestamp(email.receivedAt, timeFormat = timeFormat),
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(OpenMailboxSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+            ) {
+                // Header row
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onToggleExpand),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+                ) {
+                    AccountAvatar(
+                        name = senderName,
+                        email = senderEmail,
+                        size = 40.dp,
+                        showContactPicture = showContactPicture,
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = senderName,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.clickable { showRecipients = !showRecipients },
+                        ) {
+                            Text(
+                                text = "to ${recipientsSummary(email.to)}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Icon(
+                                imageVector = if (showRecipients) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                                contentDescription = "Toggle recipient details",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                    Text(
+                        text = formatThreadTimestamp(email.receivedAt, timeFormat = timeFormat),
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                // Expandable recipient details
+                AnimatedVisibility(visible = showRecipients) {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(OpenMailboxSpacing.md),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            HeaderDetailRow("From", formatAddressList(email.from))
+                            if (email.to.isNotEmpty()) HeaderDetailRow("To", formatAddressList(email.to))
+                            if (email.cc.isNotEmpty()) HeaderDetailRow("Cc", formatAddressList(email.cc))
+                            if (body != null && body.bcc.isNotEmpty()) {
+                                HeaderDetailRow("Bcc", formatAddressList(body.bcc))
+                            }
+                            HeaderDetailRow("Date", formatFullDateTime(email.receivedAt, timeFormat = timeFormat))
+                        }
+                    }
+                }
+
+                // List-Unsubscribe banner
+                if (body?.unsubscribe != null) {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = OpenMailboxSpacing.md, vertical = OpenMailboxSpacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Unsubscribe,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = if (isUnsubscribed) "Unsubscribe requested" else "Mailing list",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (!isUnsubscribed) {
+                                TextButton(
+                                    onClick = onUnsubscribe,
+                                    enabled = !isUnsubscribing,
+                                ) {
+                                    Text(if (isUnsubscribing) "Working…" else "Unsubscribe")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Remote images blocked banner
+                if (body != null && body.hasRemoteContent && !allowRemoteImages) {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = OpenMailboxSpacing.md, vertical = OpenMailboxSpacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.HideImage,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "Remote images blocked",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = onAllowRemoteImages) {
+                                Text("Load")
+                            }
+                        }
+                    }
+                }
+
+                // Message body
+                when {
+                    isBodyLoading -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = OpenMailboxSpacing.lg),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            ExpressiveLoadingIndicator(size = 32.dp)
+                        }
+                    }
+                    body != null -> {
+                        HtmlBodyWebView(
+                            html = body.html,
+                            plainText = body.text,
+                            allowRemoteImages = allowRemoteImages,
+                        )
+
+                        if (!body.calendar.isNullOrBlank()) {
+                            CalendarInviteCard(
+                                icsContent = body.calendar!!,
+                                selectedAnswer = inviteAnswer,
+                                onAnswer = onAnswerInvite,
+                            )
+                        }
+
+                        if (body.attachments.isNotEmpty()) {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                items(
+                                    items = body.attachments,
+                                    key = { "${email.id}_att_${it.index}" },
+                                ) { attachment ->
+                                    AssistChip(
+                                        onClick = { onOpenAttachment(attachment) },
+                                        label = {
+                                            Text(
+                                                text = "${attachment.filename} · ${formatFileSize(attachment.size)}",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Outlined.AttachFile,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        },
+                                        shape = MaterialTheme.shapes.small,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        Text(
+                            text = email.preview.orEmpty(),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ThreadBottomToolbar(
+    onReply: () -> Unit,
+    onReplyAll: () -> Unit,
+    onForward: () -> Unit,
+    onRemind: () -> Unit,
+    onMove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var splitMenuExpanded by remember { mutableStateOf(false) }
+
+    HorizontalFloatingToolbar(
+        expanded = true,
+        colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
+            toolbarContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            toolbarContentColor = MaterialTheme.colorScheme.onSurface,
+        ),
+        modifier = modifier,
+    ) {
+        Box {
+            SplitButtonLayout(
+                leadingButton = {
+                    SplitButtonDefaults.LeadingButton(
+                        onClick = onReply,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.Reply,
+                            contentDescription = null,
+                            modifier = Modifier.size(SplitButtonDefaults.LeadingIconSize),
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Reply")
+                    }
+                },
+                trailingButton = {
+                    SplitButtonDefaults.TrailingButton(
+                        checked = splitMenuExpanded,
+                        onCheckedChange = { splitMenuExpanded = it },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.KeyboardArrowDown,
+                            contentDescription = "More reply actions",
+                            modifier = Modifier.size(SplitButtonDefaults.TrailingIconSize),
+                        )
+                    }
+                },
+            )
+            DropdownMenu(
+                expanded = splitMenuExpanded,
+                onDismissRequest = { splitMenuExpanded = false },
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Reply") },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Reply, contentDescription = null) },
+                    onClick = {
+                        splitMenuExpanded = false
+                        onReply()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Reply All") },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Outlined.ReplyAll, contentDescription = null) },
+                    onClick = {
+                        splitMenuExpanded = false
+                        onReplyAll()
+                    },
+                )
+                DropdownMenuItem(
+                    text = { Text("Forward") },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Forward, contentDescription = null) },
+                    onClick = {
+                        splitMenuExpanded = false
+                        onForward()
+                    },
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(4.dp))
+
+        IconButton(onClick = onForward) {
+            Icon(Icons.AutoMirrored.Outlined.Forward, contentDescription = "Forward")
+        }
+        IconButton(onClick = onRemind) {
+            Icon(Icons.Outlined.Alarm, contentDescription = "Remind me")
+        }
+        IconButton(onClick = onMove) {
+            Icon(Icons.AutoMirrored.Outlined.DriveFileMove, contentDescription = "Move to folder")
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CategoryPickerSheet(
+    onSelect: (Category) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = OpenMailboxSpacing.xl)
+                .padding(bottom = OpenMailboxSpacing.xl),
+            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+        ) {
+            Text(
+                text = "Categorize sender",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
+            Category.entries.forEach { category ->
+                Surface(
+                    onClick = { onSelect(category) },
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.Label,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        Text(
+                            text = category.displayLabel(),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeaderDetailRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+    ) {
+        Text(
+            text = "$label:",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(44.dp),
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+private fun recipientsSummary(to: List<Address>): String {
+    if (to.isEmpty()) return "me"
+    val names = to.map { it.name?.takeIf { n -> n.isNotBlank() } ?: it.email }
+    return if (names.size <= 2) names.joinToString(", ") else "${names.first()} +${names.size - 1}"
+}
+
+private fun formatAddressList(addresses: List<Address>): String =
+    addresses.joinToString(", ") { addr ->
+        if (!addr.name.isNullOrBlank()) "${addr.name} <${addr.email}>" else addr.email
+    }
