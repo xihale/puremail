@@ -47,6 +47,8 @@ uuid = { version = "1", features = ["v4"] }
 webpki-roots = "1"
 
 [profile.release]
-lto = true
 opt-level = "z"
+lto = true
 codegen-units = 1
+panic = "abort"
+strip = true

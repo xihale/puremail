@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Builds the Rust mail-ffi shared library for Android (arm64-v8a, x86_64) via NDK 27
+# Builds the Rust mail-ffi shared library for Android (arm64-v8a only) via NDK 27
 # and generates UniFFI 0.31 Kotlin bindings into core-bridge/src/main/java.
-# Usage: tools/build-core-android.sh [--debug] [--test-ca]
+# Usage: tools/build-core-android.sh [--release|--debug] [--test-ca]
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -54,36 +54,30 @@ host_tag="${host_os}-x86_64"
 ndk_bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/$host_tag/bin"
 
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ndk_bin/aarch64-linux-android26-clang"
-export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$ndk_bin/x86_64-linux-android26-clang"
 export CC_aarch64_linux_android="$ndk_bin/aarch64-linux-android26-clang"
 export AR_aarch64_linux_android="$ndk_bin/llvm-ar"
-export CC_x86_64_linux_android="$ndk_bin/x86_64-linux-android26-clang"
-export AR_x86_64_linux_android="$ndk_bin/llvm-ar"
 export RANLIB_aarch64_linux_android="$ndk_bin/llvm-ranlib"
-export RANLIB_x86_64_linux_android="$ndk_bin/llvm-ranlib"
 
 jni_dir="$root/core-bridge/src/main/jniLibs"
 kotlin_out="$root/core-bridge/src/main/java"
-mkdir -p "$jni_dir/arm64-v8a" "$jni_dir/x86_64" "$kotlin_out"
+rm -rf "$jni_dir/x86_64"
+mkdir -p "$jni_dir/arm64-v8a" "$kotlin_out"
 
 cd "$root/core"
 
 echo "==> Building mail-ffi ($profile) for aarch64-linux-android..."
 cargo build -p mail-ffi --lib --target aarch64-linux-android $cargo_profile_flag "${extra_features[@]}"
 cp "target/aarch64-linux-android/$profile/libmail_ffi.so" "$jni_dir/arm64-v8a/libmail_ffi.so"
-"$ndk_bin/llvm-strip" --strip-debug "$jni_dir/arm64-v8a/libmail_ffi.so"
-
-echo "==> Building mail-ffi ($profile) for x86_64-linux-android..."
-cargo build -p mail-ffi --lib --target x86_64-linux-android $cargo_profile_flag "${extra_features[@]}"
-cp "target/x86_64-linux-android/$profile/libmail_ffi.so" "$jni_dir/x86_64/libmail_ffi.so"
-"$ndk_bin/llvm-strip" --strip-debug "$jni_dir/x86_64/libmail_ffi.so"
+"$ndk_bin/llvm-strip" --strip-all "$jni_dir/arm64-v8a/libmail_ffi.so"
 
 echo "==> Generating UniFFI Kotlin bindings..."
 rm -rf "$kotlin_out/uniffi/mail_ffi"
+# Build unstripped host cdylib for uniffi-bindgen metadata extraction (release .so has strip = true)
+cargo build -p mail-ffi --lib "${extra_features[@]}"
 cargo run -p mail-ffi --bin uniffi-bindgen -- generate \
-  --library "target/aarch64-linux-android/$profile/libmail_ffi.so" \
+  --library "target/debug/libmail_ffi.so" \
   --language kotlin \
   --out-dir "$kotlin_out"
 
 echo "==> Done:"
-ls -lh "$jni_dir/arm64-v8a/libmail_ffi.so" "$jni_dir/x86_64/libmail_ffi.so" "$kotlin_out/uniffi/mail_ffi/"
+ls -lh "$jni_dir/arm64-v8a/libmail_ffi.so" "$kotlin_out/uniffi/mail_ffi/"

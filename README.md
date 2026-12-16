@@ -40,7 +40,7 @@ This repository is a **pure Android-native** fork of [SoluceTechnologies/openmai
 | Path | Content |
 | --- | --- |
 | `core/` | Upstream Rust workspace (8 crates: `mail-auth`, `mail-ffi`, `mail-mime`, `mail-model`, `mail-store`, `mail-sync`, `proto-imap`, `proto-smtp`) |
-| `core-bridge/` | Android library module hosting compiled Android `.so` (`arm64-v8a`, `x86_64`), UniFFI Kotlin bindings (`uniffi.mail_ffi`), `MailCoreGateway`, `NativeMailCoreGateway`, and `FakeMailCoreGateway` |
+| `core-bridge/` | Android library module hosting compiled Android `.so` (`arm64-v8a` only), UniFFI Kotlin bindings (`uniffi.mail_ffi`), `MailCoreGateway`, `NativeMailCoreGateway`, and `FakeMailCoreGateway` |
 | `app/` | Pure Android Jetpack Compose + Material 3 Expressive app (`data/`, `push/`, `theme/`, `ui/components/`, `navigation/`, `feature/*`) |
 | `tools/` | `build-core-android.sh` (NDK cross-compile + UniFFI Kotlin generation) and local Docker test mail servers (`tools/mail-server/`) |
 
@@ -51,16 +51,16 @@ This repository is a **pure Android-native** fork of [SoluceTechnologies/openmai
 ### Requirements
 
 - JDK 21 & Android SDK (`minSdk = 26`, `targetSdk = 36`, NDK 27 for rebuilding Rust `.so`)
-- Rust toolchain via `rustup` (`core/rust-toolchain.toml` pins Android targets `aarch64-linux-android` and `x86_64-linux-android`)
+- Rust toolchain via `rustup` (`core/rust-toolchain.toml` pins Android `arm64-v8a` target `aarch64-linux-android` only)
 
 ### Build & Test
 
 ```bash
-# 1. (Optional, only after changes in core/) Build Rust JNI libraries & UniFFI Kotlin bindings
+# 1. (Optional, only after changes in core/) Build stripped release arm64-v8a Rust JNI library & UniFFI Kotlin bindings
 ./tools/build-core-android.sh
 
-# 2. Build debug APK and run all JVM unit tests (:core-bridge + :app)
-./gradlew assembleDebug testDebugUnitTest
+# 2. Build debug & size-optimized release APKs (R8 minification + resource shrinking, arm64-v8a only) and run unit tests
+./gradlew assembleDebug assembleRelease testDebugUnitTest
 ```
 
 ### Local Test Server
