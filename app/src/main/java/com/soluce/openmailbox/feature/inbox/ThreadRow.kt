@@ -1,5 +1,11 @@
 package com.soluce.openmailbox.feature.inbox
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
+import android.os.PersistableBundle
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -15,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Star
@@ -22,6 +29,7 @@ import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.StarOutline
@@ -36,7 +44,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,7 +58,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,6 +71,8 @@ import com.soluce.openmailbox.data.SwipeAction
 import com.soluce.openmailbox.data.TimeFormatPreference
 import com.soluce.openmailbox.theme.OpenMailboxSpacing
 import com.soluce.openmailbox.ui.components.AccountAvatar
+import com.soluce.openmailbox.util.VerificationCodeExtractor
+import kotlinx.coroutines.delay
 
 /**
  * Swipeable conversation row matching `stitch_design_spec.md` §5.1:
@@ -131,6 +146,7 @@ fun ThreadRow(
             accountDotColor = accountDotColor,
             showContactPicture = showContactPicture,
             timeFormat = timeFormat,
+            hapticsEnabled = hapticsEnabled,
             onClick = onClick,
             onLongClick = {
                 if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -151,6 +167,7 @@ private fun ThreadRowContent(
     accountDotColor: Color?,
     showContactPicture: Boolean,
     timeFormat: TimeFormatPreference,
+    hapticsEnabled: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onToggleFlag: () -> Unit,
@@ -180,6 +197,12 @@ private fun ThreadRowContent(
     }
     val subject = thread.latest.subject?.takeIf { it.isNotBlank() } ?: "(No subject)"
     val preview = remember(thread.latest.preview) { cleanPreviewSnippet(thread.latest.preview) }
+    val extractedCode = remember(thread.latest.subject, preview) {
+        VerificationCodeExtractor.extract(
+            subject = thread.latest.subject,
+            text = preview,
+        )
+    }
 
     Surface(
         color = containerColor,
@@ -381,6 +404,14 @@ private fun ThreadRowContent(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+
+                        if (extractedCode != null) {
+                            VerificationCodeChip(
+                                code = extractedCode.code,
+                                hapticsEnabled = hapticsEnabled,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        }
                     }
 
                     Box(
@@ -497,4 +528,79 @@ internal fun cleanPreviewSnippet(raw: String?): String {
         .toString()
         .replace('\u00A0', ' ')
     return WHITESPACE_COLLAPSE_REGEX.replace(decoded, " ").trim()
+}
+
+@Composable
+private fun VerificationCodeChip(
+    code: String,
+    hapticsEnabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    var copied by remember(code) { mutableStateOf(false) }
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1800L)
+            copied = false
+        }
+    }
+
+    val containerColor = if (copied) {
+        MaterialTheme.colorScheme.tertiaryContainer
+    } else {
+        MaterialTheme.colorScheme.primaryContainer
+    }
+    val contentColor = if (copied) {
+        MaterialTheme.colorScheme.onTertiaryContainer
+    } else {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    }
+
+    Surface(
+        onClick = {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val clip = ClipData.newPlainText("Verification code", code)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                clip.description.extras = PersistableBundle().apply {
+                    putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                }
+            }
+            clipboard?.setPrimaryClip(clip)
+            if (hapticsEnabled) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
+            copied = true
+        },
+        shape = RoundedCornerShape(8.dp),
+        color = containerColor,
+        contentColor = contentColor,
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                imageVector = if (copied) Icons.Filled.Check else Icons.Outlined.Key,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = code,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.sp,
+                ),
+            )
+            Text(
+                text = if (copied) "✓ 已复制" else "复制",
+                style = MaterialTheme.typography.labelSmall,
+                color = contentColor.copy(alpha = 0.78f),
+            )
+        }
+    }
 }

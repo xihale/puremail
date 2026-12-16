@@ -18,6 +18,7 @@ import com.soluce.openmailbox.R
 import com.soluce.openmailbox.core.Account
 import com.soluce.openmailbox.core.NewMessage
 import com.soluce.openmailbox.data.UserSettings
+import com.soluce.openmailbox.util.VerificationCodeExtractor
 import java.util.Calendar
 
 /**
@@ -141,6 +142,10 @@ class NotificationHelper(private val context: Context) {
         val subject = email.subject?.takeIf { it.isNotBlank() }
             ?: appContext.getString(R.string.no_subject)
         val preview = email.preview?.takeIf { it.isNotBlank() } ?: ""
+        val extractedOtp = VerificationCodeExtractor.extract(
+            subject = email.subject,
+            text = preview,
+        )
         val notificationId = notificationIdForEmail(email.id)
 
         val openIntent = Intent(appContext, MainActivity::class.java).apply {
@@ -157,11 +162,32 @@ class NotificationHelper(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val bigText = if (preview.isNotEmpty()) "$subject\n$preview" else subject
+        val contentText = if (extractedOtp != null) {
+            "Code: ${extractedOtp.code} · $subject"
+        } else {
+            subject
+        }
+        val bigText = buildString {
+            if (extractedOtp != null) {
+                append("Code: ")
+                append(extractedOtp.code)
+                if (!extractedOtp.expiryHint.isNullOrBlank()) {
+                    append(" (")
+                    append(extractedOtp.expiryHint)
+                    append(")")
+                }
+                append('\n')
+            }
+            append(subject)
+            if (preview.isNotEmpty()) {
+                append('\n')
+                append(preview)
+            }
+        }
         val builder = NotificationCompat.Builder(appContext, CHANNEL_NEW_MAIL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(sender)
-            .setContentText(subject)
+            .setContentText(contentText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
             .setCategory(NotificationCompat.CATEGORY_EMAIL)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
@@ -179,6 +205,22 @@ class NotificationHelper(private val context: Context) {
             builder
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPublicVersion(buildPublicRedactedNotification(count = 1))
+        }
+
+        if (extractedOtp != null) {
+            val copyOtpIntent = Intent(appContext, NotificationActionReceiver::class.java).apply {
+                action = NotificationActionReceiver.ACTION_COPY_OTP
+                putExtra(EXTRA_EMAIL_ID, email.id)
+                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+                putExtra(EXTRA_VERIFICATION_CODE, extractedOtp.code)
+            }
+            val copyOtpPending = PendingIntent.getBroadcast(
+                appContext,
+                notificationId + 4,
+                copyOtpIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(0, "Copy ${extractedOtp.code}", copyOtpPending)
         }
 
         if (settings.notificationShowQuickActions) {
@@ -208,44 +250,47 @@ class NotificationHelper(private val context: Context) {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
 
-            val inlineReplyIntent = Intent(appContext, NotificationActionReceiver::class.java).apply {
-                action = NotificationActionReceiver.ACTION_INLINE_REPLY
-                putExtra(EXTRA_EMAIL_ID, email.id)
-                putExtra(EXTRA_THREAD_ID, email.threadId)
-                putExtra(EXTRA_MAILBOX_ID, message.mailboxId)
-                putExtra(EXTRA_ACCOUNT_ID, email.accountId)
-                putExtra(EXTRA_SENDER_EMAIL, replyAddress?.email)
-                putExtra(EXTRA_SENDER_NAME, replyAddress?.name)
-                putExtra(EXTRA_SUBJECT, email.subject)
-                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
-            }
-            val mutableFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                PendingIntent.FLAG_MUTABLE
-            } else {
-                0
-            }
-            val inlineReplyPending = PendingIntent.getBroadcast(
-                appContext,
-                notificationId + 3,
-                inlineReplyIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or mutableFlag,
-            )
+            if (extractedOtp == null) {
+                val inlineReplyIntent = Intent(appContext, NotificationActionReceiver::class.java).apply {
+                    action = NotificationActionReceiver.ACTION_INLINE_REPLY
+                    putExtra(EXTRA_EMAIL_ID, email.id)
+                    putExtra(EXTRA_THREAD_ID, email.threadId)
+                    putExtra(EXTRA_MAILBOX_ID, message.mailboxId)
+                    putExtra(EXTRA_ACCOUNT_ID, email.accountId)
+                    putExtra(EXTRA_SENDER_EMAIL, replyAddress?.email)
+                    putExtra(EXTRA_SENDER_NAME, replyAddress?.name)
+                    putExtra(EXTRA_SUBJECT, email.subject)
+                    putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+                }
+                val mutableFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    PendingIntent.FLAG_MUTABLE
+                } else {
+                    0
+                }
+                val inlineReplyPending = PendingIntent.getBroadcast(
+                    appContext,
+                    notificationId + 3,
+                    inlineReplyIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or mutableFlag,
+                )
 
-            val remoteInput = RemoteInput.Builder(KEY_TEXT_REPLY)
-                .setLabel(appContext.getString(R.string.inline_reply_hint))
-                .build()
+                val remoteInput = RemoteInput.Builder(KEY_TEXT_REPLY)
+                    .setLabel(appContext.getString(R.string.inline_reply_hint))
+                    .build()
 
-            val replyAction = NotificationCompat.Action.Builder(
-                0,
-                appContext.getString(R.string.action_reply),
-                inlineReplyPending,
-            )
-                .addRemoteInput(remoteInput)
-                .setAllowGeneratedReplies(true)
-                .build()
+                val replyAction = NotificationCompat.Action.Builder(
+                    0,
+                    appContext.getString(R.string.action_reply),
+                    inlineReplyPending,
+                )
+                    .addRemoteInput(remoteInput)
+                    .setAllowGeneratedReplies(true)
+                    .build()
+
+                builder.addAction(replyAction)
+            }
 
             builder
-                .addAction(replyAction)
                 .addAction(0, appContext.getString(R.string.action_mark_read), markReadPending)
                 .addAction(0, appContext.getString(R.string.action_archive), archivePending)
         }
@@ -392,6 +437,7 @@ class NotificationHelper(private val context: Context) {
         const val EXTRA_SENDER_NAME = "extra_sender_name"
         const val EXTRA_SUBJECT = "extra_subject"
         const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
+        const val EXTRA_VERIFICATION_CODE = "extra_verification_code"
 
         fun notificationIdForEmail(emailId: String): Int =
             10_000 + (emailId.hashCode() and 0x7FFF)

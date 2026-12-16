@@ -1,5 +1,8 @@
 package com.soluce.openmailbox.feature.thread
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
@@ -46,7 +49,11 @@ import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Unsubscribe
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -84,8 +91,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -114,7 +124,10 @@ import com.soluce.openmailbox.ui.components.EmptyState
 import com.soluce.openmailbox.ui.components.ExpressiveLoadingIndicator
 import com.soluce.openmailbox.ui.components.FullScreenExpressiveLoading
 import com.soluce.openmailbox.ui.components.displayLabel
+import com.soluce.openmailbox.util.ExtractedVerificationCode
+import com.soluce.openmailbox.util.VerificationCodeExtractor
 import java.io.File
+import kotlinx.coroutines.delay
 
 /**
  * Conversation detail screen matching `stitch_design_spec.md` §5.3:
@@ -321,6 +334,7 @@ fun ThreadScreen(
 
                             MessageCard(
                                 email = email,
+                                threadSubject = uiState.subject,
                                 body = body,
                                 isExpanded = isExpanded,
                                 isBodyLoading = isBodyLoading,
@@ -514,6 +528,7 @@ private fun ThreadSubjectHeader(
 @Composable
 private fun MessageCard(
     email: EmailSummary,
+    threadSubject: String,
     body: RenderedBody?,
     isExpanded: Boolean,
     isBodyLoading: Boolean,
@@ -829,6 +844,22 @@ private fun MessageCard(
                 }
             }
 
+            val verificationCode = remember(email.id, threadSubject, body?.text, body?.html) {
+                VerificationCodeExtractor.extract(
+                    subject = email.subject?.takeIf { it.isNotBlank() } ?: threadSubject,
+                    text = body?.text,
+                    html = body?.html,
+                )
+            }
+            if (verificationCode != null) {
+                VerificationCodeBannerCard(
+                    extracted = verificationCode,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+
             HorizontalDivider(
                 thickness = 1.dp,
                 color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
@@ -946,6 +977,105 @@ private fun MessageCard(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VerificationCodeBannerCard(
+    extracted: ExtractedVerificationCode,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    var copied by remember(extracted.code) { mutableStateOf(false) }
+
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(2000L)
+            copied = false
+        }
+    }
+
+    val labelText = remember(extracted.expiryHint) {
+        val hint = extracted.expiryHint?.takeIf { it.isNotBlank() }
+        if (hint != null) "验证码 · $hint" else "验证码"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                modifier = Modifier.size(36.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Key,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = labelText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = extracted.code,
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontSize = 22.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.sp,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Button(
+                onClick = {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    clipboard?.setPrimaryClip(ClipData.newPlainText("Verification code", extracted.code))
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    copied = true
+                },
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                modifier = Modifier.height(36.dp),
+            ) {
+                Icon(
+                    imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (copied) "已复制" else "复制",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                )
             }
         }
     }

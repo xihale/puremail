@@ -141,8 +141,8 @@ fun HtmlBodyWebView(
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                             isAlgorithmicDarkeningAllowed = useAlgorithmicDarkening
                         }
-                        useWideViewPort = true
-                        loadWithOverviewMode = true
+                        useWideViewPort = false
+                        loadWithOverviewMode = false
                         setSupportZoom(true)
                         builtInZoomControls = true
                         displayZoomControls = false
@@ -352,15 +352,25 @@ private fun buildStyledHtmlDocument(
     <html>
     <head>
       <meta http-equiv="Content-Security-Policy" content="$csp" />
-      <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+      <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0" />
       <meta name="color-scheme" content="light" />
       <style>
+        *, *::before, *::after {
+          box-sizing: border-box !important;
+          max-width: 100% !important;
+        }
         html {
+          width: 100% !important;
+          max-width: 100% !important;
+          overflow-x: hidden !important;
           margin: 0;
           padding: 0;
           background-color: #ffffff;
         }
         body {
+          width: 100% !important;
+          max-width: 100% !important;
+          overflow-x: hidden !important;
           margin: 0;
           padding: 14px 16px;
           background-color: #ffffff;
@@ -370,7 +380,14 @@ private fun buildStyledHtmlDocument(
           line-height: 1.6;
           overflow-wrap: anywhere;
           word-break: break-word;
-          box-sizing: border-box;
+          box-sizing: border-box !important;
+        }
+        div, section, article, header, footer, main, aside, nav, center, table, tbody, thead, tfoot, tr, td, th {
+          min-width: 0 !important;
+          max-width: 100% !important;
+        }
+        td, th, div, p, span {
+          white-space: normal;
         }
         p {
           margin: 0 0 0.8em 0;
@@ -398,8 +415,16 @@ private fun buildStyledHtmlDocument(
           height: auto !important;
         }
         table {
+          width: auto !important;
           max-width: 100% !important;
+          height: auto !important;
           border-collapse: collapse;
+        }
+        td, th {
+          max-width: 100% !important;
+          min-width: 0 !important;
+          word-break: break-word !important;
+          overflow-wrap: anywhere !important;
         }
         hr {
           border: none;
@@ -407,7 +432,7 @@ private fun buildStyledHtmlDocument(
           margin: 14px 0;
         }
         pre, code {
-          white-space: pre-wrap;
+          white-space: pre-wrap !important;
           overflow-wrap: anywhere;
           font-family: monospace;
           font-size: 0.9em;
@@ -416,8 +441,11 @@ private fun buildStyledHtmlDocument(
           padding: 2px 5px;
         }
         pre {
+          max-width: 100% !important;
           padding: 10px 12px;
-          overflow-x: auto;
+          overflow-x: auto !important;
+          white-space: pre-wrap !important;
+          word-break: break-word !important;
         }
         pre code {
           background: none;

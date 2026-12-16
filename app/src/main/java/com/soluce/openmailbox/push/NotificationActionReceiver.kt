@@ -1,8 +1,14 @@
 package com.soluce.openmailbox.push
 
 import android.content.BroadcastReceiver
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.os.PersistableBundle
+import android.widget.Toast
 import androidx.core.app.RemoteInput
 import com.soluce.openmailbox.OpenMailboxApp
 import com.soluce.openmailbox.core.Address
@@ -21,6 +27,33 @@ import kotlinx.coroutines.launch
 class NotificationActionReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == ACTION_COPY_OTP) {
+            val code = intent.getStringExtra(NotificationHelper.EXTRA_VERIFICATION_CODE)
+            if (!code.isNullOrBlank()) {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                val clip = ClipData.newPlainText("Verification code", code)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    clip.description.extras = PersistableBundle().apply {
+                        putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                    }
+                }
+                clipboard?.setPrimaryClip(clip)
+                if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
+                    Toast.makeText(context, "Copied $code", Toast.LENGTH_SHORT).show()
+                }
+            }
+            val emailId = intent.getStringExtra(NotificationHelper.EXTRA_EMAIL_ID)
+            val notificationId = intent.getIntExtra(
+                NotificationHelper.EXTRA_NOTIFICATION_ID,
+                emailId?.let { NotificationHelper.notificationIdForEmail(it) } ?: -1,
+            )
+            if (notificationId >= 0) {
+                val app = context.applicationContext as? OpenMailboxApp
+                app?.container?.notificationHelper?.cancelNotification(notificationId)
+            }
+            return
+        }
+
         val emailId = intent.getStringExtra(NotificationHelper.EXTRA_EMAIL_ID) ?: return
         val mailboxId = intent.getStringExtra(NotificationHelper.EXTRA_MAILBOX_ID)
         val notificationId = intent.getIntExtra(
@@ -120,5 +153,6 @@ class NotificationActionReceiver : BroadcastReceiver() {
         const val ACTION_MARK_READ = "com.soluce.openmailbox.NOTIFICATION_MARK_READ"
         const val ACTION_ARCHIVE = "com.soluce.openmailbox.NOTIFICATION_ARCHIVE"
         const val ACTION_INLINE_REPLY = "com.soluce.openmailbox.NOTIFICATION_INLINE_REPLY"
+        const val ACTION_COPY_OTP = "com.soluce.openmailbox.NOTIFICATION_COPY_OTP"
     }
 }
