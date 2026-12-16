@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
@@ -696,11 +697,60 @@ private fun MessageCard(
                         }
                     }
                     body != null -> {
-                        HtmlBodyWebView(
-                            html = body.html,
-                            plainText = body.text,
-                            allowRemoteImages = allowRemoteImages,
-                        )
+                        val html = body.html
+                        if (!html.isNullOrBlank()) {
+                            val canRenderNatively = remember(email.id, html) {
+                                HtmlComplexityClassifier.canRenderNatively(html)
+                            }
+                            if (canRenderNatively) {
+                                NativeHtmlBody(html = html)
+                            } else {
+                                var showPlainTextFallback by remember(email.id) {
+                                    mutableStateOf(false)
+                                }
+                                if (body.text.isNotBlank()) {
+                                    AssistChip(
+                                        onClick = { showPlainTextFallback = !showPlainTextFallback },
+                                        label = {
+                                            Text(
+                                                if (showPlainTextFallback) "Formatted view" else "Plain text",
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Code,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        },
+                                        shape = MaterialTheme.shapes.small,
+                                    )
+                                }
+                                if (showPlainTextFallback && body.text.isNotBlank()) {
+                                    SelectionContainer(modifier = Modifier.fillMaxWidth()) {
+                                        Text(
+                                            text = body.text,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                } else {
+                                    HtmlBodyWebView(
+                                        html = html,
+                                        plainText = body.text,
+                                        allowRemoteImages = allowRemoteImages,
+                                    )
+                                }
+                            }
+                        } else {
+                            SelectionContainer(modifier = Modifier.fillMaxWidth()) {
+                                Text(
+                                    text = body.text,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
 
                         if (!body.calendar.isNullOrBlank()) {
                             CalendarInviteCard(

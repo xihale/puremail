@@ -4,7 +4,9 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.net.Uri
+import android.os.Build
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -14,11 +16,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.viewinterop.AndroidView
+import java.io.ByteArrayInputStream
 
 /**
  * Sandboxed HTML email renderer using Android [WebView] with JavaScript disabled,
@@ -68,13 +73,16 @@ fun HtmlBodyWebView(
         )
     }
 
-    val wrappedHtml = remember(html, textHex, linkHex, quoteBorderHex, bgHex) {
+    val currentAllowRemoteImages by rememberUpdatedState(allowRemoteImages)
+
+    val wrappedHtml = remember(html, textHex, linkHex, quoteBorderHex, bgHex, allowRemoteImages) {
         buildStyledHtmlDocument(
             bodyHtml = html,
             textHex = textHex,
             linkHex = linkHex,
             quoteBorderHex = quoteBorderHex,
             bgHex = bgHex,
+            allowRemoteImages = allowRemoteImages,
         )
     }
 
@@ -85,11 +93,18 @@ fun HtmlBodyWebView(
                 setBackgroundColor(AndroidColor.TRANSPARENT)
                 isVerticalScrollBarEnabled = false
                 isHorizontalScrollBarEnabled = false
+                @Suppress("DEPRECATION")
                 settings.apply {
                     javaScriptEnabled = false
                     allowFileAccess = false
                     allowContentAccess = false
                     domStorageEnabled = false
+                    databaseEnabled = false
+                    setGeolocationEnabled(false)
+                    setSupportMultipleWindows(false)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        safeBrowsingEnabled = true
+                    }
                     setSupportZoom(false)
                     builtInZoomControls = false
                     displayZoomControls = false
@@ -104,15 +119,32 @@ fun HtmlBodyWebView(
                     loadsImagesAutomatically = allowRemoteImages
                 }
                 webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(
+                        view: WebView,
+                        request: WebResourceRequest,
+                    ): WebResourceResponse? {
+                        val url = request.url?.toString()
+                        if (!HtmlSafetyPolicy.shouldAllowSubresourceRequest(url, currentAllowRemoteImages)) {
+                            return WebResourceResponse(
+                                "text/plain",
+                                "UTF-8",
+                                403,
+                                "Blocked",
+                                emptyMap(),
+                                ByteArrayInputStream(ByteArray(0)),
+                            )
+                        }
+                        return super.shouldInterceptRequest(view, request)
+                    }
+
                     override fun shouldOverrideUrlLoading(
                         view: WebView,
                         request: WebResourceRequest,
                     ): Boolean {
-                        val url = request.url ?: return true
-                        val scheme = url.scheme?.lowercase()
-                        if (scheme == "http" || scheme == "https" || scheme == "mailto") {
+                        val url = request.url?.toString() ?: return true
+                        if (HtmlSafetyPolicy.isAllowedExternalScheme(url)) {
                             runCatching {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url.toString()))
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
                                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 view.context.startActivity(intent)
                             }
@@ -186,10 +218,14 @@ private fun buildStyledHtmlDocument(
     linkHex: String,
     quoteBorderHex: String,
     bgHex: String,
-): String = """
+    allowRemoteImages: Boolean,
+): String {
+    val csp = HtmlSafetyPolicy.buildCspHeader(allowRemoteImages)
+    return """
     <!DOCTYPE html>
     <html>
     <head>
+      <meta http-equiv="Content-Security-Policy" content="$csp" />
       <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
       <style>
         html, body {
@@ -223,3 +259,4 @@ private fun buildStyledHtmlDocument(
     <body>$bodyHtml</body>
     </html>
 """.trimIndent()
+}

@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::sync::LazyLock;
 
 use base64::Engine;
 use lettre::address::Envelope;
@@ -16,42 +15,13 @@ use mail_parser::{AddressList, HeaderForm, Message, MessagePart};
 mod charsets;
 mod code_pages;
 mod images;
+mod sanitize;
 mod tnef;
 
 pub use images::readable_png;
 
 const PREVIEW_LENGTH: usize = 180;
 const INLINE_IMAGE_LIMIT: usize = 2 * 1024 * 1024;
-
-static SANITIZER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
-    let mut builder = ammonia::Builder::default();
-    builder
-        .add_tags(["style", "center", "font", "span", "div"])
-        .rm_clean_content_tags(["style"])
-        .add_clean_content_tags(["title"])
-        .add_generic_attributes([
-            "style",
-            "class",
-            "id",
-            "align",
-            "valign",
-            "width",
-            "height",
-            "bgcolor",
-            "color",
-            "border",
-            "cellpadding",
-            "cellspacing",
-            "dir",
-            "face",
-            "size",
-            "background",
-        ])
-        .add_url_schemes(["cid", "data"])
-        .url_relative(ammonia::UrlRelative::Deny)
-        .link_rel(Some("noopener noreferrer"));
-    builder
-});
 
 pub fn parse_summary(header: &[u8], partial_text: &[u8]) -> ParsedHeaders {
     let mut raw = Vec::with_capacity(header.len() + partial_text.len() + 2);
@@ -222,7 +192,7 @@ pub fn render(raw: &[u8]) -> Result<RenderedBody> {
     let mut inline_content_ids = HashSet::new();
     let html = has_html.then(|| {
         let joined = message.html_bodies().collect::<Vec<_>>().join("\n");
-        let sanitized = SANITIZER.clean(&joined).to_string();
+        let sanitized = sanitize::sanitize_html(&joined);
         embed_inline_images(&message, sanitized, &mut inline_content_ids)
     });
     let has_remote_content = html.as_deref().is_some_and(references_remote_content);
