@@ -46,3 +46,14 @@
 -keepclassmembers class * {
     @androidx.compose.runtime.Composable <methods>;
 }
+
+# --- Room & WorkManager (reflection-instantiated RoomDatabase *_Impl classes & ListenableWorker) ---
+-keep class * extends androidx.room.RoomDatabase {
+    public <init>();
+}
+-keep class androidx.work.impl.WorkDatabase_Impl {
+    public <init>();
+}
+-keep class * extends androidx.work.ListenableWorker {
+    public <init>(android.content.Context, androidx.work.WorkerParameters);
+}

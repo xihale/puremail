@@ -24,6 +24,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.sp
 
 /**
  * Native Compose renderer for simple rich-text HTML emails (zero WebView overhead).
@@ -79,13 +80,20 @@ fun NativeHtmlBody(
             ),
             linkInteractionListener = listener,
         )
+        val trimmedEnd = parsed.text.indexOfLast { !it.isWhitespace() } + 1
+        if (trimmedEnd < parsed.length) {
+            parsed = parsed.subSequence(0, trimmedEnd)
+        }
         parsed
     }
 
     SelectionContainer(modifier = modifier.fillMaxWidth()) {
         Text(
             text = annotatedText,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 15.sp,
+                lineHeight = 22.sp,
+            ),
             color = MaterialTheme.colorScheme.onSurface,
         )
     }
@@ -93,44 +101,57 @@ fun NativeHtmlBody(
     val suspicious = pendingSuspiciousUrl
     if (suspicious != null) {
         val (displayText, targetUrl) = suspicious
-        AlertDialog(
-            onDismissRequest = { pendingSuspiciousUrl = null },
-            title = { Text("Suspicious link") },
-            text = {
-                Text(
-                    text = buildString {
-                        append("This link points to a different or obfuscated destination:\n\n")
-                        if (!displayText.isNullOrBlank()) {
-                            append("Shown: ")
-                            append(displayText)
-                            append("\n")
-                        }
-                        append("Actual: ")
-                        append(targetUrl)
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+        SuspiciousLinkDialog(
+            displayText = displayText,
+            targetUrl = targetUrl,
+            onConfirm = {
+                pendingSuspiciousUrl = null
+                openExternalUrl(context, targetUrl)
             },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        pendingSuspiciousUrl = null
-                        openExternalUrl(context, targetUrl)
-                    },
-                ) {
-                    Text("Open anyway")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingSuspiciousUrl = null }) {
-                    Text("Cancel")
-                }
-            },
+            onDismiss = { pendingSuspiciousUrl = null },
         )
     }
 }
 
-private fun openExternalUrl(context: Context, url: String) {
+@Composable
+internal fun SuspiciousLinkDialog(
+    displayText: String?,
+    targetUrl: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Suspicious link") },
+        text = {
+            Text(
+                text = buildString {
+                    append("This link points to a different or obfuscated destination:\n\n")
+                    if (!displayText.isNullOrBlank()) {
+                        append("Shown: ")
+                        append(displayText)
+                        append("\n")
+                    }
+                    append("Actual: ")
+                    append(targetUrl)
+                },
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text("Open anyway")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+internal fun openExternalUrl(context: Context, url: String) {
     runCatching {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

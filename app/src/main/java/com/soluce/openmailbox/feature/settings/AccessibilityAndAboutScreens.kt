@@ -33,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -64,11 +65,16 @@ fun AccessibilitySettingsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val settings = state.settings
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
                 title = { Text("Accessibility", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
@@ -77,6 +83,7 @@ fun AccessibilitySettingsScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 ),
             )
         },
@@ -89,7 +96,10 @@ fun AccessibilitySettingsScreen(
                 .verticalScroll(rememberScrollState()),
         ) {
             SectionHeader("Motion & touch")
-            SectionCard(itemCount = 2) { index ->
+            SectionCard(
+                itemCount = 2,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { index ->
                 when (index) {
                     0 -> SectionItem(
                         title = "Reduce motion",
@@ -138,11 +148,16 @@ fun AboutSettingsScreen(
         "Coil 3 & Kotlinx Coroutines/Serialization" to "Apache License 2.0",
     )
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
                 title = { Text("About OpenMailbox", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
@@ -151,6 +166,7 @@ fun AboutSettingsScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 ),
             )
         },
@@ -204,7 +220,10 @@ fun AboutSettingsScreen(
             )
 
             SectionHeader("License & Privacy", modifier = Modifier.fillMaxWidth())
-            SectionCard(itemCount = 2) { index ->
+            SectionCard(
+                itemCount = 2,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { index ->
                 when (index) {
                     0 -> SectionItem(
                         title = "GNU AGPL-3.0-only",
@@ -220,7 +239,10 @@ fun AboutSettingsScreen(
             }
 
             SectionHeader("Open-source components", modifier = Modifier.fillMaxWidth())
-            SectionCard(itemCount = licenses.size) { index ->
+            SectionCard(
+                itemCount = licenses.size,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { index ->
                 val (name, detail) = licenses[index]
                 SectionItem(
                     title = name,

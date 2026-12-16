@@ -120,7 +120,10 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState()),
         ) {
             SectionHeader("Mail")
-            SectionCard(itemCount = 1) {
+            SectionCard(
+                itemCount = 1,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
                 SectionItem(
                     title = "Accounts",
                     subtitle = if (state.accounts.isEmpty()) {
@@ -149,7 +152,10 @@ fun SettingsScreen(
             }
 
             SectionHeader("Preferences")
-            SectionCard(itemCount = 3) { index ->
+            SectionCard(
+                itemCount = 3,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { index ->
                 when (index) {
                     0 -> SectionItem(
                         title = "Appearance",
@@ -173,7 +179,10 @@ fun SettingsScreen(
             }
 
             SectionHeader("System")
-            SectionCard(itemCount = 4) { index ->
+            SectionCard(
+                itemCount = 4,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { index ->
                 when (index) {
                     0 -> SectionItem(
                         title = "Security & Privacy",

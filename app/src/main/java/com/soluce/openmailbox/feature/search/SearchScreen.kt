@@ -57,6 +57,7 @@ import com.soluce.openmailbox.core.SearchHit
 import com.soluce.openmailbox.data.MailRepository
 import com.soluce.openmailbox.data.SettingsRepository
 import com.soluce.openmailbox.data.TimeFormatPreference
+import com.soluce.openmailbox.feature.inbox.cleanPreviewSnippet
 import com.soluce.openmailbox.feature.inbox.formatThreadTimestamp
 import com.soluce.openmailbox.feature.inbox.primarySenderEmail
 import com.soluce.openmailbox.feature.inbox.primarySenderLabel
@@ -108,7 +109,7 @@ fun SearchScreen(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp),
@@ -237,6 +238,7 @@ fun SearchScreen(
                             ) { recent ->
                                 Row(
                                     modifier = Modifier
+                                        .animateItem()
                                         .fillMaxWidth()
                                         .clickable { viewModel.submitQuery(recent) }
                                         .padding(
@@ -305,6 +307,7 @@ fun SearchScreen(
                                     viewModel.recordRecentQuery(uiState.query)
                                     onOpenThread(hit.email.threadId, hit.mailboxId)
                                 },
+                                modifier = Modifier.animateItem(),
                             )
                         }
                     }
@@ -322,13 +325,14 @@ private fun SearchHitRow(
     showContactPicture: Boolean,
     timeFormat: TimeFormatPreference,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val email = hit.email
     val isUnread = !email.isSeen
     val senderName = remember(email.from) { primarySenderLabel(email.from) }
     val senderEmail = remember(email.from) { primarySenderEmail(email.from) }
     val subject = email.subject?.takeIf { it.isNotBlank() } ?: "(No subject)"
-    val preview = email.preview.orEmpty()
+    val preview = remember(email.preview) { cleanPreviewSnippet(email.preview) }
     val timestamp = remember(email.receivedAt, timeFormat) {
         formatThreadTimestamp(email.receivedAt, timeFormat = timeFormat)
     }
@@ -345,7 +349,7 @@ private fun SearchHitRow(
     }
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),

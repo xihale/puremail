@@ -1,10 +1,14 @@
 package com.soluce.openmailbox.feature.inbox
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -22,7 +26,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -41,6 +47,7 @@ import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.Menu
 import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -51,6 +58,8 @@ import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -61,6 +70,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -75,11 +86,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.soluce.openmailbox.core.Account
+import com.soluce.openmailbox.core.Category
 import com.soluce.openmailbox.core.Destination
 import com.soluce.openmailbox.core.Mailbox
 import com.soluce.openmailbox.core.ThreadScope
@@ -92,10 +105,10 @@ import com.soluce.openmailbox.feature.remind.RemindSheet
 import com.soluce.openmailbox.theme.OpenMailboxSpacing
 import com.soluce.openmailbox.theme.accountColorFromArgb
 import com.soluce.openmailbox.ui.components.AccountAvatar
-import com.soluce.openmailbox.ui.components.CategoryButtonGroup
 import com.soluce.openmailbox.ui.components.EmptyState
 import com.soluce.openmailbox.ui.components.ExpressiveLoadingIndicator
 import com.soluce.openmailbox.ui.components.FullScreenExpressiveLoading
+import com.soluce.openmailbox.ui.components.displayLabel
 import kotlinx.coroutines.launch
 
 /**
@@ -135,6 +148,13 @@ fun MailboxScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
     val pullToRefreshState = rememberPullToRefreshState()
+
+    BackHandler(enabled = uiState.isSelectionMode) {
+        viewModel.clearSelection()
+    }
+    BackHandler(enabled = drawerState.isOpen) {
+        coroutineScope.launch { drawerState.close() }
+    }
 
     val fabExpanded by remember {
         derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 40 }
@@ -251,8 +271,10 @@ fun MailboxScreen(
             floatingActionButton = {
                 AnimatedVisibility(
                     visible = !uiState.isSelectionMode,
-                    enter = fadeIn() + slideInVertically { it / 2 },
-                    exit = fadeOut() + slideOutVertically { it / 2 },
+                    enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) +
+                        slideInVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it / 2 },
+                    exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
+                        slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it / 2 },
                 ) {
                     ExtendedFloatingActionButton(
                         onClick = { onOpenCompose(activeAccount?.id) },
@@ -279,7 +301,7 @@ fun MailboxScreen(
                 Column(modifier = Modifier.fillMaxSize()) {
                     if (showCategories) {
                         Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
-                        CategoryButtonGroup(
+                        MailboxCategoryRow(
                             selected = uiState.selectedCategory,
                             onSelect = viewModel::selectCategory,
                             unreadCategories = uiState.unreadCategories,
@@ -287,7 +309,13 @@ fun MailboxScreen(
                         Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
                     }
 
-                    AnimatedVisibility(visible = settings.filterEnabled) {
+                    AnimatedVisibility(
+                        visible = settings.filterEnabled,
+                        enter = expandVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                            fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                        exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                            fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+                    ) {
                         ActiveFiltersBar(
                             criteria = settings.filterCriteria,
                             accounts = accounts,
@@ -369,6 +397,7 @@ fun MailboxScreen(
                                             onSwipeAction = { action ->
                                                 viewModel.performSwipeAction(thread, action)
                                             },
+                                            modifier = Modifier.animateItem(),
                                         )
                                     }
 
@@ -393,8 +422,10 @@ fun MailboxScreen(
                 // Multi-select bottom HorizontalFloatingToolbar
                 AnimatedVisibility(
                     visible = uiState.isSelectionMode,
-                    enter = fadeIn() + slideInVertically { it },
-                    exit = fadeOut() + slideOutVertically { it },
+                    enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()) +
+                        slideInVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it },
+                    exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
+                        slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
@@ -491,7 +522,7 @@ private fun DockedMailboxSearchBar(
         Surface(
             onClick = onOpenSearch,
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainer,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(56.dp),
@@ -540,12 +571,12 @@ private fun DockedMailboxSearchBar(
                     )
                 }
 
-                Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
-
                 Box(
                     modifier = Modifier
-                        .padding(end = OpenMailboxSpacing.xs)
+                        .size(48.dp)
+                        .clip(CircleShape)
                         .clickable(onClick = onOpenAccountMenu),
+                    contentAlignment = Alignment.Center,
                 ) {
                     AccountAvatar(
                         name = activeAccount?.displayName,
@@ -640,6 +671,68 @@ private fun ActiveFiltersBar(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun MailboxCategoryRow(
+    selected: Category,
+    onSelect: (Category) -> Unit,
+    unreadCategories: Set<Category>,
+    categories: List<Category> = Category.entries,
+) {
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(
+            start = OpenMailboxSpacing.lg,
+            end = OpenMailboxSpacing.xl,
+        ),
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        itemsIndexed(
+            items = categories,
+            key = { _, category -> category.name },
+            contentType = { _, _ -> "category_chip" },
+        ) { index, category ->
+            val isSelected = category == selected
+            val hasUnread = category in unreadCategories && !isSelected
+            val shapes = when {
+                categories.size <= 1 -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                index == 0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                index == categories.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+            }
+
+            ToggleButton(
+                checked = isSelected,
+                onCheckedChange = { checked -> if (checked) onSelect(category) },
+                shapes = shapes,
+                colors = ToggleButtonDefaults.colors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
+            ) {
+                Text(
+                    text = category.displayLabel(),
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (hasUnread) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                    )
+                }
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MoveToMailboxSheet(
@@ -655,44 +748,56 @@ fun MoveToMailboxSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = OpenMailboxSpacing.xl)
-                .padding(bottom = OpenMailboxSpacing.xl),
-            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                .navigationBarsPadding(),
         ) {
             Text(
                 text = "Move to folder",
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(
+                    horizontal = OpenMailboxSpacing.xl,
+                    vertical = OpenMailboxSpacing.sm,
+                ),
             )
-            Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
-            mailboxes.forEach { mailbox ->
-                Surface(
-                    onClick = { onSelectDestination(Destination.Mailbox(mailbox.id)) },
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
+            LazyColumn(
+                contentPadding = PaddingValues(
+                    start = OpenMailboxSpacing.lg,
+                    end = OpenMailboxSpacing.lg,
+                    top = OpenMailboxSpacing.xs,
+                    bottom = OpenMailboxSpacing.xl,
+                ),
+                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                items(
+                    items = mailboxes,
+                    key = { it.id },
+                    contentType = { "move_mailbox" },
+                ) { mailbox ->
+                    ListItem(
+                        headlineContent = {
+                            Text(
+                                text = mailbox.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                        leadingContent = {
+                            Icon(
+                                imageVector = Icons.Outlined.Folder,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        },
+                        colors = ListItemDefaults.colors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(
-                                horizontal = OpenMailboxSpacing.lg,
-                                vertical = OpenMailboxSpacing.md,
-                            ),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Folder,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            text = mailbox.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+                            .clip(MaterialTheme.shapes.medium)
+                            .clickable { onSelectDestination(Destination.Mailbox(mailbox.id)) },
+                    )
                 }
             }
         }

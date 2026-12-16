@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -133,7 +134,7 @@ fun ThreadRow(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ThreadRowContent(
     thread: ThreadSummary,
@@ -155,6 +156,7 @@ private fun ThreadRowContent(
     val containerColor = if (isSelectionMode) {
         animateColorAsState(
             targetValue = targetContainerColor,
+            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
             label = "threadRowBg",
         ).value
     } else {
@@ -167,7 +169,7 @@ private fun ThreadRowContent(
         formatThreadTimestamp(thread.lastReceivedAt, timeFormat = timeFormat)
     }
     val subject = thread.latest.subject?.takeIf { it.isNotBlank() } ?: "(No subject)"
-    val preview = thread.latest.preview.orEmpty()
+    val preview = remember(thread.latest.preview) { cleanPreviewSnippet(thread.latest.preview) }
 
     Surface(
         color = containerColor,
@@ -419,4 +421,48 @@ private fun swipeActionStyle(
         Color.Transparent,
         Icons.Outlined.Archive,
     )
+}
+
+private val NUMERIC_ENTITY_REGEX = Regex("&#(?:x([0-9a-fA-F]+)|([0-9]+));")
+private val WHITESPACE_COLLAPSE_REGEX = Regex("[\\s\\u00A0\\u200B\\u200C\\u200D\\uFEFF]+")
+
+/**
+ * Decodes common named & numeric HTML entities (including `&nbsp;`) and collapses
+ * runs of whitespace / invisible characters so inbox & search preview snippets stay clean.
+ */
+internal fun cleanPreviewSnippet(raw: String?): String {
+    if (raw.isNullOrBlank()) return ""
+    var decoded = raw
+        .replace("&nbsp;", " ", ignoreCase = true)
+        .replace("&amp;", "&", ignoreCase = true)
+        .replace("&lt;", "<", ignoreCase = true)
+        .replace("&gt;", ">", ignoreCase = true)
+        .replace("&quot;", "\"", ignoreCase = true)
+        .replace("&#39;", "'")
+        .replace("&apos;", "'", ignoreCase = true)
+        .replace("&mdash;", "—", ignoreCase = true)
+        .replace("&ndash;", "–", ignoreCase = true)
+        .replace("&hellip;", "…", ignoreCase = true)
+        .replace("&copy;", "©", ignoreCase = true)
+        .replace("&reg;", "®", ignoreCase = true)
+
+    if (decoded.contains("&#")) {
+        decoded = NUMERIC_ENTITY_REGEX.replace(decoded) { match ->
+            val hex = match.groupValues[1]
+            val dec = match.groupValues[2]
+            val codePoint = when {
+                hex.isNotEmpty() -> hex.toIntOrNull(16)
+                dec.isNotEmpty() -> dec.toIntOrNull(10)
+                else -> null
+            }
+            when {
+                codePoint == null || codePoint <= 0 -> match.value
+                codePoint == 0x00A0 -> " "
+                Character.isValidCodePoint(codePoint) -> String(Character.toChars(codePoint))
+                else -> match.value
+            }
+        }
+    }
+
+    return WHITESPACE_COLLAPSE_REGEX.replace(decoded, " ").trim()
 }

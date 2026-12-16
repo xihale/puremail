@@ -4,7 +4,25 @@ use std::sync::LazyLock;
 static SANITIZER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
     let mut builder = ammonia::Builder::default();
     builder
-        .add_tags(["style", "center", "font", "span", "div"])
+        .add_tags([
+            "style",
+            "center",
+            "font",
+            "span",
+            "div",
+            "header",
+            "footer",
+            "section",
+            "article",
+            "main",
+            "aside",
+            "nav",
+            "address",
+            "time",
+            "figure",
+            "figcaption",
+            "mark",
+        ])
         .rm_clean_content_tags(["style"])
         .add_clean_content_tags(["title"])
         .add_generic_attributes([
@@ -718,5 +736,57 @@ mod tests {
         assert!(html.contains("https://cdn.example/divider.png"));
         assert!(html.contains("data:image/gif;base64,"));
         assert!(body.has_remote_content);
+    }
+
+    #[test]
+    fn html5_semantic_layout_tags_are_preserved() {
+        let body = render_html(
+            r#"<header><nav>Top</nav></header>
+               <main><article><section><figure><figcaption>Cap</figcaption></figure><mark>Hi</mark><time>2026</time></section></article><aside>Side</aside></main>
+               <footer><address>123 Mail St</address></footer>"#,
+        );
+        let html = body.html.unwrap();
+        for tag in [
+            "<header>",
+            "<nav>",
+            "<main>",
+            "<article>",
+            "<section>",
+            "<figure>",
+            "<figcaption>",
+            "<mark>",
+            "<time>",
+            "<aside>",
+            "<footer>",
+            "<address>",
+        ] {
+            assert!(html.contains(tag), "missing expected HTML5 tag {tag} in: {html}");
+        }
+    }
+
+    #[test]
+    fn cid_inline_images_match_case_insensitively_and_with_percent_encoded_at() {
+        let raw = concat!(
+            "From: a@example.com\r\n",
+            "MIME-Version: 1.0\r\n",
+            "Content-Type: multipart/related; boundary=\"b1\"\r\n",
+            "\r\n",
+            "--b1\r\n",
+            "Content-Type: text/html; charset=utf-8\r\n",
+            "\r\n",
+            "<p><img src=\"CID:Logo@Example.COM\"><img src=\"cid:logo%40example.com\"></p>\r\n",
+            "--b1\r\n",
+            "Content-Type: image/gif\r\n",
+            "Content-Transfer-Encoding: base64\r\n",
+            "Content-ID: <logo@example.com>\r\n",
+            "\r\n",
+            "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7\r\n",
+            "--b1--\r\n"
+        );
+        let body = render(raw.as_bytes()).unwrap();
+        let html = body.html.unwrap();
+        assert!(!html.to_ascii_lowercase().contains("cid:"));
+        assert_eq!(html.matches("data:image/").count(), 2);
+        assert!(body.attachments.is_empty());
     }
 }

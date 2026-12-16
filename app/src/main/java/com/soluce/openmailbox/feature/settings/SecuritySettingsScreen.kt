@@ -41,6 +41,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
@@ -98,12 +99,17 @@ fun SecuritySettingsScreen(
         )
     }
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
                 title = { Text("Security & Privacy", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
@@ -112,6 +118,7 @@ fun SecuritySettingsScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 ),
             )
         },
@@ -124,7 +131,10 @@ fun SecuritySettingsScreen(
                 .verticalScroll(rememberScrollState()),
         ) {
             SectionHeader("App lock")
-            SectionCard(itemCount = 2) { index ->
+            SectionCard(
+                itemCount = 2,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { index ->
                 when (index) {
                     0 -> SectionItem(
                         title = "Require authentication",
@@ -182,7 +192,10 @@ fun SecuritySettingsScreen(
             }
 
             SectionHeader("Screen privacy")
-            SectionCard(itemCount = 1) {
+            SectionCard(
+                itemCount = 1,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
                 SectionItem(
                     title = "Hide app in Recents",
                     subtitle = "Block screenshots and hide message previews in the app switcher",

@@ -47,6 +47,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -101,11 +102,16 @@ fun IdentitySettingsScreen(
         )
     }
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
                 title = { Text("Identity & Signature", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
@@ -114,6 +120,7 @@ fun IdentitySettingsScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 ),
             )
         },
@@ -129,7 +136,7 @@ fun IdentitySettingsScreen(
             SectionHeader("Email signature")
             Surface(
                 shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = OpenMailboxSpacing.lg),
@@ -168,7 +175,10 @@ fun IdentitySettingsScreen(
             }
 
             SectionHeader("Footer")
-            SectionCard(itemCount = 1) {
+            SectionCard(
+                itemCount = 1,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
                 SectionItem(
                     title = "Sent from OpenMailbox",
                     subtitle = "Append a subtle OpenMailbox footer to outgoing mail",
@@ -183,7 +193,10 @@ fun IdentitySettingsScreen(
 
             SectionHeader("Send-as aliases")
             if (aliases.isNotEmpty()) {
-                SectionCard(itemCount = aliases.size) { index ->
+                SectionCard(
+                    itemCount = aliases.size,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) { index ->
                     val alias = aliases[index]
                     SectionItem(
                         title = alias.name.ifBlank { alias.email },
@@ -203,7 +216,7 @@ fun IdentitySettingsScreen(
             } else {
                 Surface(
                     shape = MaterialTheme.shapes.large,
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = OpenMailboxSpacing.lg),
@@ -319,11 +332,16 @@ fun ServersSettingsScreen(
     var newPassword by rememberSaveable(account?.id) { mutableStateOf("") }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
                 title = { Text("Server settings", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
@@ -332,6 +350,7 @@ fun ServersSettingsScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 ),
             )
         },
@@ -387,7 +406,7 @@ fun ServersSettingsScreen(
 
             Surface(
                 shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(

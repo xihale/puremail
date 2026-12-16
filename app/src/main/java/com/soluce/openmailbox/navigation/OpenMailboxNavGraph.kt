@@ -1,5 +1,7 @@
 package com.soluce.openmailbox.navigation
 
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -9,11 +11,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.soluce.openmailbox.OpenMailboxApp
+import com.soluce.openmailbox.theme.LocalReduceMotion
 import com.soluce.openmailbox.core.OutgoingAttachment
 import com.soluce.openmailbox.data.AndroidKeystoreSecretStore
 import com.soluce.openmailbox.data.MailRepository
@@ -149,6 +153,7 @@ sealed interface AppLaunchAction {
  * Root Compose NavHost connecting Onboarding, AddAccount, Mailbox/Inbox, Search, Thread,
  * MessageFile, Attachment, Compose, and Settings + all 9 Settings sub-screens.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun OpenMailboxNavGraph(
     mailRepository: MailRepository,
@@ -165,7 +170,6 @@ fun OpenMailboxNavGraph(
             ?: AndroidKeystoreSecretStore(appContext)
     }
     val isBooted by mailRepository.isBooted.collectAsStateWithLifecycle()
-    val accounts by mailRepository.accounts.collectAsStateWithLifecycle()
 
     if (!isBooted) {
         FullScreenExpressiveLoading(
@@ -177,8 +181,10 @@ fun OpenMailboxNavGraph(
 
     val navController = rememberNavController()
     val startDestination: Route = remember {
-        if (accounts.isEmpty()) Route.Onboarding else Route.Mailbox
+        if (mailRepository.accounts.value.isEmpty()) Route.Onboarding else Route.Mailbox
     }
+    val reduceMotion = LocalReduceMotion.current
+    val motionScheme = MaterialTheme.motionScheme
 
     var pendingOAuthCallback by remember { mutableStateOf<String?>(null) }
     var pendingComposePrefill by remember { mutableStateOf<ComposeInitialParams?>(null) }
@@ -232,6 +238,10 @@ fun OpenMailboxNavGraph(
     NavHost(
         navController = navController,
         startDestination = startDestination,
+        enterTransition = { NavTransitions.sharedAxisXEnter(reduceMotion, motionScheme) },
+        exitTransition = { NavTransitions.sharedAxisXExit(reduceMotion, motionScheme) },
+        popEnterTransition = { NavTransitions.sharedAxisXPopEnter(reduceMotion, motionScheme) },
+        popExitTransition = { NavTransitions.sharedAxisXPopExit(reduceMotion, motionScheme) },
         modifier = modifier,
     ) {
         composable<Route.Onboarding> {
@@ -261,7 +271,26 @@ fun OpenMailboxNavGraph(
             )
         }
 
-        composable<Route.Mailbox> {
+        composable<Route.Mailbox>(
+            exitTransition = {
+                when {
+                    targetState.destination.hasRoute<Route.Search>() ->
+                        NavTransitions.fadeThroughExit(reduceMotion, motionScheme)
+                    targetState.destination.hasRoute<Route.Compose>() ->
+                        NavTransitions.modalRiseBackgroundExit(reduceMotion, motionScheme)
+                    else -> NavTransitions.sharedAxisXExit(reduceMotion, motionScheme)
+                }
+            },
+            popEnterTransition = {
+                when {
+                    initialState.destination.hasRoute<Route.Search>() ->
+                        NavTransitions.fadeThroughPopEnter(reduceMotion, motionScheme)
+                    initialState.destination.hasRoute<Route.Compose>() ->
+                        NavTransitions.modalRiseBackgroundPopEnter(reduceMotion, motionScheme)
+                    else -> NavTransitions.sharedAxisXPopEnter(reduceMotion, motionScheme)
+                }
+            },
+        ) {
             MailboxScreen(
                 mailRepository = mailRepository,
                 settingsRepository = settingsRepository,
@@ -287,7 +316,24 @@ fun OpenMailboxNavGraph(
             )
         }
 
-        composable<Route.Search> { entry ->
+        composable<Route.Search>(
+            enterTransition = { NavTransitions.fadeThroughEnter(reduceMotion, motionScheme) },
+            exitTransition = {
+                if (targetState.destination.hasRoute<Route.Thread>()) {
+                    NavTransitions.sharedAxisXExit(reduceMotion, motionScheme)
+                } else {
+                    NavTransitions.fadeThroughExit(reduceMotion, motionScheme)
+                }
+            },
+            popEnterTransition = {
+                if (initialState.destination.hasRoute<Route.Thread>()) {
+                    NavTransitions.sharedAxisXPopEnter(reduceMotion, motionScheme)
+                } else {
+                    NavTransitions.fadeThroughPopEnter(reduceMotion, motionScheme)
+                }
+            },
+            popExitTransition = { NavTransitions.fadeThroughPopExit(reduceMotion, motionScheme) },
+        ) { entry ->
             val route = entry.toRoute<Route.Search>()
             SearchScreen(
                 mailRepository = mailRepository,
@@ -300,7 +346,22 @@ fun OpenMailboxNavGraph(
             )
         }
 
-        composable<Route.Thread> { entry ->
+        composable<Route.Thread>(
+            exitTransition = {
+                if (targetState.destination.hasRoute<Route.Compose>()) {
+                    NavTransitions.modalRiseBackgroundExit(reduceMotion, motionScheme)
+                } else {
+                    NavTransitions.sharedAxisXExit(reduceMotion, motionScheme)
+                }
+            },
+            popEnterTransition = {
+                if (initialState.destination.hasRoute<Route.Compose>()) {
+                    NavTransitions.modalRiseBackgroundPopEnter(reduceMotion, motionScheme)
+                } else {
+                    NavTransitions.sharedAxisXPopEnter(reduceMotion, motionScheme)
+                }
+            },
+        ) { entry ->
             val route = entry.toRoute<Route.Thread>()
             ThreadScreen(
                 mailRepository = mailRepository,
@@ -379,7 +440,12 @@ fun OpenMailboxNavGraph(
             )
         }
 
-        composable<Route.Compose> { entry ->
+        composable<Route.Compose>(
+            enterTransition = { NavTransitions.modalRiseEnter(reduceMotion, motionScheme) },
+            exitTransition = { NavTransitions.modalRisePopExit(reduceMotion, motionScheme) },
+            popEnterTransition = { NavTransitions.modalRiseEnter(reduceMotion, motionScheme) },
+            popExitTransition = { NavTransitions.modalRisePopExit(reduceMotion, motionScheme) },
+        ) { entry ->
             val route = entry.toRoute<Route.Compose>()
             val mode = runCatching { ComposeMode.valueOf(route.mode) }.getOrDefault(ComposeMode.NEW)
             val richPrefill = remember(route) {

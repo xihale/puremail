@@ -55,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -91,11 +92,16 @@ fun AccountsSettingsScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
                 title = { Text("Accounts", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
@@ -104,6 +110,7 @@ fun AccountsSettingsScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 ),
             )
         },
@@ -125,7 +132,10 @@ fun AccountsSettingsScreen(
                 )
             } else {
                 SectionHeader("Connected accounts")
-                SectionCard(itemCount = state.accounts.size) { index ->
+                SectionCard(
+                    itemCount = state.accounts.size,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) { index ->
                     val account = state.accounts[index]
                     val needsAuth = account.id in state.authRequiredAccountIds
                     val isDefault = state.settings.defaultAccountId == account.id ||
@@ -254,11 +264,16 @@ fun AccountDetailSettingsScreen(
         )
     }
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
                 title = {
                     Text(
                         text = account?.displayName?.ifBlank { account.email } ?: "Account",
@@ -272,6 +287,7 @@ fun AccountDetailSettingsScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 ),
             )
         },
@@ -341,7 +357,7 @@ fun AccountDetailSettingsScreen(
             SectionHeader("Profile")
             Surface(
                 shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = OpenMailboxSpacing.lg),
@@ -437,7 +453,10 @@ fun AccountDetailSettingsScreen(
             }
 
             SectionHeader("Configuration")
-            SectionCard(itemCount = 3) { index ->
+            SectionCard(
+                itemCount = 3,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { index ->
                 when (index) {
                     0 -> SectionItem(
                         title = "Identity & Signature",

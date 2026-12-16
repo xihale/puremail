@@ -45,14 +45,25 @@ fun OpenMailboxTheme(
         else -> OpenMailboxLightColorScheme
     }
 
-    val colorScheme = if (darkTheme && pureDark) {
-        baseScheme.copy(
+    val colorScheme = when {
+        darkTheme && pureDark -> baseScheme.copy(
             background = Color(0xFF000000),
             surface = Color(0xFF000000),
             surfaceContainerLowest = Color(0xFF000000),
+            surfaceContainerLow = Color(0xFF0D0F10),
+            surfaceContainer = Color(0xFF141719),
         )
-    } else {
-        baseScheme
+        darkTheme -> {
+            // dynamicDarkColorScheme() on Android 12+ maps surfaceContainerLowest to #000000,
+            // which causes elevated cards to invert to pure black when pureDark is off.
+            val lowest = baseScheme.surfaceContainerLowest
+            if (lowest == Color(0xFF000000) || (lowest.red < 0.03f && lowest.green < 0.03f && lowest.blue < 0.03f)) {
+                baseScheme.copy(surfaceContainerLowest = baseScheme.surfaceContainerLow)
+            } else {
+                baseScheme
+            }
+        }
+        else -> baseScheme
     }
 
     val motionScheme = if (reduceMotion) {

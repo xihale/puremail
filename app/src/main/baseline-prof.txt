@@ -1,0 +1,84 @@
+# OpenMailbox Baseline Profile (Human-Readable Format)
+# Pre-compiles hot startup paths (cold start -> MainActivity -> OpenMailboxNavGraph -> MailboxScreen)
+# and guides R8 dex startup layout optimization.
+
+# --- Application & Activity startup ---
+Lcom/soluce/openmailbox/OpenMailboxApp;
+HSPLcom/soluce/openmailbox/OpenMailboxApp;->**(**)**
+Lcom/soluce/openmailbox/MainActivity;
+HSPLcom/soluce/openmailbox/MainActivity;->**(**)**
+Lcom/soluce/openmailbox/MainActivity$*;
+HSPLcom/soluce/openmailbox/MainActivity$*;->**(**)**
+
+# --- DI Container, Gateway, Repository, Settings & Security ---
+Lcom/soluce/openmailbox/data/AppContainer;
+Lcom/soluce/openmailbox/data/DefaultAppContainer;
+HSPLcom/soluce/openmailbox/data/DefaultAppContainer;->**(**)**
+Lcom/soluce/openmailbox/data/LazyMailCoreGateway;
+HSPLcom/soluce/openmailbox/data/LazyMailCoreGateway;->**(**)**
+Lcom/soluce/openmailbox/data/LazyMailCoreGateway$*;
+HSPLcom/soluce/openmailbox/data/LazyMailCoreGateway$*;->**(**)**
+Lcom/soluce/openmailbox/data/MailRepository;
+HSPLcom/soluce/openmailbox/data/MailRepository;->**(**)**
+Lcom/soluce/openmailbox/data/MailRepository$*;
+HSPLcom/soluce/openmailbox/data/MailRepository$*;->**(**)**
+Lcom/soluce/openmailbox/data/SettingsRepository;
+Lcom/soluce/openmailbox/data/DataStoreSettingsRepository;
+HSPLcom/soluce/openmailbox/data/DataStoreSettingsRepository;->**(**)**
+Lcom/soluce/openmailbox/data/DataStoreSettingsRepository$*;
+HSPLcom/soluce/openmailbox/data/DataStoreSettingsRepository$*;->**(**)**
+Lcom/soluce/openmailbox/data/UserSettings;
+Lcom/soluce/openmailbox/data/ThemePreference;
+Lcom/soluce/openmailbox/data/SecretStore;
+Lcom/soluce/openmailbox/data/AndroidKeystoreSecretStore;
+HSPLcom/soluce/openmailbox/data/AndroidKeystoreSecretStore;->**(**)**
+Lcom/soluce/openmailbox/security/AppLockManager;
+HSPLcom/soluce/openmailbox/security/AppLockManager;->**(**)**
+
+# --- Theme & Navigation ---
+Lcom/soluce/openmailbox/theme/**;
+HSPLcom/soluce/openmailbox/theme/**;->**(**)**
+Lcom/soluce/openmailbox/navigation/**;
+HSPLcom/soluce/openmailbox/navigation/**;->**(**)**
+
+# --- Inbox / Mailbox first-frame UI ---
+Lcom/soluce/openmailbox/feature/inbox/MailboxScreenKt;
+HSPLcom/soluce/openmailbox/feature/inbox/MailboxScreenKt;->**(**)**
+Lcom/soluce/openmailbox/feature/inbox/MailboxScreenKt$*;
+HSPLcom/soluce/openmailbox/feature/inbox/MailboxScreenKt$*;->**(**)**
+Lcom/soluce/openmailbox/feature/inbox/MailboxViewModel;
+HSPLcom/soluce/openmailbox/feature/inbox/MailboxViewModel;->**(**)**
+Lcom/soluce/openmailbox/feature/inbox/MailboxViewModel$*;
+HSPLcom/soluce/openmailbox/feature/inbox/MailboxViewModel$*;->**(**)**
+Lcom/soluce/openmailbox/feature/inbox/ThreadRowKt;
+HSPLcom/soluce/openmailbox/feature/inbox/ThreadRowKt;->**(**)**
+Lcom/soluce/openmailbox/feature/inbox/ThreadRowKt$*;
+HSPLcom/soluce/openmailbox/feature/inbox/ThreadRowKt$*;->**(**)**
+Lcom/soluce/openmailbox/feature/inbox/DateFormattersKt;
+HSPLcom/soluce/openmailbox/feature/inbox/DateFormattersKt;->**(**)**
+
+# --- Jetpack Compose Runtime / UI / Foundation / Material 3 startup ---
+Landroidx/compose/runtime/**;
+HSPLandroidx/compose/runtime/**;->**(**)**
+Landroidx/compose/ui/platform/AndroidComposeView;
+HSPLandroidx/compose/ui/platform/AndroidComposeView;->**(**)**
+Landroidx/compose/ui/platform/AndroidComposeView$*;
+HSPLandroidx/compose/ui/platform/AndroidComposeView$*;->**(**)**
+Landroidx/compose/ui/node/**;
+HSPLandroidx/compose/ui/node/**;->**(**)**
+Landroidx/compose/ui/layout/**;
+HSPLandroidx/compose/ui/layout/**;->**(**)**
+Landroidx/compose/ui/draw/**;
+HSPLandroidx/compose/ui/draw/**;->**(**)**
+Landroidx/compose/ui/text/**;
+HSPLandroidx/compose/ui/text/**;->**(**)**
+Landroidx/compose/foundation/lazy/**;
+HSPLandroidx/compose/foundation/lazy/**;->**(**)**
+Landroidx/compose/material3/**;
+HSPLandroidx/compose/material3/**;->**(**)**
+
+# --- Navigation & DataStore startup ---
+Landroidx/navigation/**;
+HSPLandroidx/navigation/**;->**(**)**
+Landroidx/datastore/**;
+HSPLandroidx/datastore/**;->**(**)**

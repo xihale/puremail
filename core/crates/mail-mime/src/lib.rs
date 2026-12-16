@@ -275,6 +275,32 @@ fn unsubscribe(message: &Message) -> Option<Unsubscribe> {
     })
 }
 
+fn replace_ascii_case_insensitive(
+    haystack: &str,
+    needle_lower: &str,
+    replacement: &str,
+) -> (String, bool) {
+    if needle_lower.is_empty() {
+        return (haystack.to_owned(), false);
+    }
+    let lower = haystack.to_ascii_lowercase();
+    let mut out = String::with_capacity(haystack.len());
+    let mut last = 0;
+    let mut replaced = false;
+    while let Some(pos) = lower[last..].find(needle_lower) {
+        let start = last + pos;
+        out.push_str(&haystack[last..start]);
+        out.push_str(replacement);
+        last = start + needle_lower.len();
+        replaced = true;
+    }
+    if !replaced {
+        return (haystack.to_owned(), false);
+    }
+    out.push_str(&haystack[last..]);
+    (out, true)
+}
+
 fn embed_inline_images(
     message: &Message,
     mut html: String,
@@ -284,8 +310,16 @@ fn embed_inline_images(
         let Some(content_id) = part.content_id() else {
             continue;
         };
-        let reference = format!("cid:{content_id}");
-        if !html.contains(&reference) || part.decoded_len() > INLINE_IMAGE_LIMIT {
+        let cid_plain = format!("cid:{}", content_id.to_ascii_lowercase());
+        let cid_encoded = content_id
+            .contains('@')
+            .then(|| format!("cid:{}", content_id.replace('@', "%40").to_ascii_lowercase()));
+        let html_lower = html.to_ascii_lowercase();
+        let has_ref = html_lower.contains(&cid_plain)
+            || cid_encoded
+                .as_deref()
+                .is_some_and(|encoded| html_lower.contains(encoded));
+        if !has_ref || part.decoded_len() > INLINE_IMAGE_LIMIT {
             continue;
         }
         let Some(content_type) = part.content_type() else {
@@ -303,8 +337,21 @@ fn embed_inline_images(
             ),
         };
         let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
-        html = html.replace(&reference, &format!("data:{mime_type};base64,{encoded}"));
-        inline_content_ids.insert(content_id.to_owned());
+        let data_uri = format!("data:{mime_type};base64,{encoded}");
+        let (next_html, replaced_plain) =
+            replace_ascii_case_insensitive(&html, &cid_plain, &data_uri);
+        html = next_html;
+        let replaced_encoded = if let Some(encoded_needle) = cid_encoded {
+            let (next_html, replaced) =
+                replace_ascii_case_insensitive(&html, &encoded_needle, &data_uri);
+            html = next_html;
+            replaced
+        } else {
+            false
+        };
+        if replaced_plain || replaced_encoded {
+            inline_content_ids.insert(content_id.to_owned());
+        }
     }
     html
 }

@@ -3,7 +3,6 @@ package com.soluce.openmailbox.feature.thread
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,7 +13,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -36,11 +34,13 @@ import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.HideImage
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.StarOutline
@@ -56,6 +56,8 @@ import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
@@ -77,9 +79,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -135,6 +141,7 @@ fun ThreadScreen(
 
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     var overflowExpanded by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -244,9 +251,10 @@ fun ThreadScreen(
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
                 ),
+                scrollBehavior = scrollBehavior,
             )
         },
-        modifier = modifier,
+        modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -270,10 +278,10 @@ fun ThreadScreen(
                 else -> {
                     LazyColumn(
                         contentPadding = PaddingValues(
-                            start = OpenMailboxSpacing.lg,
-                            end = OpenMailboxSpacing.lg,
+                            start = 12.dp,
+                            end = 12.dp,
                             top = OpenMailboxSpacing.xs,
-                            bottom = 112.dp,
+                            bottom = 96.dp,
                         ),
                         verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
                         modifier = Modifier.fillMaxSize(),
@@ -338,8 +346,7 @@ fun ThreadScreen(
                             onMove = viewModel::openMoveSheet,
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
-                                .navigationBarsPadding()
-                                .padding(bottom = OpenMailboxSpacing.lg),
+                                .padding(bottom = OpenMailboxSpacing.md),
                         )
                     }
                 }
@@ -486,17 +493,24 @@ private fun MessageCard(
         formatFullDateTime(email.receivedAt, timeFormat = timeFormat)
     }
     var showRecipients by remember { mutableStateOf(false) }
+    var showPlainTextFallback by remember(email.id) { mutableStateOf(false) }
+    var forceLightMode by remember(email.id) { mutableStateOf(false) }
+    var messageMenuExpanded by remember { mutableStateOf(false) }
+
+    val html = body?.html
+    val canRenderNatively = remember(email.id, html) {
+        html.isNullOrBlank() || HtmlComplexityClassifier.canRenderNatively(html)
+    }
+    val isWebViewEmail = !html.isNullOrBlank() && !canRenderNatively
+    val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val hasPlainTextOption = isWebViewEmail && !body?.text.isNullOrBlank()
+    val hasLightModeOption = isWebViewEmail && isDarkTheme
+    val hasViewMenuOptions = hasPlainTextOption || hasLightModeOption
 
     Surface(
         shape = if (isExpanded) MaterialTheme.shapes.large else MaterialTheme.shapes.medium,
-        color = if (isExpanded) {
-            MaterialTheme.colorScheme.surfaceContainerLowest
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow
-        },
-        modifier = Modifier
-            .fillMaxWidth()
-            .animateContentSize(),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth(),
     ) {
         if (!isExpanded) {
             Row(
@@ -539,7 +553,7 @@ private fun MessageCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(OpenMailboxSpacing.lg),
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
             ) {
                 // Header row
@@ -589,6 +603,64 @@ private fun MessageCard(
                         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (hasViewMenuOptions) {
+                        Box {
+                            IconButton(
+                                onClick = { messageMenuExpanded = true },
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.MoreVert,
+                                    contentDescription = "Message view options",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = messageMenuExpanded,
+                                onDismissRequest = { messageMenuExpanded = false },
+                            ) {
+                                if (hasLightModeOption) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(if (forceLightMode) "Dark email view" else "Light email view")
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (forceLightMode) {
+                                                    Icons.Outlined.DarkMode
+                                                } else {
+                                                    Icons.Outlined.LightMode
+                                                },
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            messageMenuExpanded = false
+                                            forceLightMode = !forceLightMode
+                                        },
+                                    )
+                                }
+                                if (hasPlainTextOption) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(if (showPlainTextFallback) "Formatted view" else "Plain text")
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Code,
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            messageMenuExpanded = false
+                                            showPlainTextFallback = !showPlainTextFallback
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 // Expandable recipient details
@@ -697,56 +769,36 @@ private fun MessageCard(
                         }
                     }
                     body != null -> {
-                        val html = body.html
                         if (!html.isNullOrBlank()) {
-                            val canRenderNatively = remember(email.id, html) {
-                                HtmlComplexityClassifier.canRenderNatively(html)
-                            }
                             if (canRenderNatively) {
                                 NativeHtmlBody(html = html)
+                            } else if (showPlainTextFallback && body.text.isNotBlank()) {
+                                SelectionContainer(modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = body.text,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontSize = 15.sp,
+                                            lineHeight = 22.sp,
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
                             } else {
-                                var showPlainTextFallback by remember(email.id) {
-                                    mutableStateOf(false)
-                                }
-                                if (body.text.isNotBlank()) {
-                                    AssistChip(
-                                        onClick = { showPlainTextFallback = !showPlainTextFallback },
-                                        label = {
-                                            Text(
-                                                if (showPlainTextFallback) "Formatted view" else "Plain text",
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Code,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                        },
-                                        shape = MaterialTheme.shapes.small,
-                                    )
-                                }
-                                if (showPlainTextFallback && body.text.isNotBlank()) {
-                                    SelectionContainer(modifier = Modifier.fillMaxWidth()) {
-                                        Text(
-                                            text = body.text,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                    }
-                                } else {
-                                    HtmlBodyWebView(
-                                        html = html,
-                                        plainText = body.text,
-                                        allowRemoteImages = allowRemoteImages,
-                                    )
-                                }
+                                HtmlBodyWebView(
+                                    html = html,
+                                    plainText = body.text,
+                                    allowRemoteImages = allowRemoteImages,
+                                    forceLightMode = forceLightMode,
+                                )
                             }
                         } else {
                             SelectionContainer(modifier = Modifier.fillMaxWidth()) {
                                 Text(
                                     text = body.text,
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = 15.sp,
+                                        lineHeight = 22.sp,
+                                    ),
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                             }
@@ -931,31 +983,28 @@ private fun CategoryPickerSheet(
             )
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
             Category.entries.forEach { category ->
-                Surface(
-                    onClick = { onSelect(category) },
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
-                    ) {
+                ListItem(
+                    headlineContent = {
+                        Text(
+                            text = category.displayLabel(),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    },
+                    leadingContent = {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.Label,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                         )
-                        Text(
-                            text = category.displayLabel(),
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
+                    },
+                    colors = ListItemDefaults.colors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.medium)
+                        .clickable { onSelect(category) },
+                )
             }
         }
     }

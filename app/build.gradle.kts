@@ -23,17 +23,32 @@ android {
         }
     }
 
+    val releaseKeystorePath = System.getenv("OPENMAILBOX_KEYSTORE_FILE")
+    signingConfigs {
+        if (!releaseKeystorePath.isNullOrBlank() && file(releaseKeystorePath).exists()) {
+            create("release") {
+                storeFile = file(releaseKeystorePath)
+                storePassword = System.getenv("OPENMAILBOX_KEYSTORE_PASSWORD").orEmpty()
+                keyAlias = System.getenv("OPENMAILBOX_KEY_ALIAS").orEmpty()
+                keyPassword = System.getenv("OPENMAILBOX_KEY_PASSWORD").orEmpty()
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release")
+                ?: signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
         }
     }
+
+    experimentalProperties["android.experimental.r8.dex-startup-optimization"] = true
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

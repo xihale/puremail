@@ -60,6 +60,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -170,12 +171,17 @@ fun BackupSettingsScreen(
     val passphrasesMatch = exportPassphrase.isNotEmpty() && exportPassphrase == confirmPassphrase
     val canExport = passphrasesMatch && !isExporting && !isImporting
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
                 title = { Text("Backup & Restore", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
@@ -184,6 +190,7 @@ fun BackupSettingsScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 ),
             )
         },
@@ -198,7 +205,10 @@ fun BackupSettingsScreen(
         ) {
             // --- Export Card ---
             SectionHeader("Export encrypted backup")
-            SectionCard(itemCount = 2) { index ->
+            SectionCard(
+                itemCount = 2,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { index ->
                 when (index) {
                     0 -> SectionItem(
                         title = "Include account passwords",
@@ -332,7 +342,10 @@ fun BackupSettingsScreen(
 
             // --- Import Card ---
             SectionHeader("Restore from backup")
-            SectionCard(itemCount = 1) {
+            SectionCard(
+                itemCount = 1,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
                 SectionItem(
                     title = "Import .ombak backup",
                     subtitle = "Decrypt and preview accounts & settings before restoring",
@@ -348,7 +361,10 @@ fun BackupSettingsScreen(
             // --- Last Import Result Summary (persisted on screen for easy OAuth 1-tap sign-in) ---
             importResult?.let { result ->
                 SectionHeader("Restore summary")
-                SectionCard(itemCount = 1) {
+                SectionCard(
+                itemCount = 1,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
                     ImportResultSummaryContent(
                         result = result,
                         onSignInOAuth = { hint ->

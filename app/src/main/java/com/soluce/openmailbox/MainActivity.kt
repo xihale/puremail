@@ -1,15 +1,20 @@
 package com.soluce.openmailbox
 
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.view.WindowManager
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -18,6 +23,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.soluce.openmailbox.core.OutgoingAttachment
+import com.soluce.openmailbox.data.ThemePreference
 import com.soluce.openmailbox.feature.compose.ComposeInitialParams
 import com.soluce.openmailbox.feature.compose.ComposeMode
 import com.soluce.openmailbox.navigation.AppLaunchAction
@@ -50,6 +56,30 @@ class MainActivity : FragmentActivity() {
             val settings by container.settingsRepository.settings.collectAsStateWithLifecycle()
             val action by pendingAction.collectAsStateWithLifecycle()
             val isLocked by container.appLockManager.isLocked.collectAsStateWithLifecycle()
+            val isBooted by container.mailRepository.isBooted.collectAsStateWithLifecycle()
+
+            val systemInDarkTheme = isSystemInDarkTheme()
+            val darkTheme = when (settings.themePreference) {
+                ThemePreference.SYSTEM -> systemInDarkTheme
+                ThemePreference.LIGHT -> false
+                ThemePreference.DARK -> true
+            }
+
+            DisposableEffect(darkTheme) {
+                enableEdgeToEdge(
+                    statusBarStyle = SystemBarStyle.auto(
+                        lightScrim = Color.TRANSPARENT,
+                        darkScrim = Color.TRANSPARENT,
+                    ) { darkTheme },
+                    navigationBarStyle = SystemBarStyle.auto(
+                        lightScrim = DefaultLightScrim,
+                        darkScrim = DefaultDarkScrim,
+                    ) { darkTheme },
+                )
+                onDispose {}
+            }
+
+            ReportDrawnWhen { isBooted }
 
             LaunchedEffect(settings.appLockEnabled) {
                 if (settings.appLockEnabled) {
@@ -92,6 +122,12 @@ class MainActivity : FragmentActivity() {
                     }
                 }
             }
+        }
+
+        // Trigger non-critical background init (notification channels, WorkManager, PushService)
+        // after the first frame is posted.
+        window.decorView.post {
+            (application as OpenMailboxApp).scheduleDeferredInit()
         }
     }
 
@@ -254,6 +290,9 @@ class MainActivity : FragmentActivity() {
     }
 
     companion object {
+        private val DefaultLightScrim = Color.argb(0xe6, 0xFF, 0xFF, 0xFF)
+        private val DefaultDarkScrim = Color.argb(0x80, 0x1b, 0x1b, 0x1b)
+
         private val OAUTH_SCHEMES = setOf(
             "openmailbox",
             "com.soluce.openmailbox",

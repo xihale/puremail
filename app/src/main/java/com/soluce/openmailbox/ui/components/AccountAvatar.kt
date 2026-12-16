@@ -98,7 +98,10 @@ fun AccountAvatar(
     }
 }
 
-private val INITIALS_SPLIT_REGEX = Regex("[\\s._-]+")
+private val WHITESPACE_REGEX = Regex("\\s+")
+private val LOCAL_PART_SPLIT_REGEX = Regex("[._+-]+")
+private val DOMAIN_TLD_REGEX = Regex("^[a-zA-Z]{2,6}$")
+private val GENERIC_SUBDOMAINS = setOf("www", "mail", "smtp", "imap", "mx", "m", "email", "noreply", "no-reply")
 private val LOWER_HEX_DIGITS = charArrayOf(
     '0', '1', '2', '3', '4', '5', '6', '7',
     '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
@@ -106,15 +109,44 @@ private val LOWER_HEX_DIGITS = charArrayOf(
 private val gravatarUrlCache = LruCache<String, String>(256)
 
 private fun computeInitials(name: String?, email: String): String {
-    val source = name?.trim()?.takeIf { it.isNotEmpty() }
-        ?: email.substringBefore("@").trim()
+    val rawName = name?.trim()?.trim('"', '\'', '<', '>', '(', ')')?.trim().orEmpty()
+    val isFromEmail: Boolean
+    val source: String
+    if (rawName.isNotEmpty() && !rawName.contains("@")) {
+        // Bare domain used as display name (e.g. "cubk.cn", "mail.minimax.io")
+        if (!rawName.any { it.isWhitespace() } && rawName.contains(".")) {
+            val labels = rawName.split(".").filter { it.isNotBlank() }
+            if (labels.size >= 2 && DOMAIN_TLD_REGEX.matches(labels.last())) {
+                val primary = labels.dropLast(1).firstOrNull { it.lowercase() !in GENERIC_SUBDOMAINS }
+                    ?: labels.first()
+                return primary.firstLetterOrDigitUpper() ?: "?"
+            }
+        }
+        isFromEmail = false
+        source = rawName
+    } else {
+        isFromEmail = true
+        val emailSource = rawName.ifEmpty { email.trim() }
+        source = emailSource.substringBefore("@").trim()
+    }
+
     if (source.isEmpty()) return "?"
-    val parts = source.split(INITIALS_SPLIT_REGEX).filter { it.isNotEmpty() }
+
+    val parts = if (isFromEmail) {
+        source.split(LOCAL_PART_SPLIT_REGEX)
+    } else {
+        source.split(WHITESPACE_REGEX)
+    }.mapNotNull { it.firstLetterOrDigitUpper() }
+
     return when {
-        parts.size >= 2 -> "${parts.first().first().uppercaseChar()}${parts.last().first().uppercaseChar()}"
-        else -> parts.first().take(1).uppercase()
+        parts.size >= 2 -> "${parts.first()}${parts.last()}"
+        parts.size == 1 -> parts.first()
+        else -> "?"
     }
 }
+
+private fun String.firstLetterOrDigitUpper(): String? =
+    firstOrNull { it.isLetterOrDigit() }?.uppercase()
 
 private fun gravatarUrlFor(email: String): String {
     val normalized = email.trim().lowercase()

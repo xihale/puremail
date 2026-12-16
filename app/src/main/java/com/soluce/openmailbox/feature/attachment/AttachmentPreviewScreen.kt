@@ -34,6 +34,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,6 +44,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -133,11 +135,18 @@ fun AttachmentPreviewScreen(
         }
     }
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ),
                 title = {
                     Column {
                         Text(
@@ -183,7 +192,7 @@ fun AttachmentPreviewScreen(
                 },
             )
         },
-        modifier = modifier,
+        modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -224,7 +233,7 @@ fun AttachmentPreviewScreen(
                                 imagePreviewPath != null -> {
                                     Surface(
                                         shape = MaterialTheme.shapes.large,
-                                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
                                         modifier = Modifier.fillMaxSize(),
                                     ) {
                                         AsyncImage(
@@ -241,7 +250,7 @@ fun AttachmentPreviewScreen(
                                 textPreview != null -> {
                                     Surface(
                                         shape = MaterialTheme.shapes.large,
-                                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
                                         modifier = Modifier.fillMaxSize(),
                                     ) {
                                         SelectionContainer(

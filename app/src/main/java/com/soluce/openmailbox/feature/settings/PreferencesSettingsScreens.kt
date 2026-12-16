@@ -20,11 +20,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Inbox
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
@@ -55,6 +57,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -90,11 +93,16 @@ fun AppearanceSettingsScreen(
     val settings = state.settings
     val supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
                 title = { Text("Appearance", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
@@ -103,6 +111,7 @@ fun AppearanceSettingsScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 ),
             )
         },
@@ -116,15 +125,18 @@ fun AppearanceSettingsScreen(
         ) {
             SectionHeader("Theme")
             val themes = listOf(
-                ThemePreference.SYSTEM to "Follow system",
-                ThemePreference.LIGHT to "Light",
-                ThemePreference.DARK to "Dark",
+                Triple(ThemePreference.SYSTEM, "Follow system", Icons.Rounded.BrightnessAuto),
+                Triple(ThemePreference.LIGHT, "Light", Icons.Rounded.LightMode),
+                Triple(ThemePreference.DARK, "Dark", Icons.Rounded.DarkMode),
             )
-            SectionCard(itemCount = themes.size) { index ->
-                val (pref, label) = themes[index]
+            SectionCard(
+                itemCount = themes.size,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { index ->
+                val (pref, label, icon) = themes[index]
                 SectionItem(
                     title = label,
-                    icon = Icons.Rounded.DarkMode,
+                    icon = icon,
                     onClick = { viewModel.setThemePreference(pref) },
                     trailing = {
                         RadioButton(
@@ -136,14 +148,17 @@ fun AppearanceSettingsScreen(
             }
 
             SectionHeader("Colors")
-            SectionCard(itemCount = 2) { index ->
+            SectionCard(
+                itemCount = 2,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { index ->
                 when (index) {
                     0 -> SectionItem(
                         title = "Dynamic color",
                         subtitle = if (supportsDynamicColor) {
-                            "Match your Android wallpaper palette (Cerulean fallback when off)"
+                            "Match your Android wallpaper colors"
                         } else {
-                            "Requires Android 12 or newer (using Cerulean palette)"
+                            "Requires Android 12 or newer"
                         },
                         icon = Icons.Rounded.Palette,
                         trailing = {
@@ -174,7 +189,10 @@ fun AppearanceSettingsScreen(
                 TimeFormatPreference.H12 to "12-hour (2:30 PM)",
                 TimeFormatPreference.H24 to "24-hour (14:30)",
             )
-            SectionCard(itemCount = formats.size) { index ->
+            SectionCard(
+                itemCount = formats.size,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { index ->
                 val (fmt, label) = formats[index]
                 SectionItem(
                     title = label,
@@ -238,11 +256,16 @@ fun ReadingSettingsScreen(
         )
     }
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
                 title = { Text("Reading & Actions", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
@@ -251,6 +274,7 @@ fun ReadingSettingsScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 ),
             )
         },
@@ -263,7 +287,10 @@ fun ReadingSettingsScreen(
                 .verticalScroll(rememberScrollState()),
         ) {
             SectionHeader("Message privacy & layout")
-            SectionCard(itemCount = 3) { index ->
+            SectionCard(
+                itemCount = 3,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { index ->
                 when (index) {
                     0 -> SectionItem(
                         title = "Load remote images",
@@ -302,7 +329,10 @@ fun ReadingSettingsScreen(
             }
 
             SectionHeader("Swipe gestures")
-            SectionCard(itemCount = 2) { index ->
+            SectionCard(
+                itemCount = 2,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { index ->
                 when (index) {
                     0 -> SectionItem(
                         title = "Swipe left",
@@ -421,11 +451,16 @@ fun NotificationsSettingsScreen(
         )
     }
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
     Scaffold(
-        modifier = modifier.fillMaxSize(),
+        modifier = modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopAppBar(
+                scrollBehavior = scrollBehavior,
                 title = { Text("Notifications", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
@@ -434,6 +469,7 @@ fun NotificationsSettingsScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
                 ),
             )
         },
@@ -446,7 +482,10 @@ fun NotificationsSettingsScreen(
                 .verticalScroll(rememberScrollState()),
         ) {
             SectionHeader("Delivery")
-            SectionCard(itemCount = 2) { index ->
+            SectionCard(
+                itemCount = 2,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { index ->
                 when (index) {
                     0 -> SectionItem(
                         title = "Enable notifications",
@@ -475,7 +514,10 @@ fun NotificationsSettingsScreen(
             }
 
             SectionHeader("Behavior & privacy")
-            SectionCard(itemCount = 3) { index ->
+            SectionCard(
+                itemCount = 3,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { index ->
                 when (index) {
                     0 -> SectionItem(
                         title = "Hide content on lock screen",
@@ -517,7 +559,10 @@ fun NotificationsSettingsScreen(
             }
 
             SectionHeader("Quiet hours")
-            SectionCard(itemCount = if (settings.notificationQuietHoursEnabled) 3 else 1) { index ->
+            SectionCard(
+                itemCount = if (settings.notificationQuietHoursEnabled) 3 else 1,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { index ->
                 when (index) {
                     0 -> SectionItem(
                         title = "Silence during quiet hours",
@@ -561,7 +606,7 @@ fun NotificationsSettingsScreen(
             SectionHeader("Notify for categories")
             Surface(
                 shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = OpenMailboxSpacing.lg),

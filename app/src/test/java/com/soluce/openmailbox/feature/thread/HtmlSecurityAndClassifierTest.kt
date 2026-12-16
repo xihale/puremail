@@ -24,8 +24,6 @@ class HtmlSecurityAndClassifierTest {
                   <blockquote>Quoted message text</blockquote>
                   <ul><li>Item 1</li><li>Item 2</li></ul>
                   <ol><li>First</li></ol>
-                  <pre><code>val x = 42</code></pre>
-                  <hr/>
                   <span>Plain span</span>
                 </div>
                 """.trimIndent(),
@@ -45,6 +43,13 @@ class HtmlSecurityAndClassifierTest {
             "<canvas id=\"c\"></canvas>",
             "<video src=\"https://example.com/v.mp4\"></video>",
             "<audio src=\"https://example.com/a.mp3\"></audio>",
+            "<center>Centered heading</center>",
+            "<pre>const x = 1;</pre>",
+            "<code>inline()</code>",
+            "<hr/>",
+            "<font color=\"#000000\">Dark text</font>",
+            "<font face=\"Arial\" COLOR=\"#333\">Legacy font</font>",
+            "<div align=\"center\">Aligned</div>",
         )
         for (snippet in complexSnippets) {
             assertFalse("Expected false for: $snippet", HtmlComplexityClassifier.canRenderNatively(snippet))
