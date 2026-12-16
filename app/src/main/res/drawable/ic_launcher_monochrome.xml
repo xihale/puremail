@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Android 13+ Material You themed monochrome envelope (single solid color, crisp V-cutout) -->
+    <!-- Upper V-flap -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M37,35 L71,35 A9,9 0 0,1 79.4,40.8 L56.8,53.9 Q54,55.5 51.2,53.9 L28.6,40.8 A9,9 0 0,1 37,35 Z" />
+
+    <!-- Lower envelope body with negative-space V-seam -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M28,44.4 L49.5,56.8 Q54,59.4 58.5,56.8 L80,44.4 L80,64 A9,9 0 0,1 71,73 L37,73 A9,9 0 0,1 28,64 Z" />
+</vector>

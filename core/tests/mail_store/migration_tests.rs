@@ -34,3 +34,51 @@ fn a_version_one_database_keeps_its_search_index_after_migrating() {
     assert!(store.search("facture", 10, &[]).unwrap().is_empty());
     std::fs::remove_dir_all(&directory).ok();
 }
+
+#[test]
+fn migration_0021_cleans_up_false_positive_has_attachment_flags() {
+    let directory =
+        std::env::temp_dir().join(format!("mail-store-mig21-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("mail.db");
+    let _ = std::fs::remove_file(&path);
+    {
+        let connection = Connection::open(&path).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..20]).unwrap();
+        connection
+            .execute_batch(
+                r#"INSERT INTO account (id, email, display_name, username, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, color, created_at)
+                     VALUES ('a', 'a@x.org', 'A', 'a', 'h', 993, 'tls', 'h', 465, 'tls', 0, 0);
+                   INSERT INTO mailbox (id, account_id, remote_name, name, role) VALUES (1, 'a', 'INBOX', 'INBOX', 'inbox');
+                   INSERT INTO thread (id, account_id, root) VALUES (1, 'a', 't1'), (2, 'a', 't2'), (3, 'a', 't3');
+                   INSERT INTO email (id, account_id, thread_id, subject, from_json, to_json, cc_json, reply_to_json, received_at, has_attachment, body_state)
+                     VALUES
+                       (10, 'a', 1, 'False positive with empty body', '[]', '[]', '[]', '[]', 1000, 1, 2),
+                       (11, 'a', 2, 'Real pdf with body', '[]', '[]', '[]', '[]', 2000, 1, 2),
+                       (12, 'a', 3, 'Unopened false positive', '[]', '[]', '[]', '[]', 3000, 1, 0);
+                   INSERT INTO email_body (email_id, html, text, attachments_json, has_remote_content)
+                     VALUES
+                       (10, '<p>hi</p>', 'hi', '[]', 0),
+                       (11, '<p>pdf</p>', 'pdf', '[{"index":0,"filename":"a.pdf","mime_type":"application/pdf","size":123}]', 0);
+                   INSERT INTO email_mailbox (mailbox_id, email_id, uid) VALUES (1, 10, 100), (1, 11, 101), (1, 12, 102);
+                   INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, latest_email_id, last_received_at, message_count, unread_count, is_flagged, has_attachment, category)
+                     VALUES
+                       (1, 1, 'a', 1, 10, 1000, 1, 0, 0, 1, 0),
+                       (1, 2, 'a', 1, 11, 2000, 1, 0, 0, 1, 0),
+                       (1, 3, 'a', 1, 12, 3000, 1, 0, 0, 1, 0);"#,
+            )
+            .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    let e10 = store.thread_emails(1, Some(1)).unwrap();
+    let e11 = store.thread_emails(2, Some(1)).unwrap();
+    let e12 = store.thread_emails(3, Some(1)).unwrap();
+    assert!(!e10[0].has_attachment);
+    assert!(e11[0].has_attachment);
+    assert!(!e12[0].has_attachment);
+    assert_eq!(store.unverified_attachment_uids(1).unwrap(), vec![102]);
+    assert!(store.set_attachment_flags(1, &[(102, true)]).unwrap());
+    assert!(store.unverified_attachment_uids(1).unwrap().is_empty());
+    assert!(store.thread_emails(3, Some(1)).unwrap()[0].has_attachment);
+    std::fs::remove_dir_all(&directory).ok();
+}

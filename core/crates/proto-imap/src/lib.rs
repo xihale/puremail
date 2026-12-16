@@ -2,7 +2,7 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use async_imap::extensions::idle::IdleResponse;
-use async_imap::imap_proto::NameAttribute;
+use async_imap::imap_proto::{BodyContentCommon, BodyContentSinglePart, BodyStructure, NameAttribute};
 use async_imap::types::{Fetch, Flag};
 use futures::TryStreamExt;
 use mail_model::{
@@ -78,6 +78,7 @@ pub struct FetchedSummary {
     pub header: Vec<u8>,
     pub text: Vec<u8>,
     pub preview: Option<String>,
+    pub has_attachment: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -588,7 +589,7 @@ impl ImapConnection {
             String::new()
         };
         let query = format!(
-            "(UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS ({SUMMARY_HEADER_FIELDS})]{preview})"
+            "(UID FLAGS INTERNALDATE RFC822.SIZE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS ({SUMMARY_HEADER_FIELDS})]{preview})"
         );
         let set = uid_set(uids);
         let fetches: Vec<Fetch> = match timed(async {
@@ -617,6 +618,7 @@ impl ImapConnection {
                     header: fetch.header().unwrap_or_default().to_vec(),
                     text: fetch.text().unwrap_or_default().to_vec(),
                     preview: None,
+                    has_attachment: fetch.bodystructure().map(body_structure_has_attachment),
                 })
             })
             .collect();
@@ -624,6 +626,29 @@ impl ImapConnection {
             self.fetch_whole_texts(&mut summaries).await?;
         }
         Ok(summaries)
+    }
+
+    pub async fn fetch_has_attachments(&mut self, uids: &[u32]) -> Result<Vec<(u32, bool)>> {
+        if uids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let set = uid_set(uids);
+        let fetches: Vec<Fetch> = timed(async {
+            self.session
+                .uid_fetch(&set, "(UID BODYSTRUCTURE)")
+                .await?
+                .try_collect()
+                .await
+        })
+        .await?;
+        Ok(fetches
+            .iter()
+            .filter_map(|fetch| {
+                let uid = fetch.uid?;
+                let structure = fetch.bodystructure()?;
+                Some((uid, body_structure_has_attachment(structure)))
+            })
+            .collect())
     }
 
     async fn fetch_whole_texts(&mut self, summaries: &mut [FetchedSummary]) -> Result<()> {
@@ -873,7 +898,7 @@ where
 
     let tag = session
         .run_command(format!(
-            "UID FETCH {} (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[HEADER.FIELDS ({SUMMARY_HEADER_FIELDS})] PREVIEW)",
+            "UID FETCH {} (UID FLAGS INTERNALDATE RFC822.SIZE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS ({SUMMARY_HEADER_FIELDS})] PREVIEW)",
             uid_set(uids)
         ))
         .await?;
@@ -936,6 +961,7 @@ fn add_to_summaries(
                 header: Vec::new(),
                 text: Vec::new(),
                 preview: None,
+                has_attachment: None,
             });
             summaries.len() - 1
         }
@@ -956,6 +982,9 @@ fn add_to_summaries(
                         .map(|date| date.timestamp_millis());
             }
             AttributeValue::Rfc822Size(size) => summary.size = *size,
+            AttributeValue::BodyStructure(structure) => {
+                summary.has_attachment = Some(body_structure_has_attachment(structure));
+            }
             AttributeValue::BodySection {
                 section: Some(SectionPath::Full(MessageSection::Header)),
                 data: Some(data),
@@ -965,6 +994,115 @@ fn add_to_summaries(
             _ => {}
         }
     }
+}
+
+pub fn body_structure_has_attachment(structure: &BodyStructure<'_>) -> bool {
+    has_real_attachment(structure, false)
+}
+
+fn has_real_attachment(structure: &BodyStructure<'_>, in_related: bool) -> bool {
+    match structure {
+        BodyStructure::Multipart { common, bodies, .. } => {
+            let sub_in_related =
+                in_related || common.ty.subtype.eq_ignore_ascii_case("related");
+            bodies
+                .iter()
+                .any(|child| has_real_attachment(child, sub_in_related))
+        }
+        BodyStructure::Text { common, other, .. } => {
+            is_real_attachment_part(common, other, in_related, true)
+        }
+        BodyStructure::Basic { common, other, .. } => {
+            is_real_attachment_part(common, other, in_related, false)
+        }
+        BodyStructure::Message {
+            common,
+            other,
+            body,
+            ..
+        } => {
+            let is_inline = common
+                .disposition
+                .as_ref()
+                .is_some_and(|d| d.ty.eq_ignore_ascii_case("inline"));
+            if is_inline {
+                has_real_attachment(body, in_related)
+            } else {
+                is_real_attachment_part(common, other, in_related, false)
+            }
+        }
+    }
+}
+
+fn is_real_attachment_part(
+    common: &BodyContentCommon<'_>,
+    other: &BodyContentSinglePart<'_>,
+    in_related: bool,
+    is_text: bool,
+) -> bool {
+    let ty = common.ty.ty.as_ref();
+    let subtype = common.ty.subtype.as_ref();
+
+    if ty.eq_ignore_ascii_case("application")
+        && (subtype.eq_ignore_ascii_case("pgp-signature")
+            || subtype.eq_ignore_ascii_case("pkcs7-signature")
+            || subtype.eq_ignore_ascii_case("x-pkcs7-signature")
+            || subtype.eq_ignore_ascii_case("pgp-encrypted"))
+    {
+        return false;
+    }
+
+    let disposition = common.disposition.as_ref().map(|d| d.ty.as_ref());
+    if let Some(disp) = disposition {
+        if disp.eq_ignore_ascii_case("attachment") {
+            return true;
+        }
+        if disp.eq_ignore_ascii_case("inline") {
+            // Inline images and inline text/calendar parts are rendered inline,
+            // whereas inline PDFs/documents (e.g. from Apple Mail) are real attachments.
+            if is_text || ty.eq_ignore_ascii_case("text") || ty.eq_ignore_ascii_case("image") {
+                return false;
+            }
+            let has_cid = other
+                .id
+                .as_deref()
+                .is_some_and(|id| !id.trim().is_empty());
+            if in_related && has_cid {
+                return false;
+            }
+            return true;
+        }
+    }
+
+    if is_text || ty.eq_ignore_ascii_case("text") {
+        if subtype.eq_ignore_ascii_case("plain")
+            || subtype.eq_ignore_ascii_case("html")
+            || subtype.eq_ignore_ascii_case("enriched")
+            || subtype.eq_ignore_ascii_case("calendar")
+        {
+            return false;
+        }
+        // Other text/* subtypes (e.g. text/csv, text/x-patch) with a name parameter.
+        return common.ty.params.as_ref().is_some_and(|params| {
+            params
+                .iter()
+                .any(|(k, v)| k.eq_ignore_ascii_case("name") && !v.trim().is_empty())
+        });
+    }
+
+    if ty.eq_ignore_ascii_case("image") {
+        let has_cid = other
+            .id
+            .as_deref()
+            .is_some_and(|id| !id.trim().is_empty());
+        return !in_related && !has_cid;
+    }
+
+    if ty.eq_ignore_ascii_case("message") {
+        return subtype.eq_ignore_ascii_case("rfc822");
+    }
+
+    true
 }
 
 fn preview_in(raw: &[u8]) -> Option<String> {

@@ -1,11 +1,15 @@
 package com.soluce.openmailbox.feature.thread
 
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.PersistableBundle
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -51,7 +55,6 @@ import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Unsubscribe
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -1003,9 +1006,46 @@ private fun VerificationCodeBannerCard(
         if (hint != null) "验证码 · $hint" else "验证码"
     }
 
+    val containerColor by animateColorAsState(
+        targetValue = if (copied) {
+            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f)
+        } else {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        },
+        label = "otp_banner_container",
+    )
+    val iconBadgeColor by animateColorAsState(
+        targetValue = if (copied) {
+            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.18f)
+        } else {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+        },
+        label = "otp_banner_icon_badge",
+    )
+    val iconTint by animateColorAsState(
+        targetValue = if (copied) {
+            MaterialTheme.colorScheme.tertiary
+        } else {
+            MaterialTheme.colorScheme.primary
+        },
+        label = "otp_banner_icon_tint",
+    )
+
     Surface(
+        onClick = {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val clip = ClipData.newPlainText("Verification code", extracted.code)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                clip.description.extras = PersistableBundle().apply {
+                    putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                }
+            }
+            clipboard?.setPrimaryClip(clip)
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            copied = true
+        },
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+        color = containerColor,
         modifier = modifier,
     ) {
         Row(
@@ -1017,15 +1057,15 @@ private fun VerificationCodeBannerCard(
         ) {
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                color = iconBadgeColor,
                 modifier = Modifier.size(36.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Rounded.Key,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp),
+                        imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                        contentDescription = if (copied) "Copied verification code" else "Copy verification code",
+                        tint = iconTint,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
@@ -1052,29 +1092,6 @@ private fun VerificationCodeBannerCard(
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            Button(
-                onClick = {
-                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    clipboard?.setPrimaryClip(ClipData.newPlainText("Verification code", extracted.code))
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    copied = true
-                },
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
-                modifier = Modifier.height(36.dp),
-            ) {
-                Icon(
-                    imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = if (copied) "已复制" else "复制",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                 )
             }
         }

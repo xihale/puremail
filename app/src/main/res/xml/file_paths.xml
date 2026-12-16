@@ -9,6 +9,9 @@
     <files-path
         name="attachments_files"
         path="attachments/" />
+    <external-files-path
+        name="external_downloads"
+        path="Download/" />
     <cache-path
         name="shared_cache"
         path="." />

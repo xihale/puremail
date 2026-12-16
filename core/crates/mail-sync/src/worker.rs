@@ -620,6 +620,16 @@ impl Worker {
             .collect();
         let local_changes_pending = self.store.has_pending_operations(&self.account.id)?;
         let mut changed = !removed.is_empty();
+        let unverified = self.store.unverified_attachment_uids(mailbox.id)?;
+        for batch in unverified.chunks(100) {
+            let updates = self
+                .with_imap(Some(remote_name), async |connection| {
+                    connection.fetch_has_attachments(batch).await
+                })
+                .await?;
+            changed |= self.store.set_attachment_flags(mailbox.id, &updates)?;
+            self.serve_urgent().await;
+        }
         if !local_changes_pending {
             changed |= self.store.update_flags(mailbox.id, &updates)?;
             changed |= self.store.clear_unconfirmed_links(mailbox.id)?;
@@ -657,7 +667,10 @@ impl Worker {
             return Ok(body);
         }
         let body = mail_mime::render(&self.fetch_raw(email_id).await?)?;
-        self.store.save_body(email_id, &body)?;
+        let changed_mailboxes = self.store.save_body(email_id, &body)?;
+        if !changed_mailboxes.is_empty() {
+            self.events.mailboxes_changed(changed_mailboxes);
+        }
         Ok(body)
     }
 
@@ -957,6 +970,9 @@ impl Worker {
 
 fn fetched_message(summary: proto_imap::FetchedSummary) -> FetchedMessage {
     let mut headers = mail_mime::parse_summary(&summary.header, &summary.text);
+    if let Some(has_attachment) = summary.has_attachment {
+        headers.has_attachment = has_attachment;
+    }
     if let Some(preview) = &summary.preview {
         headers.preview = mail_mime::server_preview(preview);
     }

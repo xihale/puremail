@@ -1,7 +1,14 @@
 package com.soluce.openmailbox.feature.attachment
 
+import android.app.Activity
+import android.content.ClipData
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
@@ -29,8 +37,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -176,6 +186,31 @@ fun AttachmentPreviewScreen(
                 },
                 actions = {
                     savedFilePath?.let { path ->
+                        IconButton(
+                            onClick = {
+                                coroutineScope.launch {
+                                    val saved = withContext(Dispatchers.IO) {
+                                        saveToDownloads(context, path, filename, mimeType)
+                                    }
+                                    saved.onSuccess { (displayName, uri) ->
+                                        val result = snackbarHostState.showSnackbar(
+                                            message = "Saved to Downloads: $displayName",
+                                            actionLabel = "Open",
+                                            duration = SnackbarDuration.Short,
+                                        )
+                                        if (result == SnackbarResult.ActionPerformed) {
+                                            openUriExternally(context, uri, mimeType)
+                                        }
+                                    }.onFailure { err ->
+                                        snackbarHostState.showSnackbar(
+                                            err.message ?: "Failed to save to Downloads",
+                                        )
+                                    }
+                                }
+                            },
+                        ) {
+                            Icon(Icons.Outlined.Download, contentDescription = "Save to Downloads")
+                        }
                         IconButton(
                             onClick = {
                                 val ok = shareAttachmentFile(context, path, mimeType, filename)
@@ -373,10 +408,20 @@ private fun openAttachmentExternally(
         "${context.packageName}.fileprovider",
         file,
     )
+    openUriExternally(context, uri, mimeType)
+}.getOrDefault(false)
+
+private fun openUriExternally(
+    context: Context,
+    uri: Uri,
+    mimeType: String,
+): Boolean = runCatching {
     val intent = Intent(Intent.ACTION_VIEW).apply {
         setDataAndType(uri, mimeType.ifBlank { "*/*" })
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (context !is Activity) {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
     }
     context.startActivity(Intent.createChooser(intent, "Open attachment"))
     true
@@ -398,8 +443,71 @@ private fun shareAttachmentFile(
         type = mimeType.ifBlank { "*/*" }
         putExtra(Intent.EXTRA_STREAM, uri)
         putExtra(Intent.EXTRA_TITLE, filename)
+        clipData = ClipData.newRawUri(filename, uri)
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (context !is Activity) {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
     }
     context.startActivity(Intent.createChooser(intent, "Share attachment"))
     true
 }.getOrDefault(false)
+
+private fun saveToDownloads(
+    context: Context,
+    sourcePath: String,
+    filename: String,
+    mimeType: String,
+): Result<Pair<String, Uri>> = runCatching {
+    val source = File(sourcePath)
+    require(source.exists()) { "Attachment file not found" }
+    val safeName = filename.ifBlank { source.name.ifBlank { "attachment" } }
+        .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+    val resolvedMime = mimeType.ifBlank { "application/octet-stream" }
+
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+            put(MediaStore.Downloads.MIME_TYPE, resolvedMime)
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: error("Unable to create download entry")
+        try {
+            resolver.openOutputStream(uri)?.use { out ->
+                source.inputStream().use { input -> input.copyTo(out) }
+            } ?: error("Unable to open download stream")
+            val done = ContentValues().apply {
+                put(MediaStore.Downloads.IS_PENDING, 0)
+            }
+            resolver.update(uri, done, null, null)
+            safeName to uri
+        } catch (err: Throwable) {
+            resolver.delete(uri, null, null)
+            throw err
+        }
+    } else {
+        val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir, "attachments")
+            .apply { mkdirs() }
+        var target = File(dir, safeName)
+        if (target.exists()) {
+            val dot = safeName.lastIndexOf('.')
+            val base = if (dot > 0) safeName.substring(0, dot) else safeName
+            val ext = if (dot > 0) safeName.substring(dot) else ""
+            var n = 1
+            while (target.exists()) {
+                target = File(dir, "$base ($n)$ext")
+                n++
+            }
+        }
+        source.copyTo(target, overwrite = false)
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            target,
+        )
+        target.name to uri
+    }
+}

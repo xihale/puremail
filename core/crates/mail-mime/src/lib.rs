@@ -33,12 +33,10 @@ pub fn parse_summary(header: &[u8], partial_text: &[u8]) -> ParsedHeaders {
     let Some(message) = charsets::parse(&raw) else {
         return ParsedHeaders::default();
     };
-    let is_mixed = message.content_type().is_some_and(|content_type| {
-        content_type.ctype().eq_ignore_ascii_case("multipart")
-            && content_type
-                .subtype()
-                .is_some_and(|subtype| subtype.eq_ignore_ascii_case("mixed"))
-    });
+    let has_attachment = !partial_text.is_empty()
+        && message
+            .attachments()
+            .any(|part| is_user_attachment(&part, &HashSet::new()));
     ParsedHeaders {
         message_id: message.message_id().map(str::to_owned),
         in_reply_to: message
@@ -54,7 +52,7 @@ pub fn parse_summary(header: &[u8], partial_text: &[u8]) -> ParsedHeaders {
         cc: addresses(message.cc()),
         reply_to: addresses(message.reply_to()),
         date: message.date().map(|date| date.to_timestamp() * 1000),
-        has_attachment: is_mixed || (!partial_text.is_empty() && message.has_attachments()),
+        has_attachment,
         preview: message.body_preview(PREVIEW_LENGTH * 2).map(|preview| {
             normalize_whitespace(preview.trim_end_matches('\u{fffd}'), PREVIEW_LENGTH)
         }),
@@ -199,11 +197,7 @@ pub fn render(raw: &[u8]) -> Result<RenderedBody> {
     let attachments = message
         .attachments()
         .enumerate()
-        .filter(|(_, part)| {
-            !part
-                .content_id()
-                .is_some_and(|content_id| inline_content_ids.contains(content_id))
-        })
+        .filter(|(_, part)| is_user_attachment(part, &inline_content_ids))
         .map(|(index, part)| {
             let filename = attachment_filename(&part, index);
             Attachment {
@@ -369,6 +363,56 @@ fn references_remote_content(html: &str) -> bool {
     ]
     .iter()
     .any(|pattern| lowercase.contains(pattern))
+}
+
+fn is_signature_part(part: &MessagePart) -> bool {
+    let Some(ct) = part.content_type() else {
+        return false;
+    };
+    if !ct.ctype().eq_ignore_ascii_case("application") {
+        return false;
+    }
+    ct.subtype().is_some_and(|sub| {
+        sub.eq_ignore_ascii_case("pgp-signature")
+            || sub.eq_ignore_ascii_case("pkcs7-signature")
+            || sub.eq_ignore_ascii_case("x-pkcs7-signature")
+            || sub.eq_ignore_ascii_case("pgp-encrypted")
+    })
+}
+
+fn is_user_attachment(part: &MessagePart, inline_content_ids: &HashSet<String>) -> bool {
+    if part
+        .content_id()
+        .is_some_and(|content_id| inline_content_ids.contains(content_id))
+    {
+        return false;
+    }
+    if is_signature_part(part) {
+        return false;
+    }
+    let disposition = part.content_disposition();
+    let is_explicit_attachment = disposition
+        .as_ref()
+        .is_some_and(|d| d.ctype().eq_ignore_ascii_case("attachment"));
+    if is_explicit_attachment {
+        return true;
+    }
+    let is_explicit_inline = disposition
+        .as_ref()
+        .is_some_and(|d| d.ctype().eq_ignore_ascii_case("inline"));
+    let is_image = part
+        .content_type()
+        .is_some_and(|ct| ct.ctype().eq_ignore_ascii_case("image"));
+    let is_text = part
+        .content_type()
+        .is_some_and(|ct| ct.ctype().eq_ignore_ascii_case("text"));
+    if is_explicit_inline && (is_image || is_text) {
+        return false;
+    }
+    if is_image && part.content_id().is_some() {
+        return false;
+    }
+    true
 }
 
 fn attachment_filename(part: &MessagePart, index: usize) -> String {

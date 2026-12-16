@@ -559,3 +559,45 @@ Content-Disposition: attachment; filename=\"Scan copier.tif\"\r\n\r\n"
         Some("Scanned page attached.")
     );
 }
+
+#[test]
+fn multipart_mixed_without_attachments_is_not_flagged_as_having_attachment() {
+    let header = b"From: news@example.com\r\nSubject: Weekly digest\r\n\
+Content-Type: multipart/mixed; boundary=\"mix\"\r\n\r\n";
+    let text = b"--mix\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello world\r\n\
+--mix\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nUnsubscribe footer\r\n--mix--\r\n";
+    let headers = parse_summary(header, text);
+    assert!(!headers.has_attachment);
+}
+
+#[test]
+fn inline_images_and_signatures_are_not_counted_as_attachments() {
+    let raw = b"From: alice@example.com\r\nSubject: Logo and sig\r\n\
+Content-Type: multipart/mixed; boundary=\"m\"\r\n\r\n\
+--m\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hi</p>\r\n\
+--m\r\nContent-Type: image/png; name=\"logo.png\"\r\nContent-Disposition: inline; filename=\"logo.png\"\r\nContent-ID: <logo@example.com>\r\nContent-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n\
+--m\r\nContent-Type: application/pkcs7-signature; name=\"smime.p7s\"\r\nContent-Disposition: attachment; filename=\"smime.p7s\"\r\nContent-Transfer-Encoding: base64\r\n\r\nAAAA\r\n\
+--m--\r\n";
+    let headers = parse_summary(
+        b"From: alice@example.com\r\nContent-Type: multipart/mixed; boundary=\"m\"\r\n\r\n",
+        &raw[raw.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4..],
+    );
+    assert!(!headers.has_attachment);
+    let body = render(raw).unwrap();
+    assert!(body.attachments.is_empty());
+}
+
+#[test]
+fn real_pdf_attachment_is_detected_in_summary_and_render() {
+    let header = b"From: alice@example.com\r\nContent-Type: multipart/mixed; boundary=\"m\"\r\n\r\n";
+    let text = b"--m\r\nContent-Type: text/plain\r\n\r\nSee attached\r\n\
+--m\r\nContent-Type: application/pdf; name=\"invoice.pdf\"\r\nContent-Disposition: attachment; filename=\"invoice.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQK\r\n\
+--m--\r\n";
+    let headers = parse_summary(header, text);
+    assert!(headers.has_attachment);
+    let mut raw = header.to_vec();
+    raw.extend_from_slice(text);
+    let body = render(&raw).unwrap();
+    assert_eq!(body.attachments.len(), 1);
+    assert_eq!(body.attachments[0].filename, "invoice.pdf");
+}

@@ -38,6 +38,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0018_future_notified_until.sql"),
     include_str!("migrations/0019_reminders.sql"),
     include_str!("migrations/0020_unread_indexes.sql"),
+    include_str!("migrations/0021_recompute_has_attachment.sql"),
 ];
 
 pub struct Store {

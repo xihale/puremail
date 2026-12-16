@@ -444,8 +444,16 @@ impl Store {
             .storage()
     }
 
-    pub fn save_body(&self, email_id: i64, body: &RenderedBody) -> Result<()> {
+    pub fn save_body(&self, email_id: i64, body: &RenderedBody) -> Result<Vec<i64>> {
         self.write(|transaction| {
+            let (previous_has_attachment, thread_id): (bool, i64) = transaction
+                .query_row(
+                    "SELECT has_attachment, thread_id FROM email WHERE id = ?1",
+                    [email_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .storage()?;
+            let has_attachment = !body.attachments.is_empty();
             transaction
                 .execute(
                     "INSERT OR REPLACE INTO email_body (email_id, html, text, attachments_json, has_remote_content, unsubscribe_json, calendar, bcc_json)
@@ -464,7 +472,25 @@ impl Store {
                     ],
                 )
                 .storage()?;
-            transaction.execute("UPDATE email SET body_state = 2 WHERE id = ?1", [email_id]).storage()?;
+            transaction
+                .execute(
+                    "UPDATE email SET body_state = 2, has_attachment = ?2, attachment_verified = 1 WHERE id = ?1",
+                    params![email_id, has_attachment],
+                )
+                .storage()?;
+            let mut changed_mailboxes = Vec::new();
+            if previous_has_attachment != has_attachment {
+                let mut touched = HashSet::new();
+                touched.insert(thread_id);
+                refresh_threads(transaction, &touched)?;
+                changed_mailboxes = transaction
+                    .prepare_cached("SELECT mailbox_id FROM email_mailbox WHERE email_id = ?1")
+                    .storage()?
+                    .query_map([email_id], |row| row.get(0))
+                    .storage()?
+                    .collect::<rusqlite::Result<_>>()
+                    .storage()?;
+            }
             let indexed_body: String = body.text.chars().take(INDEXED_BODY_LIMIT).collect();
             transaction
                 .execute(
@@ -487,7 +513,67 @@ impl Store {
                     ],
                 )
                 .storage()?;
-            Ok(())
+            Ok(changed_mailboxes)
+        })
+    }
+
+    pub fn unverified_attachment_uids(&self, mailbox_id: i64) -> Result<Vec<u32>> {
+        let connection = self.read();
+        let mut statement = connection
+            .prepare_cached(
+                "SELECT em.uid
+                 FROM email_mailbox em
+                 JOIN email e ON e.id = em.email_id
+                 WHERE em.mailbox_id = ?1 AND e.attachment_verified = 0
+                 ORDER BY em.uid DESC",
+            )
+            .storage()?;
+        statement
+            .query_map([mailbox_id], |row| row.get(0))
+            .storage()?
+            .collect::<rusqlite::Result<_>>()
+            .storage()
+    }
+
+    pub fn set_attachment_flags(&self, mailbox_id: i64, updates: &[(u32, bool)]) -> Result<bool> {
+        if updates.is_empty() {
+            return Ok(false);
+        }
+        self.write(|transaction| {
+            let mut lookup = transaction
+                .prepare_cached(
+                    "SELECT e.id, e.thread_id, e.has_attachment
+                     FROM email_mailbox em
+                     JOIN email e ON e.id = em.email_id
+                     WHERE em.mailbox_id = ?1 AND em.uid = ?2",
+                )
+                .storage()?;
+            let mut update = transaction
+                .prepare_cached(
+                    "UPDATE email SET has_attachment = ?2, attachment_verified = 1 WHERE id = ?1",
+                )
+                .storage()?;
+            let mut touched_threads = HashSet::new();
+            let mut changed = false;
+            for &(uid, has_attachment) in updates {
+                let row: Option<(i64, i64, bool)> = lookup
+                    .query_row(params![mailbox_id, uid], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    })
+                    .optional()
+                    .storage()?;
+                if let Some((email_id, thread_id, previous)) = row {
+                    update.execute(params![email_id, has_attachment]).storage()?;
+                    if previous != has_attachment {
+                        touched_threads.insert(thread_id);
+                        changed = true;
+                    }
+                }
+            }
+            if !touched_threads.is_empty() {
+                refresh_threads(transaction, &touched_threads)?;
+            }
+            Ok(changed)
         })
     }
 
@@ -621,9 +707,9 @@ fn insert_email(
     let email_id: i64 = transaction
         .prepare_cached(
             "INSERT INTO email (account_id, thread_id, message_id, references_header, subject, from_json, to_json,
-               cc_json, reply_to_json, received_at, size, preview, has_attachment, is_seen, is_flagged,
+               cc_json, reply_to_json, received_at, size, preview, has_attachment, attachment_verified, is_seen, is_flagged,
                is_answered, is_draft, category, sender, signals, original_sender)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
              RETURNING id",
         )
         .storage()?

@@ -28,8 +28,8 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AttachFile
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.StarOutline
@@ -547,16 +547,22 @@ private fun VerificationCodeChip(
         }
     }
 
-    val containerColor = if (copied) {
-        MaterialTheme.colorScheme.tertiaryContainer
-    } else {
-        MaterialTheme.colorScheme.primaryContainer
-    }
-    val contentColor = if (copied) {
-        MaterialTheme.colorScheme.onTertiaryContainer
-    } else {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    }
+    val containerColor by animateColorAsState(
+        targetValue = if (copied) {
+            MaterialTheme.colorScheme.tertiaryContainer
+        } else {
+            MaterialTheme.colorScheme.primaryContainer
+        },
+        label = "otp_chip_container",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (copied) {
+            MaterialTheme.colorScheme.onTertiaryContainer
+        } else {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        },
+        label = "otp_chip_content",
+    )
 
     Surface(
         onClick = {
@@ -584,8 +590,8 @@ private fun VerificationCodeChip(
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Icon(
-                imageVector = if (copied) Icons.Filled.Check else Icons.Outlined.Key,
-                contentDescription = null,
+                imageVector = if (copied) Icons.Filled.Check else Icons.Outlined.ContentCopy,
+                contentDescription = if (copied) "Copied verification code" else "Copy verification code",
                 modifier = Modifier.size(14.dp),
             )
             Text(
@@ -595,11 +601,6 @@ private fun VerificationCodeChip(
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.sp,
                 ),
-            )
-            Text(
-                text = if (copied) "✓ 已复制" else "复制",
-                style = MaterialTheme.typography.labelSmall,
-                color = contentColor.copy(alpha = 0.78f),
             )
         }
     }
