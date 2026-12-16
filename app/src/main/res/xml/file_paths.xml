@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <cache-path
+        name="attachments_cache"
+        path="attachments/" />
+    <cache-path
+        name="eml_cache"
+        path="eml/" />
+    <files-path
+        name="attachments_files"
+        path="attachments/" />
+    <cache-path
+        name="shared_cache"
+        path="." />
+</paths>

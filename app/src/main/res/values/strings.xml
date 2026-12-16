@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OpenMailbox</string>
+
+    <!-- Notification Channels -->
+    <string name="channel_new_mail_name">New Mail</string>
+    <string name="channel_new_mail_description">Notifications for incoming email messages</string>
+    <string name="channel_push_service_name">Background Mail Sync</string>
+    <string name="channel_push_service_description">Keeps an IMAP connection open for instant mail delivery</string>
+    <string name="channel_reminders_name">Reminders</string>
+    <string name="channel_reminders_description">Scheduled email follow-up reminders</string>
+
+    <!-- Push Service -->
+    <string name="push_service_title">OpenMailbox</string>
+    <string name="push_service_text">Connected for instant mail</string>
+    <string name="push_service_stopped_text">Background mail connection paused. Tap to reconnect.</string>
+
+    <!-- Notification Actions -->
+    <string name="action_mark_read">Mark read</string>
+    <string name="action_archive">Archive</string>
+    <string name="action_reply">Reply</string>
+    <string name="no_subject">(No subject)</string>
+    <string name="unknown_sender">Unknown sender</string>
+</resources>
