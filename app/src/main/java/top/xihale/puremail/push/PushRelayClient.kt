@@ -2,13 +2,49 @@ package top.xihale.puremail.push
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import top.xihale.puremail.core.Account
+import top.xihale.puremail.core.Authentication
+import top.xihale.puremail.core.Security
+import top.xihale.puremail.data.SecretStore
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+
+/**
+ * Health summary returned by `GET /healthz` on a multi-user `puremail-pushd` server.
+ */
+@Serializable
+data class RelayHealthInfo(
+    val status: String = "",
+    val service: String = "",
+    val user: String = "",
+    @SerialName("registered_devices")
+    val registeredDevices: Int = 0,
+    @SerialName("active_watchers")
+    val activeWatchers: Int = 0,
+)
+
+/**
+ * IMAP account credential payload synced to the user's own self-hosted push relay.
+ */
+@Serializable
+data class PushRelayAccountPayload(
+    val id: String,
+    val email: String,
+    @SerialName("imap_host")
+    val imapHost: String,
+    @SerialName("imap_port")
+    val imapPort: Int,
+    @SerialName("imap_tls")
+    val imapTls: String,
+    val username: String,
+    val password: String,
+)
 
 /**
  * Outcome of an HTTP request against a user's self-hosted Push Relay server.
@@ -46,6 +82,11 @@ class PushRelayClient(
     @Serializable
     private data class UnregisterRequest(
         val endpoint: String,
+    )
+
+    @Serializable
+    private data class SyncAccountsRequest(
+        val accounts: List<PushRelayAccountPayload>,
     )
 
     private val json = Json {
@@ -121,6 +162,48 @@ class PushRelayClient(
         )
     }
 
+    /**
+     * Syncs password-based IMAP accounts to `POST /v1/accounts/sync` on the user's self-hosted relay.
+     */
+    suspend fun syncAccounts(
+        serverUrl: String,
+        token: String,
+        accounts: List<PushRelayAccountPayload>,
+    ): PushRelayResult = withContext(Dispatchers.IO) {
+        val baseUrl = validateServerUrl(serverUrl)
+            ?: return@withContext PushRelayResult.Failure(
+                reason = PushRelayResult.FailureReason.INVALID_URL,
+                detail = "Server URL must use HTTPS (or http://localhost for local dev).",
+            )
+        val body = json.encodeToString(SyncAccountsRequest(accounts = accounts))
+        executeRequest(
+            method = "POST",
+            urlString = "$baseUrl/v1/accounts/sync",
+            token = token,
+            jsonBody = body,
+        )
+    }
+
+    /**
+     * Removes all synced IMAP accounts and stops IDLE watchers for the authenticated user via `DELETE /v1/accounts`.
+     */
+    suspend fun clearAccounts(
+        serverUrl: String,
+        token: String,
+    ): PushRelayResult = withContext(Dispatchers.IO) {
+        val baseUrl = validateServerUrl(serverUrl)
+            ?: return@withContext PushRelayResult.Failure(
+                reason = PushRelayResult.FailureReason.INVALID_URL,
+                detail = "Server URL must use HTTPS (or http://localhost for local dev).",
+            )
+        executeRequest(
+            method = "DELETE",
+            urlString = "$baseUrl/v1/accounts",
+            token = token,
+            jsonBody = null,
+        )
+    }
+
     private fun executeRequest(
         method: String,
         urlString: String,
@@ -152,7 +235,7 @@ class PushRelayClient(
 
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText().take(512) }.orEmpty()
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText().take(2048) }.orEmpty()
 
             when {
                 code in 200..299 -> PushRelayResult.Success(statusCode = code, body = body)
@@ -185,6 +268,7 @@ class PushRelayClient(
     companion object {
         private const val DEFAULT_TIMEOUT_MS = 8_000
         private val LOCAL_DEV_HOSTS = setOf("localhost", "127.0.0.1", "10.0.2.2", "::1", "[::1]")
+        private val lenientJson = Json { ignoreUnknownKeys = true; isLenient = true }
 
         /**
          * Validates and normalizes a push relay base URL (stripping trailing slashes).
@@ -206,6 +290,43 @@ class PushRelayClient(
             if (!allowedScheme) return null
             if (!uri.rawQuery.isNullOrEmpty() || !uri.rawFragment.isNullOrEmpty()) return null
             return trimmed
+        }
+
+        /**
+         * Parses a `/healthz` JSON body into [RelayHealthInfo], or `null` if malformed.
+         */
+        fun parseHealthInfo(body: String): RelayHealthInfo? {
+            val trimmed = body.trim()
+            if (!trimmed.startsWith("{")) return null
+            return runCatching { lenientJson.decodeFromString<RelayHealthInfo>(trimmed) }.getOrNull()
+        }
+
+        /**
+         * Builds [PushRelayAccountPayload] entries for all password-based IMAP accounts that have
+         * a stored credential in [secretStore].
+         */
+        fun buildAccountPayloads(
+            accounts: List<Account>,
+            secretStore: SecretStore,
+        ): List<PushRelayAccountPayload> {
+            return accounts.mapNotNull { account ->
+                if (account.authentication != Authentication.PASSWORD) return@mapNotNull null
+                val password = secretStore.getAccountSecret(account.id)?.takeIf { it.isNotBlank() }
+                    ?: return@mapNotNull null
+                val tlsMode = when (account.imap.security) {
+                    Security.TLS -> "tls"
+                    Security.START_TLS -> "starttls"
+                }
+                PushRelayAccountPayload(
+                    id = account.id,
+                    email = account.email,
+                    imapHost = account.imap.host,
+                    imapPort = account.imap.port,
+                    imapTls = tlsMode,
+                    username = account.username.ifBlank { account.email },
+                    password = password,
+                )
+            }
         }
     }
 }

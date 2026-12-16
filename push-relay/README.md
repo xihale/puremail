@@ -1,56 +1,38 @@
-# puremail-pushd — Self-Hosted Push Relay Skeleton
+# puremail-pushd — Self-Hosted Multi-User Push Relay
 
-Lightweight, zero-dependency Go push relay skeleton for **PureMail**.
+Lightweight, self-hosted, multi-user Go push relay for **PureMail** with real `go-imap/v2` IMAP IDLE watchers and AES-256-GCM encrypted state persistence.
 
 PureMail does **not** operate or bundle any official push notification server or Google/FCM SDK.
-If you want instant push wake-ups without keeping an IMAP IDLE foreground service open on Android,
-deploy this relay on your own server behind HTTPS (e.g., Caddy or Nginx) and pair it with a
+Deploy `puremail-pushd` on your own server behind HTTPS (e.g. Caddy or Nginx) and pair it with a
 [UnifiedPush](https://unifiedpush.org/) distributor such as **ntfy**, **Sunup**, or **NextPush**.
 
-## Architecture (Zero-Knowledge Wake-Up)
+## Features
 
-1. `puremail-pushd` watches your IMAP inbox (via `internal/imap.AccountWatcher`, ready for `go-imap/v2` IDLE).
-2. On new mail, it sends a tiny JSON wake-up payload containing **only** routing metadata:
-   ```json
-   {"account_id":"<id>","mailbox":"INBOX","uid":123,"ts":1765900000}
-   ```
-   No email subjects, senders, or bodies ever pass through the push transport.
-3. PureMail's `UnifiedPushReceiver` receives the wake-up and triggers `SyncWorker` to fetch the
-   message directly from your IMAP server.
+- **Multi-user isolation**: Configure `AUTH_TOKENS=alice:tok1,bob:tok2` (or single-user `AUTH_TOKEN=tok` mapped to `default`). Devices, IMAP accounts, and watchers are strictly isolated per user.
+- **Encrypted persistence**: Set `STATE_ENCRYPTION_KEY` (64-hex AES-256 key) and `STATE_FILE` (default `/data/state.enc`) to persist devices & synced IMAP accounts encrypted with AES-256-GCM.
+- **Real IMAP IDLE**: Uses `github.com/emersion/go-imap/v2` (`DialTLS` / `DialStartTLS`) with 20-minute RFC 2177 IDLE refresh and exponential backoff (`2s..60s`).
+- **Zero-knowledge wake-up**: Only `{"account_id":"...","mailbox":"INBOX","uid":0,"ts":...}` is sent over UnifiedPush — never email subjects, senders, or bodies.
 
 ## Quick Start
 
-### Run with Go (Go 1.23+, zero external dependencies)
-
 ```bash
 cd push-relay
-AUTH_TOKEN="replace-with-strong-random-token" LISTEN_ADDR=":8080" go run ./cmd/puremail-pushd
+AUTH_TOKENS="alice:$(openssl rand -hex 16)" \
+STATE_ENCRYPTION_KEY="$(openssl rand -hex 32)" \
+STATE_FILE="/tmp/puremail-state.enc" \
+LISTEN_ADDR=":8080" \
+go run ./cmd/puremail-pushd
 ```
-
-### Run with Docker
-
-```bash
-cd push-relay
-docker build -t puremail-pushd .
-docker run -d --name puremail-pushd \
-  -p 8080:8080 \
-  -e AUTH_TOKEN="replace-with-strong-random-token" \
-  puremail-pushd
-```
-
-### Connect from PureMail Android
-
-1. Expose `puremail-pushd` over HTTPS (e.g. `https://push.example.com`).
-2. In PureMail, open **Settings → Push Relay (Self-Hosted)** (设置 → 自建推送中转).
-3. Enter your Relay Server URL and `AUTH_TOKEN`, tap **Test Connection**, and **Save**.
 
 ## HTTP API
 
-All endpoints require `Authorization: Bearer <AUTH_TOKEN>` when `AUTH_TOKEN` is set:
+All endpoints require `Authorization: Bearer <token>`:
 
-- `GET /healthz` — health check & registered device count
+- `GET /healthz` — returns `{"status":"ok","service":"puremail-pushd","user":"...","registered_devices":N,"active_watchers":M}`
 - `POST /v1/devices/register` — `{"endpoint":"https://...","mode":"unified_push"}`
 - `POST /v1/devices/unregister` — `{"endpoint":"https://..."}`
+- `POST /v1/accounts/sync` — `{"accounts":[{"id":"...","email":"...","imap_host":"...","imap_port":993,"imap_tls":"tls","username":"...","password":"..."}]}`
+- `DELETE /v1/accounts` — removes all caller accounts and stops IDLE watchers
 
 ## License
 

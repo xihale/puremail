@@ -75,6 +75,27 @@
     <string name="settings_push_relay_status_unauthorized">认证失败（HTTP %1$d），请检查 Bearer Token。</string>
     <string name="settings_push_relay_status_http_error">服务器返回 HTTP %1$d</string>
     <string name="settings_push_relay_status_network_error">连接失败：%1$s</string>
+    <string name="settings_push_relay_privacy_note">启用后，密码认证的 IMAP 账号凭据将通过 HTTPS 同步至您的自建中转服务器并加密存储，用于维持 IMAP IDLE 监听。OAuth 账号不会同步。</string>
+    <string name="settings_push_relay_section_status">中转状态与分发器</string>
+    <string name="settings_push_relay_distributor_label">UnifiedPush 分发器</string>
+    <string name="settings_push_relay_distributor_found">已检测到：%1$s</string>
+    <string name="settings_push_relay_distributor_missing">未检测到 UnifiedPush 分发器。请安装 ntfy（或 Sunup / NextPush）以接收即时唤醒推送。</string>
+    <string name="settings_push_relay_register_distributor">注册端点</string>
+    <string name="settings_push_relay_register_sent">已向 %1$s 请求注册端点。</string>
+    <string name="settings_push_relay_health_summary">用户：%1$s · 设备：%2$d · 监听：%3$d</string>
+    <string name="settings_push_relay_sync_button">立即同步账号</string>
+    <string name="settings_push_relay_syncing">同步中…</string>
+    <string name="settings_push_relay_sync_success">已同步 %1$d 个 IMAP 账号到中转服务器。</string>
+    <string name="settings_push_relay_sync_no_accounts">暂无可同步的密码认证 IMAP 账号。</string>
+    <string name="settings_push_relay_clear_button">清除服务端数据</string>
+    <string name="settings_push_relay_clearing">清除中…</string>
+    <string name="settings_push_relay_clear_success">已清除中转服务器上的同步账号并停止监听。</string>
+    <string name="settings_notif_perm_title">需要通知权限</string>
+    <string name="settings_notif_perm_body">系统当前已拦截 PureMail 的通知，请授予通知权限以便收到新邮件提醒。</string>
+    <string name="settings_notif_perm_action">允许通知</string>
+    <string name="settings_notifications_relay_title">自建推送中转（UnifiedPush）</string>
+    <string name="settings_notifications_relay_subtitle_off">可选 · 通过自建服务器即时唤醒，无需前台常驻服务</string>
+    <string name="settings_notifications_relay_subtitle_on">已启用 · %1$s</string>
 
     <!-- ==================== Onboarding, Compose, Search & Attachments ==================== -->
 <!-- Compose -->

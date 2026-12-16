@@ -567,11 +567,13 @@ fun PureMailNavGraph(
                 mailRepository = mailRepository,
                 settingsRepository = settingsRepository,
                 onNavigateBack = { navController.popBackStack() },
+                onOpenPushRelay = { navController.navigate(Route.SettingsPushRelay) },
             )
         }
 
         composable<Route.SettingsPushRelay> {
             PushRelaySettingsScreen(
+                mailRepository = mailRepository,
                 settingsRepository = settingsRepository,
                 secretStore = resolvedSecretStore,
                 onNavigateBack = { navController.popBackStack() },

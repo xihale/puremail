@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.BrightnessAuto
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Forum
@@ -426,6 +427,7 @@ fun NotificationsSettingsScreen(
     mailRepository: MailRepository,
     settingsRepository: SettingsRepository,
     onNavigateBack: () -> Unit,
+    onOpenPushRelay: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = viewModel(
         factory = SettingsViewModel.factory(mailRepository, settingsRepository),
@@ -493,9 +495,11 @@ fun NotificationsSettingsScreen(
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState()),
         ) {
+            NotificationPermissionBanner()
+
             SectionHeader(stringResource(R.string.settings_notifications_section_delivery))
             SectionCard(
-                itemCount = 2,
+                itemCount = 3,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
@@ -510,7 +514,7 @@ fun NotificationsSettingsScreen(
                             )
                         },
                     )
-                    else -> SectionItem(
+                    1 -> SectionItem(
                         title = stringResource(R.string.settings_notifications_push_title),
                         subtitle = stringResource(R.string.settings_notifications_push_subtitle),
                         icon = Icons.Rounded.Sync,
@@ -521,6 +525,16 @@ fun NotificationsSettingsScreen(
                                 enabled = settings.notificationsEnabled,
                             )
                         },
+                    )
+                    else -> SectionItem(
+                        title = stringResource(R.string.settings_notifications_relay_title),
+                        subtitle = if (settings.pushRelayEnabled && settings.pushRelayUrl.isNotBlank()) {
+                            stringResource(R.string.settings_notifications_relay_subtitle_on, settings.pushRelayUrl)
+                        } else {
+                            stringResource(R.string.settings_notifications_relay_subtitle_off)
+                        },
+                        icon = Icons.Rounded.CloudSync,
+                        onClick = onOpenPushRelay,
                     )
                 }
             }

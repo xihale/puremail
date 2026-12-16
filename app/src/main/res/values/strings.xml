@@ -75,6 +75,27 @@
     <string name="settings_push_relay_status_unauthorized">Authentication failed (HTTP %1$d). Check your Bearer Token.</string>
     <string name="settings_push_relay_status_http_error">Server returned HTTP %1$d</string>
     <string name="settings_push_relay_status_network_error">Connection failed: %1$s</string>
+    <string name="settings_push_relay_privacy_note">When enabled, password-based IMAP credentials are synced over HTTPS to your own relay server and stored encrypted with your server key so it can maintain IMAP IDLE watchers. OAuth accounts are not synced.</string>
+    <string name="settings_push_relay_section_status">Relay status &amp; distributor</string>
+    <string name="settings_push_relay_distributor_label">UnifiedPush distributor</string>
+    <string name="settings_push_relay_distributor_found">Detected: %1$s</string>
+    <string name="settings_push_relay_distributor_missing">No UnifiedPush distributor found. Install ntfy (or Sunup / NextPush) to receive instant wake-ups.</string>
+    <string name="settings_push_relay_register_distributor">Register</string>
+    <string name="settings_push_relay_register_sent">Requested endpoint from %1$s.</string>
+    <string name="settings_push_relay_health_summary">User: %1$s · Devices: %2$d · Watchers: %3$d</string>
+    <string name="settings_push_relay_sync_button">Sync Accounts Now</string>
+    <string name="settings_push_relay_syncing">Syncing…</string>
+    <string name="settings_push_relay_sync_success">Synced %1$d IMAP account(s) to relay.</string>
+    <string name="settings_push_relay_sync_no_accounts">No password-based IMAP accounts to sync.</string>
+    <string name="settings_push_relay_clear_button">Clear Server Data</string>
+    <string name="settings_push_relay_clearing">Clearing…</string>
+    <string name="settings_push_relay_clear_success">Cleared synced accounts from relay server.</string>
+    <string name="settings_notif_perm_title">Notification permission required</string>
+    <string name="settings_notif_perm_body">Android is currently blocking PureMail notifications. Grant permission so incoming mail alerts can appear.</string>
+    <string name="settings_notif_perm_action">Allow Notifications</string>
+    <string name="settings_notifications_relay_title">Self-Hosted Push Relay (UnifiedPush)</string>
+    <string name="settings_notifications_relay_subtitle_off">Optional · Receive instant wake-ups without a local foreground service</string>
+    <string name="settings_notifications_relay_subtitle_on">Enabled · %1$s</string>
 
     <!-- ==================== Onboarding, Compose, Search & Attachments ==================== -->
 <!-- Compose -->

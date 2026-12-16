@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Command puremail-pushd runs a lightweight, self-hosted, zero-knowledge push relay server
-// for PureMail Android clients.
+// Command puremail-pushd runs a lightweight, multi-user, self-hosted, zero-knowledge
+// push relay server for PureMail Android clients.
 package main
 
 import (
@@ -16,7 +16,13 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/xihale/puremail-push-relay/internal/imap"
+	"github.com/xihale/puremail-push-relay/internal/relay"
+	"github.com/xihale/puremail-push-relay/internal/store"
 )
+
+type ctxKeyUser struct{}
 
 type registerRequest struct {
 	Endpoint string `json:"endpoint"`
@@ -27,24 +33,85 @@ type unregisterRequest struct {
 	Endpoint string `json:"endpoint"`
 }
 
-type deviceRecord struct {
-	Endpoint     string    `json:"endpoint"`
-	Mode         string    `json:"mode"`
-	RegisteredAt time.Time `json:"registered_at"`
+type syncAccountsRequest struct {
+	Accounts []store.AccountRecord `json:"accounts"`
 }
 
 type relayServer struct {
-	authToken string
+	tokens   map[string]string // token -> userID
+	store    *store.EncryptedStore
+	watchers *imap.Manager
+	provider relay.PushProvider
+	rootCtx  context.Context
 
-	mu      sync.RWMutex
-	devices map[string]deviceRecord
+	mu    sync.RWMutex
+	users map[string]store.UserState
 }
 
-func newRelayServer(authToken string) *relayServer {
-	return &relayServer{
-		authToken: strings.TrimSpace(authToken),
-		devices:   make(map[string]deviceRecord),
+func parseAuthTokens(authTokensEnv, legacyAuthTokenEnv string) map[string]string {
+	tokens := make(map[string]string)
+	for _, entry := range strings.Split(authTokensEnv, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		user, tok, ok := strings.Cut(entry, ":")
+		user = strings.TrimSpace(user)
+		tok = strings.TrimSpace(tok)
+		if ok && user != "" && tok != "" {
+			tokens[tok] = user
+		}
 	}
+	if legacy := strings.TrimSpace(legacyAuthTokenEnv); legacy != "" {
+		if _, exists := tokens[legacy]; !exists {
+			tokens[legacy] = "default"
+		}
+	}
+	return tokens
+}
+
+func newRelayServer(
+	rootCtx context.Context,
+	tokens map[string]string,
+	encStore *store.EncryptedStore,
+	watchers *imap.Manager,
+	provider relay.PushProvider,
+) *relayServer {
+	if watchers == nil {
+		watchers = imap.NewManager(nil)
+	}
+	if provider == nil {
+		provider = relay.NewUnifiedPushProvider()
+	}
+	return &relayServer{
+		tokens:   tokens,
+		store:    encStore,
+		watchers: watchers,
+		provider: provider,
+		rootCtx:  rootCtx,
+		users:    make(map[string]store.UserState),
+	}
+}
+
+func (s *relayServer) loadAndResume() error {
+	if s.store == nil || !s.store.Enabled() {
+		return nil
+	}
+	st, err := s.store.Load()
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.users = st.Users
+	s.mu.Unlock()
+
+	for userID, u := range st.Users {
+		if len(u.Accounts) > 0 {
+			s.syncWatchersForUser(userID, u.Accounts)
+		}
+	}
+	log.Printf("loaded encrypted state for %d user(s)", len(st.Users))
+	return nil
 }
 
 func (s *relayServer) routes() http.Handler {
@@ -52,12 +119,15 @@ func (s *relayServer) routes() http.Handler {
 	mux.HandleFunc("GET /healthz", s.withAuth(s.handleHealthz))
 	mux.HandleFunc("POST /v1/devices/register", s.withAuth(s.handleRegister))
 	mux.HandleFunc("POST /v1/devices/unregister", s.withAuth(s.handleUnregister))
+	mux.HandleFunc("POST /v1/accounts/sync", s.withAuth(s.handleSyncAccounts))
+	mux.HandleFunc("DELETE /v1/accounts", s.withAuth(s.handleDeleteAccounts))
 	return mux
 }
 
 func (s *relayServer) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if s.authToken != "" {
+		userID := "default"
+		if len(s.tokens) > 0 {
 			header := r.Header.Get("Authorization")
 			const prefix = "Bearer "
 			if !strings.HasPrefix(header, prefix) {
@@ -65,28 +135,47 @@ func (s *relayServer) withAuth(next http.HandlerFunc) http.HandlerFunc {
 				return
 			}
 			provided := strings.TrimSpace(strings.TrimPrefix(header, prefix))
-			if subtle.ConstantTimeCompare([]byte(provided), []byte(s.authToken)) != 1 {
+			matchedUser := ""
+			for tok, uid := range s.tokens {
+				if subtle.ConstantTimeCompare([]byte(provided), []byte(tok)) == 1 {
+					matchedUser = uid
+				}
+			}
+			if matchedUser == "" {
 				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid bearer token"})
 				return
 			}
+			userID = matchedUser
 		}
-		next(w, r)
+		ctx := context.WithValue(r.Context(), ctxKeyUser{}, userID)
+		next(w, r.WithContext(ctx))
 	}
 }
 
-func (s *relayServer) handleHealthz(w http.ResponseWriter, _ *http.Request) {
+func userFromContext(ctx context.Context) string {
+	if v, ok := ctx.Value(ctxKeyUser{}).(string); ok && v != "" {
+		return v
+	}
+	return "default"
+}
+
+func (s *relayServer) handleHealthz(w http.ResponseWriter, r *http.Request) {
+	userID := userFromContext(r.Context())
 	s.mu.RLock()
-	count := len(s.devices)
+	deviceCount := len(s.users[userID].Devices)
 	s.mu.RUnlock()
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":             "ok",
 		"service":            "puremail-pushd",
-		"registered_devices": count,
+		"user":               userID,
+		"registered_devices": deviceCount,
+		"active_watchers":    s.watchers.ActiveCount(userID),
 	})
 }
 
 func (s *relayServer) handleRegister(w http.ResponseWriter, r *http.Request) {
+	userID := userFromContext(r.Context())
 	r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
 	var req registerRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -103,22 +192,32 @@ func (s *relayServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 		mode = "unified_push"
 	}
 
-	rec := deviceRecord{
+	rec := store.DeviceRecord{
 		Endpoint:     endpoint,
 		Mode:         mode,
 		RegisteredAt: time.Now().UTC(),
 	}
+
 	s.mu.Lock()
-	s.devices[endpoint] = rec
+	u := s.ensureUserLocked(userID)
+	u.Devices[endpoint] = rec
+	s.users[userID] = u
+	snapshot := s.cloneStateLocked()
 	s.mu.Unlock()
+
+	if err := s.persist(snapshot); err != nil {
+		log.Printf("persist error on register [%s]: %v", userID, err)
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status": "registered",
+		"user":   userID,
 		"device": rec,
 	})
 }
 
 func (s *relayServer) handleUnregister(w http.ResponseWriter, r *http.Request) {
+	userID := userFromContext(r.Context())
 	r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
 	var req unregisterRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -132,14 +231,180 @@ func (s *relayServer) handleUnregister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.mu.Lock()
-	_, existed := s.devices[endpoint]
-	delete(s.devices, endpoint)
+	u := s.ensureUserLocked(userID)
+	_, existed := u.Devices[endpoint]
+	delete(u.Devices, endpoint)
+	s.users[userID] = u
+	snapshot := s.cloneStateLocked()
 	s.mu.Unlock()
+
+	if err := s.persist(snapshot); err != nil {
+		log.Printf("persist error on unregister [%s]: %v", userID, err)
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":  "unregistered",
+		"user":    userID,
 		"removed": existed,
 	})
+}
+
+func (s *relayServer) handleSyncAccounts(w http.ResponseWriter, r *http.Request) {
+	userID := userFromContext(r.Context())
+	r.Body = http.MaxBytesReader(w, r.Body, 256*1024)
+	var req syncAccountsRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return
+	}
+
+	cleaned := make([]store.AccountRecord, 0, len(req.Accounts))
+	for _, acc := range req.Accounts {
+		acc.ID = strings.TrimSpace(acc.ID)
+		acc.Email = strings.TrimSpace(acc.Email)
+		acc.IMAPHost = strings.TrimSpace(acc.IMAPHost)
+		acc.IMAPTLS = strings.ToLower(strings.TrimSpace(acc.IMAPTLS))
+		if acc.IMAPTLS == "" {
+			acc.IMAPTLS = "tls"
+		}
+		if acc.IMAPPort <= 0 {
+			if acc.IMAPTLS == "starttls" {
+				acc.IMAPPort = 143
+			} else {
+				acc.IMAPPort = 993
+			}
+		}
+		acc.Username = strings.TrimSpace(acc.Username)
+		if acc.ID == "" || acc.IMAPHost == "" || acc.Username == "" || acc.Password == "" {
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error": "each account requires id, imap_host, username, and password",
+			})
+			return
+		}
+		cleaned = append(cleaned, acc)
+	}
+
+	s.mu.Lock()
+	u := s.ensureUserLocked(userID)
+	u.Accounts = cleaned
+	s.users[userID] = u
+	snapshot := s.cloneStateLocked()
+	s.mu.Unlock()
+
+	if err := s.persist(snapshot); err != nil {
+		log.Printf("persist error on sync accounts [%s]: %v", userID, err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist state"})
+		return
+	}
+
+	s.syncWatchersForUser(userID, cleaned)
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":          "synced",
+		"user":            userID,
+		"accounts":        len(cleaned),
+		"active_watchers": s.watchers.ActiveCount(userID),
+	})
+}
+
+func (s *relayServer) handleDeleteAccounts(w http.ResponseWriter, r *http.Request) {
+	userID := userFromContext(r.Context())
+
+	s.mu.Lock()
+	u := s.ensureUserLocked(userID)
+	u.Accounts = nil
+	s.users[userID] = u
+	snapshot := s.cloneStateLocked()
+	s.mu.Unlock()
+
+	s.watchers.StopUser(userID)
+
+	if err := s.persist(snapshot); err != nil {
+		log.Printf("persist error on delete accounts [%s]: %v", userID, err)
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":          "cleared",
+		"user":            userID,
+		"active_watchers": s.watchers.ActiveCount(userID),
+	})
+}
+
+func (s *relayServer) syncWatchersForUser(userID string, accounts []store.AccountRecord) {
+	specs := make([]imap.AccountSpec, 0, len(accounts))
+	for _, acc := range accounts {
+		specs = append(specs, imap.AccountSpec{
+			AccountID: acc.ID,
+			Email:     acc.Email,
+			Host:      acc.IMAPHost,
+			Port:      acc.IMAPPort,
+			TLSMode:   acc.IMAPTLS,
+			Username:  acc.Username,
+			Password:  acc.Password,
+			Mailbox:   "INBOX",
+		})
+	}
+	s.watchers.SyncUser(s.rootCtx, userID, specs, func(ctx context.Context, payload relay.WakeupPayload) error {
+		return s.dispatchWakeup(ctx, userID, payload)
+	})
+}
+
+func (s *relayServer) dispatchWakeup(ctx context.Context, userID string, payload relay.WakeupPayload) error {
+	s.mu.RLock()
+	devices := make([]store.DeviceRecord, 0, len(s.users[userID].Devices))
+	for _, d := range s.users[userID].Devices {
+		devices = append(devices, d)
+	}
+	s.mu.RUnlock()
+
+	if len(devices) == 0 {
+		log.Printf("wakeup [%s/%s]: no registered devices", userID, payload.AccountID)
+		return nil
+	}
+
+	var firstErr error
+	for _, dev := range devices {
+		if err := s.provider.Send(ctx, dev.Endpoint, payload); err != nil {
+			log.Printf("wakeup [%s/%s] -> %s failed: %v", userID, payload.AccountID, dev.Endpoint, err)
+			if firstErr == nil {
+				firstErr = err
+			}
+		} else {
+			log.Printf("wakeup [%s/%s] -> %s delivered", userID, payload.AccountID, dev.Endpoint)
+		}
+	}
+	return firstErr
+}
+
+func (s *relayServer) ensureUserLocked(userID string) store.UserState {
+	u, ok := s.users[userID]
+	if !ok {
+		u = store.UserState{Devices: make(map[string]store.DeviceRecord)}
+	}
+	if u.Devices == nil {
+		u.Devices = make(map[string]store.DeviceRecord)
+	}
+	return u
+}
+
+func (s *relayServer) cloneStateLocked() store.PersistentState {
+	out := store.PersistentState{Users: make(map[string]store.UserState, len(s.users))}
+	for uid, u := range s.users {
+		devs := make(map[string]store.DeviceRecord, len(u.Devices))
+		for k, v := range u.Devices {
+			devs[k] = v
+		}
+		accs := append([]store.AccountRecord(nil), u.Accounts...)
+		out.Users[uid] = store.UserState{Devices: devs, Accounts: accs}
+	}
+	return out
+}
+
+func (s *relayServer) persist(st store.PersistentState) error {
+	if s.store == nil || !s.store.Enabled() {
+		return nil
+	}
+	return s.store.Save(st)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -153,25 +418,45 @@ func main() {
 	if listenAddr == "" {
 		listenAddr = ":8080"
 	}
-	authToken := os.Getenv("AUTH_TOKEN")
-	if strings.TrimSpace(authToken) == "" {
-		log.Println("WARNING: AUTH_TOKEN is empty; endpoints are unauthenticated")
+
+	tokens := parseAuthTokens(os.Getenv("AUTH_TOKENS"), os.Getenv("AUTH_TOKEN"))
+	if len(tokens) == 0 {
+		log.Println("WARNING: AUTH_TOKENS / AUTH_TOKEN is empty; endpoints are unauthenticated")
 	}
 
-	srv := &http.Server{
-		Addr:              listenAddr,
-		Handler:           newRelayServer(authToken).routes(),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      10 * time.Second,
-		IdleTimeout:       60 * time.Second,
+	stateFile := strings.TrimSpace(os.Getenv("STATE_FILE"))
+	if stateFile == "" && strings.TrimSpace(os.Getenv("STATE_ENCRYPTION_KEY")) != "" {
+		stateFile = "/data/state.enc"
+	}
+	encStore, err := store.NewEncryptedStore(stateFile, os.Getenv("STATE_ENCRYPTION_KEY"))
+	if err != nil {
+		log.Fatalf("init encrypted store: %v", err)
+	}
+	if encStore.Enabled() {
+		log.Printf("encrypted state persistence enabled at %s", stateFile)
+	} else {
+		log.Println("STATE_ENCRYPTION_KEY not set; running in-memory only")
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	relaySrv := newRelayServer(ctx, tokens, encStore, imap.NewManager(nil), relay.NewUnifiedPushProvider())
+	if err := relaySrv.loadAndResume(); err != nil {
+		log.Fatalf("load persisted state: %v", err)
+	}
+
+	srv := &http.Server{
+		Addr:              listenAddr,
+		Handler:           relaySrv.routes(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
 	go func() {
-		log.Printf("puremail-pushd listening on %s", listenAddr)
+		log.Printf("puremail-pushd listening on %s (%d user token(s) configured)", listenAddr, len(tokens))
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("http server error: %v", err)
 		}
@@ -179,6 +464,7 @@ func main() {
 
 	<-ctx.Done()
 	log.Println("shutting down puremail-pushd...")
+	relaySrv.watchers.StopAll()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
