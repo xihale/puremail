@@ -57,9 +57,12 @@ This repository is a **pure Android-native** fork of [SoluceTechnologies/openmai
 
 ```bash
 # 1. (Optional, only after changes in core/) Build stripped release arm64-v8a Rust JNI library & UniFFI Kotlin bindings
+#    Auto-uses sccache when installed and skips redundant host uniffi-bindgen rebuilds when bindings are up to date
+#    (pass --skip-bindgen or --force-bindgen to override).
 ./tools/build-core-android.sh
 
-# 2. Build debug & size-optimized release APKs (R8 minification + resource shrinking, arm64-v8a only) and run unit tests
+# 2. Build debug & size-optimized release APKs (R8 full mode + optimized resource shrinking, arm64-v8a only)
+#    Uses Gradle Build Cache, Parallel Configuration Cache, VFS watching, and parallel Kotlin codegen.
 ./gradlew assembleDebug assembleRelease testDebugUnitTest
 ```
 

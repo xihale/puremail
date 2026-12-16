@@ -7,13 +7,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.soluce.openmailbox.OpenMailboxApp
 import com.soluce.openmailbox.core.OutgoingAttachment
+import com.soluce.openmailbox.data.AndroidKeystoreSecretStore
 import com.soluce.openmailbox.data.MailRepository
+import com.soluce.openmailbox.data.SecretStore
 import com.soluce.openmailbox.data.SettingsRepository
 import com.soluce.openmailbox.feature.accounts.AddAccountScreen
 import com.soluce.openmailbox.feature.accounts.EmailProvider
@@ -29,6 +33,7 @@ import com.soluce.openmailbox.feature.settings.AccessibilitySettingsScreen
 import com.soluce.openmailbox.feature.settings.AccountDetailSettingsScreen
 import com.soluce.openmailbox.feature.settings.AccountsSettingsScreen
 import com.soluce.openmailbox.feature.settings.AppearanceSettingsScreen
+import com.soluce.openmailbox.feature.settings.BackupSettingsScreen
 import com.soluce.openmailbox.feature.settings.IdentitySettingsScreen
 import com.soluce.openmailbox.feature.settings.NotificationsSettingsScreen
 import com.soluce.openmailbox.feature.settings.ReadingSettingsScreen
@@ -120,6 +125,9 @@ sealed interface Route {
     data object SettingsAccessibility : Route
 
     @Serializable
+    data object SettingsBackup : Route
+
+    @Serializable
     data object SettingsAbout : Route
 }
 
@@ -144,7 +152,14 @@ fun OpenMailboxNavGraph(
     pendingAction: AppLaunchAction?,
     onActionConsumed: () -> Unit,
     modifier: Modifier = Modifier,
+    secretStore: SecretStore? = null,
 ) {
+    val appContext = LocalContext.current.applicationContext
+    val resolvedSecretStore = remember(secretStore, appContext) {
+        secretStore
+            ?: (appContext as? OpenMailboxApp)?.container?.secretStore
+            ?: AndroidKeystoreSecretStore(appContext)
+    }
     val isBooted by mailRepository.isBooted.collectAsStateWithLifecycle()
     val accounts by mailRepository.accounts.collectAsStateWithLifecycle()
 
@@ -397,6 +412,7 @@ fun OpenMailboxNavGraph(
                 onOpenReading = { navController.navigate(Route.SettingsReading) },
                 onOpenNotifications = { navController.navigate(Route.SettingsNotifications) },
                 onOpenAccessibility = { navController.navigate(Route.SettingsAccessibility) },
+                onOpenBackup = { navController.navigate(Route.SettingsBackup) },
                 onOpenAbout = { navController.navigate(Route.SettingsAbout) },
             )
         }
@@ -476,6 +492,18 @@ fun OpenMailboxNavGraph(
                 mailRepository = mailRepository,
                 settingsRepository = settingsRepository,
                 onNavigateBack = { navController.popBackStack() },
+            )
+        }
+
+        composable<Route.SettingsBackup> {
+            BackupSettingsScreen(
+                mailRepository = mailRepository,
+                settingsRepository = settingsRepository,
+                secretStore = resolvedSecretStore,
+                onNavigateBack = { navController.popBackStack() },
+                onOpenAddAccount = { provider ->
+                    navController.navigate(Route.AddAccount(provider.name))
+                },
             )
         }
 

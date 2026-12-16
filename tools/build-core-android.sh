@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Builds the Rust mail-ffi shared library for Android (arm64-v8a only) via NDK 27
 # and generates UniFFI 0.31 Kotlin bindings into core-bridge/src/main/java.
-# Usage: tools/build-core-android.sh [--release|--debug] [--test-ca]
+# Usage: tools/build-core-android.sh [--release|--debug] [--test-ca] [--skip-bindgen|--force-bindgen]
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 profile="release"
 cargo_profile_flag="--release"
 extra_features=()
+skip_bindgen=false
+force_bindgen=false
 
 for arg in "$@"; do
   case "$arg" in
@@ -25,6 +27,12 @@ for arg in "$@"; do
         OPENMAILBOX_TEST_CA="$(<"$root/tools/mail-server/.certificates/ca.pem")"
         export OPENMAILBOX_TEST_CA
       fi
+      ;;
+    --skip-bindgen)
+      skip_bindgen=true
+      ;;
+    --force-bindgen)
+      force_bindgen=true
       ;;
     *)
       echo "Unknown argument: $arg" >&2
@@ -44,9 +52,19 @@ if [[ -z ${ANDROID_NDK_HOME:-} || ! -d "$ANDROID_NDK_HOME" ]]; then
   exit 1
 fi
 
+if [[ -z ${RUSTC_WRAPPER:-} ]] && command -v sccache >/dev/null 2>&1; then
+  export RUSTC_WRAPPER="$(command -v sccache)"
+  echo "==> Using RUSTC_WRAPPER=$RUSTC_WRAPPER"
+fi
+
 toolchain="$(sed -n 's/^channel = "\(.*\)"/\1/p' "$root/core/rust-toolchain.toml")"
 targets="$(sed -n 's/^targets = \[\(.*\)\]/\1/p' "$root/core/rust-toolchain.toml" | tr -d '",')"
-rustup target add --toolchain "$toolchain" $targets
+installed_targets="$(rustup target list --installed --toolchain "$toolchain")"
+for t in $targets; do
+  if ! grep -qx "$t" <<<"$installed_targets"; then
+    rustup target add --toolchain "$toolchain" "$t"
+  fi
+done
 export RUSTUP_TOOLCHAIN="$toolchain"
 
 host_os="$(uname -s | tr '[:upper:]' '[:lower:]')"
@@ -60,6 +78,7 @@ export RANLIB_aarch64_linux_android="$ndk_bin/llvm-ranlib"
 
 jni_dir="$root/core-bridge/src/main/jniLibs"
 kotlin_out="$root/core-bridge/src/main/java"
+bindings_file="$kotlin_out/uniffi/mail_ffi/mail_ffi.kt"
 rm -rf "$jni_dir/x86_64"
 mkdir -p "$jni_dir/arm64-v8a" "$kotlin_out"
 
@@ -70,14 +89,28 @@ cargo build -p mail-ffi --lib --target aarch64-linux-android $cargo_profile_flag
 cp "target/aarch64-linux-android/$profile/libmail_ffi.so" "$jni_dir/arm64-v8a/libmail_ffi.so"
 "$ndk_bin/llvm-strip" --strip-all "$jni_dir/arm64-v8a/libmail_ffi.so"
 
-echo "==> Generating UniFFI Kotlin bindings..."
-rm -rf "$kotlin_out/uniffi/mail_ffi"
-# Build unstripped host cdylib for uniffi-bindgen metadata extraction (release .so has strip = true)
-cargo build -p mail-ffi --lib "${extra_features[@]}"
-cargo run -p mail-ffi --bin uniffi-bindgen -- generate \
-  --library "target/debug/libmail_ffi.so" \
-  --language kotlin \
-  --out-dir "$kotlin_out"
+need_bindgen=true
+if [[ "$skip_bindgen" == true ]]; then
+  need_bindgen=false
+  echo "==> Skipping UniFFI Kotlin bindings (--skip-bindgen)"
+elif [[ "$force_bindgen" == false && -f "$bindings_file" ]]; then
+  if [[ -z "$(find "$root/core/crates" -name '*.rs' -newer "$bindings_file" -print -quit)" ]] \
+    && [[ ! "$root/core/Cargo.toml" -nt "$bindings_file" ]]; then
+    need_bindgen=false
+    echo "==> UniFFI Kotlin bindings up to date; skipping host rebuild (use --force-bindgen to regenerate)"
+  fi
+fi
+
+if [[ "$need_bindgen" == true ]]; then
+  echo "==> Generating UniFFI Kotlin bindings..."
+  rm -rf "$kotlin_out/uniffi/mail_ffi"
+  # Build unstripped host cdylib for uniffi-bindgen metadata extraction (release .so has strip = true)
+  cargo build -p mail-ffi --lib "${extra_features[@]}"
+  cargo run -p mail-ffi --bin uniffi-bindgen -- generate \
+    --library "target/debug/libmail_ffi.so" \
+    --language kotlin \
+    --out-dir "$kotlin_out"
+fi
 
 echo "==> Done:"
 ls -lh "$jni_dir/arm64-v8a/libmail_ffi.so" "$kotlin_out/uniffi/mail_ffi/"

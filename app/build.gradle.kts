@@ -66,6 +66,12 @@ android {
     }
 }
 
+kotlin {
+    compilerOptions {
+        freeCompilerArgs.add("-Xbackend-threads=0")
+    }
+}
+
 dependencies {
     implementation(project(":core-bridge"))
 

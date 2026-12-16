@@ -20,6 +20,12 @@ dependencyResolutionManagement {
     }
 }
 
+buildCache {
+    local {
+        isEnabled = true
+    }
+}
+
 rootProject.name = "OpenMailbox"
 include(":core-bridge")
 include(":app")

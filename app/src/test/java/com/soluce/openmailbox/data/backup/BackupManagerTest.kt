@@ -1,0 +1,346 @@
+package com.soluce.openmailbox.data.backup
+
+import com.soluce.openmailbox.core.AccountConfig
+import com.soluce.openmailbox.core.Authentication
+import com.soluce.openmailbox.core.FakeMailCoreGateway
+import com.soluce.openmailbox.core.Security
+import com.soluce.openmailbox.core.ServerEndpoint
+import com.soluce.openmailbox.data.AccountIdentity
+import com.soluce.openmailbox.data.InMemorySecretStore
+import com.soluce.openmailbox.data.InMemorySettingsRepository
+import com.soluce.openmailbox.data.MailRepository
+import com.soluce.openmailbox.data.SwipeAction
+import com.soluce.openmailbox.data.ThemePreference
+import com.soluce.openmailbox.data.UndoManager
+import com.soluce.openmailbox.data.UserSettings
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class BackupManagerTest {
+
+    @Test
+    fun `BackupCrypto encrypts with OMBAK1 header, round-trips, and zeroizes passphrase`() {
+        val payload = """{"hello":"openmailbox","count":42}""".toByteArray(Charsets.UTF_8)
+        val pass1 = "correct-horse-battery-staple".toCharArray()
+        val pass2 = "correct-horse-battery-staple".toCharArray()
+
+        val encrypted1 = BackupCrypto.encrypt(payload, pass1)
+        val encrypted2 = BackupCrypto.encrypt(payload, pass2)
+
+        // Passphrase arrays must be zeroized
+        assertTrue(pass1.all { it == '\u0000' })
+        assertTrue(pass2.all { it == '\u0000' })
+
+        // Magic header check & random salt/IV non-determinism
+        assertEquals("OMBAK1", String(encrypted1.copyOfRange(0, 6), Charsets.US_ASCII))
+        assertFalse(encrypted1.contentEquals(encrypted2))
+
+        val decryptPass = "correct-horse-battery-staple".toCharArray()
+        val decrypted = BackupCrypto.decrypt(encrypted1, decryptPass)
+        assertTrue(decryptPass.all { it == '\u0000' })
+        assertArrayEquals(payload, decrypted)
+    }
+
+    @Test
+    fun `BackupCrypto throws typed exceptions on wrong passphrase, corrupt file, and empty passphrase`() {
+        val payload = "secret-backup-json".toByteArray(Charsets.UTF_8)
+        val encrypted = BackupCrypto.encrypt(payload, "right-pass".toCharArray())
+
+        // Wrong passphrase
+        try {
+            BackupCrypto.decrypt(encrypted, "wrong-pass".toCharArray())
+            fail("Expected InvalidPassphrase")
+        } catch (_: BackupCryptoException.InvalidPassphrase) {
+            // expected
+        }
+
+        // Tampered header (AAD check)
+        val tampered = encrypted.copyOf()
+        tampered[10] = (tampered[10].toInt() xor 0xFF).toByte()
+        try {
+            BackupCrypto.decrypt(tampered, "right-pass".toCharArray())
+            fail("Expected InvalidPassphrase on tampered header")
+        } catch (_: BackupCryptoException.InvalidPassphrase) {
+            // expected
+        }
+
+        // Bad magic
+        try {
+            BackupCrypto.decrypt("NOTBAK1234567890123456789012345678901234567890123456".toByteArray(), "pass".toCharArray())
+            fail("Expected CorruptFile on bad magic")
+        } catch (_: BackupCryptoException.CorruptFile) {
+            // expected
+        }
+
+        // Empty passphrase
+        try {
+            BackupCrypto.encrypt(payload, CharArray(0))
+            fail("Expected EmptyPassphrase")
+        } catch (_: BackupCryptoException.EmptyPassphrase) {
+            // expected
+        }
+    }
+
+    @Test
+    fun `export, preview, and cross-device import remaps UUIDs, seals secrets, and reports OAuth re-auth`() = runTest {
+        // --- Source device (seeded with acc-1 PASSWORD + acc-2 GOOGLE OAuth) ---
+        val srcGateway = FakeMailCoreGateway(seedSampleData = true)
+        val srcSecrets = InMemorySecretStore(
+            mapOf(
+                "acc-1" to "imap-secret-1",
+                "acc-1-smtp" to "smtp-secret-1",
+                "acc-2" to "oauth-refresh-token-never-exported",
+            ),
+        )
+        val identity = AccountIdentity(id = "id-1", name = "Alex Alias", email = "alias@openmailbox.dev")
+        val srcSettings = InMemorySettingsRepository(
+            UserSettings(
+                themePreference = ThemePreference.DARK,
+                pureDark = true,
+                swipeLeft = SwipeAction.DELETE,
+                defaultAccountId = "acc-1",
+                signatures = mapOf("acc-1" to "Best, Alex", "acc-2" to "Work Sig"),
+                accountNames = mapOf("acc-1" to "Personal Box"),
+                identities = mapOf("acc-1" to listOf(identity)),
+                silencedAccountIds = setOf("acc-1"),
+                accountOrder = listOf("acc-2", "acc-1"),
+            ),
+        )
+        val srcRepo = MailRepository(srcGateway, srcSecrets, srcSettings, UndoManager(backgroundScope), backgroundScope)
+        srcRepo.boot()
+        runCurrent()
+
+        val srcManager = BackupManager(srcRepo, srcSettings, srcSecrets, clock = { 1_765_900_000_000L })
+        val backupBytes = ByteArrayOutputStream().use { out ->
+            srcManager.exportBackup(out, "my-strong-passphrase", includeCredentials = true)
+            out.toByteArray()
+        }
+
+        // --- Fresh target device ---
+        val dstGateway = FakeMailCoreGateway(seedSampleData = false)
+        val dstSecrets = InMemorySecretStore()
+        val dstSettings = InMemorySettingsRepository()
+        val dstRepo = MailRepository(dstGateway, dstSecrets, dstSettings, UndoManager(backgroundScope), backgroundScope)
+        dstRepo.boot()
+        runCurrent()
+
+        val dstManager = BackupManager(dstRepo, dstSettings, dstSecrets)
+
+        // Preview check
+        val preview = dstManager.previewBackup(ByteArrayInputStream(backupBytes), "my-strong-passphrase")
+        assertEquals(1, preview.schemaVersion)
+        assertEquals(1_765_900_000_000L, preview.exportedAtEpochMs)
+        assertEquals(2, preview.accountCount)
+        assertEquals(1, preview.passwordAccountCount)
+        assertEquals(1, preview.oauthAccountCount)
+        assertTrue(preview.includesCredentials)
+        assertEquals(listOf("alex.mercer@soluce.io"), preview.oauthAccounts.map { it.email })
+        assertEquals(Authentication.GOOGLE, preview.oauthAccounts.single().authentication)
+
+        // Import check
+        val result = dstManager.importBackup(
+            inputStream = ByteArrayInputStream(backupBytes),
+            passphrase = "my-strong-passphrase",
+            conflictPolicy = ConflictPolicy.OVERWRITE,
+        )
+        runCurrent()
+
+        assertEquals(1, result.importedCount)
+        assertEquals(0, result.skippedCount)
+        assertEquals(listOf("alex.mercer@soluce.io"), result.oauthAccountsNeedingReauth)
+        assertTrue(result.errors.isEmpty())
+
+        // Newly minted UUID != old "acc-1"
+        val restoredAcc = dstRepo.accounts.value.single()
+        assertEquals("alex@openmailbox.dev", restoredAcc.email)
+        assertNotEquals("acc-1", restoredAcc.id)
+        assertEquals(0xFF109BE6L, restoredAcc.color)
+
+        // Re-sealed secrets under new UUID
+        assertEquals("imap-secret-1", dstSecrets.getAccountSecret(restoredAcc.id))
+        assertEquals("smtp-secret-1", dstSecrets.getSmtpSecret(restoredAcc.id))
+
+        // Remapped UserSettings
+        val restoredSettings = dstSettings.settings.value
+        assertEquals(ThemePreference.DARK, restoredSettings.themePreference)
+        assertTrue(restoredSettings.pureDark)
+        assertEquals(SwipeAction.DELETE, restoredSettings.swipeLeft)
+        assertEquals(restoredAcc.id, restoredSettings.defaultAccountId)
+        assertEquals("Best, Alex", restoredSettings.signatures[restoredAcc.id])
+        assertFalse("acc-1" in restoredSettings.signatures)
+        assertEquals("Personal Box", restoredSettings.accountNames[restoredAcc.id])
+        assertEquals(listOf(identity), restoredSettings.identities[restoredAcc.id])
+        assertEquals(setOf(restoredAcc.id), restoredSettings.silencedAccountIds)
+        assertEquals(listOf(restoredAcc.id), restoredSettings.accountOrder)
+    }
+
+    @Test
+    fun `previewBackup reports includesCredentials false when exported without credentials`() = runTest {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val secrets = InMemorySecretStore(mapOf("acc-1" to "top-secret"))
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(gateway, secrets, settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        runCurrent()
+
+        val manager = BackupManager(repo, settings, secrets)
+        val bytes = ByteArrayOutputStream().use { out ->
+            manager.exportBackup(out, "pass123", includeCredentials = false)
+            out.toByteArray()
+        }
+
+        val preview = manager.previewBackup(ByteArrayInputStream(bytes), "pass123")
+        assertFalse(preview.includesCredentials)
+    }
+
+    @Test
+    fun `ConflictPolicy SKIP, OVERWRITE, and MERGE behave as specified`() = runTest {
+        // Create a backup with 2 password accounts: existing@example.com and new@example.com
+        val srcGateway = FakeMailCoreGateway(seedSampleData = false)
+        val srcSecrets = InMemorySecretStore()
+        val srcSettings = InMemorySettingsRepository()
+        val srcRepo = MailRepository(srcGateway, srcSecrets, srcSettings, UndoManager(backgroundScope), backgroundScope)
+        srcRepo.boot()
+
+        val srcExisting = srcRepo.addAccount(
+            config = AccountConfig(
+                email = "existing@example.com",
+                displayName = "Backup Existing Name",
+                username = "existing@example.com",
+                imap = ServerEndpoint("imap.backup.example.com", 993, Security.TLS),
+                smtp = ServerEndpoint("smtp.backup.example.com", 465, Security.TLS),
+            ),
+            secret = "backup-pass-1",
+        )
+        srcRepo.setAccountColor(srcExisting.id, 0xFFAA00FFL)
+
+        val srcNew = srcRepo.addAccount(
+            config = AccountConfig(
+                email = "new@example.com",
+                displayName = "New Account",
+                username = "new@example.com",
+                imap = ServerEndpoint("imap.new.example.com", 993, Security.TLS),
+                smtp = ServerEndpoint("smtp.new.example.com", 465, Security.TLS),
+            ),
+            secret = "backup-pass-2",
+        )
+        srcSettings.update {
+            it.copy(
+                themePreference = ThemePreference.LIGHT,
+                signatures = mapOf(
+                    srcExisting.id to "Backup Existing Sig",
+                    srcNew.id to "Backup New Sig",
+                ),
+            )
+        }
+        runCurrent()
+
+        val backupBytes = ByteArrayOutputStream().use { out ->
+            BackupManager(srcRepo, srcSettings, srcSecrets).exportBackup(out, "policy-pass", includeCredentials = true)
+            out.toByteArray()
+        }
+
+        // Helper to spin up a target device that already has existing@example.com with local settings
+        suspend fun createTargetDevice(): Triple<MailRepository, InMemorySettingsRepository, InMemorySecretStore> {
+            val gw = FakeMailCoreGateway(seedSampleData = false)
+            val sec = InMemorySecretStore()
+            val set = InMemorySettingsRepository(UserSettings(themePreference = ThemePreference.DARK))
+            val repo = MailRepository(gw, sec, set, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            val localExisting = repo.addAccount(
+                config = AccountConfig(
+                    email = "existing@example.com",
+                    displayName = "Local Name",
+                    username = "existing@example.com",
+                    imap = ServerEndpoint("imap.local.example.com", 993, Security.TLS),
+                    smtp = ServerEndpoint("smtp.local.example.com", 465, Security.TLS),
+                ),
+                secret = "local-pass",
+            )
+            set.setSignature(localExisting.id, "Local Sig")
+            runCurrent()
+            return Triple(repo, set, sec)
+        }
+
+        // 1) SKIP
+        run {
+            val (repo, settings, secrets) = createTargetDevice()
+            val existingId = repo.accounts.value.single().id
+            val res = BackupManager(repo, settings, secrets).importBackup(
+                ByteArrayInputStream(backupBytes),
+                "policy-pass",
+                ConflictPolicy.SKIP,
+            )
+            assertEquals(1, res.importedCount)
+            assertEquals(1, res.skippedCount)
+            assertEquals(0, res.updatedCount)
+
+            val existing = repo.accounts.value.first { it.email == "existing@example.com" }
+            val added = repo.accounts.value.first { it.email == "new@example.com" }
+            assertEquals("Local Name", existing.displayName)
+            assertEquals("imap.local.example.com", existing.imap.host)
+            assertEquals("local-pass", secrets.getAccountSecret(existingId))
+            assertEquals("Local Sig", settings.settings.value.signatures[existingId])
+            assertEquals("Backup New Sig", settings.settings.value.signatures[added.id])
+            assertEquals(ThemePreference.DARK, settings.settings.value.themePreference)
+        }
+
+        // 2) OVERWRITE
+        run {
+            val (repo, settings, secrets) = createTargetDevice()
+            val existingId = repo.accounts.value.single().id
+            val res = BackupManager(repo, settings, secrets).importBackup(
+                ByteArrayInputStream(backupBytes),
+                "policy-pass",
+                ConflictPolicy.OVERWRITE,
+            )
+            assertEquals(1, res.importedCount)
+            assertEquals(1, res.updatedCount)
+            assertEquals(0, res.skippedCount)
+
+            val existing = repo.accounts.value.first { it.email == "existing@example.com" }
+            assertEquals("Backup Existing Name", existing.displayName)
+            assertEquals("imap.backup.example.com", existing.imap.host)
+            assertEquals(0xFFAA00FFL, existing.color)
+            assertEquals("backup-pass-1", secrets.getAccountSecret(existingId))
+            assertEquals("Backup Existing Sig", settings.settings.value.signatures[existingId])
+            assertEquals(ThemePreference.LIGHT, settings.settings.value.themePreference)
+        }
+
+        // 3) MERGE
+        run {
+            val (repo, settings, secrets) = createTargetDevice()
+            val existingId = repo.accounts.value.single().id
+            val res = BackupManager(repo, settings, secrets).importBackup(
+                ByteArrayInputStream(backupBytes),
+                "policy-pass",
+                ConflictPolicy.MERGE,
+            )
+            assertEquals(1, res.importedCount)
+            assertEquals(1, res.skippedCount)
+            assertEquals(0, res.updatedCount)
+
+            val existing = repo.accounts.value.first { it.email == "existing@example.com" }
+            val added = repo.accounts.value.first { it.email == "new@example.com" }
+            assertNotNull(added)
+            // Existing account config & local signature kept
+            assertEquals("Local Name", existing.displayName)
+            assertEquals("local-pass", secrets.getAccountSecret(existingId))
+            assertEquals("Local Sig", settings.settings.value.signatures[existingId])
+            // New account signature merged in
+            assertEquals("Backup New Sig", settings.settings.value.signatures[added.id])
+        }
+    }
+}
