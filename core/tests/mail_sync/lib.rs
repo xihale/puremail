@@ -350,6 +350,50 @@ fn move_returns_the_moved_emails_and_target() {
     assert_eq!(deletion.target_mailbox_id, None);
 }
 
+#[test]
+fn archive_provisions_local_archive_mailbox_when_missing() {
+    let fixture = Fixture::new(&[
+        ("INBOX", MailboxRole::Inbox),
+        ("Sent", MailboxRole::Sent),
+        ("Trash", MailboxRole::Trash),
+    ]);
+    let inbox = fixture.id(MailboxRole::Inbox);
+    let (thread_id, email_ids) = fixture.deliver(inbox, 42);
+
+    assert!(
+        fixture
+            .engine
+            .store
+            .mailbox_by_role("alice", MailboxRole::Archive)
+            .unwrap()
+            .is_none()
+    );
+
+    let relocation = fixture
+        .engine
+        .move_thread(inbox, thread_id, Destination::Archive, Duration::ZERO)
+        .unwrap();
+    let archive_id = relocation
+        .target_mailbox_id
+        .expect("archive mailbox should be provisioned");
+    assert_eq!(relocation.email_ids, email_ids);
+
+    let archive = fixture.engine.store.mailbox(archive_id).unwrap();
+    assert_eq!(archive.name, "Archive");
+    assert_eq!(archive.remote_name, "Archive");
+    assert_eq!(archive.role, Some(MailboxRole::Archive));
+    assert!(fixture.threads(inbox).is_empty());
+    assert_eq!(fixture.threads(archive_id), vec![thread_id]);
+
+    // Archiving a second email reuses the same provisioned Archive mailbox.
+    let (thread_id_2, _) = fixture.deliver(inbox, 43);
+    let relocation_2 = fixture
+        .engine
+        .move_thread(inbox, thread_id_2, Destination::Archive, Duration::ZERO)
+        .unwrap();
+    assert_eq!(relocation_2.target_mailbox_id, Some(archive_id));
+}
+
 fn draft_with(attachments: Vec<OutgoingAttachment>) -> Draft {
     Draft {
         account_id: "alice".into(),

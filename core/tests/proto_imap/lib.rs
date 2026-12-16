@@ -161,6 +161,8 @@ fn uid_set_collapses_consecutive_uids() {
 fn roles_fall_back_to_localized_names() {
     assert_eq!(role_of("INBOX", &[]), Some(MailboxRole::Inbox));
     assert_eq!(role_of("INBOX.Envoy&AOk-s", &[]), Some(MailboxRole::Sent));
+    assert_eq!(role_of("归档", &[]), Some(MailboxRole::Archive));
+    assert_eq!(role_of("已归档", &[]), Some(MailboxRole::Archive));
     assert_eq!(
         role_of("[Gmail]/Tous les messages", &[NameAttribute::All]),
         Some(MailboxRole::All)

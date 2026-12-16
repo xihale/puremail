@@ -867,13 +867,39 @@ impl Worker {
                 target_mailbox_id,
             } => {
                 let target = self.store.mailbox(*target_mailbox_id)?.remote_name;
+                let mut target_never_synced = self
+                    .store
+                    .mailbox_sync_state(*target_mailbox_id)
+                    .map(|state| state.uidvalidity.is_none() && state.synced_at.is_none())
+                    .unwrap_or(false);
                 let sources = self.locate_on_server(sources).await?;
                 for (mailbox_id, uids) in group_by_mailbox(&sources) {
                     let remote_name = self.store.mailbox(mailbox_id)?.remote_name;
-                    self.with_imap(Some(&remote_name), async |connection| {
-                        connection.move_messages(&uids, &target).await
-                    })
-                    .await?;
+                    let created = self
+                        .with_imap(Some(&remote_name), async |connection| {
+                            match connection.move_messages(&uids, &target).await {
+                                Ok(()) => Ok(false),
+                                Err(Error::Server(message))
+                                    if target_never_synced
+                                        || is_missing_mailbox_error(&message) =>
+                                {
+                                    if let Err(create_err) =
+                                        connection.create_mailbox(&target).await
+                                    {
+                                        if !is_already_exists_error(&create_err) {
+                                            return Err(create_err);
+                                        }
+                                    }
+                                    connection.move_messages(&uids, &target).await?;
+                                    Ok(true)
+                                }
+                                Err(error) => Err(error),
+                            }
+                        })
+                        .await?;
+                    if created {
+                        target_never_synced = false;
+                    }
                     changed_mailboxes.insert(mailbox_id);
                 }
                 changed_mailboxes.insert(*target_mailbox_id);
@@ -1015,6 +1041,32 @@ fn group_by_mailbox(sources: &[Source]) -> BTreeMap<i64, Vec<u32>> {
 fn sends_through_graph(authentication: Authentication, error: &Error) -> bool {
     authentication == Authentication::Microsoft
         && matches!(error, Error::Server(message) if message.contains("5.7.139"))
+}
+
+fn is_missing_mailbox_error(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    lower.contains("trycreate")
+        || lower.contains("does not exist")
+        || lower.contains("doesn't exist")
+        || lower.contains("not exist")
+        || lower.contains("no such")
+        || lower.contains("not found")
+        || lower.contains("nonexistent")
+        || lower.contains("unknown mailbox")
+        || message.contains("不存在")
+}
+
+fn is_already_exists_error(error: &Error) -> bool {
+    match error {
+        Error::Server(message) => {
+            let lower = message.to_ascii_lowercase();
+            lower.contains("alreadyexists")
+                || lower.contains("already exists")
+                || lower.contains("mailbox exists")
+                || message.contains("已存在")
+        }
+        _ => false,
+    }
 }
 
 #[cfg(test)]

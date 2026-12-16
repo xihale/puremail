@@ -332,7 +332,11 @@ fun HtmlBodyWebView(
             webViewContent(Modifier.fillMaxWidth())
         }
     } else {
-        webViewContent(modifier.fillMaxWidth())
+        webViewContent(
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+        )
     }
 
     val suspiciousUrl = pendingSuspiciousUrl
@@ -637,6 +641,11 @@ internal fun buildStyledHtmlDocument(
         """
         <style id="om-md3-theme">
           html, body {
+            margin: 0 !important;
+            padding: 12px 0 !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            box-sizing: border-box !important;
             background-color: ${palette.surfaceHex} !important;
             color: ${palette.onSurfaceHex} !important;
           }
@@ -720,8 +729,8 @@ internal fun buildStyledHtmlDocument(
           height: auto !important;
           min-height: 0 !important;
           overflow-x: hidden !important;
-          margin: 0;
-          padding: 0;
+          margin: 0 !important;
+          padding: 0 !important;
           background-color: $baseBgHex;
         }
         body {
@@ -730,8 +739,8 @@ internal fun buildStyledHtmlDocument(
           height: auto !important;
           min-height: 0 !important;
           overflow-x: hidden !important;
-          margin: 0;
-          padding: 14px 16px;
+          margin: 0 !important;
+          padding: ${if (forceLightMode) "14px 16px" else "12px 0"} !important;
           background-color: $baseBgHex;
           color: $baseFgHex;
           font-family: -apple-system, 'Roboto', system-ui, sans-serif;

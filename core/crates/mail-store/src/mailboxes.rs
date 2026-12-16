@@ -134,7 +134,8 @@ impl Store {
             transaction
                 .execute(
                     "DELETE FROM mailbox WHERE account_id = ?1
-                       AND remote_name NOT IN (SELECT remote_name FROM temp.seen_mailbox)",
+                       AND remote_name NOT IN (SELECT remote_name FROM temp.seen_mailbox)
+                       AND id NOT IN (SELECT mailbox_id FROM email_mailbox WHERE uid IS NULL)",
                     [account_id],
                 )
                 .storage()?;
@@ -184,6 +185,55 @@ impl Store {
             )
             .optional()
             .storage()
+    }
+
+    pub fn ensure_archive_mailbox(&self, account_id: &str) -> Result<Mailbox> {
+        self.write(|transaction| {
+            if let Some(existing) = transaction
+                .query_row(
+                    &format!(
+                        "SELECT {MAILBOX_COLUMNS} FROM mailbox m
+                         WHERE m.account_id = ?1
+                           AND (m.role = 'archive' OR lower(m.remote_name) = 'archive' OR lower(m.name) = 'archive')
+                         ORDER BY CASE WHEN m.role = 'archive' THEN 0 ELSE 1 END, m.depth, m.id
+                         LIMIT 1"
+                    ),
+                    [account_id],
+                    mailbox_from_row,
+                )
+                .optional()
+                .storage()?
+            {
+                if existing.role.is_none() {
+                    transaction
+                        .execute(
+                            "UPDATE mailbox SET role = 'archive' WHERE id = ?1",
+                            [existing.id],
+                        )
+                        .storage()?;
+                    return Ok(Mailbox {
+                        role: Some(MailboxRole::Archive),
+                        ..existing
+                    });
+                }
+                return Ok(existing);
+            }
+            transaction
+                .execute(
+                    "INSERT INTO mailbox (account_id, remote_name, name, depth, role, selectable)
+                     VALUES (?1, 'Archive', 'Archive', 0, 'archive', 1)",
+                    [account_id],
+                )
+                .storage()?;
+            let id = transaction.last_insert_rowid();
+            transaction
+                .query_row(
+                    &format!("SELECT {MAILBOX_COLUMNS} FROM mailbox m WHERE m.id = ?1"),
+                    [id],
+                    mailbox_from_row,
+                )
+                .storage()
+        })
     }
 
     pub fn mailbox_sync_state(&self, mailbox_id: i64) -> Result<MailboxSyncState> {

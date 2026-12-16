@@ -866,12 +866,13 @@ impl Engine {
                     .ok_or_else(|| Error::InvalidInput("no junk mailbox".into()))?
                     .id,
             ),
-            Destination::Archive => Some(
-                by_role(MailboxRole::Archive)?
-                    .or(by_role(MailboxRole::All)?)
-                    .ok_or_else(|| Error::InvalidInput("no archive mailbox".into()))?
-                    .id,
-            ),
+            Destination::Archive => {
+                let target = match by_role(MailboxRole::Archive)?.or(by_role(MailboxRole::All)?) {
+                    Some(mailbox) => mailbox,
+                    None => self.store.ensure_archive_mailbox(&from.account_id)?,
+                };
+                Some(target.id)
+            }
             Destination::Trash if from.role == Some(MailboxRole::Trash) => None,
             Destination::Trash => by_role(MailboxRole::Trash)?.map(|trash| trash.id),
         })

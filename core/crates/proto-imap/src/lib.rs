@@ -445,7 +445,7 @@ fn role_of(remote_name: &str, attributes: &[NameAttribute]) -> Option<MailboxRol
         "junk" | "spam" | "junk e-mail" | "courrier indésirable" | "indésirables" => {
             Some(MailboxRole::Junk)
         }
-        "archive" | "archives" => Some(MailboxRole::Archive),
+        "archive" | "archives" | "归档" | "已归档" => Some(MailboxRole::Archive),
         _ => None,
     }
 }
