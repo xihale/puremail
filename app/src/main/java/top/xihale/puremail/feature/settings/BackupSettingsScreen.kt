@@ -1,6 +1,8 @@
 package top.xihale.puremail.feature.settings
 
+import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -74,6 +76,8 @@ import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SecretStore
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.backup.BackupCryptoException
+import top.xihale.puremail.data.backup.BackupFileValidationResult
+import top.xihale.puremail.data.backup.BackupFileValidator
 import top.xihale.puremail.data.backup.BackupImportResult
 import top.xihale.puremail.data.backup.BackupManager
 import top.xihale.puremail.data.backup.BackupPreview
@@ -124,6 +128,7 @@ fun BackupSettingsScreen(
 
     // Import state
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
+    var isValidatingFile by remember { mutableStateOf(false) }
     var showImportPassphraseDialog by remember { mutableStateOf(false) }
     var importPassphrase by remember { mutableStateOf("") }
     var showImportPassphrase by remember { mutableStateOf(false) }
@@ -136,7 +141,7 @@ fun BackupSettingsScreen(
     var importResult by remember { mutableStateOf<BackupImportResult?>(null) }
 
     val createDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/octet-stream"),
+        contract = ActivityResultContracts.CreateDocument(BackupFileValidator.BACKUP_MIME_TYPE),
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         val passphraseSnapshot = exportPassphrase
@@ -164,18 +169,47 @@ fun BackupSettingsScreen(
         contract = ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        pendingImportUri = uri
-        importPassphrase = ""
-        importPassphraseError = null
-        previewState = null
-        showImportPassphraseDialog = true
+        isValidatingFile = true
+        scope.launch {
+            val validation = withContext(Dispatchers.IO) {
+                val displayName = queryDisplayName(context, uri)
+                BackupFileValidator.validate(displayName) {
+                    context.contentResolver.openInputStream(uri)
+                }
+            }
+            isValidatingFile = false
+            when (validation) {
+                BackupFileValidationResult.Valid -> {
+                    pendingImportUri = uri
+                    importPassphrase = ""
+                    importPassphraseError = null
+                    previewState = null
+                    showImportPassphraseDialog = true
+                }
+                is BackupFileValidationResult.InvalidExtension -> {
+                    pendingImportUri = null
+                    showImportPassphraseDialog = false
+                    snackbarHostState.showSnackbar("Only .ombak backup files are supported.")
+                }
+                BackupFileValidationResult.InvalidMagicHeader -> {
+                    pendingImportUri = null
+                    showImportPassphraseDialog = false
+                    snackbarHostState.showSnackbar("Selected file is not a valid .ombak backup.")
+                }
+                BackupFileValidationResult.Unreadable -> {
+                    pendingImportUri = null
+                    showImportPassphraseDialog = false
+                    snackbarHostState.showSnackbar("Unable to read selected file.")
+                }
+            }
+        }
     }
 
     var autoLaunchedImport by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(fromOnboarding) {
         if (fromOnboarding && !autoLaunchedImport) {
             autoLaunchedImport = true
-            openDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*"))
+            openDocumentLauncher.launch(arrayOf(BackupFileValidator.BACKUP_MIME_TYPE))
         }
     }
 
@@ -376,8 +410,8 @@ fun BackupSettingsScreen(
                     title = "Import .ombak backup",
                     subtitle = "Decrypt and preview accounts & settings before restoring",
                     icon = Icons.Rounded.FileDownload,
-                    onClick = if (!isExporting && !isImporting) {
-                        { openDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*")) }
+                    onClick = if (!isExporting && !isImporting && !isValidatingFile) {
+                        { openDocumentLauncher.launch(arrayOf(BackupFileValidator.BACKUP_MIME_TYPE)) }
                     } else {
                         null
                     },
@@ -782,4 +816,23 @@ private fun ImportResultSummaryContent(
             }
         }
     }
+}
+
+private fun queryDisplayName(context: Context, uri: Uri): String? {
+    return runCatching {
+        context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && !cursor.isNull(idx)) cursor.getString(idx) else null
+            } else {
+                null
+            }
+        }
+    }.getOrNull()
 }

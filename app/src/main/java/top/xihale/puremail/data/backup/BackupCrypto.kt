@@ -41,9 +41,10 @@ sealed class BackupCryptoException(message: String, cause: Throwable? = null) : 
 object BackupCrypto {
 
     private val MAGIC = "OMBAK1".toByteArray(Charsets.US_ASCII)
+    const val MAGIC_LENGTH = 6
     private const val SALT_LENGTH = 16
     private const val IV_LENGTH = 12
-    private const val HEADER_LENGTH = 6 + SALT_LENGTH + IV_LENGTH
+    private const val HEADER_LENGTH = MAGIC_LENGTH + SALT_LENGTH + IV_LENGTH
     private const val GCM_TAG_BITS = 128
     private const val GCM_TAG_BYTES = GCM_TAG_BITS / 8
     private const val KEY_BITS = 256
@@ -52,6 +53,18 @@ object BackupCrypto {
     private const val CIPHER_TRANSFORMATION = "AES/GCM/NoPadding"
 
     private val secureRandom = SecureRandom()
+
+    /**
+     * Returns `true` if the first [MAGIC_LENGTH] bytes of [bytes] (within [length]) match the
+     * `.ombak` format magic header (`OMBAK1`).
+     */
+    fun hasValidMagic(bytes: ByteArray, length: Int = bytes.size): Boolean {
+        if (length < MAGIC.size || bytes.size < MAGIC.size) return false
+        for (i in MAGIC.indices) {
+            if (bytes[i] != MAGIC[i]) return false
+        }
+        return true
+    }
 
     /**
      * Compresses [plaintext] with GZIP and encrypts it with AES-256-GCM using a key derived from
