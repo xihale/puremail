@@ -37,6 +37,7 @@ import com.soluce.openmailbox.feature.settings.BackupSettingsScreen
 import com.soluce.openmailbox.feature.settings.IdentitySettingsScreen
 import com.soluce.openmailbox.feature.settings.NotificationsSettingsScreen
 import com.soluce.openmailbox.feature.settings.ReadingSettingsScreen
+import com.soluce.openmailbox.feature.settings.SecuritySettingsScreen
 import com.soluce.openmailbox.feature.settings.ServersSettingsScreen
 import com.soluce.openmailbox.feature.settings.SettingsScreen
 import com.soluce.openmailbox.feature.thread.MessageFileScreen
@@ -126,6 +127,9 @@ sealed interface Route {
 
     @Serializable
     data object SettingsBackup : Route
+
+    @Serializable
+    data object SettingsSecurity : Route
 
     @Serializable
     data object SettingsAbout : Route
@@ -413,6 +417,7 @@ fun OpenMailboxNavGraph(
                 onOpenNotifications = { navController.navigate(Route.SettingsNotifications) },
                 onOpenAccessibility = { navController.navigate(Route.SettingsAccessibility) },
                 onOpenBackup = { navController.navigate(Route.SettingsBackup) },
+                onOpenSecurity = { navController.navigate(Route.SettingsSecurity) },
                 onOpenAbout = { navController.navigate(Route.SettingsAbout) },
             )
         }
@@ -504,6 +509,14 @@ fun OpenMailboxNavGraph(
                 onOpenAddAccount = { provider ->
                     navController.navigate(Route.AddAccount(provider.name))
                 },
+            )
+        }
+
+        composable<Route.SettingsSecurity> {
+            SecuritySettingsScreen(
+                mailRepository = mailRepository,
+                settingsRepository = settingsRepository,
+                onNavigateBack = { navController.popBackStack() },
             )
         }
 

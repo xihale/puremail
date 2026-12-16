@@ -19,6 +19,7 @@
     <string name="action_mark_read">Mark read</string>
     <string name="action_archive">Archive</string>
     <string name="action_reply">Reply</string>
+    <string name="inline_reply_hint">Write a reply…</string>
     <string name="no_subject">(No subject)</string>
     <string name="unknown_sender">Unknown sender</string>
 </resources>

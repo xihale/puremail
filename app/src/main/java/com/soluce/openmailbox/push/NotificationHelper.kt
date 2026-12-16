@@ -1,6 +1,7 @@
 package com.soluce.openmailbox.push
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -10,16 +11,19 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.RemoteInput
 import androidx.core.content.ContextCompat
 import com.soluce.openmailbox.MainActivity
 import com.soluce.openmailbox.R
 import com.soluce.openmailbox.core.Account
 import com.soluce.openmailbox.core.NewMessage
 import com.soluce.openmailbox.data.UserSettings
+import java.util.Calendar
 
 /**
  * Manages Android notification channels and rich new-mail / reminder notifications
- * with inline Mark Read, Archive, and Reply actions.
+ * with per-account InboxStyle grouping, direct inline Reply (RemoteInput),
+ * Mark Read & Archive quick actions, lock-screen privacy redaction, and quiet hours.
  */
 class NotificationHelper(private val context: Context) {
 
@@ -34,6 +38,7 @@ class NotificationHelper(private val context: Context) {
             NotificationManager.IMPORTANCE_DEFAULT,
         ).apply {
             description = appContext.getString(R.string.channel_new_mail_description)
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
         }
 
         val pushServiceChannel = NotificationChannel(
@@ -73,38 +78,66 @@ class NotificationHelper(private val context: Context) {
         messages: List<NewMessage>,
         accounts: Map<String, Account>,
         settings: UserSettings,
+        currentHour: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
     ) {
         if (!settings.notificationsEnabled || !hasNotificationPermission()) return
         ensureChannels()
 
         val eligible = messages.filter { msg ->
-            msg.email.accountId !in settings.silencedAccountIds &&
-                msg.category in settings.notificationCategories
+            NotificationPolicy.shouldNotifyAccount(msg.email.accountId, msg.category, settings)
         }
         if (eligible.isEmpty()) return
 
-        for (message in eligible) {
-            postMessageNotification(message, accounts[message.email.accountId])
+        val silent = NotificationPolicy.isSilentNow(settings, currentHour)
+        val grouped: Map<String, List<NewMessage>> = if (settings.notificationGroupByAccount) {
+            eligible.groupBy { it.email.accountId }
+        } else {
+            mapOf(GROUP_NEW_MAIL to eligible)
         }
 
-        if (eligible.size > 1) {
-            val summary = NotificationCompat.Builder(appContext, CHANNEL_NEW_MAIL)
-                .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(appContext.getString(R.string.app_name))
-                .setContentText("${eligible.size} new messages")
-                .setGroup(GROUP_NEW_MAIL)
-                .setGroupSummary(true)
-                .setAutoCancel(true)
-                .build()
-            notificationManager.notify(SUMMARY_NOTIFICATION_ID, summary)
+        for ((groupId, groupMessages) in grouped) {
+            val isPerAccount = settings.notificationGroupByAccount
+            val groupKey = NotificationPolicy.groupKeyForAccount(groupId, isPerAccount)
+            val account = if (isPerAccount) accounts[groupId] else null
+
+            for (message in groupMessages) {
+                postMessageNotification(
+                    message = message,
+                    account = accounts[message.email.accountId],
+                    settings = settings,
+                    groupKey = groupKey,
+                    silent = silent,
+                    unreadCount = groupMessages.size,
+                )
+            }
+
+            if (groupMessages.size > 1) {
+                postGroupSummaryNotification(
+                    groupKey = groupKey,
+                    summaryId = NotificationPolicy.summaryNotificationIdForAccount(groupId, isPerAccount),
+                    messages = groupMessages,
+                    account = account,
+                    settings = settings,
+                    silent = silent,
+                )
+            }
         }
     }
 
-    private fun postMessageNotification(message: NewMessage, account: Account?) {
+    private fun postMessageNotification(
+        message: NewMessage,
+        account: Account?,
+        settings: UserSettings,
+        groupKey: String,
+        silent: Boolean,
+        unreadCount: Int,
+    ) {
         val email = message.email
-        val sender = email.from.firstOrNull()?.let { addr ->
+        val firstFrom = email.from.firstOrNull()
+        val sender = firstFrom?.let { addr ->
             addr.name?.takeIf { it.isNotBlank() } ?: addr.email
         } ?: appContext.getString(R.string.unknown_sender)
+        val replyAddress = (email.replyTo.firstOrNull() ?: firstFrom)
         val subject = email.subject?.takeIf { it.isNotBlank() }
             ?: appContext.getString(R.string.no_subject)
         val preview = email.preview?.takeIf { it.isNotBlank() } ?: ""
@@ -124,46 +157,6 @@ class NotificationHelper(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val markReadIntent = Intent(appContext, NotificationActionReceiver::class.java).apply {
-            action = NotificationActionReceiver.ACTION_MARK_READ
-            putExtra(EXTRA_EMAIL_ID, email.id)
-            putExtra(EXTRA_MAILBOX_ID, message.mailboxId)
-            putExtra(EXTRA_NOTIFICATION_ID, notificationId)
-        }
-        val markReadPending = PendingIntent.getBroadcast(
-            appContext,
-            notificationId + 1,
-            markReadIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
-        val archiveIntent = Intent(appContext, NotificationActionReceiver::class.java).apply {
-            action = NotificationActionReceiver.ACTION_ARCHIVE
-            putExtra(EXTRA_EMAIL_ID, email.id)
-            putExtra(EXTRA_MAILBOX_ID, message.mailboxId)
-            putExtra(EXTRA_NOTIFICATION_ID, notificationId)
-        }
-        val archivePending = PendingIntent.getBroadcast(
-            appContext,
-            notificationId + 2,
-            archiveIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
-        val replyIntent = Intent(appContext, MainActivity::class.java).apply {
-            action = ACTION_REPLY_EMAIL
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_EMAIL_ID, email.id)
-            putExtra(EXTRA_THREAD_ID, email.threadId)
-            putExtra(EXTRA_MAILBOX_ID, message.mailboxId)
-        }
-        val replyPending = PendingIntent.getActivity(
-            appContext,
-            notificationId + 3,
-            replyIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
         val bigText = if (preview.isNotEmpty()) "$subject\n$preview" else subject
         val builder = NotificationCompat.Builder(appContext, CHANNEL_NEW_MAIL)
             .setSmallIcon(R.drawable.ic_notification)
@@ -172,18 +165,166 @@ class NotificationHelper(private val context: Context) {
             .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
             .setCategory(NotificationCompat.CATEGORY_EMAIL)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setGroup(GROUP_NEW_MAIL)
+            .setGroup(groupKey)
+            .setNumber(unreadCount)
+            .setSilent(silent)
             .setAutoCancel(true)
             .setContentIntent(openPending)
-            .addAction(0, appContext.getString(R.string.action_mark_read), markReadPending)
-            .addAction(0, appContext.getString(R.string.action_archive), archivePending)
-            .addAction(0, appContext.getString(R.string.action_reply), replyPending)
 
         if (account != null) {
             builder.setSubText(account.email)
         }
 
+        if (settings.notificationPrivacyHideContent) {
+            builder
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(buildPublicRedactedNotification(count = 1))
+        }
+
+        if (settings.notificationShowQuickActions) {
+            val markReadIntent = Intent(appContext, NotificationActionReceiver::class.java).apply {
+                action = NotificationActionReceiver.ACTION_MARK_READ
+                putExtra(EXTRA_EMAIL_ID, email.id)
+                putExtra(EXTRA_MAILBOX_ID, message.mailboxId)
+                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+            }
+            val markReadPending = PendingIntent.getBroadcast(
+                appContext,
+                notificationId + 1,
+                markReadIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+
+            val archiveIntent = Intent(appContext, NotificationActionReceiver::class.java).apply {
+                action = NotificationActionReceiver.ACTION_ARCHIVE
+                putExtra(EXTRA_EMAIL_ID, email.id)
+                putExtra(EXTRA_MAILBOX_ID, message.mailboxId)
+                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+            }
+            val archivePending = PendingIntent.getBroadcast(
+                appContext,
+                notificationId + 2,
+                archiveIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+
+            val inlineReplyIntent = Intent(appContext, NotificationActionReceiver::class.java).apply {
+                action = NotificationActionReceiver.ACTION_INLINE_REPLY
+                putExtra(EXTRA_EMAIL_ID, email.id)
+                putExtra(EXTRA_THREAD_ID, email.threadId)
+                putExtra(EXTRA_MAILBOX_ID, message.mailboxId)
+                putExtra(EXTRA_ACCOUNT_ID, email.accountId)
+                putExtra(EXTRA_SENDER_EMAIL, replyAddress?.email)
+                putExtra(EXTRA_SENDER_NAME, replyAddress?.name)
+                putExtra(EXTRA_SUBJECT, email.subject)
+                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+            }
+            val mutableFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                PendingIntent.FLAG_MUTABLE
+            } else {
+                0
+            }
+            val inlineReplyPending = PendingIntent.getBroadcast(
+                appContext,
+                notificationId + 3,
+                inlineReplyIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or mutableFlag,
+            )
+
+            val remoteInput = RemoteInput.Builder(KEY_TEXT_REPLY)
+                .setLabel(appContext.getString(R.string.inline_reply_hint))
+                .build()
+
+            val replyAction = NotificationCompat.Action.Builder(
+                0,
+                appContext.getString(R.string.action_reply),
+                inlineReplyPending,
+            )
+                .addRemoteInput(remoteInput)
+                .setAllowGeneratedReplies(true)
+                .build()
+
+            builder
+                .addAction(replyAction)
+                .addAction(0, appContext.getString(R.string.action_mark_read), markReadPending)
+                .addAction(0, appContext.getString(R.string.action_archive), archivePending)
+        }
+
         notificationManager.notify(notificationId, builder.build())
+    }
+
+    private fun postGroupSummaryNotification(
+        groupKey: String,
+        summaryId: Int,
+        messages: List<NewMessage>,
+        account: Account?,
+        settings: UserSettings,
+        silent: Boolean,
+    ) {
+        val appName = appContext.getString(R.string.app_name)
+        val summaryTitle = account?.displayName?.takeIf { it.isNotBlank() }
+            ?: account?.email
+            ?: appName
+        val summaryText = "${messages.size} new messages"
+
+        val inboxStyle = NotificationCompat.InboxStyle()
+            .setBigContentTitle(summaryTitle)
+            .setSummaryText(account?.email ?: summaryText)
+
+        for (msg in messages.take(6)) {
+            val sender = msg.email.from.firstOrNull()?.let { addr ->
+                addr.name?.takeIf { it.isNotBlank() } ?: addr.email
+            } ?: appContext.getString(R.string.unknown_sender)
+            val subject = msg.email.subject?.takeIf { it.isNotBlank() }
+                ?: appContext.getString(R.string.no_subject)
+            inboxStyle.addLine("$sender: $subject")
+        }
+
+        val openAppIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openAppPending = PendingIntent.getActivity(
+            appContext,
+            summaryId,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val builder = NotificationCompat.Builder(appContext, CHANNEL_NEW_MAIL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(summaryTitle)
+            .setContentText(summaryText)
+            .setStyle(inboxStyle)
+            .setCategory(NotificationCompat.CATEGORY_EMAIL)
+            .setGroup(groupKey)
+            .setGroupSummary(true)
+            .setNumber(messages.size)
+            .setSilent(silent)
+            .setAutoCancel(true)
+            .setContentIntent(openAppPending)
+
+        if (account != null) {
+            builder.setSubText(account.email)
+        }
+
+        if (settings.notificationPrivacyHideContent) {
+            builder
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(buildPublicRedactedNotification(count = messages.size))
+        }
+
+        notificationManager.notify(summaryId, builder.build())
+    }
+
+    private fun buildPublicRedactedNotification(count: Int): Notification {
+        val appName = appContext.getString(R.string.app_name)
+        return NotificationCompat.Builder(appContext, CHANNEL_NEW_MAIL)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(NotificationPolicy.redactedTitle(appName))
+            .setContentText(NotificationPolicy.redactedText(count))
+            .setCategory(NotificationCompat.CATEGORY_EMAIL)
+            .setNumber(count)
+            .build()
     }
 
     fun notifyReminder(
@@ -238,12 +379,18 @@ class NotificationHelper(private val context: Context) {
         const val GROUP_NEW_MAIL = "com.soluce.openmailbox.NEW_MAIL"
         const val SUMMARY_NOTIFICATION_ID = 2000
 
+        const val KEY_TEXT_REPLY = "key_text_reply"
+
         const val ACTION_OPEN_THREAD = "com.soluce.openmailbox.ACTION_OPEN_THREAD"
         const val ACTION_REPLY_EMAIL = "com.soluce.openmailbox.ACTION_REPLY_EMAIL"
 
         const val EXTRA_THREAD_ID = "extra_thread_id"
         const val EXTRA_MAILBOX_ID = "extra_mailbox_id"
         const val EXTRA_EMAIL_ID = "extra_email_id"
+        const val EXTRA_ACCOUNT_ID = "extra_account_id"
+        const val EXTRA_SENDER_EMAIL = "extra_sender_email"
+        const val EXTRA_SENDER_NAME = "extra_sender_name"
+        const val EXTRA_SUBJECT = "extra_subject"
         const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
 
         fun notificationIdForEmail(emailId: String): Int =

@@ -5,11 +5,16 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
-import androidx.activity.ComponentActivity
+import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.soluce.openmailbox.core.OutgoingAttachment
@@ -18,6 +23,7 @@ import com.soluce.openmailbox.feature.compose.ComposeMode
 import com.soluce.openmailbox.navigation.AppLaunchAction
 import com.soluce.openmailbox.navigation.OpenMailboxNavGraph
 import com.soluce.openmailbox.push.NotificationHelper
+import com.soluce.openmailbox.security.AppLockOverlay
 import com.soluce.openmailbox.theme.OpenMailboxTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,7 +32,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
 
     private val pendingAction = MutableStateFlow<AppLaunchAction?>(null)
 
@@ -47,6 +53,27 @@ class MainActivity : ComponentActivity() {
         setContent {
             val settings by container.settingsRepository.settings.collectAsStateWithLifecycle()
             val action by pendingAction.collectAsStateWithLifecycle()
+            val isLocked by container.appLockManager.isLocked.collectAsStateWithLifecycle()
+
+            LaunchedEffect(settings.appLockEnabled) {
+                if (settings.appLockEnabled) {
+                    container.appLockManager.onAppForegrounded(
+                        enabled = true,
+                        timeoutSeconds = settings.appLockTimeoutSeconds,
+                    )
+                } else {
+                    container.appLockManager.unlock()
+                }
+            }
+
+            val shouldSecureWindow = settings.hideAppInRecents || (settings.appLockEnabled && isLocked)
+            LaunchedEffect(shouldSecureWindow) {
+                if (shouldSecureWindow) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
 
             OpenMailboxTheme(
                 themePreference = settings.themePreference,
@@ -54,12 +81,20 @@ class MainActivity : ComponentActivity() {
                 pureDark = settings.pureDark,
                 reduceMotion = settings.reduceMotion,
             ) {
-                OpenMailboxNavGraph(
-                    mailRepository = container.mailRepository,
-                    settingsRepository = container.settingsRepository,
-                    pendingAction = action,
-                    onActionConsumed = { pendingAction.value = null },
-                )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    OpenMailboxNavGraph(
+                        mailRepository = container.mailRepository,
+                        settingsRepository = container.settingsRepository,
+                        pendingAction = action,
+                        onActionConsumed = { pendingAction.value = null },
+                    )
+                    if (isLocked && settings.appLockEnabled) {
+                        AppLockOverlay(
+                            activity = this@MainActivity,
+                            onUnlocked = { container.appLockManager.unlock() },
+                        )
+                    }
+                }
             }
         }
     }
@@ -72,11 +107,19 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        val settings = container.settingsRepository.settings.value
+        container.appLockManager.onAppForegrounded(
+            enabled = settings.appLockEnabled,
+            timeoutSeconds = settings.appLockTimeoutSeconds,
+        )
         runCatching { container.mailRepository.onForeground() }
     }
 
     override fun onStop() {
         super.onStop()
+        if (!isChangingConfigurations) {
+            container.appLockManager.onAppBackgrounded()
+        }
         runCatching { container.mailRepository.onBackground() }
     }
 

@@ -14,6 +14,7 @@ import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MarkEmailRead
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
@@ -57,6 +58,7 @@ fun SettingsScreen(
     onOpenAccessibility: () -> Unit,
     onOpenAbout: () -> Unit,
     onOpenBackup: () -> Unit = {},
+    onOpenSecurity: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = viewModel(
         factory = SettingsViewModel.factory(mailRepository, settingsRepository),
@@ -171,15 +173,27 @@ fun SettingsScreen(
             }
 
             SectionHeader("System")
-            SectionCard(itemCount = 3) { index ->
+            SectionCard(itemCount = 4) { index ->
                 when (index) {
                     0 -> SectionItem(
+                        title = "Security & Privacy",
+                        subtitle = if (state.settings.appLockEnabled) {
+                            "App Lock on"
+                        } else if (state.settings.hideAppInRecents) {
+                            "Hidden in Recents"
+                        } else {
+                            "App Lock, biometrics & screen privacy"
+                        },
+                        icon = Icons.Rounded.Lock,
+                        onClick = onOpenSecurity,
+                    )
+                    1 -> SectionItem(
                         title = "Backup & Restore",
                         subtitle = "Encrypted .ombak export & import",
                         icon = Icons.Rounded.Backup,
                         onClick = onOpenBackup,
                     )
-                    1 -> SectionItem(
+                    2 -> SectionItem(
                         title = "Accessibility",
                         subtitle = if (state.settings.reduceMotion) "Reduce motion on" else "Motion & haptics",
                         icon = Icons.Rounded.AccessibilityNew,

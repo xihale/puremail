@@ -45,6 +45,10 @@ android {
         buildConfig = true
     }
 
+    androidResources {
+        localeFilters += listOf("en", "zh-rCN", "zh-rTW", "fr", "de", "es", "ja", "ko")
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = true
@@ -55,6 +59,7 @@ android {
                 "META-INF/LGPL2.1",
                 "META-INF/*.kotlin_module",
                 "META-INF/versions/**",
+                "META-INF/androidx/**/LICENSE.txt",
                 "DebugProbesKt.bin",
                 "kotlin-tooling-metadata.json"
             )
@@ -95,6 +100,7 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.browser)
     implementation(libs.androidx.work.runtime.ktx)
+    implementation(libs.androidx.biometric)
 
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)

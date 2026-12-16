@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -18,13 +19,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Inbox
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Quickreply
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.SwipeLeft
 import androidx.compose.material.icons.rounded.SwipeRight
@@ -59,6 +64,7 @@ import com.soluce.openmailbox.data.SettingsRepository
 import com.soluce.openmailbox.data.SwipeAction
 import com.soluce.openmailbox.data.ThemePreference
 import com.soluce.openmailbox.data.TimeFormatPreference
+import com.soluce.openmailbox.push.NotificationPolicy
 import com.soluce.openmailbox.theme.OpenMailboxSpacing
 import com.soluce.openmailbox.ui.components.SectionCard
 import com.soluce.openmailbox.ui.components.SectionHeader
@@ -388,6 +394,32 @@ fun NotificationsSettingsScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val settings = state.settings
+    var pickingQuietStart by remember { mutableStateOf(false) }
+    var pickingQuietEnd by remember { mutableStateOf(false) }
+
+    if (pickingQuietStart) {
+        HourPickerDialog(
+            title = "Quiet hours start",
+            selectedHour = settings.quietHoursStartHour,
+            onSelect = { hour ->
+                viewModel.setQuietHoursStartHour(hour)
+                pickingQuietStart = false
+            },
+            onDismiss = { pickingQuietStart = false },
+        )
+    }
+
+    if (pickingQuietEnd) {
+        HourPickerDialog(
+            title = "Quiet hours end",
+            selectedHour = settings.quietHoursEndHour,
+            onSelect = { hour ->
+                viewModel.setQuietHoursEndHour(hour)
+                pickingQuietEnd = false
+            },
+            onDismiss = { pickingQuietEnd = false },
+        )
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -442,6 +474,90 @@ fun NotificationsSettingsScreen(
                 }
             }
 
+            SectionHeader("Behavior & privacy")
+            SectionCard(itemCount = 3) { index ->
+                when (index) {
+                    0 -> SectionItem(
+                        title = "Hide content on lock screen",
+                        subtitle = "Show only \"New email\" until your device is unlocked",
+                        icon = Icons.Rounded.Lock,
+                        trailing = {
+                            Switch(
+                                checked = settings.notificationPrivacyHideContent,
+                                onCheckedChange = viewModel::setNotificationPrivacyHideContent,
+                                enabled = settings.notificationsEnabled,
+                            )
+                        },
+                    )
+                    1 -> SectionItem(
+                        title = "Group by account",
+                        subtitle = "Bundle notifications separately for each email account",
+                        icon = Icons.Rounded.Forum,
+                        trailing = {
+                            Switch(
+                                checked = settings.notificationGroupByAccount,
+                                onCheckedChange = viewModel::setNotificationGroupByAccount,
+                                enabled = settings.notificationsEnabled,
+                            )
+                        },
+                    )
+                    else -> SectionItem(
+                        title = "Quick actions",
+                        subtitle = "Inline Reply, Mark read, and Archive buttons on notifications",
+                        icon = Icons.Rounded.Quickreply,
+                        trailing = {
+                            Switch(
+                                checked = settings.notificationShowQuickActions,
+                                onCheckedChange = viewModel::setNotificationShowQuickActions,
+                                enabled = settings.notificationsEnabled,
+                            )
+                        },
+                    )
+                }
+            }
+
+            SectionHeader("Quiet hours")
+            SectionCard(itemCount = if (settings.notificationQuietHoursEnabled) 3 else 1) { index ->
+                when (index) {
+                    0 -> SectionItem(
+                        title = "Silence during quiet hours",
+                        subtitle = if (settings.notificationQuietHoursEnabled) {
+                            "${NotificationPolicy.formatHour(settings.quietHoursStartHour)} – ${NotificationPolicy.formatHour(settings.quietHoursEndHour)}"
+                        } else {
+                            "Deliver notifications silently during scheduled hours"
+                        },
+                        icon = Icons.Rounded.Bedtime,
+                        trailing = {
+                            Switch(
+                                checked = settings.notificationQuietHoursEnabled,
+                                onCheckedChange = viewModel::setNotificationQuietHoursEnabled,
+                                enabled = settings.notificationsEnabled,
+                            )
+                        },
+                    )
+                    1 -> SectionItem(
+                        title = "Start time",
+                        subtitle = NotificationPolicy.formatHour(settings.quietHoursStartHour),
+                        icon = Icons.Rounded.Schedule,
+                        onClick = if (settings.notificationsEnabled) {
+                            { pickingQuietStart = true }
+                        } else {
+                            null
+                        },
+                    )
+                    else -> SectionItem(
+                        title = "End time",
+                        subtitle = NotificationPolicy.formatHour(settings.quietHoursEndHour),
+                        icon = Icons.Rounded.Schedule,
+                        onClick = if (settings.notificationsEnabled) {
+                            { pickingQuietEnd = true }
+                        } else {
+                            null
+                        },
+                    )
+                }
+            }
+
             SectionHeader("Notify for categories")
             Surface(
                 shape = MaterialTheme.shapes.large,
@@ -490,4 +606,52 @@ fun NotificationsSettingsScreen(
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xxl))
         }
     }
+}
+
+@Composable
+private fun HourPickerDialog(
+    title: String,
+    selectedHour: Int,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        title = { Text(title, style = MaterialTheme.typography.headlineSmall) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                (0..23).forEach { hour ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(hour) }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = hour == selectedHour,
+                            onClick = { onSelect(hour) },
+                        )
+                        Text(
+                            text = NotificationPolicy.formatHour(hour),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(start = OpenMailboxSpacing.sm),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss, shape = CircleShape) {
+                Text("Close")
+            }
+        },
+    )
 }

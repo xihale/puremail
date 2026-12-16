@@ -145,6 +145,44 @@ class SettingsViewModel(
         }
     }
 
+    fun setNotificationPrivacyHideContent(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setNotificationPrivacyHideContent(enabled) }
+    }
+
+    fun setNotificationQuietHoursEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setNotificationQuietHoursEnabled(enabled) }
+    }
+
+    fun setQuietHoursStartHour(hour: Int) {
+        viewModelScope.launch { settingsRepository.setQuietHoursStartHour(hour) }
+    }
+
+    fun setQuietHoursEndHour(hour: Int) {
+        viewModelScope.launch { settingsRepository.setQuietHoursEndHour(hour) }
+    }
+
+    fun setNotificationGroupByAccount(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setNotificationGroupByAccount(enabled) }
+    }
+
+    fun setNotificationShowQuickActions(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setNotificationShowQuickActions(enabled) }
+    }
+
+    // --- Security & Privacy ---
+
+    fun setAppLockEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setAppLockEnabled(enabled) }
+    }
+
+    fun setAppLockTimeoutSeconds(seconds: Int) {
+        viewModelScope.launch { settingsRepository.setAppLockTimeoutSeconds(seconds) }
+    }
+
+    fun setHideAppInRecents(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setHideAppInRecents(enabled) }
+    }
+
     // --- Accessibility ---
 
     fun setReduceMotion(enabled: Boolean) {

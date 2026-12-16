@@ -1,6 +1,7 @@
 package com.soluce.openmailbox.push
 
 import android.content.Context
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -9,6 +10,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.work.WorkRequest
 import androidx.work.WorkerParameters
 import com.soluce.openmailbox.OpenMailboxApp
 import java.util.concurrent.TimeUnit
@@ -58,6 +60,7 @@ class SyncScheduler(private val context: Context) {
     fun schedulePeriodicSync(intervalMinutes: Long = 15L) {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
+            .setRequiresBatteryNotLow(true)
             .build()
 
         val request = PeriodicWorkRequestBuilder<SyncWorker>(
@@ -65,11 +68,16 @@ class SyncScheduler(private val context: Context) {
             repeatIntervalTimeUnit = TimeUnit.MINUTES,
         )
             .setConstraints(constraints)
+            .setBackoffCriteria(
+                BackoffPolicy.EXPONENTIAL,
+                WorkRequest.MIN_BACKOFF_MILLIS,
+                TimeUnit.MILLISECONDS,
+            )
             .build()
 
         workManager.enqueueUniquePeriodicWork(
             SyncWorker.PERIODIC_WORK_NAME,
-            ExistingPeriodicWorkPolicy.KEEP,
+            ExistingPeriodicWorkPolicy.UPDATE,
             request,
         )
     }
@@ -84,6 +92,11 @@ class SyncScheduler(private val context: Context) {
             .build()
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
             .setConstraints(constraints)
+            .setBackoffCriteria(
+                BackoffPolicy.EXPONENTIAL,
+                WorkRequest.MIN_BACKOFF_MILLIS,
+                TimeUnit.MILLISECONDS,
+            )
             .build()
         workManager.enqueueUniqueWork(
             SyncWorker.ONE_TIME_WORK_NAME,

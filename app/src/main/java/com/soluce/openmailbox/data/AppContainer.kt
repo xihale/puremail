@@ -6,6 +6,7 @@ import com.soluce.openmailbox.core.MailCoreGateway
 import com.soluce.openmailbox.core.NativeMailCoreGateway
 import com.soluce.openmailbox.push.NotificationHelper
 import com.soluce.openmailbox.push.SyncScheduler
+import com.soluce.openmailbox.security.AppLockManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,6 +25,7 @@ interface AppContainer {
     val mailRepository: MailRepository
     val notificationHelper: NotificationHelper
     val syncScheduler: SyncScheduler
+    val appLockManager: AppLockManager
 }
 
 class DefaultAppContainer(context: Context) : AppContainer {
@@ -71,5 +73,9 @@ class DefaultAppContainer(context: Context) : AppContainer {
 
     override val syncScheduler: SyncScheduler by lazy {
         SyncScheduler(appContext)
+    }
+
+    override val appLockManager: AppLockManager by lazy {
+        AppLockManager()
     }
 }

@@ -111,6 +111,17 @@ data class UserSettings(
     val inviteAnswers: Map<String, String> = emptyMap(),
     val swipeLeft: SwipeAction = SwipeAction.ARCHIVE,
     val swipeRight: SwipeAction = SwipeAction.MARK_READ,
+    // Security & Privacy
+    val appLockEnabled: Boolean = false,
+    val appLockTimeoutSeconds: Int = 0,
+    val hideAppInRecents: Boolean = false,
+    // Notification Optimization
+    val notificationPrivacyHideContent: Boolean = false,
+    val notificationQuietHoursEnabled: Boolean = false,
+    val quietHoursStartHour: Int = 22,
+    val quietHoursEndHour: Int = 7,
+    val notificationGroupByAccount: Boolean = true,
+    val notificationShowQuickActions: Boolean = true,
 )
 
 interface SettingsRepository {
@@ -183,6 +194,26 @@ interface SettingsRepository {
 
     suspend fun setSwipeLeft(action: SwipeAction) = update { it.copy(swipeLeft = action) }
     suspend fun setSwipeRight(action: SwipeAction) = update { it.copy(swipeRight = action) }
+
+    // Security & Privacy
+    suspend fun setAppLockEnabled(enabled: Boolean) = update { it.copy(appLockEnabled = enabled) }
+    suspend fun setAppLockTimeoutSeconds(seconds: Int) = update { it.copy(appLockTimeoutSeconds = seconds) }
+    suspend fun setHideAppInRecents(enabled: Boolean) = update { it.copy(hideAppInRecents = enabled) }
+
+    // Notification Optimization
+    suspend fun setNotificationPrivacyHideContent(enabled: Boolean) =
+        update { it.copy(notificationPrivacyHideContent = enabled) }
+    suspend fun setNotificationQuietHoursEnabled(enabled: Boolean) =
+        update { it.copy(notificationQuietHoursEnabled = enabled) }
+    suspend fun setQuietHoursStartHour(hour: Int) =
+        update { it.copy(quietHoursStartHour = hour.coerceIn(0, 23)) }
+    suspend fun setQuietHoursEndHour(hour: Int) =
+        update { it.copy(quietHoursEndHour = hour.coerceIn(0, 23)) }
+    suspend fun setNotificationGroupByAccount(enabled: Boolean) =
+        update { it.copy(notificationGroupByAccount = enabled) }
+    suspend fun setNotificationShowQuickActions(enabled: Boolean) =
+        update { it.copy(notificationShowQuickActions = enabled) }
+
     suspend fun resetAll() = update { UserSettings() }
 }
 

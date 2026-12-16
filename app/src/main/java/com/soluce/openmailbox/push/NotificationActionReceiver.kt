@@ -3,8 +3,11 @@ package com.soluce.openmailbox.push
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import androidx.core.app.RemoteInput
 import com.soluce.openmailbox.OpenMailboxApp
+import com.soluce.openmailbox.core.Address
 import com.soluce.openmailbox.core.Destination
+import com.soluce.openmailbox.core.Draft
 import com.soluce.openmailbox.core.Keyword
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -12,7 +15,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
- * Handles inline notification actions (Mark Read, Archive) without opening the UI.
+ * Handles inline notification actions (Mark Read, Archive, Direct Inline Reply)
+ * without opening the UI.
  */
 class NotificationActionReceiver : BroadcastReceiver() {
 
@@ -50,6 +54,60 @@ class NotificationActionReceiver : BroadcastReceiver() {
                             )
                         }
                     }
+                    ACTION_INLINE_REPLY -> {
+                        val replyText = RemoteInput.getResultsFromIntent(intent)
+                            ?.getCharSequence(NotificationHelper.KEY_TEXT_REPLY)
+                            ?.toString()
+                            ?.trim()
+                            .orEmpty()
+
+                        if (replyText.isNotEmpty()) {
+                            var accountId = intent.getStringExtra(NotificationHelper.EXTRA_ACCOUNT_ID)
+                            var senderEmail = intent.getStringExtra(NotificationHelper.EXTRA_SENDER_EMAIL)
+                            var senderName = intent.getStringExtra(NotificationHelper.EXTRA_SENDER_NAME)
+                            var subject = intent.getStringExtra(NotificationHelper.EXTRA_SUBJECT).orEmpty()
+
+                            // Fall back to loading the referenced email from the thread if extras are incomplete
+                            if (accountId.isNullOrBlank() || senderEmail.isNullOrBlank()) {
+                                val threadId = intent.getStringExtra(NotificationHelper.EXTRA_THREAD_ID)
+                                if (!threadId.isNullOrBlank()) {
+                                    val emails = runCatching {
+                                        container.mailRepository.threadEmails(threadId, mailboxId)
+                                    }.getOrDefault(emptyList())
+                                    val ref = emails.firstOrNull { it.id == emailId } ?: emails.lastOrNull()
+                                    if (ref != null) {
+                                        accountId = accountId ?: ref.accountId
+                                        val addr = ref.replyTo.firstOrNull() ?: ref.from.firstOrNull()
+                                        senderEmail = senderEmail ?: addr?.email
+                                        senderName = senderName ?: addr?.name
+                                        if (subject.isBlank()) subject = ref.subject.orEmpty()
+                                    }
+                                }
+                            }
+
+                            if (!accountId.isNullOrBlank() && !senderEmail.isNullOrBlank()) {
+                                val replySubject = if (subject.startsWith("Re:", ignoreCase = true)) {
+                                    subject
+                                } else if (subject.isBlank()) {
+                                    "Re:"
+                                } else {
+                                    "Re: $subject"
+                                }
+                                val draft = Draft(
+                                    accountId = accountId,
+                                    to = listOf(Address(name = senderName, email = senderEmail)),
+                                    subject = replySubject,
+                                    bodyText = replyText,
+                                    inReplyToEmailId = emailId,
+                                )
+                                container.mailRepository.send(draft)
+                                container.mailRepository.setKeywords(
+                                    emailIds = listOf(emailId),
+                                    add = listOf(Keyword.SEEN, Keyword.ANSWERED),
+                                )
+                            }
+                        }
+                    }
                 }
                 container.notificationHelper.cancelNotification(notificationId)
             } finally {
@@ -61,5 +119,6 @@ class NotificationActionReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_MARK_READ = "com.soluce.openmailbox.NOTIFICATION_MARK_READ"
         const val ACTION_ARCHIVE = "com.soluce.openmailbox.NOTIFICATION_ARCHIVE"
+        const val ACTION_INLINE_REPLY = "com.soluce.openmailbox.NOTIFICATION_INLINE_REPLY"
     }
 }
