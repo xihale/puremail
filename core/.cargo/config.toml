@@ -9,4 +9,6 @@ rustflags = [
     "-C", "link-arg=-fuse-ld=lld",
     "-C", "link-arg=-Wl,--gc-sections",
     "-C", "link-arg=-Wl,--icf=all",
+    "-C", "link-arg=-Wl,-z,max-page-size=16384",
+    "-C", "link-arg=-Wl,-z,common-page-size=16384",
 ]
