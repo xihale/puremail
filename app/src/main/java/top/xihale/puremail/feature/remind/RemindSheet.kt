@@ -1,5 +1,6 @@
 package top.xihale.puremail.feature.remind
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -40,7 +41,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import top.xihale.puremail.R
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import java.time.DayOfWeek
 import java.time.Instant
@@ -50,9 +53,10 @@ import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
+import java.util.Locale
 
 private data class RemindPreset(
-    val title: String,
+    @StringRes val titleRes: Int,
     val subtitle: String,
     val icon: ImageVector,
     val targetEpochMillis: Double,
@@ -92,7 +96,7 @@ fun RemindSheet(
             verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
         ) {
             Text(
-                text = "Remind me",
+                text = stringResource(R.string.remind_title),
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -101,7 +105,7 @@ fun RemindSheet(
             presets.forEach { preset ->
                 RemindOptionRow(
                     icon = preset.icon,
-                    title = preset.title,
+                    title = stringResource(preset.titleRes),
                     subtitle = preset.subtitle,
                     onClick = { onSelectRemindAt(preset.targetEpochMillis) },
                 )
@@ -109,8 +113,8 @@ fun RemindSheet(
 
             RemindOptionRow(
                 icon = Icons.Outlined.CalendarMonth,
-                title = "Pick date & time",
-                subtitle = "Custom",
+                title = stringResource(R.string.remind_pick_date_time),
+                subtitle = stringResource(R.string.remind_custom),
                 onClick = { showDatePicker = true },
             )
 
@@ -136,7 +140,7 @@ fun RemindSheet(
                             tint = MaterialTheme.colorScheme.onErrorContainer,
                         )
                         Text(
-                            text = "Clear reminder",
+                            text = stringResource(R.string.remind_clear),
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                         )
@@ -168,12 +172,12 @@ fun RemindSheet(
                     },
                     shape = CircleShape,
                 ) {
-                    Text("Next")
+                    Text(stringResource(R.string.remind_next))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDatePicker = false }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.remind_cancel))
                 }
             },
         ) {
@@ -192,7 +196,7 @@ fun RemindSheet(
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = {
                 Text(
-                    text = "Select time",
+                    text = stringResource(R.string.remind_select_time),
                     style = MaterialTheme.typography.headlineSmall,
                 )
             },
@@ -212,12 +216,12 @@ fun RemindSheet(
                     },
                     shape = CircleShape,
                 ) {
-                    Text("Set reminder")
+                    Text(stringResource(R.string.remind_set))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showTimePicker = false }) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.remind_cancel))
                 }
             },
         )
@@ -266,10 +270,10 @@ private fun RemindOptionRow(
     }
 }
 
-private val REMIND_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
-private val REMIND_DAY_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, HH:mm")
-
 private fun buildRemindPresets(): List<RemindPreset> {
+    val locale = Locale.getDefault()
+    val timeFormatter = DateTimeFormatter.ofPattern("HH:mm", locale)
+    val dayTimeFormatter = DateTimeFormatter.ofPattern("EEE, HH:mm", locale)
     val zone = ZoneId.systemDefault()
     val now = ZonedDateTime.now(zone)
 
@@ -286,26 +290,26 @@ private fun buildRemindPresets(): List<RemindPreset> {
 
     return listOf(
         RemindPreset(
-            title = "Later today",
-            subtitle = laterToday.format(REMIND_TIME_FORMATTER),
+            titleRes = R.string.remind_later_today,
+            subtitle = laterToday.format(timeFormatter),
             icon = Icons.Outlined.Schedule,
             targetEpochMillis = laterToday.toInstant().toEpochMilli().toDouble(),
         ),
         RemindPreset(
-            title = "Tomorrow",
-            subtitle = tomorrow.format(REMIND_DAY_TIME_FORMATTER),
+            titleRes = R.string.remind_tomorrow,
+            subtitle = tomorrow.format(dayTimeFormatter),
             icon = Icons.Outlined.WbSunny,
             targetEpochMillis = tomorrow.toInstant().toEpochMilli().toDouble(),
         ),
         RemindPreset(
-            title = "This weekend",
-            subtitle = nextWeekend.format(REMIND_DAY_TIME_FORMATTER),
+            titleRes = R.string.remind_this_weekend,
+            subtitle = nextWeekend.format(dayTimeFormatter),
             icon = Icons.Outlined.Weekend,
             targetEpochMillis = nextWeekend.toInstant().toEpochMilli().toDouble(),
         ),
         RemindPreset(
-            title = "Next week",
-            subtitle = nextWeek.format(REMIND_DAY_TIME_FORMATTER),
+            titleRes = R.string.remind_next_week,
+            subtitle = nextWeek.format(dayTimeFormatter),
             icon = Icons.Outlined.CalendarMonth,
             targetEpochMillis = nextWeek.toInstant().toEpochMilli().toDouble(),
         ),

@@ -57,9 +57,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import top.xihale.puremail.R
+import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.feature.accounts.launchCustomTab
@@ -102,10 +105,13 @@ fun AccountsSettingsScreen(
         topBar = {
             TopAppBar(
                 scrollBehavior = scrollBehavior,
-                title = { Text("Accounts", style = MaterialTheme.typography.titleLarge) },
+                title = { Text(stringResource(R.string.settings_accounts_title), style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.settings_back),
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -125,13 +131,13 @@ fun AccountsSettingsScreen(
             if (state.accounts.isEmpty()) {
                 EmptyState(
                     icon = Icons.Rounded.Badge,
-                    title = "No accounts yet",
-                    subtitle = "Connect an IMAP/SMTP, Google, Microsoft, Fastmail, or iCloud account.",
-                    actionLabel = "Add account",
+                    title = stringResource(R.string.account_empty_title),
+                    subtitle = stringResource(R.string.account_empty_subtitle),
+                    actionLabel = stringResource(R.string.account_add_button),
                     onAction = onAddAccount,
                 )
             } else {
-                SectionHeader("Connected accounts")
+                SectionHeader(stringResource(R.string.account_section_connected))
                 SectionCard(
                     itemCount = state.accounts.size,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -173,7 +179,7 @@ fun AccountsSettingsScreen(
                                 color = MaterialTheme.colorScheme.errorContainer,
                             ) {
                                 Text(
-                                    text = "Reconnect",
+                                    text = stringResource(R.string.account_badge_reconnect),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onErrorContainer,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -185,7 +191,7 @@ fun AccountsSettingsScreen(
                                 color = MaterialTheme.colorScheme.primaryContainer,
                             ) {
                                 Text(
-                                    text = "Default",
+                                    text = stringResource(R.string.account_badge_default),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -207,7 +213,7 @@ fun AccountsSettingsScreen(
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                    Text("Add account")
+                    Text(stringResource(R.string.account_add_button))
                 }
             }
 
@@ -251,9 +257,9 @@ fun AccountDetailSettingsScreen(
 
     if (showRemoveDialog && account != null) {
         ConfirmDialog(
-            title = "Remove account?",
-            message = "Remove ${account.email} and delete locally cached messages and credentials from this device?",
-            confirmLabel = "Remove",
+            title = stringResource(R.string.account_remove_dialog_title),
+            message = stringResource(R.string.account_remove_dialog_message, account.email),
+            confirmLabel = stringResource(R.string.account_remove_confirm),
             isDestructive = true,
             icon = Icons.Rounded.DeleteOutline,
             onConfirm = {
@@ -276,13 +282,17 @@ fun AccountDetailSettingsScreen(
                 scrollBehavior = scrollBehavior,
                 title = {
                     Text(
-                        text = account?.displayName?.ifBlank { account.email } ?: "Account",
+                        text = account?.displayName?.ifBlank { account.email }
+                            ?: stringResource(R.string.account_default_title),
                         style = MaterialTheme.typography.titleLarge,
                     )
                 },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.settings_back),
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -295,8 +305,8 @@ fun AccountDetailSettingsScreen(
         if (account == null) {
             EmptyState(
                 icon = Icons.Rounded.Badge,
-                title = "Account not found",
-                subtitle = "This account may have been removed.",
+                title = stringResource(R.string.account_not_found_title),
+                subtitle = stringResource(R.string.account_not_found_subtitle),
                 modifier = Modifier.padding(innerPadding),
             )
             return@Scaffold
@@ -304,6 +314,12 @@ fun AccountDetailSettingsScreen(
 
         val needsAuth = account.id in state.authRequiredAccountIds
         val isDefault = state.settings.defaultAccountId == account.id
+        val authLabel = when (account.authentication) {
+            Authentication.GOOGLE -> stringResource(R.string.account_auth_type_google)
+            Authentication.MICROSOFT -> stringResource(R.string.account_auth_type_microsoft)
+            Authentication.PASSWORD -> stringResource(R.string.account_auth_type_password)
+            Authentication.SERVER -> stringResource(R.string.account_auth_type_server)
+        }
 
         Column(
             modifier = Modifier
@@ -332,12 +348,12 @@ fun AccountDetailSettingsScreen(
                         Spacer(modifier = Modifier.width(OpenMailboxSpacing.md))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Authentication expired",
+                                text = stringResource(R.string.account_auth_expired_title),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                             )
                             Text(
-                                text = "Reconnect this account to resume syncing.",
+                                text = stringResource(R.string.account_auth_expired_subtitle),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                             )
@@ -348,13 +364,13 @@ fun AccountDetailSettingsScreen(
                         ) {
                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Reconnect")
+                            Text(stringResource(R.string.account_badge_reconnect))
                         }
                     }
                 }
             }
 
-            SectionHeader("Profile")
+            SectionHeader(stringResource(R.string.account_section_profile))
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -381,7 +397,7 @@ fun AccountDetailSettingsScreen(
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                             Text(
-                                text = "Auth: ${account.authentication.name.lowercase().replaceFirstChar { it.uppercase() }}",
+                                text = stringResource(R.string.account_auth_label, authLabel),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -395,7 +411,7 @@ fun AccountDetailSettingsScreen(
                         OutlinedTextField(
                             value = displayName,
                             onValueChange = { displayName = it },
-                            label = { Text("Display name") },
+                            label = { Text(stringResource(R.string.account_display_name_label)) },
                             singleLine = true,
                             shape = MaterialTheme.shapes.small,
                             modifier = Modifier.weight(1f),
@@ -405,12 +421,12 @@ fun AccountDetailSettingsScreen(
                             enabled = displayName.isNotBlank() && displayName != account.displayName,
                             shape = CircleShape,
                         ) {
-                            Text("Save")
+                            Text(stringResource(R.string.settings_save))
                         }
                     }
 
                     Text(
-                        text = "Account color",
+                        text = stringResource(R.string.account_color_label),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -441,7 +457,7 @@ fun AccountDetailSettingsScreen(
                                 if (selected) {
                                     Icon(
                                         imageVector = Icons.Rounded.Check,
-                                        contentDescription = "Selected color",
+                                        contentDescription = stringResource(R.string.account_color_selected_cd),
                                         tint = Color.White,
                                         modifier = Modifier.size(18.dp),
                                     )
@@ -452,28 +468,36 @@ fun AccountDetailSettingsScreen(
                 }
             }
 
-            SectionHeader("Configuration")
+            SectionHeader(stringResource(R.string.account_section_configuration))
             SectionCard(
                 itemCount = 3,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
                     0 -> SectionItem(
-                        title = "Identity & Signature",
+                        title = stringResource(R.string.account_identity_title),
                         subtitle = state.settings.signatures[account.id]?.take(40)?.ifBlank { null }
-                            ?: "Edit signature & send-as aliases",
+                            ?: stringResource(R.string.account_identity_subtitle),
                         icon = Icons.Rounded.Badge,
                         onClick = { onOpenIdentity(account.id) },
                     )
                     1 -> SectionItem(
-                        title = "Server settings",
+                        title = stringResource(R.string.account_servers_title),
                         subtitle = "${account.imap.host} · ${account.smtp.host}",
                         icon = Icons.Rounded.Dns,
                         onClick = { onOpenServers(account.id) },
                     )
                     else -> SectionItem(
-                        title = if (isDefault) "Default sending account" else "Set as default account",
-                        subtitle = if (isDefault) "Used when composing new messages" else "Use for new messages by default",
+                        title = if (isDefault) {
+                            stringResource(R.string.account_default_sending_title)
+                        } else {
+                            stringResource(R.string.account_set_default_title)
+                        },
+                        subtitle = if (isDefault) {
+                            stringResource(R.string.account_default_sending_subtitle)
+                        } else {
+                            stringResource(R.string.account_set_default_subtitle)
+                        },
                         icon = Icons.Rounded.Star,
                         onClick = if (isDefault) null else {
                             { viewModel.setDefaultAccountId(account.id) }
@@ -498,7 +522,7 @@ fun AccountDetailSettingsScreen(
             ) {
                 Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                Text("Remove account")
+                Text(stringResource(R.string.account_remove_button))
             }
 
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xxl))

@@ -163,13 +163,13 @@ class NotificationHelper(private val context: Context) {
         )
 
         val contentText = if (extractedOtp != null) {
-            "Code: ${extractedOtp.code} · $subject"
+            appContext.getString(R.string.notif_otp_content_text, extractedOtp.code, subject)
         } else {
             subject
         }
         val bigText = buildString {
             if (extractedOtp != null) {
-                append("Code: ")
+                append(appContext.getString(R.string.notif_otp_prefix))
                 append(extractedOtp.code)
                 if (!extractedOtp.expiryHint.isNullOrBlank()) {
                     append(" (")
@@ -220,7 +220,11 @@ class NotificationHelper(private val context: Context) {
                 copyOtpIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            builder.addAction(0, "Copy ${extractedOtp.code}", copyOtpPending)
+            builder.addAction(
+                0,
+                appContext.getString(R.string.notif_action_copy_otp, extractedOtp.code),
+                copyOtpPending,
+            )
         }
 
         if (settings.notificationShowQuickActions) {
@@ -310,7 +314,7 @@ class NotificationHelper(private val context: Context) {
         val summaryTitle = account?.displayName?.takeIf { it.isNotBlank() }
             ?: account?.email
             ?: appName
-        val summaryText = "${messages.size} new messages"
+        val summaryText = appContext.getString(R.string.notif_summary_new_messages, messages.size)
 
         val inboxStyle = NotificationCompat.InboxStyle()
             .setBigContentTitle(summaryTitle)
@@ -363,10 +367,15 @@ class NotificationHelper(private val context: Context) {
 
     private fun buildPublicRedactedNotification(count: Int): Notification {
         val appName = appContext.getString(R.string.app_name)
+        val redactedText = if (count <= 1) {
+            appContext.getString(R.string.notif_redacted_single)
+        } else {
+            appContext.getString(R.string.notif_redacted_multiple, count)
+        }
         return NotificationCompat.Builder(appContext, CHANNEL_NEW_MAIL)
             .setSmallIcon(R.drawable.ic_stat_puremail)
             .setContentTitle(NotificationPolicy.redactedTitle(appName))
-            .setContentText(NotificationPolicy.redactedText(count))
+            .setContentText(redactedText)
             .setCategory(NotificationCompat.CATEGORY_EMAIL)
             .setNumber(count)
             .build()
@@ -397,7 +406,7 @@ class NotificationHelper(private val context: Context) {
 
         val notification = NotificationCompat.Builder(appContext, CHANNEL_REMINDERS)
             .setSmallIcon(R.drawable.ic_stat_puremail)
-            .setContentTitle("Reminder: $sender")
+            .setContentTitle(appContext.getString(R.string.notif_reminder_title, sender))
             .setContentText(subject.ifBlank { appContext.getString(R.string.no_subject) })
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_HIGH)

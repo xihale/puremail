@@ -53,9 +53,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
@@ -129,7 +131,7 @@ fun MailboxesDrawerContent(
                     NavigationDrawerItem(
                         label = {
                             Text(
-                                text = "Unified Inbox",
+                                text = stringResource(R.string.drawer_unified_inbox),
                                 style = MaterialTheme.typography.labelLarge,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -246,7 +248,7 @@ fun MailboxesDrawerContent(
                 NavigationDrawerItem(
                     label = {
                         Text(
-                            text = "Add Account",
+                            text = stringResource(R.string.drawer_add_account),
                             style = MaterialTheme.typography.labelLarge,
                         )
                     },
@@ -265,7 +267,7 @@ fun MailboxesDrawerContent(
                 NavigationDrawerItem(
                     label = {
                         Text(
-                            text = "Settings",
+                            text = stringResource(R.string.drawer_settings),
                             style = MaterialTheme.typography.labelLarge,
                         )
                     },
@@ -312,7 +314,7 @@ private fun DrawerHeader(
         ) {
             PureMailLogo(size = 30.dp)
             Text(
-                text = "PureMail",
+                text = stringResource(R.string.drawer_app_name),
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -355,7 +357,7 @@ private fun SyncStatusPill(state: AggregateSyncState) {
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = "Syncing",
+                        text = stringResource(R.string.drawer_sync_syncing),
                         style = MaterialTheme.typography.labelSmall,
                         color = contentColor,
                     )
@@ -368,7 +370,7 @@ private fun SyncStatusPill(state: AggregateSyncState) {
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
-                        text = "Offline",
+                        text = stringResource(R.string.drawer_sync_offline),
                         style = MaterialTheme.typography.labelSmall,
                         color = contentColor,
                     )
@@ -381,7 +383,7 @@ private fun SyncStatusPill(state: AggregateSyncState) {
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
-                        text = "Sync error",
+                        text = stringResource(R.string.drawer_sync_error),
                         style = MaterialTheme.typography.labelSmall,
                         color = contentColor,
                     )
@@ -394,7 +396,7 @@ private fun SyncStatusPill(state: AggregateSyncState) {
                             .background(MaterialTheme.colorScheme.primary),
                     )
                     Text(
-                        text = "Synced",
+                        text = stringResource(R.string.drawer_sync_synced),
                         style = MaterialTheme.typography.labelSmall,
                         color = contentColor,
                     )
@@ -448,7 +450,9 @@ private fun AccountSectionHeader(
         }
         Icon(
             imageVector = if (isCollapsed) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess,
-            contentDescription = if (isCollapsed) "Expand folders" else "Collapse folders",
+            contentDescription = stringResource(
+                if (isCollapsed) R.string.drawer_cd_expand_folders else R.string.drawer_cd_collapse_folders,
+            ),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -477,7 +481,7 @@ private fun ReconnectAccountBanner(
                 modifier = Modifier.size(18.dp),
             )
             Text(
-                text = "Sign in required · Tap to reconnect",
+                text = stringResource(R.string.drawer_reconnect_banner),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onErrorContainer,
             )

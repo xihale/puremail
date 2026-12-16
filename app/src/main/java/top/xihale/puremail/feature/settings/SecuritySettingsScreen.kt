@@ -43,11 +43,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import top.xihale.puremail.PureMailApp
+import top.xihale.puremail.R
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.security.AppLockManager
@@ -110,10 +112,13 @@ fun SecuritySettingsScreen(
         topBar = {
             TopAppBar(
                 scrollBehavior = scrollBehavior,
-                title = { Text("Security & Privacy", style = MaterialTheme.typography.titleLarge) },
+                title = { Text(stringResource(R.string.settings_security_title), style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.settings_back),
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -130,18 +135,18 @@ fun SecuritySettingsScreen(
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState()),
         ) {
-            SectionHeader("App lock")
+            SectionHeader(stringResource(R.string.security_section_app_lock))
             SectionCard(
                 itemCount = 2,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
                     0 -> SectionItem(
-                        title = "Require authentication",
+                        title = stringResource(R.string.security_require_auth_title),
                         subtitle = if (canAuthenticate) {
-                            "Use fingerprint, face, or device PIN to unlock PureMail"
+                            stringResource(R.string.security_require_auth_subtitle)
                         } else {
-                            "Set up a screen lock or biometric in Android Settings first"
+                            stringResource(R.string.security_require_auth_unavailable)
                         },
                         icon = Icons.Rounded.Fingerprint,
                         trailing = {
@@ -155,8 +160,8 @@ fun SecuritySettingsScreen(
                                     } else if (activity != null && canAuthenticate) {
                                         BiometricAuthenticator.authenticate(
                                             activity = activity,
-                                            title = "Enable App Lock",
-                                            subtitle = "Confirm your identity to turn on App Lock",
+                                            title = context.getString(R.string.security_enable_lock_prompt_title),
+                                            subtitle = context.getString(R.string.security_enable_lock_prompt_subtitle),
                                             onSuccess = {
                                                 appLockManager.unlock()
                                                 viewModel.setAppLockEnabled(true)
@@ -170,7 +175,7 @@ fun SecuritySettingsScreen(
                                     } else {
                                         scope.launch {
                                             snackbarHostState.showSnackbar(
-                                                "No biometric or device screen lock configured",
+                                                context.getString(R.string.security_no_biometric_snackbar),
                                             )
                                         }
                                     }
@@ -179,8 +184,8 @@ fun SecuritySettingsScreen(
                         },
                     )
                     else -> SectionItem(
-                        title = "Auto-lock timeout",
-                        subtitle = AppLockManager.timeoutLabel(settings.appLockTimeoutSeconds),
+                        title = stringResource(R.string.security_auto_lock_timeout_title),
+                        subtitle = lockTimeoutLabel(settings.appLockTimeoutSeconds),
                         icon = Icons.Rounded.Timer,
                         onClick = if (settings.appLockEnabled) {
                             { showTimeoutDialog = true }
@@ -191,14 +196,14 @@ fun SecuritySettingsScreen(
                 }
             }
 
-            SectionHeader("Screen privacy")
+            SectionHeader(stringResource(R.string.security_section_screen_privacy))
             SectionCard(
                 itemCount = 1,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
                 SectionItem(
-                    title = "Hide app in Recents",
-                    subtitle = "Block screenshots and hide message previews in the app switcher",
+                    title = stringResource(R.string.security_hide_recents_title),
+                    subtitle = stringResource(R.string.security_hide_recents_subtitle),
                     icon = Icons.Rounded.VisibilityOff,
                     trailing = {
                         Switch(
@@ -224,7 +229,7 @@ private fun LockTimeoutPickerDialog(
         onDismissRequest = onDismiss,
         shape = MaterialTheme.shapes.extraLarge,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        title = { Text("Auto-lock timeout", style = MaterialTheme.typography.headlineSmall) },
+        title = { Text(stringResource(R.string.security_auto_lock_timeout_title), style = MaterialTheme.typography.headlineSmall) },
         text = {
             Column {
                 AppLockManager.TIMEOUT_OPTIONS_SECONDS.forEach { seconds ->
@@ -240,7 +245,7 @@ private fun LockTimeoutPickerDialog(
                             onClick = { onSelect(seconds) },
                         )
                         Text(
-                            text = AppLockManager.timeoutLabel(seconds),
+                            text = lockTimeoutLabel(seconds),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(start = OpenMailboxSpacing.sm),
@@ -251,10 +256,19 @@ private fun LockTimeoutPickerDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss, shape = CircleShape) {
-                Text("Close")
+                Text(stringResource(R.string.settings_close))
             }
         },
     )
+}
+
+@Composable
+private fun lockTimeoutLabel(seconds: Int): String = when (seconds) {
+    0 -> stringResource(R.string.security_timeout_immediately)
+    60 -> stringResource(R.string.security_timeout_1_min)
+    300 -> stringResource(R.string.security_timeout_5_min)
+    900 -> stringResource(R.string.security_timeout_15_min)
+    else -> stringResource(R.string.security_timeout_seconds, seconds)
 }
 
 private tailrec fun Context.findFragmentActivity(): FragmentActivity? = when (this) {

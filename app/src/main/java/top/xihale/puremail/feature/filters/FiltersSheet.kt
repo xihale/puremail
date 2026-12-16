@@ -1,5 +1,6 @@
 package top.xihale.puremail.feature.filters
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,18 +39,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.data.FilterCriteria
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
 import java.util.concurrent.TimeUnit
 
-private enum class DateRangePreset(val label: String, val days: Long?) {
-    ANY("Any time", null),
-    TODAY("Last 24h", 1L),
-    WEEK("Last 7 days", 7L),
-    MONTH("Last 30 days", 30L),
+private enum class DateRangePreset(@StringRes val labelRes: Int, val days: Long?) {
+    ANY(R.string.filter_date_any, null),
+    TODAY(R.string.filter_date_today, 1L),
+    WEEK(R.string.filter_date_week, 7L),
+    MONTH(R.string.filter_date_month, 30L),
 }
 
 /**
@@ -85,14 +88,14 @@ fun FiltersSheet(
             verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.lg),
         ) {
             Text(
-                text = "Filter conversations",
+                text = stringResource(R.string.filter_title),
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
 
             Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm)) {
                 Text(
-                    text = "Attributes",
+                    text = stringResource(R.string.filter_section_attributes),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -103,7 +106,7 @@ fun FiltersSheet(
                     FilterChip(
                         selected = criteria.unread,
                         onClick = { criteria = criteria.copy(unread = !criteria.unread) },
-                        label = { Text("Unread") },
+                        label = { Text(stringResource(R.string.filter_unread)) },
                         leadingIcon = {
                             Icon(
                                 imageVector = if (criteria.unread) Icons.Outlined.Check else Icons.Outlined.MarkEmailUnread,
@@ -116,7 +119,7 @@ fun FiltersSheet(
                     FilterChip(
                         selected = criteria.flagged,
                         onClick = { criteria = criteria.copy(flagged = !criteria.flagged) },
-                        label = { Text("Flagged") },
+                        label = { Text(stringResource(R.string.filter_flagged)) },
                         leadingIcon = {
                             Icon(
                                 imageVector = if (criteria.flagged) Icons.Outlined.Check else Icons.Outlined.StarOutline,
@@ -129,7 +132,7 @@ fun FiltersSheet(
                     FilterChip(
                         selected = criteria.toMe,
                         onClick = { criteria = criteria.copy(toMe = !criteria.toMe) },
-                        label = { Text("To Me") },
+                        label = { Text(stringResource(R.string.filter_to_me)) },
                         leadingIcon = {
                             Icon(
                                 imageVector = if (criteria.toMe) Icons.Outlined.Check else Icons.Outlined.PersonOutline,
@@ -142,7 +145,7 @@ fun FiltersSheet(
                     FilterChip(
                         selected = criteria.ccMe,
                         onClick = { criteria = criteria.copy(ccMe = !criteria.ccMe) },
-                        label = { Text("CC Me") },
+                        label = { Text(stringResource(R.string.filter_cc_me)) },
                         leadingIcon = if (criteria.ccMe) {
                             {
                                 Icon(
@@ -159,7 +162,7 @@ fun FiltersSheet(
                     FilterChip(
                         selected = criteria.withAttachment,
                         onClick = { criteria = criteria.copy(withAttachment = !criteria.withAttachment) },
-                        label = { Text("Attachments") },
+                        label = { Text(stringResource(R.string.filter_attachments)) },
                         leadingIcon = {
                             Icon(
                                 imageVector = if (criteria.withAttachment) Icons.Outlined.Check else Icons.Outlined.AttachFile,
@@ -174,7 +177,7 @@ fun FiltersSheet(
 
             Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm)) {
                 Text(
-                    text = "Date",
+                    text = stringResource(R.string.filter_section_date),
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -193,7 +196,7 @@ fun FiltersSheet(
                                 }
                                 criteria = criteria.copy(since = sinceMs)
                             },
-                            label = { Text(preset.label) },
+                            label = { Text(stringResource(preset.labelRes)) },
                             shape = MaterialTheme.shapes.extraSmall,
                         )
                     }
@@ -203,7 +206,7 @@ fun FiltersSheet(
             if (accounts.size > 1) {
                 Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm)) {
                     Text(
-                        text = "Accounts",
+                        text = stringResource(R.string.filter_section_accounts),
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -253,14 +256,14 @@ fun FiltersSheet(
                     shape = CircleShape,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text("Reset")
+                    Text(stringResource(R.string.filter_reset))
                 }
                 Button(
                     onClick = { onApply(criteria) },
                     shape = CircleShape,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text("Apply")
+                    Text(stringResource(R.string.filter_apply))
                 }
             }
         }

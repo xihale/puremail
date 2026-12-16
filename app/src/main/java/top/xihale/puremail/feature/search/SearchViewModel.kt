@@ -1,9 +1,11 @@
 package top.xihale.puremail.feature.search
 
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.SearchHit
@@ -26,6 +28,7 @@ data class SearchUiState(
     val isSearching: Boolean = false,
     val scopeToMailboxId: String? = null,
     val errorMessage: String? = null,
+    @StringRes val errorMessageResId: Int? = null,
 )
 
 class SearchViewModel(
@@ -46,7 +49,7 @@ class SearchViewModel(
     private var searchJob: Job? = null
 
     fun onQueryChange(newQuery: String) {
-        _uiState.update { it.copy(query = newQuery, errorMessage = null) }
+        _uiState.update { it.copy(query = newQuery, errorMessage = null, errorMessageResId = null) }
         searchJob?.cancel()
         if (newQuery.isBlank()) {
             _uiState.update { it.copy(results = emptyList(), isSearching = false) }
@@ -61,7 +64,7 @@ class SearchViewModel(
     fun submitQuery(queryOverride: String? = null) {
         val raw = (queryOverride ?: _uiState.value.query).trim()
         if (raw.isEmpty()) return
-        _uiState.update { it.copy(query = raw, errorMessage = null) }
+        _uiState.update { it.copy(query = raw, errorMessage = null, errorMessageResId = null) }
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             executeSearch(raw, recordRecent = true)
@@ -98,11 +101,11 @@ class SearchViewModel(
 
     fun clearQuery() {
         searchJob?.cancel()
-        _uiState.update { it.copy(query = "", results = emptyList(), isSearching = false, errorMessage = null) }
+        _uiState.update { it.copy(query = "", results = emptyList(), isSearching = false, errorMessage = null, errorMessageResId = null) }
     }
 
     private suspend fun executeSearch(query: String, recordRecent: Boolean) {
-        _uiState.update { it.copy(isSearching = true, errorMessage = null) }
+        _uiState.update { it.copy(isSearching = true, errorMessage = null, errorMessageResId = null) }
         val mailboxIds = _uiState.value.scopeToMailboxId?.let { listOf(it) } ?: emptyList()
         runCatching {
             mailRepository.search(query = query, limit = 50, mailboxIds = mailboxIds)
@@ -125,6 +128,7 @@ class SearchViewModel(
                 it.copy(
                     isSearching = false,
                     errorMessage = err.message ?: "Search failed",
+                    errorMessageResId = if (err.message.isNullOrBlank()) R.string.search_failed else null,
                 )
             }
         }

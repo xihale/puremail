@@ -1,9 +1,11 @@
 package top.xihale.puremail.feature.thread
 
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.EmailSummary
@@ -33,6 +35,10 @@ sealed interface ThreadEvent {
     data object NavigateBack : ThreadEvent
     data class OpenUrl(val url: String) : ThreadEvent
     data class ShowMessage(val message: String) : ThreadEvent
+    data class ShowMessageRes(
+        @StringRes val resId: Int,
+        val categoryArg: Category? = null,
+    ) : ThreadEvent
     data class ShareSourceFile(val path: String) : ThreadEvent
 }
 
@@ -50,6 +56,7 @@ data class ThreadUiState(
     val reminder: ThreadReminder = ThreadReminder(),
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
+    @StringRes val errorMessageRes: Int? = null,
     val showRemindSheet: Boolean = false,
     val showMoveSheet: Boolean = false,
     val showCategorySheet: Boolean = false,
@@ -87,7 +94,7 @@ class ThreadViewModel(
     fun loadThread() {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, errorMessageRes = null) }
             runCatching {
                 withContext(ioDispatcher) {
                     coroutineScope {
@@ -115,6 +122,7 @@ class ThreadViewModel(
                         reminder = reminder,
                         isLoading = false,
                         errorMessage = null,
+                        errorMessageRes = null,
                     )
                 }
                 // Mark unseen messages as read on IO
@@ -132,7 +140,8 @@ class ThreadViewModel(
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = err.message ?: "Failed to load conversation",
+                        errorMessage = err.message,
+                        errorMessageRes = if (err.message == null) R.string.thread_error_load_conversation else null,
                     )
                 }
             }
@@ -179,7 +188,16 @@ class ThreadViewModel(
         _uiState.update { it.copy(remoteImagesAllowedIds = it.remoteImagesAllowedIds + emailId) }
     }
 
-    fun archive() {
+    private fun emitError(err: Throwable, @StringRes fallbackResId: Int) {
+        val message = err.message
+        if (message != null) {
+            _events.tryEmit(ThreadEvent.ShowMessage(message))
+        } else {
+            _events.tryEmit(ThreadEvent.ShowMessageRes(fallbackResId))
+        }
+    }
+
+    fun archive(undoMessage: String = "Conversation archived") {
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {
@@ -187,18 +205,18 @@ class ThreadViewModel(
                         mailboxId = mailboxId,
                         threadId = threadId,
                         destination = Destination.Archive,
-                        undoMessage = "Conversation archived",
+                        undoMessage = undoMessage,
                     )
                 }
             }.onSuccess {
                 _events.tryEmit(ThreadEvent.NavigateBack)
             }.onFailure { err ->
-                _events.tryEmit(ThreadEvent.ShowMessage(err.message ?: "Archive failed"))
+                emitError(err, R.string.thread_error_archive)
             }
         }
     }
 
-    fun delete() {
+    fun delete(undoMessage: String = "Moved to Trash") {
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {
@@ -206,13 +224,13 @@ class ThreadViewModel(
                         mailboxId = mailboxId,
                         threadId = threadId,
                         destination = Destination.Trash,
-                        undoMessage = "Moved to Trash",
+                        undoMessage = undoMessage,
                     )
                 }
             }.onSuccess {
                 _events.tryEmit(ThreadEvent.NavigateBack)
             }.onFailure { err ->
-                _events.tryEmit(ThreadEvent.ShowMessage(err.message ?: "Delete failed"))
+                emitError(err, R.string.thread_error_delete)
             }
         }
     }
@@ -226,7 +244,7 @@ class ThreadViewModel(
             }.onSuccess {
                 _events.tryEmit(ThreadEvent.NavigateBack)
             }.onFailure { err ->
-                _events.tryEmit(ThreadEvent.ShowMessage(err.message ?: "Failed to mark unread"))
+                emitError(err, R.string.thread_error_mark_unread)
             }
         }
     }
@@ -250,7 +268,7 @@ class ThreadViewModel(
                     )
                 }
             }.onFailure { err ->
-                _events.tryEmit(ThreadEvent.ShowMessage(err.message ?: "Failed to update flag"))
+                emitError(err, R.string.thread_error_update_flag)
             }
         }
     }
@@ -269,7 +287,7 @@ class ThreadViewModel(
                     }
                     when (outcome) {
                         is UnsubscribeOutcome.Done -> {
-                            _events.tryEmit(ThreadEvent.ShowMessage("Unsubscribed"))
+                            _events.tryEmit(ThreadEvent.ShowMessageRes(R.string.thread_unsubscribed))
                         }
                         is UnsubscribeOutcome.OpenInBrowser -> {
                             _events.tryEmit(ThreadEvent.OpenUrl(outcome.url))
@@ -278,7 +296,7 @@ class ThreadViewModel(
                 }
                 .onFailure { err ->
                     _uiState.update { it.copy(unsubscribingEmailId = null) }
-                    _events.tryEmit(ThreadEvent.ShowMessage(err.message ?: "Unsubscribe failed"))
+                    emitError(err, R.string.thread_error_unsubscribe)
                 }
         }
     }
@@ -287,11 +305,11 @@ class ThreadViewModel(
         viewModelScope.launch {
             settingsRepository.setInviteAnswer(emailId, answer)
             _events.tryEmit(
-                ThreadEvent.ShowMessage(
+                ThreadEvent.ShowMessageRes(
                     when (answer) {
-                        "ACCEPTED" -> "Marked as Accepted"
-                        "TENTATIVE" -> "Marked as Maybe"
-                        else -> "Marked as Declined"
+                        "ACCEPTED" -> R.string.thread_invite_marked_accepted
+                        "TENTATIVE" -> R.string.thread_invite_marked_maybe
+                        else -> R.string.thread_invite_marked_declined
                     },
                 ),
             )
@@ -311,7 +329,7 @@ class ThreadViewModel(
             }.onSuccess {
                 _events.tryEmit(ThreadEvent.NavigateBack)
             }.onFailure { err ->
-                _events.tryEmit(ThreadEvent.ShowMessage(err.message ?: "Move failed"))
+                emitError(err, R.string.thread_error_move)
             }
         }
     }
@@ -328,9 +346,14 @@ class ThreadViewModel(
                     mailRepository.setSenderCategory(sender, category)
                 }
             }.onSuccess {
-                _events.tryEmit(ThreadEvent.ShowMessage("Sender moved to ${category.name.lowercase().replaceFirstChar { it.uppercase() }}"))
+                _events.tryEmit(
+                    ThreadEvent.ShowMessageRes(
+                        resId = R.string.thread_sender_moved_to_category,
+                        categoryArg = category,
+                    ),
+                )
             }.onFailure { err ->
-                _events.tryEmit(ThreadEvent.ShowMessage(err.message ?: "Failed to update category"))
+                emitError(err, R.string.thread_error_update_category)
             }
         }
     }
@@ -350,9 +373,9 @@ class ThreadViewModel(
                 _uiState.update {
                     it.copy(reminder = ThreadReminder(remindAt = remindAtEpochMillis, reminded = false))
                 }
-                _events.tryEmit(ThreadEvent.ShowMessage("Reminder set"))
+                _events.tryEmit(ThreadEvent.ShowMessageRes(R.string.thread_reminder_set))
             }.onFailure { err ->
-                _events.tryEmit(ThreadEvent.ShowMessage(err.message ?: "Failed to set reminder"))
+                emitError(err, R.string.thread_error_set_reminder)
             }
         }
     }
@@ -366,9 +389,9 @@ class ThreadViewModel(
                 }
             }.onSuccess {
                 _uiState.update { it.copy(reminder = ThreadReminder()) }
-                _events.tryEmit(ThreadEvent.ShowMessage("Reminder cleared"))
+                _events.tryEmit(ThreadEvent.ShowMessageRes(R.string.thread_reminder_cleared))
             }.onFailure { err ->
-                _events.tryEmit(ThreadEvent.ShowMessage(err.message ?: "Failed to clear reminder"))
+                emitError(err, R.string.thread_error_clear_reminder)
             }
         }
     }
@@ -383,7 +406,7 @@ class ThreadViewModel(
             }.onSuccess { path ->
                 _events.tryEmit(ThreadEvent.ShareSourceFile(path))
             }.onFailure { err ->
-                _events.tryEmit(ThreadEvent.ShowMessage(err.message ?: "Failed to export message source"))
+                emitError(err, R.string.thread_error_export_source)
             }
         }
     }

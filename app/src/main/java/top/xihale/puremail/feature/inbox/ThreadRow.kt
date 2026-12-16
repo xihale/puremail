@@ -60,12 +60,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.text.HtmlCompat
+import top.xihale.puremail.R
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.TimeFormatPreference
@@ -190,12 +192,20 @@ private fun ThreadRowContent(
     }
     val unreadAccentColor = MaterialTheme.colorScheme.primary
 
-    val senderName = remember(thread.latest.from) { primarySenderLabel(thread.latest.from) }
-    val senderEmail = remember(thread.latest.from) { primarySenderEmail(thread.latest.from) }
-    val timestamp = remember(thread.lastReceivedAt, timeFormat) {
-        formatThreadTimestamp(thread.lastReceivedAt, timeFormat = timeFormat)
+    val unknownSender = stringResource(R.string.inbox_unknown_sender)
+    val yesterdayLabel = stringResource(R.string.inbox_yesterday)
+    val senderName = remember(thread.latest.from, unknownSender) {
+        primarySenderLabel(thread.latest.from, unknownLabel = unknownSender)
     }
-    val subject = thread.latest.subject?.takeIf { it.isNotBlank() } ?: "(No subject)"
+    val senderEmail = remember(thread.latest.from) { primarySenderEmail(thread.latest.from) }
+    val timestamp = remember(thread.lastReceivedAt, timeFormat, yesterdayLabel) {
+        formatThreadTimestamp(
+            thread.lastReceivedAt,
+            timeFormat = timeFormat,
+            yesterdayLabel = yesterdayLabel,
+        )
+    }
+    val subject = thread.latest.subject?.takeIf { it.isNotBlank() } ?: stringResource(R.string.inbox_no_subject)
     val preview = remember(thread.latest.preview) { cleanPreviewSnippet(thread.latest.preview) }
     val extractedCode = remember(thread.latest.subject, preview) {
         VerificationCodeExtractor.extract(
@@ -247,7 +257,7 @@ private fun ThreadRowContent(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Check,
-                        contentDescription = "Selected",
+                        contentDescription = stringResource(R.string.inbox_cd_selected),
                         tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(22.dp),
                     )
@@ -372,7 +382,7 @@ private fun ThreadRowContent(
                             if (thread.remindAt != null || thread.reminded) {
                                 Icon(
                                     imageVector = Icons.Outlined.Alarm,
-                                    contentDescription = "Reminder set",
+                                    contentDescription = stringResource(R.string.inbox_cd_reminder_set),
                                     tint = MaterialTheme.colorScheme.tertiary,
                                     modifier = Modifier.size(16.dp),
                                 )
@@ -380,7 +390,7 @@ private fun ThreadRowContent(
                             if (thread.hasAttachment) {
                                 Icon(
                                     imageVector = Icons.Outlined.AttachFile,
-                                    contentDescription = "Has attachment",
+                                    contentDescription = stringResource(R.string.inbox_cd_has_attachment),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(16.dp),
                                 )
@@ -423,7 +433,9 @@ private fun ThreadRowContent(
                     ) {
                         Icon(
                             imageVector = if (thread.isFlagged) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                            contentDescription = if (thread.isFlagged) "Unflag" else "Flag",
+                            contentDescription = stringResource(
+                                if (thread.isFlagged) R.string.inbox_cd_unflag else R.string.inbox_cd_flag,
+                            ),
                             tint = if (thread.isFlagged) {
                                 Color(0xFFF5B400)
                             } else {
@@ -470,11 +482,26 @@ private fun SwipeBackground(
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = action.name,
+            contentDescription = swipeActionContentDescription(action, isUnread),
             tint = tintColor,
             modifier = Modifier.size(24.dp),
         )
     }
+}
+
+@Composable
+private fun swipeActionContentDescription(
+    action: SwipeAction,
+    isUnread: Boolean,
+): String? = when (action) {
+    SwipeAction.ARCHIVE -> stringResource(R.string.inbox_action_archive)
+    SwipeAction.DELETE -> stringResource(R.string.inbox_action_delete)
+    SwipeAction.MARK_READ -> stringResource(
+        if (isUnread) R.string.inbox_action_mark_read else R.string.inbox_action_mark_unread,
+    )
+    SwipeAction.FLAG -> stringResource(R.string.inbox_cd_flag)
+    SwipeAction.REMIND -> stringResource(R.string.inbox_swipe_remind)
+    SwipeAction.NONE -> null
 }
 
 @Composable
@@ -567,7 +594,7 @@ private fun VerificationCodeChip(
     Surface(
         onClick = {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            val clip = ClipData.newPlainText("Verification code", code)
+            val clip = ClipData.newPlainText(context.getString(R.string.inbox_verification_code), code)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 clip.description.extras = PersistableBundle().apply {
                     putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
@@ -591,7 +618,9 @@ private fun VerificationCodeChip(
         ) {
             Icon(
                 imageVector = if (copied) Icons.Filled.Check else Icons.Outlined.ContentCopy,
-                contentDescription = if (copied) "Copied verification code" else "Copy verification code",
+                contentDescription = stringResource(
+                    if (copied) R.string.inbox_cd_copied_code else R.string.inbox_cd_copy_code,
+                ),
                 modifier = Modifier.size(14.dp),
             )
             Text(

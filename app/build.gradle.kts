@@ -69,7 +69,7 @@ android {
     }
 
     androidResources {
-        localeFilters += listOf("en", "zh-rCN", "zh-rTW", "fr", "de", "es", "ja", "ko")
+        localeFilters += listOf("en", "zh")
     }
 
     packaging {

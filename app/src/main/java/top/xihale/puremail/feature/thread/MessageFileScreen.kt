@@ -37,8 +37,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Attachment
 import top.xihale.puremail.core.SavedMessage
 import top.xihale.puremail.data.MailRepository
@@ -64,6 +67,7 @@ fun MessageFileScreen(
     onOpenAttachment: (filePath: String, attachment: Attachment) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     var message by remember(filePath) { mutableStateOf<SavedMessage?>(null) }
     var isLoading by remember(filePath) { mutableStateOf(true) }
     var error by remember(filePath) { mutableStateOf<String?>(null) }
@@ -78,7 +82,7 @@ fun MessageFileScreen(
                 isLoading = false
             }
             .onFailure { err ->
-                error = err.message ?: "Failed to read .eml file"
+                error = err.message ?: context.getString(R.string.thread_error_read_eml)
                 isLoading = false
             }
     }
@@ -92,7 +96,7 @@ fun MessageFileScreen(
                 scrollBehavior = scrollBehavior,
                 title = {
                     Text(
-                        text = "Message",
+                        text = stringResource(R.string.thread_message_title),
                         style = MaterialTheme.typography.titleLarge,
                     )
                 },
@@ -100,7 +104,7 @@ fun MessageFileScreen(
                     IconButton(onClick = onBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = "Back",
+                            contentDescription = stringResource(R.string.thread_cd_back),
                         )
                     }
                 },
@@ -118,18 +122,19 @@ fun MessageFileScreen(
                 .padding(innerPadding),
         ) {
             when {
-                isLoading -> FullScreenExpressiveLoading(message = "Opening message…")
+                isLoading -> FullScreenExpressiveLoading(message = stringResource(R.string.thread_opening_message))
                 message == null -> EmptyState(
                     icon = Icons.Outlined.Description,
-                    title = "Cannot open message",
+                    title = stringResource(R.string.thread_cannot_open_message),
                     subtitle = error,
-                    actionLabel = "Go back",
+                    actionLabel = stringResource(R.string.thread_go_back),
                     onAction = onBack,
                     modifier = Modifier.fillMaxSize(),
                 )
                 else -> {
                     val saved = message!!
-                    val senderName = primarySenderLabel(saved.from)
+                    val unknownSender = stringResource(R.string.inbox_unknown_sender)
+                    val senderName = primarySenderLabel(saved.from, unknownLabel = unknownSender)
                     val senderEmail = primarySenderEmail(saved.from)
 
                     LazyColumn(
@@ -139,7 +144,7 @@ fun MessageFileScreen(
                     ) {
                         item(key = "subject", contentType = "subject") {
                             Text(
-                                text = saved.subject.ifBlank { "(No subject)" },
+                                text = saved.subject.ifBlank { stringResource(R.string.thread_no_subject) },
                                 style = MaterialTheme.typography.headlineMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -206,13 +211,13 @@ fun MessageFileScreen(
                                                     modifier = Modifier.size(18.dp),
                                                 )
                                                 Text(
-                                                    text = "Remote images blocked",
+                                                    text = stringResource(R.string.thread_remote_images_blocked),
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                     modifier = Modifier.weight(1f),
                                                 )
                                                 TextButton(onClick = { allowRemoteImages = true }) {
-                                                    Text("Load")
+                                                    Text(stringResource(R.string.thread_load_remote_images))
                                                 }
                                             }
                                         }

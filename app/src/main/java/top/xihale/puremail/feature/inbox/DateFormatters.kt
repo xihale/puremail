@@ -40,6 +40,7 @@ internal fun formatThreadTimestamp(
     timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
     is24HourSystem: Boolean = true,
     nowMillis: Long = System.currentTimeMillis(),
+    yesterdayLabel: String = "Yesterday",
 ): String {
     val zone = ZoneId.systemDefault()
     val instant = Instant.ofEpochMilli(epochMillis.toLong())
@@ -56,7 +57,7 @@ internal fun formatThreadTimestamp(
 
     return when {
         date == today -> zoned.format(if (use24h) formatters.time24h else formatters.time12h)
-        date == today.minusDays(1) -> "Yesterday"
+        date == today.minusDays(1) -> yesterdayLabel
         date.year == today.year -> zoned.format(formatters.monthDay)
         else -> zoned.format(formatters.monthDayYear)
     }
@@ -88,9 +89,12 @@ internal fun formatFileSize(bytes: Double): String {
     return String.format(Locale.getDefault(), "%.2f GB", gb)
 }
 
-internal fun primarySenderLabel(addresses: List<Address>): String {
-    val first = addresses.firstOrNull() ?: return "Unknown"
-    return first.name?.takeIf { it.isNotBlank() } ?: first.email.ifBlank { "Unknown" }
+internal fun primarySenderLabel(
+    addresses: List<Address>,
+    unknownLabel: String = "Unknown",
+): String {
+    val first = addresses.firstOrNull() ?: return unknownLabel
+    return first.name?.takeIf { it.isNotBlank() } ?: first.email.ifBlank { unknownLabel }
 }
 
 internal fun primarySenderEmail(addresses: List<Address>): String =

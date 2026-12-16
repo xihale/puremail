@@ -1,8 +1,10 @@
 package top.xihale.puremail.feature.compose
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Draft
@@ -77,6 +79,8 @@ data class ComposeUiState(
     val isSending: Boolean = false,
     val isSavingDraft: Boolean = false,
     val error: String? = null,
+    @StringRes val errorResId: Int? = null,
+    val errorArg: String? = null,
     val sentSuccess: Boolean = false,
     val draftSaved: Boolean = false,
     val hasUnsavedChanges: Boolean = false,
@@ -242,12 +246,14 @@ class ComposeViewModel(
                 selectedFrom = identities.firstOrNull(),
                 signature = signature,
                 error = null,
+                errorResId = null,
+                errorArg = null,
             )
         }
     }
 
     fun selectFromIdentity(address: Address) {
-        _uiState.update { it.copy(selectedFrom = address, error = null) }
+        _uiState.update { it.copy(selectedFrom = address, error = null, errorResId = null, errorArg = null) }
     }
 
     fun setShowCcBcc(show: Boolean) {
@@ -267,7 +273,7 @@ class ComposeViewModel(
         }
 
         setFieldInput(field, value)
-        _uiState.update { it.copy(activeRecipientField = field, error = null) }
+        _uiState.update { it.copy(activeRecipientField = field, error = null, errorResId = null, errorArg = null) }
         querySuggestions(value.trim())
     }
 
@@ -311,12 +317,18 @@ class ComposeViewModel(
     private fun addRecipientToken(field: RecipientField, token: String) {
         val parsed = parseAddress(token)
         if (parsed == null) {
-            _uiState.update { it.copy(error = "Invalid email address: $token") }
+            _uiState.update {
+                it.copy(
+                    error = "Invalid email address: $token",
+                    errorResId = R.string.compose_error_invalid_email,
+                    errorArg = token,
+                )
+            }
             return
         }
         addRecipient(field, parsed)
         setFieldInput(field, "")
-        _uiState.update { it.copy(suggestions = emptyList(), error = null) }
+        _uiState.update { it.copy(suggestions = emptyList(), error = null, errorResId = null, errorArg = null) }
     }
 
     private fun addRecipient(field: RecipientField, address: Address) {
@@ -372,7 +384,7 @@ class ComposeViewModel(
     }
 
     fun updateSubject(value: String) {
-        _uiState.update { it.copy(subject = value, hasUnsavedChanges = true, error = null) }
+        _uiState.update { it.copy(subject = value, hasUnsavedChanges = true, error = null, errorResId = null, errorArg = null) }
     }
 
     fun updateBody(value: String) {
@@ -385,6 +397,8 @@ class ComposeViewModel(
                     canUndoBody = bodyHistory.isNotEmpty(),
                     hasUnsavedChanges = true,
                     error = null,
+                    errorResId = null,
+                    errorArg = null,
                 )
             }
         }
@@ -440,7 +454,7 @@ class ComposeViewModel(
     }
 
     fun clearError() {
-        _uiState.update { it.copy(error = null) }
+        _uiState.update { it.copy(error = null, errorResId = null, errorArg = null) }
     }
 
     fun send() {
@@ -448,17 +462,29 @@ class ComposeViewModel(
         val state = _uiState.value
         val accountId = state.selectedAccountId
         if (accountId == null) {
-            _uiState.update { it.copy(error = "Add an email account before sending.") }
+            _uiState.update {
+                it.copy(
+                    error = "Add an email account before sending.",
+                    errorResId = R.string.compose_error_no_account_send,
+                    errorArg = null,
+                )
+            }
             return
         }
         if (state.to.isEmpty() && state.cc.isEmpty() && state.bcc.isEmpty()) {
-            _uiState.update { it.copy(error = "Add at least one recipient.") }
+            _uiState.update {
+                it.copy(
+                    error = "Add at least one recipient.",
+                    errorResId = R.string.compose_error_no_recipient,
+                    errorArg = null,
+                )
+            }
             return
         }
 
         val draft = buildDraft(state, accountId)
         viewModelScope.launch {
-            _uiState.update { it.copy(isSending = true, error = null) }
+            _uiState.update { it.copy(isSending = true, error = null, errorResId = null, errorArg = null) }
             runCatching { mailRepository.send(draft) }
                 .onSuccess {
                     _uiState.update {
@@ -470,10 +496,13 @@ class ComposeViewModel(
                     }
                 }
                 .onFailure { err ->
+                    val info = friendlyError(err, R.string.compose_error_send_failed, "Failed to send message.")
                     _uiState.update {
                         it.copy(
                             isSending = false,
-                            error = friendlyError(err, "Failed to send message."),
+                            error = info.message,
+                            errorResId = info.resId,
+                            errorArg = info.arg,
                         )
                     }
                 }
@@ -485,13 +514,19 @@ class ComposeViewModel(
         val state = _uiState.value
         val accountId = state.selectedAccountId
         if (accountId == null) {
-            _uiState.update { it.copy(error = "No account available to save draft.") }
+            _uiState.update {
+                it.copy(
+                    error = "No account available to save draft.",
+                    errorResId = R.string.compose_error_no_account_draft,
+                    errorArg = null,
+                )
+            }
             return
         }
 
         val draft = buildDraft(state, accountId)
         viewModelScope.launch {
-            _uiState.update { it.copy(isSavingDraft = true, error = null) }
+            _uiState.update { it.copy(isSavingDraft = true, error = null, errorResId = null, errorArg = null) }
             runCatching { mailRepository.saveDraft(draft) }
                 .onSuccess {
                     _uiState.update {
@@ -503,10 +538,13 @@ class ComposeViewModel(
                     }
                 }
                 .onFailure { err ->
+                    val info = friendlyError(err, R.string.compose_error_save_draft_failed, "Failed to save draft.")
                     _uiState.update {
                         it.copy(
                             isSavingDraft = false,
-                            error = friendlyError(err, "Failed to save draft."),
+                            error = info.message,
+                            errorResId = info.resId,
+                            errorArg = info.arg,
                         )
                     }
                 }
@@ -565,12 +603,40 @@ class ComposeViewModel(
         return (listOf(primary) + aliases).distinctBy { it.email.lowercase() }
     }
 
-    private fun friendlyError(error: Throwable, fallback: String): String = when (error) {
-        is MailCoreException.Auth -> "Authentication required for this account."
-        is MailCoreException.Network -> "Network error: ${error.detail}"
-        is MailCoreException.Server -> "Server error: ${error.detail}"
-        is MailCoreException.InvalidInput -> error.detail
-        else -> error.message?.takeIf { it.isNotBlank() } ?: fallback
+    private data class ErrorInfo(
+        val message: String,
+        @StringRes val resId: Int? = null,
+        val arg: String? = null,
+    )
+
+    private fun friendlyError(
+        error: Throwable,
+        @StringRes fallbackResId: Int,
+        fallback: String,
+    ): ErrorInfo = when (error) {
+        is MailCoreException.Auth -> ErrorInfo(
+            message = "Authentication required for this account.",
+            resId = R.string.compose_error_auth_required,
+        )
+        is MailCoreException.Network -> ErrorInfo(
+            message = "Network error: ${error.detail}",
+            resId = R.string.compose_error_network,
+            arg = error.detail,
+        )
+        is MailCoreException.Server -> ErrorInfo(
+            message = "Server error: ${error.detail}",
+            resId = R.string.compose_error_server,
+            arg = error.detail,
+        )
+        is MailCoreException.InvalidInput -> ErrorInfo(message = error.detail)
+        else -> {
+            val detail = error.message?.takeIf { it.isNotBlank() }
+            if (detail != null) {
+                ErrorInfo(message = detail)
+            } else {
+                ErrorInfo(message = fallback, resId = fallbackResId)
+            }
+        }
     }
 
     companion object {

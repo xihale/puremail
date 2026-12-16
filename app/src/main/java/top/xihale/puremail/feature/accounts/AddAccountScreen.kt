@@ -60,6 +60,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -67,6 +68,7 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Security
 import top.xihale.puremail.data.MailRepository
@@ -136,6 +138,13 @@ fun AddAccountScreen(
     }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val providerDisplayName = stringResource(state.provider.displayNameRes)
+    val resolvedError = state.errorText?.let { loc ->
+        if (loc.args.isEmpty()) stringResource(loc.resId) else stringResource(loc.resId, *loc.args.toTypedArray())
+    } ?: state.error
+    val resolvedConnectionTest = state.connectionTestText?.let { loc ->
+        if (loc.args.isEmpty()) stringResource(loc.resId) else stringResource(loc.resId, *loc.args.toTypedArray())
+    } ?: state.connectionTestMessage
 
     Scaffold(
         modifier = modifier
@@ -147,7 +156,7 @@ fun AddAccountScreen(
                 scrollBehavior = scrollBehavior,
                 title = {
                     Text(
-                        text = "Add ${state.provider.displayName}",
+                        text = stringResource(R.string.account_add_provider_title, providerDisplayName),
                         style = MaterialTheme.typography.titleLarge,
                     )
                 },
@@ -155,7 +164,7 @@ fun AddAccountScreen(
                     IconButton(onClick = onNavigateBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
+                            contentDescription = stringResource(R.string.settings_back),
                         )
                     }
                 },
@@ -189,7 +198,7 @@ fun AddAccountScreen(
                     FilterChip(
                         selected = state.provider == provider,
                         onClick = { viewModel.selectProvider(provider) },
-                        label = { Text(provider.displayName) },
+                        label = { Text(stringResource(provider.displayNameRes)) },
                     )
                 }
             }
@@ -201,7 +210,7 @@ fun AddAccountScreen(
                 verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
             ) {
                 // Provider hint banner
-                state.provider.credentialHint?.let { hint ->
+                state.provider.credentialHintRes?.let { hintRes ->
                     Surface(
                         shape = MaterialTheme.shapes.small,
                         color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
@@ -219,7 +228,7 @@ fun AddAccountScreen(
                             )
                             Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
                             Text(
-                                text = hint,
+                                text = stringResource(hintRes),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                             )
@@ -228,7 +237,7 @@ fun AddAccountScreen(
                 }
 
                 // Error banner
-                AnimatedVisibility(visible = state.error != null) {
+                AnimatedVisibility(visible = resolvedError != null) {
                     Surface(
                         shape = MaterialTheme.shapes.small,
                         color = MaterialTheme.colorScheme.errorContainer,
@@ -246,7 +255,7 @@ fun AddAccountScreen(
                             )
                             Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
                             Text(
-                                text = state.error.orEmpty(),
+                                text = resolvedError.orEmpty(),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onErrorContainer,
                             )
@@ -255,7 +264,7 @@ fun AddAccountScreen(
                 }
 
                 // Connection test / discovery success banner
-                AnimatedVisibility(visible = state.connectionTestMessage != null) {
+                AnimatedVisibility(visible = resolvedConnectionTest != null) {
                     Surface(
                         shape = MaterialTheme.shapes.small,
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
@@ -273,7 +282,7 @@ fun AddAccountScreen(
                             )
                             Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
                             Text(
-                                text = state.connectionTestMessage.orEmpty(),
+                                text = resolvedConnectionTest.orEmpty(),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                             )
@@ -285,8 +294,8 @@ fun AddAccountScreen(
                 OutlinedTextField(
                     value = state.displayName,
                     onValueChange = viewModel::updateDisplayName,
-                    label = { Text("Your name") },
-                    placeholder = { Text("Alex Mercer") },
+                    label = { Text(stringResource(R.string.account_your_name_label)) },
+                    placeholder = { Text(stringResource(R.string.account_your_name_placeholder)) },
                     singleLine = true,
                     shape = MaterialTheme.shapes.small,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
@@ -296,8 +305,8 @@ fun AddAccountScreen(
                 OutlinedTextField(
                     value = state.email,
                     onValueChange = viewModel::updateEmail,
-                    label = { Text("Email address") },
-                    placeholder = { Text("name@example.com") },
+                    label = { Text(stringResource(R.string.account_email_address_label)) },
+                    placeholder = { Text(stringResource(R.string.account_email_address_placeholder)) },
                     singleLine = true,
                     shape = MaterialTheme.shapes.small,
                     keyboardOptions = KeyboardOptions(
@@ -333,9 +342,9 @@ fun AddAccountScreen(
                         }
                         Text(
                             text = if (state.provider.supportsOAuth) {
-                                "Continue with ${state.provider.displayName}"
+                                stringResource(R.string.account_continue_with_provider, providerDisplayName)
                             } else {
-                                "Sign in with Server OAuth"
+                                stringResource(R.string.account_sign_in_server_oauth)
                             },
                             style = MaterialTheme.typography.labelLarge,
                         )
@@ -350,9 +359,9 @@ fun AddAccountScreen(
                         ) {
                             Text(
                                 text = if (state.showManualServerFields) {
-                                    "Hide manual IMAP / SMTP setup"
+                                    stringResource(R.string.account_hide_manual_setup)
                                 } else {
-                                    "Use app password / manual IMAP & SMTP"
+                                    stringResource(R.string.account_use_manual_setup)
                                 },
                             )
                         }
@@ -372,7 +381,7 @@ fun AddAccountScreen(
                                 if (state.isDiscovering) {
                                     ExpressiveLoadingIndicator(size = 18.dp)
                                     Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                                    Text("Discovering servers...")
+                                    Text(stringResource(R.string.account_discovering_servers))
                                 } else {
                                     Icon(
                                         imageVector = Icons.Rounded.AutoFixHigh,
@@ -380,7 +389,7 @@ fun AddAccountScreen(
                                         modifier = Modifier.size(18.dp),
                                     )
                                     Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                                    Text("Auto-discover IMAP & SMTP")
+                                    Text(stringResource(R.string.account_autodiscover_button))
                                 }
                             }
                         }
@@ -388,7 +397,7 @@ fun AddAccountScreen(
                         OutlinedTextField(
                             value = state.password,
                             onValueChange = viewModel::updatePassword,
-                            label = { Text("Password / App password") },
+                            label = { Text(stringResource(R.string.account_password_label)) },
                             singleLine = true,
                             shape = MaterialTheme.shapes.small,
                             visualTransformation = if (passwordVisible) {
@@ -404,7 +413,13 @@ fun AddAccountScreen(
                                         } else {
                                             Icons.Rounded.Visibility
                                         },
-                                        contentDescription = if (passwordVisible) "Hide password" else "Show password",
+                                        contentDescription = stringResource(
+                                            if (passwordVisible) {
+                                                R.string.account_hide_password_cd
+                                            } else {
+                                                R.string.account_show_password_cd
+                                            },
+                                        ),
                                     )
                                 }
                             },
@@ -426,7 +441,7 @@ fun AddAccountScreen(
                                 verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
                             ) {
                                 Text(
-                                    text = "Incoming (IMAP)",
+                                    text = stringResource(R.string.account_incoming_imap),
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.primary,
                                 )
@@ -437,8 +452,8 @@ fun AddAccountScreen(
                                     OutlinedTextField(
                                         value = state.imapHost,
                                         onValueChange = viewModel::updateImapHost,
-                                        label = { Text("IMAP host") },
-                                        placeholder = { Text("imap.example.com") },
+                                        label = { Text(stringResource(R.string.account_imap_host_label)) },
+                                        placeholder = { Text(stringResource(R.string.account_imap_host_placeholder)) },
                                         singleLine = true,
                                         shape = MaterialTheme.shapes.small,
                                         modifier = Modifier.weight(1f),
@@ -446,7 +461,7 @@ fun AddAccountScreen(
                                     OutlinedTextField(
                                         value = state.imapPort,
                                         onValueChange = viewModel::updateImapPort,
-                                        label = { Text("Port") },
+                                        label = { Text(stringResource(R.string.account_port_label)) },
                                         singleLine = true,
                                         shape = MaterialTheme.shapes.small,
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -461,7 +476,7 @@ fun AddAccountScreen(
                                 Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
 
                                 Text(
-                                    text = "Outgoing (SMTP)",
+                                    text = stringResource(R.string.account_outgoing_smtp),
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.primary,
                                 )
@@ -472,8 +487,8 @@ fun AddAccountScreen(
                                     OutlinedTextField(
                                         value = state.smtpHost,
                                         onValueChange = viewModel::updateSmtpHost,
-                                        label = { Text("SMTP host") },
-                                        placeholder = { Text("smtp.example.com") },
+                                        label = { Text(stringResource(R.string.account_smtp_host_label)) },
+                                        placeholder = { Text(stringResource(R.string.account_smtp_host_placeholder)) },
                                         singleLine = true,
                                         shape = MaterialTheme.shapes.small,
                                         modifier = Modifier.weight(1f),
@@ -481,7 +496,7 @@ fun AddAccountScreen(
                                     OutlinedTextField(
                                         value = state.smtpPort,
                                         onValueChange = viewModel::updateSmtpPort,
-                                        label = { Text("Port") },
+                                        label = { Text(stringResource(R.string.account_port_label)) },
                                         singleLine = true,
                                         shape = MaterialTheme.shapes.small,
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -496,8 +511,14 @@ fun AddAccountScreen(
                                 OutlinedTextField(
                                     value = state.username,
                                     onValueChange = viewModel::updateUsername,
-                                    label = { Text("Username (optional)") },
-                                    placeholder = { Text(state.email.ifBlank { "Defaults to email address" }) },
+                                    label = { Text(stringResource(R.string.account_username_optional_label)) },
+                                    placeholder = {
+                                        Text(
+                                            state.email.ifBlank {
+                                                stringResource(R.string.account_username_default_placeholder)
+                                            },
+                                        )
+                                    },
                                     singleLine = true,
                                     shape = MaterialTheme.shapes.small,
                                     modifier = Modifier.fillMaxWidth(),
@@ -509,7 +530,7 @@ fun AddAccountScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Text(
-                                        text = "Separate SMTP credentials",
+                                        text = stringResource(R.string.account_separate_smtp_credentials),
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
@@ -524,7 +545,7 @@ fun AddAccountScreen(
                                         OutlinedTextField(
                                             value = state.smtpUsername,
                                             onValueChange = viewModel::updateSmtpUsername,
-                                            label = { Text("SMTP username") },
+                                            label = { Text(stringResource(R.string.account_smtp_username_label)) },
                                             singleLine = true,
                                             shape = MaterialTheme.shapes.small,
                                             modifier = Modifier.fillMaxWidth(),
@@ -532,7 +553,7 @@ fun AddAccountScreen(
                                         OutlinedTextField(
                                             value = state.smtpPassword,
                                             onValueChange = viewModel::updateSmtpPassword,
-                                            label = { Text("SMTP password") },
+                                            label = { Text(stringResource(R.string.account_smtp_password_label)) },
                                             singleLine = true,
                                             shape = MaterialTheme.shapes.small,
                                             visualTransformation = if (smtpPasswordVisible) {
@@ -548,7 +569,13 @@ fun AddAccountScreen(
                                                         } else {
                                                             Icons.Rounded.Visibility
                                                         },
-                                                        contentDescription = null,
+                                                        contentDescription = stringResource(
+                                                            if (smtpPasswordVisible) {
+                                                                R.string.account_hide_password_cd
+                                                            } else {
+                                                                R.string.account_show_password_cd
+                                                            },
+                                                        ),
                                                     )
                                                 }
                                             },
@@ -574,7 +601,7 @@ fun AddAccountScreen(
                                 if (state.isTestingConnection) {
                                     ExpressiveLoadingIndicator(size = 18.dp)
                                 } else {
-                                    Text("Test")
+                                    Text(stringResource(R.string.account_test_button))
                                 }
                             }
 
@@ -596,9 +623,9 @@ fun AddAccountScreen(
                                         color = MaterialTheme.colorScheme.onPrimary,
                                     )
                                     Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                                    Text("Connecting...")
+                                    Text(stringResource(R.string.account_connecting))
                                 } else {
-                                    Text("Connect")
+                                    Text(stringResource(R.string.account_connect_button))
                                 }
                             }
                         }
@@ -619,19 +646,19 @@ private fun SecuritySelectorRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = "Security",
+            text = stringResource(R.string.account_security_label),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         FilterChip(
             selected = selected == Security.TLS,
             onClick = { onSelect(Security.TLS) },
-            label = { Text("TLS / SSL") },
+            label = { Text(stringResource(R.string.account_security_tls)) },
         )
         FilterChip(
             selected = selected == Security.START_TLS,
             onClick = { onSelect(Security.START_TLS) },
-            label = { Text("STARTTLS") },
+            label = { Text(stringResource(R.string.account_security_starttls)) },
         )
     }
 }

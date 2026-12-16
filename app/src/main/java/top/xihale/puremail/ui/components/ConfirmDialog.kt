@@ -10,6 +10,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
+import top.xihale.puremail.R
 
 /**
  * Material 3 Expressive confirmation dialog (`extraLarge` 28.dp shape, pill action buttons).
@@ -21,7 +23,7 @@ fun ConfirmDialog(
     confirmLabel: String,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
-    dismissLabel: String = "Cancel",
+    dismissLabel: String = stringResource(R.string.common_cancel),
     icon: ImageVector? = null,
     isDestructive: Boolean = false,
 ) {

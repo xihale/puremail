@@ -1,8 +1,10 @@
 package top.xihale.puremail.feature.settings
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.ServerConfig
@@ -32,7 +34,9 @@ data class SettingsUiState(
     val syncStates: Map<String, SyncStatus> = emptyMap(),
     val isBusy: Boolean = false,
     val statusMessage: String? = null,
+    @StringRes val statusMessageRes: Int? = null,
     val error: String? = null,
+    @StringRes val errorRes: Int? = null,
     val pendingReauthRequest: SignInRequest? = null,
 )
 
@@ -58,7 +62,9 @@ class SettingsViewModel(
             syncStates = syncStates,
             isBusy = tr.isBusy,
             statusMessage = tr.statusMessage,
+            statusMessageRes = tr.statusMessageRes,
             error = tr.error,
+            errorRes = tr.errorRes,
             pendingReauthRequest = tr.pendingReauthRequest,
         )
     }.stateIn(
@@ -203,14 +209,24 @@ class SettingsViewModel(
         val trimmed = displayName.trim()
         if (trimmed.isEmpty()) return
         viewModelScope.launch {
-            _transient.update { it.copy(isBusy = true, error = null, statusMessage = null) }
+            _transient.update {
+                it.copy(isBusy = true, error = null, errorRes = null, statusMessage = null, statusMessageRes = null)
+            }
             runCatching {
                 mailRepository.renameAccount(accountId, trimmed)
                 settingsRepository.setAccountName(accountId, trimmed)
             }.onSuccess {
-                _transient.update { it.copy(isBusy = false, statusMessage = "Account name updated") }
+                _transient.update {
+                    it.copy(isBusy = false, statusMessage = null, statusMessageRes = R.string.settings_status_account_name_updated)
+                }
             }.onFailure { err ->
-                _transient.update { it.copy(isBusy = false, error = err.message ?: "Failed to rename account") }
+                _transient.update {
+                    it.copy(
+                        isBusy = false,
+                        error = err.message,
+                        errorRes = if (err.message == null) R.string.settings_error_rename_account else null,
+                    )
+                }
             }
         }
     }
@@ -219,24 +235,37 @@ class SettingsViewModel(
         viewModelScope.launch {
             runCatching { mailRepository.setAccountColor(accountId, argb) }
                 .onFailure { err ->
-                    _transient.update { it.copy(error = err.message ?: "Failed to update account color") }
+                    _transient.update {
+                        it.copy(
+                            error = err.message,
+                            errorRes = if (err.message == null) R.string.settings_error_account_color else null,
+                        )
+                    }
                 }
         }
     }
 
     fun removeAccount(accountId: String, onRemoved: () -> Unit = {}) {
         viewModelScope.launch {
-            _transient.update { it.copy(isBusy = true, error = null) }
+            _transient.update { it.copy(isBusy = true, error = null, errorRes = null) }
             runCatching {
                 mailRepository.removeAccount(accountId)
                 if (settingsRepository.settings.value.defaultAccountId == accountId) {
                     settingsRepository.setDefaultAccountId(null)
                 }
             }.onSuccess {
-                _transient.update { it.copy(isBusy = false, statusMessage = "Account removed") }
+                _transient.update {
+                    it.copy(isBusy = false, statusMessage = null, statusMessageRes = R.string.settings_status_account_removed)
+                }
                 onRemoved()
             }.onFailure { err ->
-                _transient.update { it.copy(isBusy = false, error = err.message ?: "Failed to remove account") }
+                _transient.update {
+                    it.copy(
+                        isBusy = false,
+                        error = err.message,
+                        errorRes = if (err.message == null) R.string.settings_error_remove_account else null,
+                    )
+                }
             }
         }
     }
@@ -244,10 +273,15 @@ class SettingsViewModel(
     fun beginReauthorize(accountId: String) {
         runCatching { mailRepository.beginAccountSignIn(accountId) }
             .onSuccess { req ->
-                _transient.update { it.copy(pendingReauthRequest = req, error = null) }
+                _transient.update { it.copy(pendingReauthRequest = req, error = null, errorRes = null) }
             }
             .onFailure { err ->
-                _transient.update { it.copy(error = err.message ?: "Unable to launch re-authentication") }
+                _transient.update {
+                    it.copy(
+                        error = err.message,
+                        errorRes = if (err.message == null) R.string.settings_error_reauth else null,
+                    )
+                }
             }
     }
 
@@ -258,14 +292,16 @@ class SettingsViewModel(
     fun setSignature(accountId: String, signature: String) {
         viewModelScope.launch {
             settingsRepository.setSignature(accountId, signature)
-            _transient.update { it.copy(statusMessage = "Signature saved") }
+            _transient.update {
+                it.copy(statusMessage = null, statusMessageRes = R.string.settings_status_signature_saved)
+            }
         }
     }
 
     fun addIdentity(accountId: String, name: String, email: String) {
         val cleanEmail = email.trim()
         if (!cleanEmail.contains("@")) {
-            _transient.update { it.copy(error = "Enter a valid alias email address.") }
+            _transient.update { it.copy(error = null, errorRes = R.string.settings_error_invalid_alias) }
             return
         }
         viewModelScope.launch {
@@ -276,7 +312,14 @@ class SettingsViewModel(
                 email = cleanEmail,
             )
             settingsRepository.setIdentities(accountId, updated)
-            _transient.update { it.copy(statusMessage = "Alias added", error = null) }
+            _transient.update {
+                it.copy(
+                    statusMessage = null,
+                    statusMessageRes = R.string.settings_status_alias_added,
+                    error = null,
+                    errorRes = null,
+                )
+            }
         }
     }
 
@@ -294,7 +337,9 @@ class SettingsViewModel(
         smtpSecret: String? = null,
     ) {
         viewModelScope.launch {
-            _transient.update { it.copy(isBusy = true, error = null, statusMessage = null) }
+            _transient.update {
+                it.copy(isBusy = true, error = null, errorRes = null, statusMessage = null, statusMessageRes = null)
+            }
             runCatching {
                 mailRepository.updateServers(
                     accountId = accountId,
@@ -303,23 +348,31 @@ class SettingsViewModel(
                     smtpSecret = smtpSecret?.takeIf { it.isNotEmpty() },
                 )
             }.onSuccess {
-                _transient.update { it.copy(isBusy = false, statusMessage = "Server settings saved") }
+                _transient.update {
+                    it.copy(isBusy = false, statusMessage = null, statusMessageRes = R.string.settings_status_servers_saved)
+                }
             }.onFailure { err ->
                 _transient.update {
-                    it.copy(isBusy = false, error = err.message ?: "Failed to update server settings")
+                    it.copy(
+                        isBusy = false,
+                        error = err.message,
+                        errorRes = if (err.message == null) R.string.settings_error_update_servers else null,
+                    )
                 }
             }
         }
     }
 
     fun clearStatusAndError() {
-        _transient.update { it.copy(statusMessage = null, error = null) }
+        _transient.update { it.copy(statusMessage = null, statusMessageRes = null, error = null, errorRes = null) }
     }
 
     private data class TransientState(
         val isBusy: Boolean = false,
         val statusMessage: String? = null,
+        @StringRes val statusMessageRes: Int? = null,
         val error: String? = null,
+        @StringRes val errorRes: Int? = null,
         val pendingReauthRequest: SignInRequest? = null,
     )
 

@@ -57,10 +57,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import coil3.compose.AsyncImage
+import top.xihale.puremail.R
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.feature.inbox.formatFileSize
 import top.xihale.puremail.theme.OpenMailboxSpacing
@@ -114,7 +116,7 @@ fun AttachmentPreviewScreen(
                     index = attachmentIndex,
                     directory = destDir.absolutePath,
                 )
-                else -> error("No emailId or emlFilePath provided")
+                else -> error(context.getString(R.string.attach_error_missing_source))
             }
             val file = File(path)
             val resolvedImage = if (mimeType.startsWith("image/", ignoreCase = true)) {
@@ -140,7 +142,7 @@ fun AttachmentPreviewScreen(
             textPreview = txt
             isLoading = false
         }.onFailure { err ->
-            errorMessage = err.message ?: "Failed to download attachment"
+            errorMessage = err.message ?: context.getString(R.string.attach_error_download_failed)
             isLoading = false
         }
     }
@@ -160,7 +162,7 @@ fun AttachmentPreviewScreen(
                 title = {
                     Column {
                         Text(
-                            text = filename.ifBlank { "Attachment" },
+                            text = filename.ifBlank { stringResource(R.string.attach_default_name) },
                             style = MaterialTheme.typography.titleMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -180,7 +182,7 @@ fun AttachmentPreviewScreen(
                     IconButton(onClick = onBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = "Back",
+                            contentDescription = stringResource(R.string.attach_back),
                         )
                     }
                 },
@@ -194,8 +196,8 @@ fun AttachmentPreviewScreen(
                                     }
                                     saved.onSuccess { (displayName, uri) ->
                                         val result = snackbarHostState.showSnackbar(
-                                            message = "Saved to Downloads: $displayName",
-                                            actionLabel = "Open",
+                                            message = context.getString(R.string.attach_saved_to_downloads, displayName),
+                                            actionLabel = context.getString(R.string.attach_open),
                                             duration = SnackbarDuration.Short,
                                         )
                                         if (result == SnackbarResult.ActionPerformed) {
@@ -203,25 +205,25 @@ fun AttachmentPreviewScreen(
                                         }
                                     }.onFailure { err ->
                                         snackbarHostState.showSnackbar(
-                                            err.message ?: "Failed to save to Downloads",
+                                            err.message ?: context.getString(R.string.attach_error_save_failed),
                                         )
                                     }
                                 }
                             },
                         ) {
-                            Icon(Icons.Outlined.Download, contentDescription = "Save to Downloads")
+                            Icon(Icons.Outlined.Download, contentDescription = stringResource(R.string.attach_save_to_downloads))
                         }
                         IconButton(
                             onClick = {
                                 val ok = shareAttachmentFile(context, path, mimeType, filename)
                                 if (!ok) {
                                     coroutineScope.launch {
-                                        snackbarHostState.showSnackbar("Unable to share attachment")
+                                        snackbarHostState.showSnackbar(context.getString(R.string.attach_error_share_failed))
                                     }
                                 }
                             },
                         ) {
-                            Icon(Icons.Outlined.Share, contentDescription = "Share attachment")
+                            Icon(Icons.Outlined.Share, contentDescription = stringResource(R.string.attach_share_attachment))
                         }
                     }
                 },
@@ -236,15 +238,15 @@ fun AttachmentPreviewScreen(
         ) {
             when {
                 isLoading -> {
-                    FullScreenExpressiveLoading(message = "Downloading attachment…")
+                    FullScreenExpressiveLoading(message = stringResource(R.string.attach_downloading))
                 }
 
                 errorMessage != null || savedFilePath == null -> {
                     EmptyState(
                         icon = Icons.Outlined.ErrorOutline,
-                        title = "Couldn't open attachment",
+                        title = stringResource(R.string.attach_error_open_title),
                         subtitle = errorMessage,
-                        actionLabel = "Go back",
+                        actionLabel = stringResource(R.string.attach_go_back),
                         onAction = onBack,
                         modifier = Modifier.fillMaxSize(),
                     )
@@ -324,13 +326,14 @@ fun AttachmentPreviewScreen(
                                             )
                                             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
                                             Text(
-                                                text = filename.ifBlank { "Attachment" },
+                                                text = filename.ifBlank { stringResource(R.string.attach_default_name) },
                                                 style = MaterialTheme.typography.titleMedium,
                                                 color = MaterialTheme.colorScheme.onSurface,
                                             )
+                                            val binaryFileLabel = stringResource(R.string.attach_binary_file)
                                             Text(
                                                 text = buildString {
-                                                    append(mimeType.ifBlank { "Binary file" })
+                                                    append(mimeType.ifBlank { binaryFileLabel })
                                                     if (sizeBytes > 0.0) {
                                                         append(" · ")
                                                         append(formatFileSize(sizeBytes))
@@ -354,7 +357,7 @@ fun AttachmentPreviewScreen(
                                     val ok = shareAttachmentFile(context, path, mimeType, filename)
                                     if (!ok) {
                                         coroutineScope.launch {
-                                            snackbarHostState.showSnackbar("Unable to share attachment")
+                                            snackbarHostState.showSnackbar(context.getString(R.string.attach_error_share_failed))
                                         }
                                     }
                                 },
@@ -367,14 +370,14 @@ fun AttachmentPreviewScreen(
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Spacer(modifier = Modifier.size(8.dp))
-                                Text("Share")
+                                Text(stringResource(R.string.attach_share))
                             }
                             Button(
                                 onClick = {
                                     val ok = openAttachmentExternally(context, path, mimeType)
                                     if (!ok) {
                                         coroutineScope.launch {
-                                            snackbarHostState.showSnackbar("No app found to open this file")
+                                            snackbarHostState.showSnackbar(context.getString(R.string.attach_error_no_app))
                                         }
                                     }
                                 },
@@ -387,7 +390,7 @@ fun AttachmentPreviewScreen(
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Spacer(modifier = Modifier.size(8.dp))
-                                Text("Open with…")
+                                Text(stringResource(R.string.attach_open_with))
                             }
                         }
                     }
@@ -423,7 +426,7 @@ private fun openUriExternally(
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
     }
-    context.startActivity(Intent.createChooser(intent, "Open attachment"))
+    context.startActivity(Intent.createChooser(intent, context.getString(R.string.attach_chooser_open)))
     true
 }.getOrDefault(false)
 
@@ -449,7 +452,7 @@ private fun shareAttachmentFile(
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
     }
-    context.startActivity(Intent.createChooser(intent, "Share attachment"))
+    context.startActivity(Intent.createChooser(intent, context.getString(R.string.attach_share_attachment)))
     true
 }.getOrDefault(false)
 
@@ -460,7 +463,7 @@ private fun saveToDownloads(
     mimeType: String,
 ): Result<Pair<String, Uri>> = runCatching {
     val source = File(sourcePath)
-    require(source.exists()) { "Attachment file not found" }
+    require(source.exists()) { context.getString(R.string.attach_error_file_not_found) }
     val safeName = filename.ifBlank { source.name.ifBlank { "attachment" } }
         .replace(Regex("[\\\\/:*?\"<>|]"), "_")
     val resolvedMime = mimeType.ifBlank { "application/octet-stream" }
@@ -474,11 +477,11 @@ private fun saveToDownloads(
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: error("Unable to create download entry")
+            ?: error(context.getString(R.string.attach_error_create_download))
         try {
             resolver.openOutputStream(uri)?.use { out ->
                 source.inputStream().use { input -> input.copyTo(out) }
-            } ?: error("Unable to open download stream")
+            } ?: error(context.getString(R.string.attach_error_open_download_stream))
             val done = ContentValues().apply {
                 put(MediaStore.Downloads.IS_PENDING, 0)
             }

@@ -6,31 +6,25 @@
     android:viewportHeight="108">
 
     <!--
-        Material Design 3 geometric rounded envelope (50x38dp, r=8.5dp),
+        Ultra-minimalist 2-color Material Design 3 rounded envelope (50x38dp, r=8.5dp),
         centered inside the 66dp adaptive safe zone.
-        Built from 3 flat interlocking MD3 tonal shapes from Color.kt:
-          - Upper V-flap:  #92CCFF (MD3 inversePrimary / tonal sky)
-          - Side wings:    #109BE6 (BrandCerulean)
-          - Bottom fold:   #006497 (MD3 primary)
-        Zero gradients, zero drop shadows; uniform negative-space V-seam matches
-        ic_launcher_monochrome and ic_stat_puremail silhouettes 1:1.
+        Built from 2 clean flat geometric shapes (NO bottom fold/triangle):
+          - Upper V-flap:  #006497 (MD3 primary)
+          - Lower body:    #D2E9FF (MD3 light primaryContainer)
+        Zero gradients, zero drop shadows; crisp negative-space V-seam matches
+        ic_launcher_monochrome, ic_stat_puremail, and dynamic PureMailLogo 1:1.
     -->
     <group>
         <clip-path android:pathData="M37.5,35 L70.5,35 A8.5,8.5 0 0,1 79,43.5 L79,64.5 A8.5,8.5 0 0,1 70.5,73 L37.5,73 A8.5,8.5 0 0,1 29,64.5 L29,43.5 A8.5,8.5 0 0,1 37.5,35 Z" />
 
         <!-- Upper V-flap -->
         <path
-            android:fillColor="#FF92CCFF"
+            android:fillColor="#FF006497"
             android:pathData="M29,35 L79,35 L79,39.6 L56.6,53.4 Q54,55.0 51.4,53.4 L29,39.6 Z" />
 
-        <!-- Lower body & side wings -->
+        <!-- Lower body -->
         <path
-            android:fillColor="#FF109BE6"
+            android:fillColor="#FFD2E9FF"
             android:pathData="M29,43.2 L49.6,55.9 Q54,58.6 58.4,55.9 L79,43.2 L79,73 L29,73 Z" />
-
-        <!-- Bottom geometric pocket fold -->
-        <path
-            android:fillColor="#FF006497"
-            android:pathData="M32,73 L51.0,58.9 Q54,56.7 57.0,58.9 L76,73 Z" />
     </group>
 </vector>

@@ -26,9 +26,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import top.xihale.puremail.R
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.PureMailLogo
 
@@ -83,7 +85,7 @@ fun AppLockOverlay(
                 ) {
                     PureMailLogo(
                         size = 84.dp,
-                        contentDescription = "PureMail",
+                        contentDescription = stringResource(R.string.settings_about_logo_cd),
                     )
                     Surface(
                         shape = CircleShape,
@@ -95,7 +97,7 @@ fun AppLockOverlay(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Lock,
-                                contentDescription = "Locked",
+                                contentDescription = stringResource(R.string.security_lock_icon_cd),
                                 tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.size(16.dp),
                             )
@@ -106,7 +108,7 @@ fun AppLockOverlay(
                 Spacer(modifier = Modifier.height(OpenMailboxSpacing.xl))
 
                 Text(
-                    text = "PureMail is locked",
+                    text = stringResource(R.string.security_locked_headline),
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
@@ -115,7 +117,7 @@ fun AppLockOverlay(
                 Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
 
                 Text(
-                    text = "Verify with biometrics or your device PIN to continue",
+                    text = stringResource(R.string.security_locked_subtitle),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -144,7 +146,7 @@ fun AppLockOverlay(
                             .padding(end = OpenMailboxSpacing.sm)
                             .size(20.dp),
                     )
-                    Text(text = "Unlock")
+                    Text(text = stringResource(R.string.security_unlock_button))
                 }
             }
         }

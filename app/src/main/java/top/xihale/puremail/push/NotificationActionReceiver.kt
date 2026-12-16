@@ -11,6 +11,7 @@ import android.os.PersistableBundle
 import android.widget.Toast
 import androidx.core.app.RemoteInput
 import top.xihale.puremail.PureMailApp
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.Draft
@@ -31,7 +32,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
             val code = intent.getStringExtra(NotificationHelper.EXTRA_VERIFICATION_CODE)
             if (!code.isNullOrBlank()) {
                 val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                val clip = ClipData.newPlainText("Verification code", code)
+                val clip = ClipData.newPlainText(context.getString(R.string.notif_otp_label), code)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     clip.description.extras = PersistableBundle().apply {
                         putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
@@ -39,7 +40,11 @@ class NotificationActionReceiver : BroadcastReceiver() {
                 }
                 clipboard?.setPrimaryClip(clip)
                 if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.S_V2) {
-                    Toast.makeText(context, "Copied $code", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.notif_otp_copied, code),
+                        Toast.LENGTH_SHORT,
+                    ).show()
                 }
             }
             val emailId = intent.getStringExtra(NotificationHelper.EXTRA_EMAIL_ID)

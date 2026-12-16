@@ -30,9 +30,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import top.xihale.puremail.BuildConfig
+import top.xihale.puremail.R
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.ThemePreference
@@ -68,18 +70,23 @@ fun SettingsScreen(
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     val themeLabel = when (state.settings.themePreference) {
-        ThemePreference.SYSTEM -> "System"
-        ThemePreference.LIGHT -> "Light"
-        ThemePreference.DARK -> if (state.settings.pureDark) "Pure Dark" else "Dark"
+        ThemePreference.SYSTEM -> stringResource(R.string.settings_theme_system)
+        ThemePreference.LIGHT -> stringResource(R.string.settings_theme_light)
+        ThemePreference.DARK -> if (state.settings.pureDark) {
+            stringResource(R.string.settings_theme_pure_dark)
+        } else {
+            stringResource(R.string.settings_theme_dark)
+        }
     }
-    val appearanceSubtitle = buildString {
-        append(themeLabel)
-        if (state.settings.dynamicColor) append(" · Dynamic Color")
+    val appearanceSubtitle = if (state.settings.dynamicColor) {
+        stringResource(R.string.settings_appearance_dynamic_suffix, themeLabel)
+    } else {
+        themeLabel
     }
     val notificationsSubtitle = when {
-        !state.settings.notificationsEnabled -> "Off"
-        state.settings.pushEnabled -> "On · Background push active"
-        else -> "On · Periodic check"
+        !state.settings.notificationsEnabled -> stringResource(R.string.settings_notifications_off)
+        state.settings.pushEnabled -> stringResource(R.string.settings_notifications_on_push)
+        else -> stringResource(R.string.settings_notifications_on_periodic)
     }
     val authIssuesCount = state.authRequiredAccountIds.size
 
@@ -92,7 +99,7 @@ fun SettingsScreen(
             LargeTopAppBar(
                 title = {
                     Text(
-                        text = "Settings",
+                        text = stringResource(R.string.settings_title),
                         style = MaterialTheme.typography.headlineMedium,
                     )
                 },
@@ -100,7 +107,7 @@ fun SettingsScreen(
                     IconButton(onClick = onNavigateBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
+                            contentDescription = stringResource(R.string.settings_back),
                         )
                     }
                 },
@@ -119,21 +126,21 @@ fun SettingsScreen(
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState()),
         ) {
-            SectionHeader("Mail")
+            SectionHeader(stringResource(R.string.settings_section_mail))
             SectionCard(
                 itemCount = 1,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
                 SectionItem(
-                    title = "Accounts",
+                    title = stringResource(R.string.settings_accounts_title),
                     subtitle = if (state.accounts.isEmpty()) {
-                        "Add your first email account"
+                        stringResource(R.string.settings_accounts_empty_subtitle)
                     } else {
                         state.accounts.joinToString(", ") { it.email }
                     },
                     icon = Icons.Rounded.AccountCircle,
                     badgeText = if (authIssuesCount > 0) {
-                        "$authIssuesCount reconnect"
+                        stringResource(R.string.settings_accounts_reconnect_badge, authIssuesCount)
                     } else {
                         state.accounts.size.toString()
                     },
@@ -151,26 +158,26 @@ fun SettingsScreen(
                 )
             }
 
-            SectionHeader("Preferences")
+            SectionHeader(stringResource(R.string.settings_section_preferences))
             SectionCard(
                 itemCount = 3,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
                     0 -> SectionItem(
-                        title = "Appearance",
+                        title = stringResource(R.string.settings_appearance_title),
                         subtitle = appearanceSubtitle,
                         icon = Icons.Rounded.Palette,
                         onClick = onOpenAppearance,
                     )
                     1 -> SectionItem(
-                        title = "Reading & Actions",
-                        subtitle = "Remote images, categories, swipe gestures",
+                        title = stringResource(R.string.settings_reading_title),
+                        subtitle = stringResource(R.string.settings_reading_subtitle),
                         icon = Icons.Rounded.MarkEmailRead,
                         onClick = onOpenReading,
                     )
                     else -> SectionItem(
-                        title = "Notifications",
+                        title = stringResource(R.string.settings_notifications_title),
                         subtitle = notificationsSubtitle,
                         icon = Icons.Rounded.Notifications,
                         onClick = onOpenNotifications,
@@ -178,39 +185,43 @@ fun SettingsScreen(
                 }
             }
 
-            SectionHeader("System")
+            SectionHeader(stringResource(R.string.settings_section_system))
             SectionCard(
                 itemCount = 4,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
                     0 -> SectionItem(
-                        title = "Security & Privacy",
+                        title = stringResource(R.string.settings_security_title),
                         subtitle = if (state.settings.appLockEnabled) {
-                            "App Lock on"
+                            stringResource(R.string.settings_security_app_lock_on)
                         } else if (state.settings.hideAppInRecents) {
-                            "Hidden in Recents"
+                            stringResource(R.string.settings_security_hidden_recents)
                         } else {
-                            "App Lock, biometrics & screen privacy"
+                            stringResource(R.string.settings_security_default_subtitle)
                         },
                         icon = Icons.Rounded.Lock,
                         onClick = onOpenSecurity,
                     )
                     1 -> SectionItem(
-                        title = "Backup & Restore",
-                        subtitle = "Encrypted .ombak export & import",
+                        title = stringResource(R.string.settings_backup_title),
+                        subtitle = stringResource(R.string.settings_backup_subtitle),
                         icon = Icons.Rounded.Backup,
                         onClick = onOpenBackup,
                     )
                     2 -> SectionItem(
-                        title = "Accessibility",
-                        subtitle = if (state.settings.reduceMotion) "Reduce motion on" else "Motion & haptics",
+                        title = stringResource(R.string.settings_accessibility_title),
+                        subtitle = if (state.settings.reduceMotion) {
+                            stringResource(R.string.settings_accessibility_reduce_motion_on)
+                        } else {
+                            stringResource(R.string.settings_accessibility_default_subtitle)
+                        },
                         icon = Icons.Rounded.AccessibilityNew,
                         onClick = onOpenAccessibility,
                     )
                     else -> SectionItem(
-                        title = "About PureMail",
-                        subtitle = "v${BuildConfig.VERSION_NAME} · AGPL-3.0",
+                        title = stringResource(R.string.settings_about_title),
+                        subtitle = stringResource(R.string.settings_about_version_license, BuildConfig.VERSION_NAME),
                         icon = Icons.Rounded.Info,
                         onClick = onOpenAbout,
                     )

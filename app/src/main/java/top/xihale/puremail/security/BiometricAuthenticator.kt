@@ -3,6 +3,7 @@ package top.xihale.puremail.security
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import top.xihale.puremail.R
 
 /**
  * Thin wrapper around AndroidX [BiometricPrompt] supporting Fingerprint, Face,
@@ -12,8 +13,8 @@ object BiometricAuthenticator {
 
     fun authenticate(
         activity: FragmentActivity,
-        title: String = "Unlock PureMail",
-        subtitle: String = "Verify your identity to access your mail",
+        title: String = activity.getString(R.string.security_biometric_title),
+        subtitle: String = activity.getString(R.string.security_biometric_subtitle),
         onSuccess: () -> Unit,
         onError: (String) -> Unit = {},
     ) {
@@ -31,7 +32,7 @@ object BiometricAuthenticator {
 
             override fun onAuthenticationFailed() {
                 super.onAuthenticationFailed()
-                onError("Authentication not recognized. Try again.")
+                onError(activity.getString(R.string.security_biometric_not_recognized))
             }
         }
 
@@ -45,7 +46,7 @@ object BiometricAuthenticator {
         runCatching {
             prompt.authenticate(promptInfo)
         }.onFailure { err ->
-            onError(err.message ?: "Unable to start authentication")
+            onError(err.message ?: activity.getString(R.string.security_biometric_start_failed))
         }
     }
 }

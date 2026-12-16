@@ -58,9 +58,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
@@ -103,10 +105,13 @@ fun AppearanceSettingsScreen(
         topBar = {
             TopAppBar(
                 scrollBehavior = scrollBehavior,
-                title = { Text("Appearance", style = MaterialTheme.typography.titleLarge) },
+                title = { Text(stringResource(R.string.settings_appearance_title), style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.settings_back),
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -123,11 +128,11 @@ fun AppearanceSettingsScreen(
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState()),
         ) {
-            SectionHeader("Theme")
+            SectionHeader(stringResource(R.string.settings_appearance_section_theme))
             val themes = listOf(
-                Triple(ThemePreference.SYSTEM, "Follow system", Icons.Rounded.BrightnessAuto),
-                Triple(ThemePreference.LIGHT, "Light", Icons.Rounded.LightMode),
-                Triple(ThemePreference.DARK, "Dark", Icons.Rounded.DarkMode),
+                Triple(ThemePreference.SYSTEM, stringResource(R.string.settings_theme_follow_system), Icons.Rounded.BrightnessAuto),
+                Triple(ThemePreference.LIGHT, stringResource(R.string.settings_theme_light), Icons.Rounded.LightMode),
+                Triple(ThemePreference.DARK, stringResource(R.string.settings_theme_dark), Icons.Rounded.DarkMode),
             )
             SectionCard(
                 itemCount = themes.size,
@@ -147,18 +152,18 @@ fun AppearanceSettingsScreen(
                 )
             }
 
-            SectionHeader("Colors")
+            SectionHeader(stringResource(R.string.settings_appearance_section_colors))
             SectionCard(
                 itemCount = 2,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
                     0 -> SectionItem(
-                        title = "Dynamic color",
+                        title = stringResource(R.string.settings_appearance_dynamic_color_title),
                         subtitle = if (supportsDynamicColor) {
-                            "Match your Android wallpaper colors"
+                            stringResource(R.string.settings_appearance_dynamic_color_subtitle)
                         } else {
-                            "Requires Android 12 or newer"
+                            stringResource(R.string.settings_appearance_dynamic_color_unsupported)
                         },
                         icon = Icons.Rounded.Palette,
                         trailing = {
@@ -170,8 +175,8 @@ fun AppearanceSettingsScreen(
                         },
                     )
                     else -> SectionItem(
-                        title = "Pure dark mode",
-                        subtitle = "True black background in dark theme for OLED displays",
+                        title = stringResource(R.string.settings_appearance_pure_dark_title),
+                        subtitle = stringResource(R.string.settings_appearance_pure_dark_subtitle),
                         icon = Icons.Rounded.Contrast,
                         trailing = {
                             Switch(
@@ -183,11 +188,11 @@ fun AppearanceSettingsScreen(
                 }
             }
 
-            SectionHeader("Time format")
+            SectionHeader(stringResource(R.string.settings_appearance_section_time_format))
             val formats = listOf(
-                TimeFormatPreference.SYSTEM to "System default",
-                TimeFormatPreference.H12 to "12-hour (2:30 PM)",
-                TimeFormatPreference.H24 to "24-hour (14:30)",
+                TimeFormatPreference.SYSTEM to stringResource(R.string.settings_time_format_system),
+                TimeFormatPreference.H12 to stringResource(R.string.settings_time_format_12h),
+                TimeFormatPreference.H24 to stringResource(R.string.settings_time_format_24h),
             )
             SectionCard(
                 itemCount = formats.size,
@@ -234,7 +239,7 @@ fun ReadingSettingsScreen(
 
     if (pickingSwipeLeft) {
         SwipeActionPickerDialog(
-            title = "Swipe left action",
+            title = stringResource(R.string.settings_reading_swipe_left_dialog),
             selected = settings.swipeLeft,
             onSelect = { action ->
                 viewModel.setSwipeLeft(action)
@@ -246,7 +251,7 @@ fun ReadingSettingsScreen(
 
     if (pickingSwipeRight) {
         SwipeActionPickerDialog(
-            title = "Swipe right action",
+            title = stringResource(R.string.settings_reading_swipe_right_dialog),
             selected = settings.swipeRight,
             onSelect = { action ->
                 viewModel.setSwipeRight(action)
@@ -266,10 +271,13 @@ fun ReadingSettingsScreen(
         topBar = {
             TopAppBar(
                 scrollBehavior = scrollBehavior,
-                title = { Text("Reading & Actions", style = MaterialTheme.typography.titleLarge) },
+                title = { Text(stringResource(R.string.settings_reading_title), style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.settings_back),
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -286,15 +294,15 @@ fun ReadingSettingsScreen(
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState()),
         ) {
-            SectionHeader("Message privacy & layout")
+            SectionHeader(stringResource(R.string.settings_reading_section_privacy_layout))
             SectionCard(
                 itemCount = 3,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
                     0 -> SectionItem(
-                        title = "Load remote images",
-                        subtitle = "Automatically load external images in messages",
+                        title = stringResource(R.string.settings_reading_remote_images_title),
+                        subtitle = stringResource(R.string.settings_reading_remote_images_subtitle),
                         icon = Icons.Rounded.Image,
                         trailing = {
                             Switch(
@@ -304,8 +312,8 @@ fun ReadingSettingsScreen(
                         },
                     )
                     1 -> SectionItem(
-                        title = "Contact pictures",
-                        subtitle = "Show sender avatars when available",
+                        title = stringResource(R.string.settings_reading_contact_pictures_title),
+                        subtitle = stringResource(R.string.settings_reading_contact_pictures_subtitle),
                         icon = Icons.Rounded.Person,
                         trailing = {
                             Switch(
@@ -315,8 +323,8 @@ fun ReadingSettingsScreen(
                         },
                     )
                     else -> SectionItem(
-                        title = "Inbox categories",
-                        subtitle = "Group inbox into Primary, Transactions, Updates & Promotions",
+                        title = stringResource(R.string.settings_reading_categories_title),
+                        subtitle = stringResource(R.string.settings_reading_categories_subtitle),
                         icon = Icons.Rounded.Inbox,
                         trailing = {
                             Switch(
@@ -328,20 +336,20 @@ fun ReadingSettingsScreen(
                 }
             }
 
-            SectionHeader("Swipe gestures")
+            SectionHeader(stringResource(R.string.settings_reading_section_swipe))
             SectionCard(
                 itemCount = 2,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
                     0 -> SectionItem(
-                        title = "Swipe left",
+                        title = stringResource(R.string.settings_reading_swipe_left),
                         subtitle = settings.swipeLeft.displayLabel(),
                         icon = Icons.Rounded.SwipeLeft,
                         onClick = { pickingSwipeLeft = true },
                     )
                     else -> SectionItem(
-                        title = "Swipe right",
+                        title = stringResource(R.string.settings_reading_swipe_right),
                         subtitle = settings.swipeRight.displayLabel(),
                         icon = Icons.Rounded.SwipeRight,
                         onClick = { pickingSwipeRight = true },
@@ -392,19 +400,20 @@ private fun SwipeActionPickerDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss, shape = CircleShape) {
-                Text("Close")
+                Text(stringResource(R.string.settings_close))
             }
         },
     )
 }
 
+@Composable
 private fun SwipeAction.displayLabel(): String = when (this) {
-    SwipeAction.ARCHIVE -> "Archive"
-    SwipeAction.DELETE -> "Delete"
-    SwipeAction.MARK_READ -> "Mark read / unread"
-    SwipeAction.FLAG -> "Star / Flag"
-    SwipeAction.REMIND -> "Remind me"
-    SwipeAction.NONE -> "None"
+    SwipeAction.ARCHIVE -> stringResource(R.string.settings_swipe_archive)
+    SwipeAction.DELETE -> stringResource(R.string.settings_swipe_delete)
+    SwipeAction.MARK_READ -> stringResource(R.string.settings_swipe_mark_read)
+    SwipeAction.FLAG -> stringResource(R.string.settings_swipe_flag)
+    SwipeAction.REMIND -> stringResource(R.string.settings_swipe_remind)
+    SwipeAction.NONE -> stringResource(R.string.settings_swipe_none)
 }
 
 /**
@@ -429,7 +438,7 @@ fun NotificationsSettingsScreen(
 
     if (pickingQuietStart) {
         HourPickerDialog(
-            title = "Quiet hours start",
+            title = stringResource(R.string.settings_notifications_quiet_start_dialog),
             selectedHour = settings.quietHoursStartHour,
             onSelect = { hour ->
                 viewModel.setQuietHoursStartHour(hour)
@@ -441,7 +450,7 @@ fun NotificationsSettingsScreen(
 
     if (pickingQuietEnd) {
         HourPickerDialog(
-            title = "Quiet hours end",
+            title = stringResource(R.string.settings_notifications_quiet_end_dialog),
             selectedHour = settings.quietHoursEndHour,
             onSelect = { hour ->
                 viewModel.setQuietHoursEndHour(hour)
@@ -461,10 +470,13 @@ fun NotificationsSettingsScreen(
         topBar = {
             TopAppBar(
                 scrollBehavior = scrollBehavior,
-                title = { Text("Notifications", style = MaterialTheme.typography.titleLarge) },
+                title = { Text(stringResource(R.string.settings_notifications_title), style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.settings_back),
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -481,15 +493,15 @@ fun NotificationsSettingsScreen(
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState()),
         ) {
-            SectionHeader("Delivery")
+            SectionHeader(stringResource(R.string.settings_notifications_section_delivery))
             SectionCard(
                 itemCount = 2,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
                     0 -> SectionItem(
-                        title = "Enable notifications",
-                        subtitle = "Show Android notifications for incoming mail",
+                        title = stringResource(R.string.settings_notifications_enable_title),
+                        subtitle = stringResource(R.string.settings_notifications_enable_subtitle),
                         icon = Icons.Rounded.NotificationsActive,
                         trailing = {
                             Switch(
@@ -499,8 +511,8 @@ fun NotificationsSettingsScreen(
                         },
                     )
                     else -> SectionItem(
-                        title = "Background push (IMAP IDLE)",
-                        subtitle = "Maintain a lightweight foreground connection for instant alerts",
+                        title = stringResource(R.string.settings_notifications_push_title),
+                        subtitle = stringResource(R.string.settings_notifications_push_subtitle),
                         icon = Icons.Rounded.Sync,
                         trailing = {
                             Switch(
@@ -513,15 +525,15 @@ fun NotificationsSettingsScreen(
                 }
             }
 
-            SectionHeader("Behavior & privacy")
+            SectionHeader(stringResource(R.string.settings_notifications_section_behavior))
             SectionCard(
                 itemCount = 3,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
                     0 -> SectionItem(
-                        title = "Hide content on lock screen",
-                        subtitle = "Show only \"New email\" until your device is unlocked",
+                        title = stringResource(R.string.settings_notifications_hide_content_title),
+                        subtitle = stringResource(R.string.settings_notifications_hide_content_subtitle),
                         icon = Icons.Rounded.Lock,
                         trailing = {
                             Switch(
@@ -532,8 +544,8 @@ fun NotificationsSettingsScreen(
                         },
                     )
                     1 -> SectionItem(
-                        title = "Group by account",
-                        subtitle = "Bundle notifications separately for each email account",
+                        title = stringResource(R.string.settings_notifications_group_title),
+                        subtitle = stringResource(R.string.settings_notifications_group_subtitle),
                         icon = Icons.Rounded.Forum,
                         trailing = {
                             Switch(
@@ -544,8 +556,8 @@ fun NotificationsSettingsScreen(
                         },
                     )
                     else -> SectionItem(
-                        title = "Quick actions",
-                        subtitle = "Inline Reply, Mark read, and Archive buttons on notifications",
+                        title = stringResource(R.string.settings_notifications_quick_actions_title),
+                        subtitle = stringResource(R.string.settings_notifications_quick_actions_subtitle),
                         icon = Icons.Rounded.Quickreply,
                         trailing = {
                             Switch(
@@ -558,18 +570,18 @@ fun NotificationsSettingsScreen(
                 }
             }
 
-            SectionHeader("Quiet hours")
+            SectionHeader(stringResource(R.string.settings_notifications_section_quiet))
             SectionCard(
                 itemCount = if (settings.notificationQuietHoursEnabled) 3 else 1,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
                     0 -> SectionItem(
-                        title = "Silence during quiet hours",
+                        title = stringResource(R.string.settings_notifications_quiet_title),
                         subtitle = if (settings.notificationQuietHoursEnabled) {
                             "${NotificationPolicy.formatHour(settings.quietHoursStartHour)} – ${NotificationPolicy.formatHour(settings.quietHoursEndHour)}"
                         } else {
-                            "Deliver notifications silently during scheduled hours"
+                            stringResource(R.string.settings_notifications_quiet_subtitle_off)
                         },
                         icon = Icons.Rounded.Bedtime,
                         trailing = {
@@ -581,7 +593,7 @@ fun NotificationsSettingsScreen(
                         },
                     )
                     1 -> SectionItem(
-                        title = "Start time",
+                        title = stringResource(R.string.settings_notifications_quiet_start),
                         subtitle = NotificationPolicy.formatHour(settings.quietHoursStartHour),
                         icon = Icons.Rounded.Schedule,
                         onClick = if (settings.notificationsEnabled) {
@@ -591,7 +603,7 @@ fun NotificationsSettingsScreen(
                         },
                     )
                     else -> SectionItem(
-                        title = "End time",
+                        title = stringResource(R.string.settings_notifications_quiet_end),
                         subtitle = NotificationPolicy.formatHour(settings.quietHoursEndHour),
                         icon = Icons.Rounded.Schedule,
                         onClick = if (settings.notificationsEnabled) {
@@ -603,7 +615,7 @@ fun NotificationsSettingsScreen(
                 }
             }
 
-            SectionHeader("Notify for categories")
+            SectionHeader(stringResource(R.string.settings_notifications_section_categories))
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -628,13 +640,17 @@ fun NotificationsSettingsScreen(
             }
 
             if (state.accounts.isNotEmpty()) {
-                SectionHeader("Per-account notifications")
+                SectionHeader(stringResource(R.string.settings_notifications_section_per_account))
                 SectionCard(itemCount = state.accounts.size) { index ->
                     val account = state.accounts[index]
                     val isSilenced = account.id in settings.silencedAccountIds
                     SectionItem(
                         title = account.displayName.ifBlank { account.email },
-                        subtitle = if (isSilenced) "Muted" else "Notifications active",
+                        subtitle = if (isSilenced) {
+                            stringResource(R.string.settings_notifications_account_muted)
+                        } else {
+                            stringResource(R.string.settings_notifications_account_active)
+                        },
                         trailing = {
                             Switch(
                                 checked = !isSilenced,
@@ -695,7 +711,7 @@ private fun HourPickerDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss, shape = CircleShape) {
-                Text("Close")
+                Text(stringResource(R.string.settings_close))
             }
         },
     )

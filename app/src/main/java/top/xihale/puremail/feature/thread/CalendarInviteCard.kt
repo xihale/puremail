@@ -22,8 +22,10 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import top.xihale.puremail.R
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -50,7 +52,10 @@ fun CalendarInviteCard(
     onAnswer: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val event = remember(icsContent) { parseCalendarEvent(icsContent) }
+    val defaultSummary = stringResource(R.string.thread_calendar_invitation)
+    val event = remember(icsContent, defaultSummary) {
+        parseCalendarEvent(icsContent, defaultSummary = defaultSummary)
+    }
 
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -125,21 +130,21 @@ fun CalendarInviteCard(
                 horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
             ) {
                 InviteAnswerButton(
-                    label = "Accept",
+                    label = stringResource(R.string.thread_invite_accept),
                     value = "ACCEPTED",
                     selectedAnswer = selectedAnswer,
                     onClick = { onAnswer("ACCEPTED") },
                     modifier = Modifier.weight(1f),
                 )
                 InviteAnswerButton(
-                    label = "Maybe",
+                    label = stringResource(R.string.thread_invite_maybe),
                     value = "TENTATIVE",
                     selectedAnswer = selectedAnswer,
                     onClick = { onAnswer("TENTATIVE") },
                     modifier = Modifier.weight(1f),
                 )
                 InviteAnswerButton(
-                    label = "Decline",
+                    label = stringResource(R.string.thread_invite_decline),
                     value = "DECLINED",
                     selectedAnswer = selectedAnswer,
                     onClick = { onAnswer("DECLINED") },
@@ -183,7 +188,10 @@ private fun InviteAnswerButton(
     }
 }
 
-internal fun parseCalendarEvent(ics: String): ParsedCalendarEvent {
+internal fun parseCalendarEvent(
+    ics: String,
+    defaultSummary: String = "Calendar Invitation",
+): ParsedCalendarEvent {
     val lines = ics.replace("\r\n", "\n").lines()
     var summary: String? = null
     var dtStart: String? = null
@@ -209,7 +217,7 @@ internal fun parseCalendarEvent(ics: String): ParsedCalendarEvent {
     }
 
     return ParsedCalendarEvent(
-        summary = summary ?: "Calendar Invitation",
+        summary = summary ?: defaultSummary,
         startLabel = dtStart,
         location = location,
         organizer = organizer,

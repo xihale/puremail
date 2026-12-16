@@ -1,9 +1,11 @@
 package top.xihale.puremail.feature.inbox
 
+import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.Destination
@@ -56,6 +58,7 @@ data class MailboxUiState(
     val isRefreshing: Boolean = false,
     val isLoadingMore: Boolean = false,
     val errorMessage: String? = null,
+    @StringRes val errorMessageRes: Int? = null,
     val selectedThreadKeys: Set<String> = emptySet(),
     val unreadCategories: Set<Category> = emptySet(),
     val showFiltersSheet: Boolean = false,
@@ -174,6 +177,7 @@ class MailboxViewModel(
                 scope = scope,
                 selectedThreadKeys = emptySet(),
                 errorMessage = null,
+                errorMessageRes = null,
             )
         }
         if (scope is ThreadScope.Mailbox) {
@@ -197,7 +201,7 @@ class MailboxViewModel(
 
     fun refresh() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isRefreshing = true, errorMessage = null) }
+            _uiState.update { it.copy(isRefreshing = true, errorMessage = null, errorMessageRes = null) }
             val accountId = when (val scope = _uiState.value.scope) {
                 is ThreadScope.Unified -> null
                 is ThreadScope.Mailbox -> mailboxes.value.firstOrNull { it.id == scope.mailboxId }?.accountId
@@ -253,7 +257,7 @@ class MailboxViewModel(
 
     private suspend fun loadThreadsSuspend(showLoading: Boolean) {
         if (showLoading) {
-            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, errorMessageRes = null) }
         }
         val state = _uiState.value
         val filter = currentThreadFilter()
@@ -283,13 +287,15 @@ class MailboxViewModel(
                     selectedThreadKeys = current.selectedThreadKeys.intersect(validKeys),
                     isLoading = false,
                     errorMessage = null,
+                    errorMessageRes = null,
                 )
             }
         }.onFailure { err ->
             _uiState.update {
                 it.copy(
                     isLoading = false,
-                    errorMessage = err.message ?: "Failed to load conversations",
+                    errorMessage = err.message,
+                    errorMessageRes = if (err.message == null) R.string.inbox_error_load_conversations else null,
                 )
             }
         }
@@ -390,10 +396,15 @@ class MailboxViewModel(
 
     // --- Single-Thread Actions ---
 
-    fun performSwipeAction(thread: ThreadSummary, action: SwipeAction) {
+    fun performSwipeAction(
+        thread: ThreadSummary,
+        action: SwipeAction,
+        archiveUndoMessage: String = "Conversation archived",
+        deleteUndoMessage: String = "Moved to Trash",
+    ) {
         when (action) {
-            SwipeAction.ARCHIVE -> archiveThread(thread)
-            SwipeAction.DELETE -> deleteThread(thread)
+            SwipeAction.ARCHIVE -> archiveThread(thread, undoMessage = archiveUndoMessage)
+            SwipeAction.DELETE -> deleteThread(thread, undoMessage = deleteUndoMessage)
             SwipeAction.MARK_READ -> markThreadRead(thread, markRead = thread.unreadCount > 0)
             SwipeAction.FLAG -> toggleFlag(thread)
             SwipeAction.REMIND -> openRemindSheet(thread)
@@ -401,7 +412,10 @@ class MailboxViewModel(
         }
     }
 
-    fun archiveThread(thread: ThreadSummary) {
+    fun archiveThread(
+        thread: ThreadSummary,
+        undoMessage: String = "Conversation archived",
+    ) {
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {
@@ -409,7 +423,7 @@ class MailboxViewModel(
                         mailboxId = thread.mailboxId,
                         threadId = thread.threadId,
                         destination = Destination.Archive,
-                        undoMessage = "Conversation archived",
+                        undoMessage = undoMessage,
                     )
                 }
             }.onSuccess { requestSoftReload() }
@@ -417,7 +431,10 @@ class MailboxViewModel(
         }
     }
 
-    fun deleteThread(thread: ThreadSummary) {
+    fun deleteThread(
+        thread: ThreadSummary,
+        undoMessage: String = "Moved to Trash",
+    ) {
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {
@@ -425,7 +442,7 @@ class MailboxViewModel(
                         mailboxId = thread.mailboxId,
                         threadId = thread.threadId,
                         destination = Destination.Trash,
-                        undoMessage = "Moved to Trash",
+                        undoMessage = undoMessage,
                     )
                 }
             }.onSuccess { requestSoftReload() }
@@ -498,9 +515,13 @@ class MailboxViewModel(
         _uiState.update { it.copy(selectedThreadKeys = emptySet()) }
     }
 
-    fun batchArchive() {
+    fun batchArchive(
+        undoMessage: ((Int) -> String)? = null,
+    ) {
         val selected = selectedThreads()
         if (selected.isEmpty()) return
+        val resolvedUndoMessage = undoMessage?.invoke(selected.size)
+            ?: if (selected.size == 1) "Conversation archived" else "${selected.size} archived"
         clearSelection()
         viewModelScope.launch {
             runCatching {
@@ -510,7 +531,7 @@ class MailboxViewModel(
                             mailboxId = thread.mailboxId,
                             threadId = thread.threadId,
                             destination = Destination.Archive,
-                            undoMessage = if (selected.size == 1) "Conversation archived" else "${selected.size} archived",
+                            undoMessage = resolvedUndoMessage,
                         )
                     }
                 }
@@ -519,9 +540,13 @@ class MailboxViewModel(
         }
     }
 
-    fun batchDelete() {
+    fun batchDelete(
+        undoMessage: ((Int) -> String)? = null,
+    ) {
         val selected = selectedThreads()
         if (selected.isEmpty()) return
+        val resolvedUndoMessage = undoMessage?.invoke(selected.size)
+            ?: if (selected.size == 1) "Moved to Trash" else "${selected.size} moved to Trash"
         clearSelection()
         viewModelScope.launch {
             runCatching {
@@ -531,7 +556,7 @@ class MailboxViewModel(
                             mailboxId = thread.mailboxId,
                             threadId = thread.threadId,
                             destination = Destination.Trash,
-                            undoMessage = if (selected.size == 1) "Moved to Trash" else "${selected.size} moved to Trash",
+                            undoMessage = resolvedUndoMessage,
                         )
                     }
                 }
@@ -686,7 +711,7 @@ class MailboxViewModel(
     }
 
     fun clearError() {
-        _uiState.update { it.copy(errorMessage = null) }
+        _uiState.update { it.copy(errorMessage = null, errorMessageRes = null) }
     }
 
     private fun selectedThreads(): List<ThreadSummary> {

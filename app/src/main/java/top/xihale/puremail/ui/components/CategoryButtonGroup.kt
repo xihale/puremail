@@ -22,8 +22,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.theme.OpenMailboxSpacing
 
@@ -89,9 +91,10 @@ fun CategoryButtonGroup(
     }
 }
 
+@Composable
 fun Category.displayLabel(): String = when (this) {
-    Category.PRIMARY -> "Primary"
-    Category.TRANSACTIONS -> "Transactions"
-    Category.UPDATES -> "Updates"
-    Category.PROMOTIONS -> "Promotions"
+    Category.PRIMARY -> stringResource(R.string.category_primary)
+    Category.TRANSACTIONS -> stringResource(R.string.category_transactions)
+    Category.UPDATES -> stringResource(R.string.category_updates)
+    Category.PROMOTIONS -> stringResource(R.string.category_promotions)
 }

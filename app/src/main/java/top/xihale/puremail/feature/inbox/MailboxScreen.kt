@@ -88,10 +88,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.Destination
@@ -144,6 +147,7 @@ fun MailboxScreen(
     val activeUndo by viewModel.activeUndo.collectAsStateWithLifecycle()
     val showCategories by viewModel.showCategories.collectAsStateWithLifecycle()
 
+    val context = LocalContext.current
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -178,9 +182,14 @@ fun MailboxScreen(
     // Undo snackbar integration
     LaunchedEffect(activeUndo?.id) {
         val entry = activeUndo ?: return@LaunchedEffect
+        val actionLabel = if (entry.actionLabel == "Undo") {
+            context.getString(R.string.inbox_undo)
+        } else {
+            entry.actionLabel
+        }
         val result = snackbarHostState.showSnackbar(
             message = entry.message,
-            actionLabel = entry.actionLabel,
+            actionLabel = actionLabel,
             duration = SnackbarDuration.Short,
         )
         when (result) {
@@ -190,8 +199,10 @@ fun MailboxScreen(
     }
 
     // Error snackbar
-    LaunchedEffect(uiState.errorMessage) {
-        val msg = uiState.errorMessage ?: return@LaunchedEffect
+    LaunchedEffect(uiState.errorMessage, uiState.errorMessageRes) {
+        val msg = uiState.errorMessage
+            ?: uiState.errorMessageRes?.let { context.getString(it) }
+            ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(message = msg, duration = SnackbarDuration.Short)
         viewModel.clearError()
     }
@@ -252,9 +263,12 @@ fun MailboxScreen(
                     )
                 } else {
                     DockedMailboxSearchBar(
-                        placeholder = when (val scope = uiState.scope) {
-                            is ThreadScope.Unified -> "Search mail"
-                            is ThreadScope.Mailbox -> "Search ${currentMailbox?.name ?: "mailbox"}"
+                        placeholder = when (uiState.scope) {
+                            is ThreadScope.Unified -> stringResource(R.string.inbox_search_mail)
+                            is ThreadScope.Mailbox -> stringResource(
+                                R.string.inbox_search_mailbox,
+                                currentMailbox?.name ?: stringResource(R.string.inbox_mailbox_fallback),
+                            )
                         },
                         filterActive = settings.filterEnabled,
                         activeAccount = activeAccount,
@@ -286,10 +300,10 @@ fun MailboxScreen(
                         icon = {
                             Icon(
                                 imageVector = Icons.Outlined.Edit,
-                                contentDescription = "Compose",
+                                contentDescription = stringResource(R.string.inbox_compose),
                             )
                         },
-                        text = { Text("Compose") },
+                        text = { Text(stringResource(R.string.inbox_compose)) },
                     )
                 }
             },
@@ -340,18 +354,30 @@ fun MailboxScreen(
                     ) {
                         when {
                             uiState.isLoading && uiState.threads.isEmpty() -> {
-                                FullScreenExpressiveLoading(message = "Loading conversations…")
+                                FullScreenExpressiveLoading(message = stringResource(R.string.inbox_loading_conversations))
                             }
                             uiState.threads.isEmpty() -> {
                                 EmptyState(
                                     icon = Icons.Outlined.Inbox,
-                                    title = if (settings.filterEnabled) "No matching conversations" else "All caught up",
-                                    subtitle = if (settings.filterEnabled) {
-                                        "Try adjusting or clearing your active filters."
+                                    title = stringResource(
+                                        if (settings.filterEnabled) {
+                                            R.string.inbox_empty_filtered_title
+                                        } else {
+                                            R.string.inbox_empty_title
+                                        },
+                                    ),
+                                    subtitle = stringResource(
+                                        if (settings.filterEnabled) {
+                                            R.string.inbox_empty_filtered_subtitle
+                                        } else {
+                                            R.string.inbox_empty_subtitle
+                                        },
+                                    ),
+                                    actionLabel = if (settings.filterEnabled) {
+                                        stringResource(R.string.inbox_clear_filters)
                                     } else {
-                                        "Pull down to check for new messages."
+                                        null
                                     },
-                                    actionLabel = if (settings.filterEnabled) "Clear filters" else null,
                                     onAction = if (settings.filterEnabled) viewModel::clearFilter else null,
                                     modifier = Modifier.fillMaxSize(),
                                 )
@@ -397,7 +423,12 @@ fun MailboxScreen(
                                                 onLongClick = { viewModel.toggleSelection(thread.key) },
                                                 onToggleFlag = { viewModel.toggleFlag(thread) },
                                                 onSwipeAction = { action ->
-                                                    viewModel.performSwipeAction(thread, action)
+                                                    viewModel.performSwipeAction(
+                                                        thread = thread,
+                                                        action = action,
+                                                        archiveUndoMessage = context.getString(R.string.inbox_undo_archived),
+                                                        deleteUndoMessage = context.getString(R.string.inbox_undo_moved_to_trash),
+                                                    )
                                                 },
                                             )
                                             if (index < uiState.threads.lastIndex) {
@@ -450,23 +481,45 @@ fun MailboxScreen(
                             toolbarContentColor = MaterialTheme.colorScheme.onSurface,
                         ),
                     ) {
-                        IconButton(onClick = viewModel::batchArchive) {
-                            Icon(Icons.Outlined.Archive, contentDescription = "Archive")
+                        IconButton(
+                            onClick = {
+                                viewModel.batchArchive { count ->
+                                    if (count == 1) {
+                                        context.getString(R.string.inbox_undo_archived)
+                                    } else {
+                                        context.getString(R.string.inbox_undo_archived_count, count)
+                                    }
+                                }
+                            },
+                        ) {
+                            Icon(Icons.Outlined.Archive, contentDescription = stringResource(R.string.inbox_action_archive))
                         }
-                        IconButton(onClick = viewModel::batchDelete) {
-                            Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete")
+                        IconButton(
+                            onClick = {
+                                viewModel.batchDelete { count ->
+                                    if (count == 1) {
+                                        context.getString(R.string.inbox_undo_moved_to_trash)
+                                    } else {
+                                        context.getString(R.string.inbox_undo_moved_to_trash_count, count)
+                                    }
+                                }
+                            },
+                        ) {
+                            Icon(Icons.Outlined.DeleteOutline, contentDescription = stringResource(R.string.inbox_action_delete))
                         }
                         IconButton(onClick = { viewModel.batchMarkRead(markRead = anyUnread) }) {
                             Icon(
                                 imageVector = if (anyUnread) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread,
-                                contentDescription = if (anyUnread) "Mark read" else "Mark unread",
+                                contentDescription = stringResource(
+                                    if (anyUnread) R.string.inbox_action_mark_read else R.string.inbox_action_mark_unread,
+                                ),
                             )
                         }
                         IconButton(onClick = viewModel::batchToggleFlag) {
-                            Icon(Icons.Outlined.StarOutline, contentDescription = "Toggle flag")
+                            Icon(Icons.Outlined.StarOutline, contentDescription = stringResource(R.string.inbox_action_toggle_flag))
                         }
                         IconButton(onClick = viewModel::openMoveSheetForSelection) {
-                            Icon(Icons.AutoMirrored.Outlined.DriveFileMove, contentDescription = "Move")
+                            Icon(Icons.AutoMirrored.Outlined.DriveFileMove, contentDescription = stringResource(R.string.inbox_action_move))
                         }
                     }
                 }
@@ -545,7 +598,7 @@ private fun DockedMailboxSearchBar(
                 IconButton(onClick = onOpenDrawer) {
                     Icon(
                         imageVector = Icons.Outlined.Menu,
-                        contentDescription = "Open mailboxes drawer",
+                        contentDescription = stringResource(R.string.inbox_cd_open_drawer),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
@@ -576,7 +629,7 @@ private fun DockedMailboxSearchBar(
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.FilterList,
-                        contentDescription = "Filter conversations",
+                        contentDescription = stringResource(R.string.inbox_cd_filter_conversations),
                     )
                 }
 
@@ -609,18 +662,18 @@ private fun SelectionTopBar(
     TopAppBar(
         title = {
             Text(
-                text = "$selectedCount selected",
+                text = stringResource(R.string.inbox_selected_count, selectedCount),
                 style = MaterialTheme.typography.titleLarge,
             )
         },
         navigationIcon = {
             IconButton(onClick = onClearSelection) {
-                Icon(Icons.Outlined.Close, contentDescription = "Cancel selection")
+                Icon(Icons.Outlined.Close, contentDescription = stringResource(R.string.inbox_cd_cancel_selection))
             }
         },
         actions = {
             IconButton(onClick = onSelectAll) {
-                Icon(Icons.Outlined.SelectAll, contentDescription = "Select all")
+                Icon(Icons.Outlined.SelectAll, contentDescription = stringResource(R.string.inbox_cd_select_all))
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(
@@ -636,14 +689,29 @@ private fun ActiveFiltersBar(
     onEditFilters: () -> Unit,
     onClearFilters: () -> Unit,
 ) {
-    val labels = remember(criteria, accounts) {
+    val unreadLabel = stringResource(R.string.filter_unread)
+    val flaggedLabel = stringResource(R.string.filter_flagged)
+    val toMeLabel = stringResource(R.string.filter_to_me)
+    val ccMeLabel = stringResource(R.string.filter_cc_me)
+    val attachmentsLabel = stringResource(R.string.filter_attachments)
+    val recentLabel = stringResource(R.string.inbox_filter_recent)
+    val labels = remember(
+        criteria,
+        accounts,
+        unreadLabel,
+        flaggedLabel,
+        toMeLabel,
+        ccMeLabel,
+        attachmentsLabel,
+        recentLabel,
+    ) {
         buildList {
-            if (criteria.unread) add("Unread")
-            if (criteria.flagged) add("Flagged")
-            if (criteria.toMe) add("To Me")
-            if (criteria.ccMe) add("CC Me")
-            if (criteria.withAttachment) add("Attachments")
-            if (criteria.since != null) add("Recent")
+            if (criteria.unread) add(unreadLabel)
+            if (criteria.flagged) add(flaggedLabel)
+            if (criteria.toMe) add(toMeLabel)
+            if (criteria.ccMe) add(ccMeLabel)
+            if (criteria.withAttachment) add(attachmentsLabel)
+            if (criteria.since != null) add(recentLabel)
             if (criteria.accountIds.isNotEmpty()) {
                 val names = accounts
                     .filter { it.id in criteria.accountIds }
@@ -669,7 +737,7 @@ private fun ActiveFiltersBar(
             trailingIcon = {
                 Icon(
                     imageVector = Icons.Outlined.Close,
-                    contentDescription = "Clear filters",
+                    contentDescription = stringResource(R.string.inbox_clear_filters),
                     modifier = Modifier
                         .size(16.dp)
                         .clickable(onClick = onClearFilters),
@@ -758,7 +826,7 @@ fun MoveToMailboxSheet(
                 .navigationBarsPadding(),
         ) {
             Text(
-                text = "Move to folder",
+                text = stringResource(R.string.inbox_move_to_folder),
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(

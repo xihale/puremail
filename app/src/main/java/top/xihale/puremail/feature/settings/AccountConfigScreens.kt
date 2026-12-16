@@ -48,12 +48,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Security
 import top.xihale.puremail.core.ServerConfig
 import top.xihale.puremail.core.ServerEndpoint
@@ -112,10 +114,13 @@ fun IdentitySettingsScreen(
         topBar = {
             TopAppBar(
                 scrollBehavior = scrollBehavior,
-                title = { Text("Identity & Signature", style = MaterialTheme.typography.titleLarge) },
+                title = { Text(stringResource(R.string.account_identity_title), style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.settings_back),
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -133,7 +138,7 @@ fun IdentitySettingsScreen(
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState()),
         ) {
-            SectionHeader("Email signature")
+            SectionHeader(stringResource(R.string.account_section_signature))
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -153,8 +158,8 @@ fun IdentitySettingsScreen(
                     OutlinedTextField(
                         value = signatureDraft,
                         onValueChange = { signatureDraft = it },
-                        label = { Text("Signature") },
-                        placeholder = { Text("Best regards,\nAlex") },
+                        label = { Text(stringResource(R.string.account_signature_label)) },
+                        placeholder = { Text(stringResource(R.string.account_signature_placeholder)) },
                         minLines = 3,
                         maxLines = 8,
                         shape = MaterialTheme.shapes.small,
@@ -168,20 +173,20 @@ fun IdentitySettingsScreen(
                             onClick = { viewModel.setSignature(accountId, signatureDraft) },
                             shape = CircleShape,
                         ) {
-                            Text("Save signature")
+                            Text(stringResource(R.string.account_save_signature))
                         }
                     }
                 }
             }
 
-            SectionHeader("Footer")
+            SectionHeader(stringResource(R.string.account_section_footer))
             SectionCard(
                 itemCount = 1,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
                 SectionItem(
-                    title = "Sent from PureMail",
-                    subtitle = "Append a subtle PureMail footer to outgoing mail",
+                    title = stringResource(R.string.account_footer_title),
+                    subtitle = stringResource(R.string.account_footer_subtitle),
                     trailing = {
                         Switch(
                             checked = state.settings.sentFromFooter,
@@ -191,7 +196,7 @@ fun IdentitySettingsScreen(
                 )
             }
 
-            SectionHeader("Send-as aliases")
+            SectionHeader(stringResource(R.string.account_section_aliases))
             if (aliases.isNotEmpty()) {
                 SectionCard(
                     itemCount = aliases.size,
@@ -206,7 +211,7 @@ fun IdentitySettingsScreen(
                             IconButton(onClick = { viewModel.removeIdentity(accountId, alias.id) }) {
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = "Remove alias",
+                                    contentDescription = stringResource(R.string.account_remove_alias_cd),
                                     tint = MaterialTheme.colorScheme.error,
                                 )
                             }
@@ -222,7 +227,7 @@ fun IdentitySettingsScreen(
                         .padding(horizontal = OpenMailboxSpacing.lg),
                 ) {
                     Text(
-                        text = "No extra aliases configured. Add an alias to choose it in the Compose From selector.",
+                        text = stringResource(R.string.account_aliases_empty),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(OpenMailboxSpacing.lg),
@@ -241,7 +246,7 @@ fun IdentitySettingsScreen(
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                Text("Add send-as alias")
+                Text(stringResource(R.string.account_add_alias_button))
             }
 
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xxl))
@@ -261,13 +266,13 @@ private fun AddAliasDialog(
         onDismissRequest = onDismiss,
         shape = MaterialTheme.shapes.extraLarge,
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-        title = { Text("Add alias", style = MaterialTheme.typography.headlineSmall) },
+        title = { Text(stringResource(R.string.account_add_alias_dialog_title), style = MaterialTheme.typography.headlineSmall) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Display name") },
+                    label = { Text(stringResource(R.string.account_display_name_label)) },
                     singleLine = true,
                     shape = MaterialTheme.shapes.small,
                     modifier = Modifier.fillMaxWidth(),
@@ -275,8 +280,8 @@ private fun AddAliasDialog(
                 OutlinedTextField(
                     value = email,
                     onValueChange = { email = it },
-                    label = { Text("Alias email") },
-                    placeholder = { Text("alias@example.com") },
+                    label = { Text(stringResource(R.string.account_alias_email_label)) },
+                    placeholder = { Text(stringResource(R.string.account_alias_email_placeholder)) },
                     singleLine = true,
                     shape = MaterialTheme.shapes.small,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
@@ -290,12 +295,12 @@ private fun AddAliasDialog(
                 enabled = email.contains("@"),
                 shape = CircleShape,
             ) {
-                Text("Add")
+                Text(stringResource(R.string.account_add_button_short))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss, shape = CircleShape) {
-                Text("Cancel")
+                Text(stringResource(R.string.settings_cancel))
             }
         },
     )
@@ -342,10 +347,13 @@ fun ServersSettingsScreen(
         topBar = {
             TopAppBar(
                 scrollBehavior = scrollBehavior,
-                title = { Text("Server settings", style = MaterialTheme.typography.titleLarge) },
+                title = { Text(stringResource(R.string.account_servers_title), style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.settings_back),
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -358,11 +366,14 @@ fun ServersSettingsScreen(
         if (account == null) {
             EmptyState(
                 icon = Icons.Rounded.AlternateEmail,
-                title = "Account not found",
+                title = stringResource(R.string.account_not_found_title),
                 modifier = Modifier.padding(innerPadding),
             )
             return@Scaffold
         }
+
+        val resolvedError = state.errorRes?.let { stringResource(it) } ?: state.error
+        val resolvedStatus = state.statusMessageRes?.let { stringResource(it) } ?: state.statusMessage
 
         Column(
             modifier = Modifier
@@ -374,7 +385,7 @@ fun ServersSettingsScreen(
                 .padding(horizontal = OpenMailboxSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
         ) {
-            state.error?.let { err ->
+            resolvedError?.let { err ->
                 Surface(
                     shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.errorContainer,
@@ -389,7 +400,7 @@ fun ServersSettingsScreen(
                 }
             }
 
-            state.statusMessage?.let { msg ->
+            resolvedStatus?.let { msg ->
                 Surface(
                     shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.primaryContainer,
@@ -414,7 +425,7 @@ fun ServersSettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
                 ) {
                     Text(
-                        text = "Incoming (IMAP)",
+                        text = stringResource(R.string.account_incoming_imap),
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -422,7 +433,7 @@ fun ServersSettingsScreen(
                         OutlinedTextField(
                             value = imapHost,
                             onValueChange = { imapHost = it },
-                            label = { Text("IMAP host") },
+                            label = { Text(stringResource(R.string.account_imap_host_label)) },
                             singleLine = true,
                             shape = MaterialTheme.shapes.small,
                             modifier = Modifier.weight(1f),
@@ -430,7 +441,7 @@ fun ServersSettingsScreen(
                         OutlinedTextField(
                             value = imapPort,
                             onValueChange = { imapPort = it.filter(Char::isDigit) },
-                            label = { Text("Port") },
+                            label = { Text(stringResource(R.string.account_port_label)) },
                             singleLine = true,
                             shape = MaterialTheme.shapes.small,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -441,19 +452,19 @@ fun ServersSettingsScreen(
                         FilterChip(
                             selected = imapSecurity == Security.TLS,
                             onClick = { imapSecurity = Security.TLS },
-                            label = { Text("TLS / SSL") },
+                            label = { Text(stringResource(R.string.account_security_tls)) },
                         )
                         FilterChip(
                             selected = imapSecurity == Security.START_TLS,
                             onClick = { imapSecurity = Security.START_TLS },
-                            label = { Text("STARTTLS") },
+                            label = { Text(stringResource(R.string.account_security_starttls)) },
                         )
                     }
 
                     Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
 
                     Text(
-                        text = "Outgoing (SMTP)",
+                        text = stringResource(R.string.account_outgoing_smtp),
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.primary,
                     )
@@ -461,7 +472,7 @@ fun ServersSettingsScreen(
                         OutlinedTextField(
                             value = smtpHost,
                             onValueChange = { smtpHost = it },
-                            label = { Text("SMTP host") },
+                            label = { Text(stringResource(R.string.account_smtp_host_label)) },
                             singleLine = true,
                             shape = MaterialTheme.shapes.small,
                             modifier = Modifier.weight(1f),
@@ -469,7 +480,7 @@ fun ServersSettingsScreen(
                         OutlinedTextField(
                             value = smtpPort,
                             onValueChange = { smtpPort = it.filter(Char::isDigit) },
-                            label = { Text("Port") },
+                            label = { Text(stringResource(R.string.account_port_label)) },
                             singleLine = true,
                             shape = MaterialTheme.shapes.small,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -480,19 +491,19 @@ fun ServersSettingsScreen(
                         FilterChip(
                             selected = smtpSecurity == Security.TLS,
                             onClick = { smtpSecurity = Security.TLS },
-                            label = { Text("TLS / SSL") },
+                            label = { Text(stringResource(R.string.account_security_tls)) },
                         )
                         FilterChip(
                             selected = smtpSecurity == Security.START_TLS,
                             onClick = { smtpSecurity = Security.START_TLS },
-                            label = { Text("STARTTLS") },
+                            label = { Text(stringResource(R.string.account_security_starttls)) },
                         )
                     }
 
                     OutlinedTextField(
                         value = username,
                         onValueChange = { username = it },
-                        label = { Text("Username") },
+                        label = { Text(stringResource(R.string.account_username_label)) },
                         singleLine = true,
                         shape = MaterialTheme.shapes.small,
                         modifier = Modifier.fillMaxWidth(),
@@ -500,7 +511,7 @@ fun ServersSettingsScreen(
                     OutlinedTextField(
                         value = smtpUsername,
                         onValueChange = { smtpUsername = it },
-                        label = { Text("SMTP username (optional)") },
+                        label = { Text(stringResource(R.string.account_smtp_username_optional)) },
                         singleLine = true,
                         shape = MaterialTheme.shapes.small,
                         modifier = Modifier.fillMaxWidth(),
@@ -508,7 +519,7 @@ fun ServersSettingsScreen(
                     OutlinedTextField(
                         value = newPassword,
                         onValueChange = { newPassword = it },
-                        label = { Text("Update password (leave blank to keep current)") },
+                        label = { Text(stringResource(R.string.account_update_password_label)) },
                         singleLine = true,
                         shape = MaterialTheme.shapes.small,
                         visualTransformation = if (passwordVisible) {
@@ -524,7 +535,9 @@ fun ServersSettingsScreen(
                                     } else {
                                         Icons.Rounded.Visibility
                                     },
-                                    contentDescription = null,
+                                    contentDescription = stringResource(
+                                        if (passwordVisible) R.string.account_hide_password_cd else R.string.account_show_password_cd,
+                                    ),
                                 )
                             }
                         },
@@ -560,7 +573,7 @@ fun ServersSettingsScreen(
                         color = MaterialTheme.colorScheme.onPrimary,
                     )
                 } else {
-                    Text("Save server settings")
+                    Text(stringResource(R.string.account_save_servers))
                 }
             }
 

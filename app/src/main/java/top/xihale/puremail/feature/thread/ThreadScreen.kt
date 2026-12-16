@@ -98,6 +98,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -106,6 +107,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Attachment
 import top.xihale.puremail.core.Category
@@ -178,6 +180,22 @@ fun ThreadScreen(
                 is ThreadEvent.ShowMessage -> {
                     snackbarHostState.showSnackbar(event.message)
                 }
+                is ThreadEvent.ShowMessageRes -> {
+                    val text = if (event.categoryArg != null) {
+                        val categoryLabel = context.getString(
+                            when (event.categoryArg) {
+                                Category.PRIMARY -> R.string.thread_category_primary
+                                Category.TRANSACTIONS -> R.string.thread_category_transactions
+                                Category.UPDATES -> R.string.thread_category_updates
+                                Category.PROMOTIONS -> R.string.thread_category_promotions
+                            },
+                        )
+                        context.getString(event.resId, categoryLabel)
+                    } else {
+                        context.getString(event.resId)
+                    }
+                    snackbarHostState.showSnackbar(text)
+                }
                 is ThreadEvent.ShareSourceFile -> {
                     runCatching {
                         val file = File(event.path)
@@ -191,9 +209,16 @@ fun ThreadScreen(
                             putExtra(Intent.EXTRA_STREAM, uri)
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
-                        context.startActivity(Intent.createChooser(shareIntent, "Share message source"))
+                        context.startActivity(
+                            Intent.createChooser(
+                                shareIntent,
+                                context.getString(R.string.thread_share_source_title),
+                            ),
+                        )
                     }.onFailure {
-                        snackbarHostState.showSnackbar("Saved source to ${event.path}")
+                        snackbarHostState.showSnackbar(
+                            context.getString(R.string.thread_saved_source_to, event.path),
+                        )
                     }
                 }
             }
@@ -210,30 +235,38 @@ fun ThreadScreen(
                     IconButton(onClick = onBack) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = "Back",
+                            contentDescription = stringResource(R.string.thread_cd_back),
                         )
                     }
                 },
                 actions = {
-                    IconButton(onClick = viewModel::archive) {
-                        Icon(Icons.Outlined.Archive, contentDescription = "Archive")
+                    IconButton(
+                        onClick = {
+                            viewModel.archive(context.getString(R.string.inbox_undo_archived))
+                        },
+                    ) {
+                        Icon(Icons.Outlined.Archive, contentDescription = stringResource(R.string.thread_cd_archive))
                     }
-                    IconButton(onClick = viewModel::delete) {
-                        Icon(Icons.Outlined.DeleteOutline, contentDescription = "Delete")
+                    IconButton(
+                        onClick = {
+                            viewModel.delete(context.getString(R.string.inbox_undo_moved_to_trash))
+                        },
+                    ) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = stringResource(R.string.thread_cd_delete))
                     }
                     IconButton(onClick = viewModel::markUnread) {
-                        Icon(Icons.Outlined.MarkEmailUnread, contentDescription = "Mark unread")
+                        Icon(Icons.Outlined.MarkEmailUnread, contentDescription = stringResource(R.string.thread_cd_mark_unread))
                     }
                     Box {
                         IconButton(onClick = { overflowExpanded = true }) {
-                            Icon(Icons.Outlined.MoreVert, contentDescription = "More options")
+                            Icon(Icons.Outlined.MoreVert, contentDescription = stringResource(R.string.thread_cd_more_options))
                         }
                         DropdownMenu(
                             expanded = overflowExpanded,
                             onDismissRequest = { overflowExpanded = false },
                         ) {
                             DropdownMenuItem(
-                                text = { Text("Move to folder") },
+                                text = { Text(stringResource(R.string.thread_menu_move_to_folder)) },
                                 leadingIcon = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, contentDescription = null) },
                                 onClick = {
                                     overflowExpanded = false
@@ -241,7 +274,7 @@ fun ThreadScreen(
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text("Change category") },
+                                text = { Text(stringResource(R.string.thread_menu_change_category)) },
                                 leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Label, contentDescription = null) },
                                 onClick = {
                                     overflowExpanded = false
@@ -249,7 +282,7 @@ fun ThreadScreen(
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text("Remind me") },
+                                text = { Text(stringResource(R.string.thread_menu_remind_me)) },
                                 leadingIcon = { Icon(Icons.Outlined.Alarm, contentDescription = null) },
                                 onClick = {
                                     overflowExpanded = false
@@ -257,7 +290,7 @@ fun ThreadScreen(
                                 },
                             )
                             DropdownMenuItem(
-                                text = { Text("Export message source (.eml)") },
+                                text = { Text(stringResource(R.string.thread_menu_export_source)) },
                                 leadingIcon = { Icon(Icons.Outlined.Code, contentDescription = null) },
                                 onClick = {
                                     overflowExpanded = false
@@ -283,19 +316,23 @@ fun ThreadScreen(
         ) {
             when {
                 uiState.isLoading && uiState.emails.isEmpty() -> {
-                    FullScreenExpressiveLoading(message = "Loading conversation…")
+                    FullScreenExpressiveLoading(message = stringResource(R.string.thread_loading_conversation))
                 }
                 uiState.emails.isEmpty() -> {
                     EmptyState(
                         icon = Icons.Outlined.MarkEmailUnread,
-                        title = "Conversation unavailable",
-                        subtitle = uiState.errorMessage ?: "This conversation may have been moved or deleted.",
-                        actionLabel = "Go back",
+                        title = stringResource(R.string.thread_unavailable_title),
+                        subtitle = uiState.errorMessage
+                            ?: uiState.errorMessageRes?.let { stringResource(it) }
+                            ?: stringResource(R.string.thread_unavailable_subtitle),
+                        actionLabel = stringResource(R.string.thread_go_back),
                         onAction = onBack,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
                 else -> {
+                    val displaySubject = uiState.latestEmail?.subject?.takeIf { it.isNotBlank() }
+                        ?: stringResource(R.string.thread_no_subject)
                     LazyColumn(
                         contentPadding = PaddingValues(
                             start = 0.dp,
@@ -308,7 +345,7 @@ fun ThreadScreen(
                     ) {
                         item(key = "subject_header", contentType = "subject_header") {
                             ThreadSubjectHeader(
-                                subject = uiState.subject,
+                                subject = displaySubject,
                                 isFlagged = uiState.isFlagged,
                                 remindAt = uiState.reminder.remindAt,
                                 timeFormat = settings.timeFormat,
@@ -337,7 +374,7 @@ fun ThreadScreen(
 
                             MessageCard(
                                 email = email,
-                                threadSubject = uiState.subject,
+                                threadSubject = displaySubject,
                                 body = body,
                                 isExpanded = isExpanded,
                                 isBodyLoading = isBodyLoading,
@@ -459,7 +496,9 @@ private fun ThreadSubjectHeader(
             ) {
                 Icon(
                     imageVector = if (isFlagged) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                    contentDescription = if (isFlagged) "Unflag conversation" else "Flag conversation",
+                    contentDescription = stringResource(
+                        if (isFlagged) R.string.thread_cd_unflag_conversation else R.string.thread_cd_flag_conversation,
+                    ),
                     tint = if (isFlagged) {
                         MaterialTheme.colorScheme.tertiary
                     } else {
@@ -492,13 +531,21 @@ private fun ThreadSubjectHeader(
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
-                        text = "Category",
+                        text = stringResource(R.string.thread_category_chip),
                         style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
             if (remindAt != null) {
+                val yesterdayLabel = stringResource(R.string.inbox_yesterday)
+                val formattedRemindAt = remember(remindAt, timeFormat, yesterdayLabel) {
+                    formatThreadTimestamp(
+                        remindAt,
+                        timeFormat = timeFormat,
+                        yesterdayLabel = yesterdayLabel,
+                    )
+                }
                 Surface(
                     onClick = onOpenRemind,
                     shape = RoundedCornerShape(8.dp),
@@ -517,7 +564,7 @@ private fun ThreadSubjectHeader(
                             modifier = Modifier.size(14.dp),
                         )
                         Text(
-                            text = "Remind · ${formatThreadTimestamp(remindAt, timeFormat = timeFormat)}",
+                            text = stringResource(R.string.thread_remind_chip, formattedRemindAt),
                             style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
                             color = MaterialTheme.colorScheme.onSurface,
                         )
@@ -547,10 +594,18 @@ private fun MessageCard(
     onAnswerInvite: (String) -> Unit,
     onOpenAttachment: (Attachment) -> Unit,
 ) {
-    val senderName = remember(email.from) { primarySenderLabel(email.from) }
+    val unknownSender = stringResource(R.string.inbox_unknown_sender)
+    val yesterdayLabel = stringResource(R.string.inbox_yesterday)
+    val senderName = remember(email.from, unknownSender) {
+        primarySenderLabel(email.from, unknownLabel = unknownSender)
+    }
     val senderEmail = remember(email.from) { primarySenderEmail(email.from) }
-    val shortTimestamp = remember(email.receivedAt, timeFormat) {
-        formatThreadTimestamp(email.receivedAt, timeFormat = timeFormat)
+    val shortTimestamp = remember(email.receivedAt, timeFormat, yesterdayLabel) {
+        formatThreadTimestamp(
+            email.receivedAt,
+            timeFormat = timeFormat,
+            yesterdayLabel = yesterdayLabel,
+        )
     }
     val fullTimestamp = remember(email.receivedAt, timeFormat) {
         formatFullDateTime(email.receivedAt, timeFormat = timeFormat)
@@ -646,8 +701,12 @@ private fun MessageCard(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.clickable { showRecipients = !showRecipients },
                     ) {
+                        val meLabel = stringResource(R.string.thread_recipient_me)
                         Text(
-                            text = "to ${recipientsSummary(email.to)}",
+                            text = stringResource(
+                                R.string.thread_to_recipients,
+                                recipientsSummary(email.to, meLabel = meLabel),
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -656,7 +715,7 @@ private fun MessageCard(
                         )
                         Icon(
                             imageVector = if (showRecipients) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                            contentDescription = "Toggle recipient details",
+                            contentDescription = stringResource(R.string.thread_cd_toggle_recipients),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(16.dp),
                         )
@@ -675,7 +734,7 @@ private fun MessageCard(
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.MoreVert,
-                                contentDescription = "Message view options",
+                                contentDescription = stringResource(R.string.thread_cd_view_options),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(20.dp),
                             )
@@ -687,7 +746,15 @@ private fun MessageCard(
                             if (hasLightModeOption) {
                                 DropdownMenuItem(
                                     text = {
-                                        Text(if (forceLightMode) "Dark email view" else "Light email view")
+                                        Text(
+                                            stringResource(
+                                                if (forceLightMode) {
+                                                    R.string.thread_view_dark_email
+                                                } else {
+                                                    R.string.thread_view_light_email
+                                                },
+                                            ),
+                                        )
                                     },
                                     leadingIcon = {
                                         Icon(
@@ -708,7 +775,15 @@ private fun MessageCard(
                             if (hasPlainTextOption) {
                                 DropdownMenuItem(
                                     text = {
-                                        Text(if (showPlainTextFallback) "Formatted view" else "Plain text")
+                                        Text(
+                                            stringResource(
+                                                if (showPlainTextFallback) {
+                                                    R.string.thread_view_formatted
+                                                } else {
+                                                    R.string.thread_view_plain_text
+                                                },
+                                            ),
+                                        )
                                     },
                                     leadingIcon = {
                                         Icon(
@@ -741,13 +816,17 @@ private fun MessageCard(
                         modifier = Modifier.padding(OpenMailboxSpacing.md),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        HeaderDetailRow("From", formatAddressList(email.from))
-                        if (email.to.isNotEmpty()) HeaderDetailRow("To", formatAddressList(email.to))
-                        if (email.cc.isNotEmpty()) HeaderDetailRow("Cc", formatAddressList(email.cc))
-                        if (body != null && body.bcc.isNotEmpty()) {
-                            HeaderDetailRow("Bcc", formatAddressList(body.bcc))
+                        HeaderDetailRow(stringResource(R.string.thread_header_from), formatAddressList(email.from))
+                        if (email.to.isNotEmpty()) {
+                            HeaderDetailRow(stringResource(R.string.thread_header_to), formatAddressList(email.to))
                         }
-                        HeaderDetailRow("Date", fullTimestamp)
+                        if (email.cc.isNotEmpty()) {
+                            HeaderDetailRow(stringResource(R.string.thread_header_cc), formatAddressList(email.cc))
+                        }
+                        if (body != null && body.bcc.isNotEmpty()) {
+                            HeaderDetailRow(stringResource(R.string.thread_header_bcc), formatAddressList(body.bcc))
+                        }
+                        HeaderDetailRow(stringResource(R.string.thread_header_date), fullTimestamp)
                     }
                 }
             }
@@ -777,7 +856,9 @@ private fun MessageCard(
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = if (isUnsubscribed) "Unsubscribe requested" else "Mailing list",
+                            text = stringResource(
+                                if (isUnsubscribed) R.string.thread_unsubscribe_requested else R.string.thread_mailing_list,
+                            ),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -792,7 +873,9 @@ private fun MessageCard(
                                 modifier = Modifier.height(32.dp),
                             ) {
                                 Text(
-                                    text = if (isUnsubscribing) "Working…" else "Unsubscribe",
+                                    text = stringResource(
+                                        if (isUnsubscribing) R.string.thread_working else R.string.thread_unsubscribe,
+                                    ),
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                 )
                             }
@@ -826,7 +909,7 @@ private fun MessageCard(
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            text = "Remote images blocked",
+                            text = stringResource(R.string.thread_remote_images_blocked),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -839,7 +922,7 @@ private fun MessageCard(
                             modifier = Modifier.height(32.dp),
                         ) {
                             Text(
-                                text = "Load",
+                                text = stringResource(R.string.thread_load_remote_images),
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                             )
                         }
@@ -1001,9 +1084,11 @@ private fun VerificationCodeBannerCard(
         }
     }
 
-    val labelText = remember(extracted.expiryHint) {
-        val hint = extracted.expiryHint?.takeIf { it.isNotBlank() }
-        if (hint != null) "验证码 · $hint" else "验证码"
+    val hint = extracted.expiryHint?.takeIf { it.isNotBlank() }
+    val labelText = if (hint != null) {
+        stringResource(R.string.thread_verification_code_with_expiry, hint)
+    } else {
+        stringResource(R.string.thread_verification_code)
     }
 
     val containerColor by animateColorAsState(
@@ -1034,7 +1119,10 @@ private fun VerificationCodeBannerCard(
     Surface(
         onClick = {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            val clip = ClipData.newPlainText("Verification code", extracted.code)
+            val clip = ClipData.newPlainText(
+                context.getString(R.string.thread_verification_code),
+                extracted.code,
+            )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 clip.description.extras = PersistableBundle().apply {
                     putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
@@ -1063,7 +1151,9 @@ private fun VerificationCodeBannerCard(
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                        contentDescription = if (copied) "Copied verification code" else "Copy verification code",
+                        contentDescription = stringResource(
+                            if (copied) R.string.thread_cd_copied_code else R.string.thread_cd_copy_code,
+                        ),
                         tint = iconTint,
                         modifier = Modifier.size(18.dp),
                     )
@@ -1134,7 +1224,7 @@ private fun ThreadBottomToolbar(
                             modifier = Modifier.size(SplitButtonDefaults.LeadingIconSize),
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Reply")
+                        Text(stringResource(R.string.thread_reply))
                     }
                 },
                 trailingButton = {
@@ -1148,7 +1238,7 @@ private fun ThreadBottomToolbar(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.KeyboardArrowDown,
-                            contentDescription = "More reply actions",
+                            contentDescription = stringResource(R.string.thread_cd_more_reply_actions),
                             modifier = Modifier.size(SplitButtonDefaults.TrailingIconSize),
                         )
                     }
@@ -1159,7 +1249,7 @@ private fun ThreadBottomToolbar(
                 onDismissRequest = { splitMenuExpanded = false },
             ) {
                 DropdownMenuItem(
-                    text = { Text("Reply") },
+                    text = { Text(stringResource(R.string.thread_reply)) },
                     leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Reply, contentDescription = null) },
                     onClick = {
                         splitMenuExpanded = false
@@ -1167,7 +1257,7 @@ private fun ThreadBottomToolbar(
                     },
                 )
                 DropdownMenuItem(
-                    text = { Text("Reply All") },
+                    text = { Text(stringResource(R.string.thread_reply_all)) },
                     leadingIcon = { Icon(Icons.AutoMirrored.Outlined.ReplyAll, contentDescription = null) },
                     onClick = {
                         splitMenuExpanded = false
@@ -1175,7 +1265,7 @@ private fun ThreadBottomToolbar(
                     },
                 )
                 DropdownMenuItem(
-                    text = { Text("Forward") },
+                    text = { Text(stringResource(R.string.thread_forward)) },
                     leadingIcon = { Icon(Icons.AutoMirrored.Outlined.Forward, contentDescription = null) },
                     onClick = {
                         splitMenuExpanded = false
@@ -1188,13 +1278,13 @@ private fun ThreadBottomToolbar(
         Spacer(modifier = Modifier.width(4.dp))
 
         IconButton(onClick = onForward) {
-            Icon(Icons.AutoMirrored.Outlined.Forward, contentDescription = "Forward")
+            Icon(Icons.AutoMirrored.Outlined.Forward, contentDescription = stringResource(R.string.thread_forward))
         }
         IconButton(onClick = onRemind) {
-            Icon(Icons.Outlined.Alarm, contentDescription = "Remind me")
+            Icon(Icons.Outlined.Alarm, contentDescription = stringResource(R.string.thread_menu_remind_me))
         }
         IconButton(onClick = onMove) {
-            Icon(Icons.AutoMirrored.Outlined.DriveFileMove, contentDescription = "Move to folder")
+            Icon(Icons.AutoMirrored.Outlined.DriveFileMove, contentDescription = stringResource(R.string.thread_menu_move_to_folder))
         }
     }
 }
@@ -1218,7 +1308,7 @@ private fun CategoryPickerSheet(
             verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
         ) {
             Text(
-                text = "Categorize sender",
+                text = stringResource(R.string.thread_categorize_sender),
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -1272,8 +1362,8 @@ private fun HeaderDetailRow(label: String, value: String) {
     }
 }
 
-private fun recipientsSummary(to: List<Address>): String {
-    if (to.isEmpty()) return "me"
+private fun recipientsSummary(to: List<Address>, meLabel: String = "me"): String {
+    if (to.isEmpty()) return meLabel
     val names = to.map { it.name?.takeIf { n -> n.isNotBlank() } ?: it.email }
     return if (names.size <= 2) names.joinToString(", ") else "${names.first()} +${names.size - 1}"
 }

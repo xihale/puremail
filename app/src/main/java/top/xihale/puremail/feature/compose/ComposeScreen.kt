@@ -82,12 +82,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.OutgoingAttachment
@@ -166,10 +168,10 @@ fun ComposeScreen(
 
     if (showDiscardDialog) {
         ConfirmDialog(
-            title = "Save draft?",
-            message = "You have unsaved changes in this message.",
-            confirmLabel = "Save draft",
-            dismissLabel = "Discard",
+            title = stringResource(R.string.compose_discard_dialog_title),
+            message = stringResource(R.string.compose_discard_dialog_message),
+            confirmLabel = stringResource(R.string.compose_save_draft),
+            dismissLabel = stringResource(R.string.compose_discard),
             icon = Icons.Rounded.Drafts,
             onConfirm = {
                 showDiscardDialog = false
@@ -183,11 +185,11 @@ fun ComposeScreen(
     }
 
     val topTitle = when (state.mode) {
-        ComposeMode.NEW -> "Compose"
-        ComposeMode.REPLY -> "Reply"
-        ComposeMode.REPLY_ALL -> "Reply all"
-        ComposeMode.FORWARD -> "Forward"
-        ComposeMode.DRAFT -> "Draft"
+        ComposeMode.NEW -> stringResource(R.string.compose_title_new)
+        ComposeMode.REPLY -> stringResource(R.string.compose_title_reply)
+        ComposeMode.REPLY_ALL -> stringResource(R.string.compose_title_reply_all)
+        ComposeMode.FORWARD -> stringResource(R.string.compose_title_forward)
+        ComposeMode.DRAFT -> stringResource(R.string.compose_title_draft)
     }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -208,7 +210,7 @@ fun ComposeScreen(
                     IconButton(onClick = handleClose) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Close",
+                            contentDescription = stringResource(R.string.compose_close),
                         )
                     }
                 },
@@ -225,7 +227,7 @@ fun ComposeScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AttachFile,
-                            contentDescription = "Attach file",
+                            contentDescription = stringResource(R.string.compose_attach_file),
                         )
                     }
                     IconButton(
@@ -234,7 +236,7 @@ fun ComposeScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Drafts,
-                            contentDescription = "Save draft",
+                            contentDescription = stringResource(R.string.compose_save_draft),
                         )
                     }
                     Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
@@ -256,7 +258,7 @@ fun ComposeScreen(
                             )
                         } else {
                             Text(
-                                text = "Send",
+                                text = stringResource(R.string.compose_send),
                                 style = MaterialTheme.typography.labelLarge,
                             )
                             Spacer(modifier = Modifier.width(6.dp))
@@ -275,17 +277,17 @@ fun ComposeScreen(
                 attachments = state.attachments,
                 canUndo = state.canUndoBody,
                 onRemoveAttachment = viewModel::removeAttachment,
-                onBold = { viewModel.applyBodySnippet("**bold**") },
-                onItalic = { viewModel.applyBodySnippet("_italic_") },
+                onBold = { viewModel.applyBodySnippet(context.getString(R.string.compose_snippet_bold)) },
+                onItalic = { viewModel.applyBodySnippet(context.getString(R.string.compose_snippet_italic)) },
                 onBulletList = { viewModel.applyBodySnippet("\n- ") },
-                onLink = { viewModel.applyBodySnippet("[label](https://)") },
+                onLink = { viewModel.applyBodySnippet(context.getString(R.string.compose_snippet_link)) },
                 onUndo = viewModel::undoBody,
             )
         },
     ) { innerPadding ->
         if (state.isLoading) {
             FullScreenExpressiveLoading(
-                message = "Preparing message...",
+                message = stringResource(R.string.compose_preparing_message),
                 modifier = Modifier.padding(innerPadding),
             )
             return@Scaffold
@@ -298,8 +300,15 @@ fun ComposeScreen(
                 .verticalScroll(rememberScrollState()),
         ) {
             // Inline error banner
+            val resolvedError = when {
+                state.errorResId != null && state.errorArg != null ->
+                    stringResource(state.errorResId!!, state.errorArg!!)
+                state.errorResId != null ->
+                    stringResource(state.errorResId!!)
+                else -> state.error
+            }
             AnimatedVisibility(
-                visible = state.error != null,
+                visible = resolvedError != null,
                 enter = expandVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
                     fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
                 exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
@@ -324,7 +333,7 @@ fun ComposeScreen(
                         )
                         Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
                         Text(
-                            text = state.error.orEmpty(),
+                            text = resolvedError.orEmpty(),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.weight(1f),
@@ -335,7 +344,7 @@ fun ComposeScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Dismiss error",
+                                contentDescription = stringResource(R.string.compose_dismiss_error),
                                 tint = MaterialTheme.colorScheme.onErrorContainer,
                                 modifier = Modifier.size(16.dp),
                             )
@@ -353,7 +362,7 @@ fun ComposeScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "From",
+                    text = stringResource(R.string.compose_field_from),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.width(48.dp),
@@ -366,7 +375,7 @@ fun ComposeScreen(
                             Text(
                                 text = state.selectedFrom?.email
                                     ?: selectedAccount?.email
-                                    ?: "No account",
+                                    ?: stringResource(R.string.compose_no_account),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -384,7 +393,7 @@ fun ComposeScreen(
                         trailingIcon = {
                             Icon(
                                 imageVector = Icons.Rounded.ExpandMore,
-                                contentDescription = "Choose sender",
+                                contentDescription = stringResource(R.string.compose_choose_sender),
                                 modifier = Modifier.size(18.dp),
                             )
                         },
@@ -411,7 +420,7 @@ fun ComposeScreen(
 
             // To field
             RecipientChipRow(
-                label = "To",
+                label = stringResource(R.string.compose_field_to),
                 recipients = state.to,
                 input = state.toInput,
                 onInputChange = { viewModel.updateRecipientInput(RecipientField.TO, it) },
@@ -425,7 +434,11 @@ fun ComposeScreen(
                             } else {
                                 Icons.Rounded.ExpandMore
                             },
-                            contentDescription = if (state.showCcBcc) "Hide Cc/Bcc" else "Show Cc/Bcc",
+                            contentDescription = if (state.showCcBcc) {
+                                stringResource(R.string.compose_hide_cc_bcc)
+                            } else {
+                                stringResource(R.string.compose_show_cc_bcc)
+                            },
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
@@ -443,7 +456,7 @@ fun ComposeScreen(
                 Column {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     RecipientChipRow(
-                        label = "Cc",
+                        label = stringResource(R.string.compose_field_cc),
                         recipients = state.cc,
                         input = state.ccInput,
                         onInputChange = { viewModel.updateRecipientInput(RecipientField.CC, it) },
@@ -452,7 +465,7 @@ fun ComposeScreen(
                     )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     RecipientChipRow(
-                        label = "Bcc",
+                        label = stringResource(R.string.compose_field_bcc),
                         recipients = state.bcc,
                         input = state.bccInput,
                         onInputChange = { viewModel.updateRecipientInput(RecipientField.BCC, it) },
@@ -531,7 +544,7 @@ fun ComposeScreen(
                     ) {
                         if (state.subject.isEmpty()) {
                             Text(
-                                text = "Subject",
+                                text = stringResource(R.string.compose_field_subject),
                                 style = MaterialTheme.typography.titleLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                             )
@@ -560,7 +573,7 @@ fun ComposeScreen(
                     ) {
                         if (state.body.isEmpty()) {
                             Text(
-                                text = "Write your message...",
+                                text = stringResource(R.string.compose_body_placeholder),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                             )
@@ -581,7 +594,7 @@ fun ComposeScreen(
                 ) {
                     Column(modifier = Modifier.padding(OpenMailboxSpacing.md)) {
                         Text(
-                            text = "Signature",
+                            text = stringResource(R.string.compose_signature_label),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -595,7 +608,7 @@ fun ComposeScreen(
                         }
                         if (state.includeSentFromFooter) {
                             Text(
-                                text = "Sent from PureMail",
+                                text = stringResource(R.string.compose_sent_from_footer),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                             )
@@ -621,7 +634,11 @@ fun ComposeScreen(
                             modifier = Modifier.fillMaxWidth(),
                         ) {
                             Text(
-                                text = if (showQuoted) "Hide quoted message" else "Show quoted message",
+                                text = if (showQuoted) {
+                                    stringResource(R.string.compose_hide_quoted)
+                                } else {
+                                    stringResource(R.string.compose_show_quoted)
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                             )
@@ -707,7 +724,7 @@ private fun FromIdentityDropdownMenu(
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                             Text(
-                                text = "Alias · ${alias.email}",
+                                text = stringResource(R.string.compose_alias_format, alias.email),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -764,7 +781,7 @@ private fun RecipientChipRow(
                     trailingIcon = {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Remove ${address.email}",
+                            contentDescription = stringResource(R.string.compose_remove_recipient, address.email),
                             modifier = Modifier.size(16.dp),
                         )
                     },
@@ -789,7 +806,7 @@ private fun RecipientChipRow(
                 decorationBox = { innerTextField ->
                     if (input.isEmpty() && recipients.isEmpty()) {
                         Text(
-                            text = "Add recipient",
+                            text = stringResource(R.string.compose_add_recipient),
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                         )
@@ -854,7 +871,7 @@ private fun ComposeBottomDock(
                         trailingIcon = {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Remove attachment",
+                                contentDescription = stringResource(R.string.compose_remove_attachment),
                                 modifier = Modifier.size(16.dp),
                             )
                         },
@@ -877,19 +894,19 @@ private fun ComposeBottomDock(
                 horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
             ) {
                 IconButton(onClick = onBold) {
-                    Icon(Icons.Rounded.FormatBold, contentDescription = "Bold")
+                    Icon(Icons.Rounded.FormatBold, contentDescription = stringResource(R.string.compose_format_bold))
                 }
                 IconButton(onClick = onItalic) {
-                    Icon(Icons.Rounded.FormatItalic, contentDescription = "Italic")
+                    Icon(Icons.Rounded.FormatItalic, contentDescription = stringResource(R.string.compose_format_italic))
                 }
                 IconButton(onClick = onBulletList) {
-                    Icon(Icons.AutoMirrored.Rounded.FormatListBulleted, contentDescription = "Bullet list")
+                    Icon(Icons.AutoMirrored.Rounded.FormatListBulleted, contentDescription = stringResource(R.string.compose_format_bullet_list))
                 }
                 IconButton(onClick = onLink) {
-                    Icon(Icons.Rounded.Link, contentDescription = "Insert link")
+                    Icon(Icons.Rounded.Link, contentDescription = stringResource(R.string.compose_format_insert_link))
                 }
                 IconButton(onClick = onUndo, enabled = canUndo) {
-                    Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = "Undo")
+                    Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = stringResource(R.string.compose_format_undo))
                 }
             }
         }

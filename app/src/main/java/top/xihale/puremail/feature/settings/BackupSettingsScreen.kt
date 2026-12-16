@@ -65,12 +65,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SecretStore
@@ -151,16 +153,16 @@ fun BackupSettingsScreen(
                 runCatching {
                     context.contentResolver.openOutputStream(uri)?.use { out ->
                         backupManager.exportBackup(out, passphraseSnapshot, includeCredentials)
-                    } ?: error("Unable to open destination file")
+                    } ?: error(context.getString(R.string.backup_error_open_dest))
                 }
             }
             isExporting = false
             outcome.onSuccess {
                 exportPassphrase = ""
                 confirmPassphrase = ""
-                snackbarHostState.showSnackbar("Encrypted backup saved.")
+                snackbarHostState.showSnackbar(context.getString(R.string.backup_export_success))
             }.onFailure { err ->
-                snackbarHostState.showSnackbar(err.message ?: "Backup export failed.")
+                snackbarHostState.showSnackbar(err.message ?: context.getString(R.string.backup_export_failed))
             }
         }
     }
@@ -189,17 +191,17 @@ fun BackupSettingsScreen(
                 is BackupFileValidationResult.InvalidExtension -> {
                     pendingImportUri = null
                     showImportPassphraseDialog = false
-                    snackbarHostState.showSnackbar("Only .ombak backup files are supported.")
+                    snackbarHostState.showSnackbar(context.getString(R.string.backup_error_invalid_extension))
                 }
                 BackupFileValidationResult.InvalidMagicHeader -> {
                     pendingImportUri = null
                     showImportPassphraseDialog = false
-                    snackbarHostState.showSnackbar("Selected file is not a valid .ombak backup.")
+                    snackbarHostState.showSnackbar(context.getString(R.string.backup_error_invalid_magic))
                 }
                 BackupFileValidationResult.Unreadable -> {
                     pendingImportUri = null
                     showImportPassphraseDialog = false
-                    snackbarHostState.showSnackbar("Unable to read selected file.")
+                    snackbarHostState.showSnackbar(context.getString(R.string.backup_error_unreadable))
                 }
             }
         }
@@ -229,7 +231,11 @@ fun BackupSettingsScreen(
                 scrollBehavior = scrollBehavior,
                 title = {
                     Text(
-                        text = if (fromOnboarding) "Import Backup" else "Backup & Restore",
+                        text = if (fromOnboarding) {
+                            stringResource(R.string.backup_import_title)
+                        } else {
+                            stringResource(R.string.settings_backup_title)
+                        },
                         style = MaterialTheme.typography.titleLarge,
                     )
                 },
@@ -243,7 +249,10 @@ fun BackupSettingsScreen(
                             }
                         },
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.settings_back),
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -263,15 +272,15 @@ fun BackupSettingsScreen(
         ) {
             // --- Export Card (hidden during initial Onboarding restore when no accounts exist) ---
             if (!fromOnboarding || accounts.isNotEmpty()) {
-                SectionHeader("Export encrypted backup")
+                SectionHeader(stringResource(R.string.backup_section_export))
                 SectionCard(
                     itemCount = 2,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) { index ->
                 when (index) {
                     0 -> SectionItem(
-                        title = "Include account passwords",
-                        subtitle = "Re-encrypted with your passphrase. OAuth accounts always sign in fresh.",
+                        title = stringResource(R.string.backup_include_passwords_title),
+                        subtitle = stringResource(R.string.backup_include_passwords_subtitle),
                         icon = Icons.Rounded.Key,
                         trailing = {
                             Switch(
@@ -304,7 +313,7 @@ fun BackupSettingsScreen(
                                 )
                                 Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
                                 Text(
-                                    text = "Your backup passphrase is never stored and cannot be recovered. Store it safely.",
+                                    text = stringResource(R.string.backup_passphrase_warning),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onTertiaryContainer,
                                 )
@@ -314,7 +323,7 @@ fun BackupSettingsScreen(
                         OutlinedTextField(
                             value = exportPassphrase,
                             onValueChange = { exportPassphrase = it },
-                            label = { Text("Backup passphrase") },
+                            label = { Text(stringResource(R.string.backup_passphrase_label)) },
                             singleLine = true,
                             enabled = !isExporting,
                             visualTransformation = if (showExportPassphrase) {
@@ -334,7 +343,13 @@ fun BackupSettingsScreen(
                                         } else {
                                             Icons.Rounded.Visibility
                                         },
-                                        contentDescription = if (showExportPassphrase) "Hide passphrase" else "Show passphrase",
+                                        contentDescription = stringResource(
+                                            if (showExportPassphrase) {
+                                                R.string.backup_hide_passphrase_cd
+                                            } else {
+                                                R.string.backup_show_passphrase_cd
+                                            },
+                                        ),
                                     )
                                 }
                             },
@@ -344,16 +359,16 @@ fun BackupSettingsScreen(
                         OutlinedTextField(
                             value = confirmPassphrase,
                             onValueChange = { confirmPassphrase = it },
-                            label = { Text("Confirm passphrase") },
+                            label = { Text(stringResource(R.string.backup_confirm_passphrase_label)) },
                             singleLine = true,
                             enabled = !isExporting,
                             isError = confirmPassphrase.isNotEmpty() && exportPassphrase != confirmPassphrase,
                             supportingText = if (confirmPassphrase.isNotEmpty() && exportPassphrase != confirmPassphrase) {
-                                { Text("Passphrases do not match") }
+                                { Text(stringResource(R.string.backup_passphrase_mismatch)) }
                             } else {
                                 {
                                     Text(
-                                        "Exports ${accounts.size} account(s) & app settings (AES-256-GCM · .ombak)",
+                                        stringResource(R.string.backup_export_summary, accounts.size),
                                     )
                                 }
                             },
@@ -384,7 +399,7 @@ fun BackupSettingsScreen(
                                     color = MaterialTheme.colorScheme.onPrimary,
                                 )
                                 Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                                Text("Encrypting backup...")
+                                Text(stringResource(R.string.backup_encrypting))
                             } else {
                                 Icon(
                                     imageVector = Icons.Rounded.FileUpload,
@@ -392,7 +407,7 @@ fun BackupSettingsScreen(
                                     modifier = Modifier.size(18.dp),
                                 )
                                 Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                                Text("Export .ombak file")
+                                Text(stringResource(R.string.backup_export_button))
                             }
                         }
                     }
@@ -401,14 +416,14 @@ fun BackupSettingsScreen(
             }
 
             // --- Import Card ---
-            SectionHeader("Restore from backup")
+            SectionHeader(stringResource(R.string.backup_section_restore))
             SectionCard(
                 itemCount = 1,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
                 SectionItem(
-                    title = "Import .ombak backup",
-                    subtitle = "Decrypt and preview accounts & settings before restoring",
+                    title = stringResource(R.string.backup_import_item_title),
+                    subtitle = stringResource(R.string.backup_import_item_subtitle),
                     icon = Icons.Rounded.FileDownload,
                     onClick = if (!isExporting && !isImporting && !isValidatingFile) {
                         { openDocumentLauncher.launch(arrayOf(BackupFileValidator.BACKUP_MIME_TYPE)) }
@@ -420,7 +435,7 @@ fun BackupSettingsScreen(
 
             // --- Last Import Result Summary (persisted on screen for easy OAuth 1-tap sign-in) ---
             importResult?.let { result ->
-                SectionHeader("Restore summary")
+                SectionHeader(stringResource(R.string.backup_section_summary))
                 SectionCard(
                 itemCount = 1,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -439,7 +454,10 @@ fun BackupSettingsScreen(
                                     }.onFailure { err ->
                                         scope.launch {
                                             snackbarHostState.showSnackbar(
-                                                err.message ?: "Unable to start sign-in for ${hint.email}",
+                                                err.message ?: context.getString(
+                                                    R.string.backup_oauth_start_failed,
+                                                    hint.email,
+                                                ),
                                             )
                                         }
                                     }
@@ -473,11 +491,11 @@ fun BackupSettingsScreen(
                 }
             },
             icon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
-            title = { Text("Decrypt backup") },
+            title = { Text(stringResource(R.string.backup_decrypt_dialog_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm)) {
                     Text(
-                        text = "Enter the passphrase used when this .ombak file was exported.",
+                        text = stringResource(R.string.backup_decrypt_dialog_message),
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     OutlinedTextField(
@@ -486,7 +504,7 @@ fun BackupSettingsScreen(
                             importPassphrase = it
                             importPassphraseError = null
                         },
-                        label = { Text("Passphrase") },
+                        label = { Text(stringResource(R.string.backup_passphrase_short_label)) },
                         singleLine = true,
                         enabled = !isDecrypting,
                         isError = importPassphraseError != null,
@@ -504,7 +522,13 @@ fun BackupSettingsScreen(
                                     } else {
                                         Icons.Rounded.Visibility
                                     },
-                                    contentDescription = null,
+                                    contentDescription = stringResource(
+                                        if (showImportPassphrase) {
+                                            R.string.backup_hide_passphrase_cd
+                                        } else {
+                                            R.string.backup_show_passphrase_cd
+                                        },
+                                    ),
                                 )
                             }
                         },
@@ -529,7 +553,7 @@ fun BackupSettingsScreen(
                                 runCatching {
                                     context.contentResolver.openInputStream(uri)?.use { input ->
                                         backupManager.previewBackup(input, pass)
-                                    } ?: error("Unable to open selected file")
+                                    } ?: error(context.getString(R.string.backup_error_open_selected))
                                 }
                             }
                             isDecrypting = false
@@ -538,9 +562,9 @@ fun BackupSettingsScreen(
                                 previewState = preview
                             }.onFailure { err ->
                                 importPassphraseError = when (err) {
-                                    is BackupCryptoException.InvalidPassphrase -> "Incorrect passphrase."
+                                    is BackupCryptoException.InvalidPassphrase -> context.getString(R.string.backup_error_invalid_passphrase)
                                     is BackupCryptoException.CorruptFile -> err.message
-                                    else -> err.message ?: "Failed to decrypt backup."
+                                    else -> err.message ?: context.getString(R.string.backup_error_decrypt_failed)
                                 }
                             }
                         }
@@ -549,7 +573,7 @@ fun BackupSettingsScreen(
                     if (isDecrypting) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     } else {
-                        Text("Decrypt")
+                        Text(stringResource(R.string.backup_decrypt_button))
                     }
                 }
             },
@@ -562,7 +586,7 @@ fun BackupSettingsScreen(
                         importPassphraseError = null
                     },
                 ) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.settings_cancel))
                 }
             },
         )
@@ -575,6 +599,19 @@ fun BackupSettingsScreen(
             SimpleDateFormat("MMM d, yyyy · HH:mm", Locale.getDefault())
                 .format(Date(activePreview.exportedAtEpochMs))
         }
+        val accountsLine = stringResource(
+            R.string.backup_preview_accounts_line,
+            activePreview.accountCount,
+            activePreview.passwordAccountCount,
+            activePreview.oauthAccountCount,
+        )
+        val credentialsLine = if (activePreview.includesCredentials) {
+            stringResource(R.string.backup_preview_credentials_included)
+        } else {
+            stringResource(R.string.backup_preview_credentials_excluded)
+        }
+        val settingsLine = stringResource(R.string.backup_preview_settings_included)
+
         AlertDialog(
             onDismissRequest = {
                 if (!isImporting) {
@@ -583,33 +620,24 @@ fun BackupSettingsScreen(
                 }
             },
             icon = { Icon(Icons.Rounded.Backup, contentDescription = null) },
-            title = { Text("Backup preview") },
+            title = { Text(stringResource(R.string.backup_preview_dialog_title)) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                 ) {
                     Text(
-                        text = "Exported $dateText (v${activePreview.schemaVersion})",
+                        text = stringResource(R.string.backup_preview_exported_at, dateText, activePreview.schemaVersion),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = buildString {
-                            append("• ${activePreview.accountCount} account(s): ")
-                            append("${activePreview.passwordAccountCount} password, ")
-                            append("${activePreview.oauthAccountCount} OAuth\n")
-                            append(
-                                "• Credentials: " +
-                                    if (activePreview.includesCredentials) "Included" else "Not included",
-                            )
-                            append("\n• App settings & preferences: Included")
-                        },
+                        text = "$accountsLine\n$credentialsLine\n$settingsLine",
                         style = MaterialTheme.typography.bodyMedium,
                     )
                     if (activePreview.oauthAccountCount > 0) {
                         Text(
-                            text = "OAuth accounts require a 1-tap sign-in after restore.",
+                            text = stringResource(R.string.backup_preview_oauth_note),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -618,25 +646,25 @@ fun BackupSettingsScreen(
                     HorizontalDivider(modifier = Modifier.padding(vertical = OpenMailboxSpacing.xs))
 
                     Text(
-                        text = "Conflict handling",
+                        text = stringResource(R.string.backup_conflict_handling_title),
                         style = MaterialTheme.typography.titleSmall,
                     )
 
                     val policies = listOf(
                         Triple(
                             ConflictPolicy.MERGE,
-                            "Merge (Recommended)",
-                            "Keep existing accounts, add missing ones, merge settings",
+                            stringResource(R.string.backup_policy_merge_label),
+                            stringResource(R.string.backup_policy_merge_desc),
                         ),
                         Triple(
                             ConflictPolicy.SKIP,
-                            "Skip existing",
-                            "Only add new accounts; leave existing accounts & settings intact",
+                            stringResource(R.string.backup_policy_skip_label),
+                            stringResource(R.string.backup_policy_skip_desc),
                         ),
                         Triple(
                             ConflictPolicy.OVERWRITE,
-                            "Overwrite existing",
-                            "Replace matching accounts and all settings with backup values",
+                            stringResource(R.string.backup_policy_overwrite_label),
+                            stringResource(R.string.backup_policy_overwrite_desc),
                         ),
                     )
                     policies.forEach { (policy, label, description) ->
@@ -676,7 +704,7 @@ fun BackupSettingsScreen(
                                 runCatching {
                                     context.contentResolver.openInputStream(uri)?.use { input ->
                                         backupManager.importBackup(input, pass, selectedPolicy)
-                                    } ?: error("Unable to open backup file")
+                                    } ?: error(context.getString(R.string.backup_error_open_file))
                                 }
                             }
                             isImporting = false
@@ -688,10 +716,10 @@ fun BackupSettingsScreen(
                                 if (hasRestoredAccounts && res.oauthHints.isEmpty() && onRestoreCompletedWithAccounts != null) {
                                     onRestoreCompletedWithAccounts()
                                 } else {
-                                    snackbarHostState.showSnackbar("Backup restore complete.")
+                                    snackbarHostState.showSnackbar(context.getString(R.string.backup_restore_complete))
                                 }
                             }.onFailure { err ->
-                                snackbarHostState.showSnackbar(err.message ?: "Restore failed.")
+                                snackbarHostState.showSnackbar(err.message ?: context.getString(R.string.backup_restore_failed))
                             }
                         }
                     },
@@ -699,7 +727,7 @@ fun BackupSettingsScreen(
                     if (isImporting) {
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                     } else {
-                        Text("Restore")
+                        Text(stringResource(R.string.backup_restore_button))
                     }
                 }
             },
@@ -711,7 +739,7 @@ fun BackupSettingsScreen(
                         importPassphrase = ""
                     },
                 ) {
-                    Text("Cancel")
+                    Text(stringResource(R.string.settings_cancel))
                 }
             },
         )
@@ -739,18 +767,26 @@ private fun ImportResultSummaryContent(
             )
             Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
             Text(
-                text = "Restore finished",
+                text = stringResource(R.string.backup_result_finished),
                 style = MaterialTheme.typography.titleMedium,
             )
         }
 
+        val addedText = stringResource(R.string.backup_result_added, result.importedCount)
+        val updatedText = if (result.updatedCount > 0) {
+            stringResource(R.string.backup_result_updated, result.updatedCount)
+        } else {
+            ""
+        }
+        val skippedText = stringResource(R.string.backup_result_skipped, result.skippedCount)
+        val settingsRestoredText = if (result.settingsRestored) {
+            "\n" + stringResource(R.string.backup_result_settings_restored)
+        } else {
+            ""
+        }
+
         Text(
-            text = buildString {
-                append("Added: ${result.importedCount}")
-                if (result.updatedCount > 0) append(" · Updated: ${result.updatedCount}")
-                append(" · Skipped: ${result.skippedCount}")
-                if (result.settingsRestored) append("\nApp settings & account preferences restored.")
-            },
+            text = "$addedText$updatedText$skippedText$settingsRestoredText",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -758,10 +794,16 @@ private fun ImportResultSummaryContent(
         if (result.oauthHints.isNotEmpty()) {
             HorizontalDivider()
             Text(
-                text = "OAuth accounts needing sign-in",
+                text = stringResource(R.string.backup_result_oauth_header),
                 style = MaterialTheme.typography.titleSmall,
             )
             result.oauthHints.forEach { hint ->
+                val authLabel = when (hint.authentication) {
+                    Authentication.GOOGLE -> stringResource(R.string.account_auth_type_google)
+                    Authentication.MICROSOFT -> stringResource(R.string.account_auth_type_microsoft)
+                    Authentication.PASSWORD -> stringResource(R.string.account_auth_type_password)
+                    Authentication.SERVER -> stringResource(R.string.account_auth_type_server)
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -770,8 +812,7 @@ private fun ImportResultSummaryContent(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(hint.email, style = MaterialTheme.typography.bodyMedium)
                         Text(
-                            text = hint.authentication.name.lowercase()
-                                .replaceFirstChar { it.uppercase() },
+                            text = authLabel,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -784,7 +825,7 @@ private fun ImportResultSummaryContent(
                             modifier = Modifier.size(16.dp),
                         )
                         Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
-                        Text("Sign in")
+                        Text(stringResource(R.string.backup_sign_in_button))
                     }
                 }
             }
@@ -807,11 +848,11 @@ private fun ImportResultSummaryContent(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TextButton(onClick = onDismiss) {
-                Text("Dismiss")
+                Text(stringResource(R.string.backup_dismiss_button))
             }
             if (onContinueToInbox != null) {
                 Button(onClick = onContinueToInbox) {
-                    Text("Continue to Inbox")
+                    Text(stringResource(R.string.backup_continue_to_inbox))
                 }
             }
         }

@@ -32,11 +32,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import top.xihale.puremail.BuildConfig
+import top.xihale.puremail.R
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.theme.OpenMailboxSpacing
@@ -73,10 +75,13 @@ fun AccessibilitySettingsScreen(
         topBar = {
             TopAppBar(
                 scrollBehavior = scrollBehavior,
-                title = { Text("Accessibility", style = MaterialTheme.typography.titleLarge) },
+                title = { Text(stringResource(R.string.settings_accessibility_title), style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.settings_back),
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -93,15 +98,15 @@ fun AccessibilitySettingsScreen(
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState()),
         ) {
-            SectionHeader("Motion & touch")
+            SectionHeader(stringResource(R.string.settings_accessibility_section_motion))
             SectionCard(
                 itemCount = 2,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
                     0 -> SectionItem(
-                        title = "Reduce motion",
-                        subtitle = "Use calmer, shorter transitions instead of expressive springs",
+                        title = stringResource(R.string.settings_accessibility_reduce_motion_title),
+                        subtitle = stringResource(R.string.settings_accessibility_reduce_motion_subtitle),
                         icon = Icons.Rounded.Animation,
                         trailing = {
                             Switch(
@@ -111,8 +116,8 @@ fun AccessibilitySettingsScreen(
                         },
                     )
                     else -> SectionItem(
-                        title = "Haptic feedback",
-                        subtitle = "Subtle tactile confirmation for swipe and selection actions",
+                        title = stringResource(R.string.settings_accessibility_haptics_title),
+                        subtitle = stringResource(R.string.settings_accessibility_haptics_subtitle),
                         icon = Icons.Rounded.Vibration,
                         trailing = {
                             Switch(
@@ -140,11 +145,11 @@ fun AboutSettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val licenses = listOf(
-        "PureMail / OpenMailbox Rust Mail Engine" to "Direct IMAP, SMTP, MIME, OAuth & SQLite FTS5 · AGPL-3.0-only",
-        "UniFFI & JNA" to "Mozilla Public License 2.0 / Apache-2.0",
-        "Jetpack Compose & Material 3 Expressive" to "Apache License 2.0",
-        "AndroidX DataStore, Browser & WorkManager" to "Apache License 2.0",
-        "Coil 3 & Kotlinx Coroutines/Serialization" to "Apache License 2.0",
+        stringResource(R.string.settings_about_oss_engine_name) to stringResource(R.string.settings_about_oss_engine_detail),
+        stringResource(R.string.settings_about_oss_uniffi_name) to stringResource(R.string.settings_about_oss_uniffi_detail),
+        stringResource(R.string.settings_about_oss_compose_name) to stringResource(R.string.settings_about_oss_compose_detail),
+        stringResource(R.string.settings_about_oss_androidx_name) to stringResource(R.string.settings_about_oss_compose_detail),
+        stringResource(R.string.settings_about_oss_coil_name) to stringResource(R.string.settings_about_oss_compose_detail),
     )
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -157,10 +162,13 @@ fun AboutSettingsScreen(
         topBar = {
             TopAppBar(
                 scrollBehavior = scrollBehavior,
-                title = { Text("About PureMail", style = MaterialTheme.typography.titleLarge) },
+                title = { Text(stringResource(R.string.settings_about_title), style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onNavigateBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                        Icon(
+                            Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = stringResource(R.string.settings_back),
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -182,28 +190,28 @@ fun AboutSettingsScreen(
 
             PureMailLogo(
                 size = 68.dp,
-                contentDescription = "PureMail",
+                contentDescription = stringResource(R.string.settings_about_logo_cd),
             )
 
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.md))
 
             Text(
-                text = "PureMail",
+                text = stringResource(R.string.settings_about_app_name),
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                text = stringResource(R.string.settings_about_version_full, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "Maintained by xihale · 2026",
+                text = stringResource(R.string.settings_about_maintainer),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = "Direct IMAP & SMTP email. Zero middle servers.",
+                text = stringResource(R.string.settings_about_tagline),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -213,50 +221,50 @@ fun AboutSettingsScreen(
                 ),
             )
 
-            SectionHeader("License & Privacy", modifier = Modifier.fillMaxWidth())
+            SectionHeader(stringResource(R.string.settings_about_section_license), modifier = Modifier.fillMaxWidth())
             SectionCard(
                 itemCount = 3,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
                     0 -> SectionItem(
-                        title = "GNU AGPL-3.0-only",
-                        subtitle = "Free and open-source software licensed under the GNU Affero General Public License v3.0 only. Copyright © 2026 xihale; upstream © Charles Gauthereau & Soluce Technologies.",
+                        title = stringResource(R.string.settings_about_license_agpl_title),
+                        subtitle = stringResource(R.string.settings_about_license_agpl_subtitle),
                         icon = Icons.Rounded.Gavel,
                     )
                     1 -> SectionItem(
-                        title = "No Warranty",
-                        subtitle = "Distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE (AGPL-3.0).",
+                        title = stringResource(R.string.settings_about_no_warranty_title),
+                        subtitle = stringResource(R.string.settings_about_no_warranty_subtitle),
                         icon = Icons.Rounded.Info,
                     )
                     else -> SectionItem(
-                        title = "On-device encryption",
-                        subtitle = "Credentials protected with Android Keystore AES-GCM",
+                        title = stringResource(R.string.settings_about_encryption_title),
+                        subtitle = stringResource(R.string.settings_about_encryption_subtitle),
                         icon = Icons.Rounded.Security,
                     )
                 }
             }
 
-            SectionHeader("Acknowledgements / 致谢", modifier = Modifier.fillMaxWidth())
+            SectionHeader(stringResource(R.string.settings_about_section_acknowledgements), modifier = Modifier.fillMaxWidth())
             SectionCard(
                 itemCount = 2,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
                     0 -> SectionItem(
-                        title = "Based on OpenMailbox",
-                        subtitle = "PureMail is a modified Android-native fork (modified 2026) of upstream OpenMailbox by Charles Gauthereau & Soluce Technologies.",
+                        title = stringResource(R.string.settings_about_upstream_title),
+                        subtitle = stringResource(R.string.settings_about_upstream_subtitle),
                         icon = Icons.Rounded.Favorite,
                     )
                     else -> SectionItem(
-                        title = "Upstream Repository",
+                        title = stringResource(R.string.settings_about_upstream_repo_title),
                         subtitle = "https://github.com/SoluceTechnologies/openmailbox",
                         icon = Icons.Rounded.Code,
                     )
                 }
             }
 
-            SectionHeader("Open-source components", modifier = Modifier.fillMaxWidth())
+            SectionHeader(stringResource(R.string.settings_about_section_oss), modifier = Modifier.fillMaxWidth())
             SectionCard(
                 itemCount = licenses.size,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,

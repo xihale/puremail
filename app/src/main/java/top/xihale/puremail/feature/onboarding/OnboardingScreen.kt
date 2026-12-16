@@ -41,9 +41,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import top.xihale.puremail.R
 import top.xihale.puremail.feature.accounts.EmailProvider
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.PureMailLogo
@@ -77,13 +79,13 @@ fun OnboardingScreen(
             // Unified MD3 PureMail brand emblem
             PureMailLogo(
                 size = 76.dp,
-                contentDescription = "PureMail",
+                contentDescription = stringResource(R.string.onboarding_brand_name),
             )
 
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xl))
 
             Text(
-                text = "Welcome to PureMail",
+                text = stringResource(R.string.onboarding_welcome_title),
                 style = MaterialTheme.typography.displaySmall,
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
@@ -92,7 +94,7 @@ fun OnboardingScreen(
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
 
             Text(
-                text = "Direct IMAP & SMTP email. Zero middle servers.",
+                text = stringResource(R.string.onboarding_welcome_subtitle),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -126,7 +128,7 @@ fun OnboardingScreen(
                     modifier = Modifier.size(18.dp),
                 )
                 Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                Text(text = "Import backup (.ombak)")
+                Text(text = stringResource(R.string.onboarding_import_backup))
             }
 
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xl))
@@ -144,7 +146,7 @@ fun OnboardingScreen(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Credentials stay encrypted on your device · AGPL-3.0",
+                    text = stringResource(R.string.onboarding_privacy_footer),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,

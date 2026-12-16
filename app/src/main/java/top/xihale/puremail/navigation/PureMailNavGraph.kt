@@ -10,6 +10,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import top.xihale.puremail.R
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
@@ -175,7 +177,7 @@ fun PureMailNavGraph(
 
     if (!isBooted) {
         FullScreenExpressiveLoading(
-            message = "Starting PureMail...",
+            message = stringResource(R.string.common_starting_app),
             modifier = modifier,
         )
         return

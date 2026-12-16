@@ -52,6 +52,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -63,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import top.xihale.puremail.R
 import top.xihale.puremail.core.SearchHit
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
@@ -133,7 +135,7 @@ fun SearchScreen(
                         IconButton(onClick = onBack) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                                contentDescription = "Back",
+                                contentDescription = stringResource(R.string.search_back),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -145,7 +147,7 @@ fun SearchScreen(
                         ) {
                             if (uiState.query.isEmpty()) {
                                 Text(
-                                    text = "Search mail",
+                                    text = stringResource(R.string.search_placeholder),
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -171,7 +173,7 @@ fun SearchScreen(
                             IconButton(onClick = viewModel::clearQuery) {
                                 Icon(
                                     imageVector = Icons.Outlined.Close,
-                                    contentDescription = "Clear search",
+                                    contentDescription = stringResource(R.string.search_clear),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
@@ -187,7 +189,7 @@ fun SearchScreen(
                         FilterChip(
                             selected = uiState.scopeToMailboxId == null,
                             onClick = { viewModel.setMailboxScope(null) },
-                            label = { Text("All mail") },
+                            label = { Text(stringResource(R.string.search_scope_all_mail)) },
                             shape = MaterialTheme.shapes.extraSmall,
                         )
                         FilterChip(
@@ -221,8 +223,8 @@ fun SearchScreen(
                     if (uiState.recentQueries.isEmpty()) {
                         EmptyState(
                             icon = Icons.Outlined.Search,
-                            title = "Search your mail",
-                            subtitle = "Instant offline search across subjects, senders, and message bodies.",
+                            title = stringResource(R.string.search_empty_title),
+                            subtitle = stringResource(R.string.search_empty_subtitle),
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
@@ -232,7 +234,7 @@ fun SearchScreen(
                         ) {
                             item(key = "recent_header", contentType = "recent_header") {
                                 Text(
-                                    text = "Recent searches",
+                                    text = stringResource(R.string.search_recent_header),
                                     style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(
@@ -272,7 +274,7 @@ fun SearchScreen(
                                     IconButton(onClick = { viewModel.removeRecentQuery(recent) }) {
                                         Icon(
                                             imageVector = Icons.Outlined.Close,
-                                            contentDescription = "Remove recent search",
+                                            contentDescription = stringResource(R.string.search_remove_recent),
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(18.dp),
                                         )
@@ -286,8 +288,8 @@ fun SearchScreen(
                 uiState.results.isEmpty() -> {
                     EmptyState(
                         icon = Icons.Outlined.SearchOff,
-                        title = "No results found",
-                        subtitle = "No messages matched \"${uiState.query}\".",
+                        title = stringResource(R.string.search_no_results_title),
+                        subtitle = stringResource(R.string.search_no_results_subtitle, uiState.query),
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -349,7 +351,7 @@ private fun SearchHitRow(
     val isUnread = !email.isSeen
     val senderName = remember(email.from) { primarySenderLabel(email.from) }
     val senderEmail = remember(email.from) { primarySenderEmail(email.from) }
-    val subject = email.subject?.takeIf { it.isNotBlank() } ?: "(No subject)"
+    val subject = email.subject?.takeIf { it.isNotBlank() } ?: stringResource(R.string.search_no_subject)
     val preview = remember(email.preview) { cleanPreviewSnippet(email.preview) }
     val timestamp = remember(email.receivedAt, timeFormat) {
         formatThreadTimestamp(email.receivedAt, timeFormat = timeFormat)
@@ -485,7 +487,7 @@ private fun SearchHitRow(
                 if (email.hasAttachment) {
                     Icon(
                         imageVector = Icons.Outlined.AttachFile,
-                        contentDescription = "Has attachment",
+                        contentDescription = stringResource(R.string.search_has_attachment),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(16.dp),
                     )
