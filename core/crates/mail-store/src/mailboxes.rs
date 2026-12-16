@@ -1,7 +1,11 @@
+use std::collections::HashMap;
+
 use mail_model::{Error, Mailbox, MailboxRole, RemoteMailbox, Result};
 use rusqlite::{OptionalExtension, Row, params};
 
 use crate::{StorageResult, Store};
+
+const MAILBOX_BASE_COLUMNS: &str = "m.id, m.account_id, m.remote_name, m.name, m.depth, m.role, m.selectable, m.total_count, m.unread_count";
 
 const MAILBOX_COLUMNS: &str = "m.id, m.account_id, m.remote_name, m.name, m.depth, m.role, m.selectable, m.total_count, m.unread_count, \
      (SELECT p.id FROM mailbox p WHERE p.account_id = m.account_id AND p.depth + 1 = m.depth \
@@ -20,6 +24,51 @@ pub struct MailboxSyncState {
     pub highest_modseq: Option<u64>,
     pub sync_since: Option<i64>,
     pub synced_at: Option<i64>,
+}
+
+fn mailbox_from_row_without_parent(row: &Row) -> rusqlite::Result<Mailbox> {
+    Ok(Mailbox {
+        id: row.get(0)?,
+        account_id: row.get(1)?,
+        remote_name: row.get(2)?,
+        name: row.get(3)?,
+        depth: row.get(4)?,
+        parent_id: None,
+        role: row
+            .get::<_, Option<String>>(5)?
+            .as_deref()
+            .and_then(MailboxRole::parse),
+        selectable: row.get(6)?,
+        total_count: row.get(7)?,
+        unread_count: row.get(8)?,
+    })
+}
+
+fn assign_parent_ids(mailboxes: &mut [Mailbox]) {
+    let lookup: HashMap<(&str, u32, &str), i64> = mailboxes
+        .iter()
+        .map(|m| ((m.account_id.as_str(), m.depth, m.remote_name.as_str()), m.id))
+        .collect();
+    let parents: Vec<Option<i64>> = mailboxes
+        .iter()
+        .map(|m| {
+            let parent_depth = m.depth.checked_sub(1)?;
+            let name = m.remote_name.as_str();
+            for (idx, ch) in name.char_indices().rev() {
+                if !ch.is_ascii_alphanumeric() && idx + ch.len_utf8() < name.len() {
+                    if let Some(&parent_id) =
+                        lookup.get(&(m.account_id.as_str(), parent_depth, &name[..idx]))
+                    {
+                        return Some(parent_id);
+                    }
+                }
+            }
+            None
+        })
+        .collect();
+    for (mailbox, parent_id) in mailboxes.iter_mut().zip(parents) {
+        mailbox.parent_id = parent_id;
+    }
 }
 
 fn mailbox_from_row(row: &Row) -> rusqlite::Result<Mailbox> {
@@ -98,16 +147,18 @@ impl Store {
         let connection = self.read();
         let mut statement = connection
             .prepare_cached(&format!(
-                "SELECT {MAILBOX_COLUMNS} FROM mailbox m JOIN account a ON a.id = m.account_id
+                "SELECT {MAILBOX_BASE_COLUMNS} FROM mailbox m JOIN account a ON a.id = m.account_id
                  WHERE ?1 IS NULL OR m.account_id = ?1
                  ORDER BY a.created_at, {ROLE_ORDER}, m.remote_name"
             ))
             .storage()?;
-        statement
-            .query_map([account_id], mailbox_from_row)
+        let mut mailboxes: Vec<Mailbox> = statement
+            .query_map([account_id], mailbox_from_row_without_parent)
             .storage()?
             .collect::<rusqlite::Result<_>>()
-            .storage()
+            .storage()?;
+        assign_parent_ids(&mut mailboxes);
+        Ok(mailboxes)
     }
 
     pub fn mailbox(&self, mailbox_id: i64) -> Result<Mailbox> {

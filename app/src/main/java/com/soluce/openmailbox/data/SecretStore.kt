@@ -5,7 +5,10 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.security.KeyStore
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -20,6 +23,10 @@ interface SecretStore {
     fun put(key: String, value: String)
     fun delete(key: String)
     fun clear()
+
+    suspend fun getAsync(key: String): String? = withContext(Dispatchers.IO) { get(key) }
+    suspend fun putAsync(key: String, value: String) = withContext(Dispatchers.IO) { put(key, value) }
+    suspend fun deleteAsync(key: String) = withContext(Dispatchers.IO) { delete(key) }
 
     fun getAccountSecret(accountId: String): String? = get(accountId)
     fun putAccountSecret(accountId: String, secret: String) = put(accountId, secret)
@@ -37,54 +44,88 @@ interface SecretStore {
 
 class AndroidKeystoreSecretStore(
     context: Context,
-    prefsName: String = PREFS_NAME,
+    private val prefsName: String = PREFS_NAME,
     private val keyAlias: String = KEY_ALIAS,
 ) : SecretStore {
 
-    private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
 
-    @Synchronized
+    // Lazy so constructing AndroidKeystoreSecretStore on the Main thread performs zero disk I/O.
+    private val prefs: SharedPreferences by lazy {
+        appContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+    }
+
+    // Lock-free in-memory cache of decrypted secrets (ABSENT marks known-missing keys).
+    private val cache = ConcurrentHashMap<String, Any>()
+    private val ioLock = Any()
+
+    @Volatile
+    private var cachedKey: SecretKey? = null
+
     override fun get(key: String): String? {
-        val encoded = prefs.getString(key, null) ?: return null
-        return runCatching {
-            val payload = Base64.decode(encoded, Base64.NO_WRAP)
-            if (payload.size <= GCM_IV_LENGTH) return null
-            val iv = payload.copyOfRange(0, GCM_IV_LENGTH)
-            val cipherText = payload.copyOfRange(GCM_IV_LENGTH, payload.size)
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateSecretKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
-            String(cipher.doFinal(cipherText), Charsets.UTF_8)
-        }.getOrNull()
+        cache[key]?.let { cached ->
+            return if (cached === ABSENT) null else cached as String
+        }
+        return synchronized(ioLock) {
+            cache[key]?.let { cached ->
+                return@synchronized if (cached === ABSENT) null else cached as String
+            }
+            val encoded = prefs.getString(key, null)
+            if (encoded == null) {
+                cache[key] = ABSENT
+                return@synchronized null
+            }
+            val decrypted = runCatching {
+                val payload = Base64.decode(encoded, Base64.NO_WRAP)
+                if (payload.size <= GCM_IV_LENGTH) return@runCatching null
+                val iv = payload.copyOfRange(0, GCM_IV_LENGTH)
+                val cipherText = payload.copyOfRange(GCM_IV_LENGTH, payload.size)
+                val cipher = Cipher.getInstance(TRANSFORMATION)
+                cipher.init(Cipher.DECRYPT_MODE, getOrCreateSecretKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+                String(cipher.doFinal(cipherText), Charsets.UTF_8)
+            }.getOrNull()
+            cache[key] = decrypted ?: ABSENT
+            decrypted
+        }
     }
 
-    @Synchronized
     override fun put(key: String, value: String) {
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
-        val iv = cipher.iv
-        val cipherText = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
-        val payload = ByteArray(iv.size + cipherText.size)
-        System.arraycopy(iv, 0, payload, 0, iv.size)
-        System.arraycopy(cipherText, 0, payload, iv.size, cipherText.size)
-        val encoded = Base64.encodeToString(payload, Base64.NO_WRAP)
-        prefs.edit().putString(key, encoded).apply()
+        synchronized(ioLock) {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
+            val iv = cipher.iv
+            val cipherText = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+            val payload = ByteArray(iv.size + cipherText.size)
+            System.arraycopy(iv, 0, payload, 0, iv.size)
+            System.arraycopy(cipherText, 0, payload, iv.size, cipherText.size)
+            val encoded = Base64.encodeToString(payload, Base64.NO_WRAP)
+            prefs.edit().putString(key, encoded).apply()
+            cache[key] = value
+        }
     }
 
-    @Synchronized
     override fun delete(key: String) {
-        prefs.edit().remove(key).apply()
+        synchronized(ioLock) {
+            prefs.edit().remove(key).apply()
+            cache[key] = ABSENT
+        }
     }
 
-    @Synchronized
     override fun clear() {
-        prefs.edit().clear().apply()
+        synchronized(ioLock) {
+            prefs.edit().clear().apply()
+            cache.clear()
+        }
     }
 
     private fun getOrCreateSecretKey(): SecretKey {
+        cachedKey?.let { return it }
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         val existing = keyStore.getKey(keyAlias, null) as? SecretKey
-        if (existing != null) return existing
+        if (existing != null) {
+            cachedKey = existing
+            return existing
+        }
 
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         val spec = KeyGenParameterSpec.Builder(
@@ -96,10 +137,11 @@ class AndroidKeystoreSecretStore(
             .setKeySize(256)
             .build()
         generator.init(spec)
-        return generator.generateKey()
+        return generator.generateKey().also { cachedKey = it }
     }
 
     companion object {
+        private val ABSENT = Any()
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "openmailbox_master_key"
         private const val PREFS_NAME = "openmailbox_secrets"

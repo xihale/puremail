@@ -124,7 +124,7 @@ fun MailboxesDrawerContent(
                     .fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                item(key = "unified_inbox") {
+                item(key = "unified_inbox", contentType = "unified_inbox") {
                     NavigationDrawerItem(
                         label = {
                             Text(
@@ -153,7 +153,7 @@ fun MailboxesDrawerContent(
                     )
                 }
 
-                item(key = "divider_top") {
+                item(key = "divider_top", contentType = "divider") {
                     Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
                     HorizontalDivider(
                         modifier = Modifier.padding(horizontal = OpenMailboxSpacing.lg),
@@ -167,7 +167,7 @@ fun MailboxesDrawerContent(
                     val needsAuth = account.id in authRequiredAccountIds
                     val accountMailboxes = mailboxesByAccount[account.id].orEmpty()
 
-                    item(key = "acc_header_${account.id}") {
+                    item(key = "acc_header_${account.id}", contentType = "account_header") {
                         AccountSectionHeader(
                             account = account,
                             isCollapsed = isCollapsed,
@@ -176,7 +176,7 @@ fun MailboxesDrawerContent(
                     }
 
                     if (needsAuth) {
-                        item(key = "acc_auth_${account.id}") {
+                        item(key = "acc_auth_${account.id}", contentType = "account_auth_banner") {
                             ReconnectAccountBanner(
                                 onClick = { onReconnectAccount(account.id) },
                                 modifier = Modifier.padding(
@@ -191,6 +191,7 @@ fun MailboxesDrawerContent(
                         items(
                             items = accountMailboxes,
                             key = { "mb_${it.id}" },
+                            contentType = { "mailbox" },
                         ) { mailbox ->
                             val indentDp = (mailbox.depth.coerceIn(0, 3) * 16).dp
                             val isSelected = selectedScope is ThreadScope.Mailbox &&

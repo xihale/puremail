@@ -8,6 +8,33 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+private class LocaleDateFormatters(locale: Locale) {
+    val time24h: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", locale)
+    val time12h: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", locale)
+    val monthDay: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d", locale)
+    val monthDayYear: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy", locale)
+    val full24h: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy · HH:mm", locale)
+    val full12h: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy · h:mm a", locale)
+}
+
+@Volatile
+private var cachedLocale: Locale? = null
+
+@Volatile
+private var cachedFormatters: LocaleDateFormatters? = null
+
+private fun formattersForDefaultLocale(): LocaleDateFormatters {
+    val locale = Locale.getDefault()
+    val existing = cachedFormatters
+    if (existing != null && cachedLocale == locale) {
+        return existing
+    }
+    return LocaleDateFormatters(locale).also {
+        cachedLocale = locale
+        cachedFormatters = it
+    }
+}
+
 internal fun formatThreadTimestamp(
     epochMillis: Double,
     timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
@@ -19,6 +46,7 @@ internal fun formatThreadTimestamp(
     val zoned = instant.atZone(zone)
     val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
     val date = zoned.toLocalDate()
+    val formatters = formattersForDefaultLocale()
 
     val use24h = when (timeFormat) {
         TimeFormatPreference.H24 -> true
@@ -27,13 +55,10 @@ internal fun formatThreadTimestamp(
     }
 
     return when {
-        date == today -> {
-            val pattern = if (use24h) "HH:mm" else "h:mm a"
-            zoned.format(DateTimeFormatter.ofPattern(pattern, Locale.getDefault()))
-        }
+        date == today -> zoned.format(if (use24h) formatters.time24h else formatters.time12h)
         date == today.minusDays(1) -> "Yesterday"
-        date.year == today.year -> zoned.format(DateTimeFormatter.ofPattern("MMM d", Locale.getDefault()))
-        else -> zoned.format(DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault()))
+        date.year == today.year -> zoned.format(formatters.monthDay)
+        else -> zoned.format(formatters.monthDayYear)
     }
 }
 
@@ -44,13 +69,13 @@ internal fun formatFullDateTime(
 ): String {
     val zone = ZoneId.systemDefault()
     val zoned = Instant.ofEpochMilli(epochMillis.toLong()).atZone(zone)
+    val formatters = formattersForDefaultLocale()
     val use24h = when (timeFormat) {
         TimeFormatPreference.H24 -> true
         TimeFormatPreference.H12 -> false
         TimeFormatPreference.SYSTEM -> is24HourSystem
     }
-    val pattern = if (use24h) "EEE, MMM d, yyyy · HH:mm" else "EEE, MMM d, yyyy · h:mm a"
-    return zoned.format(DateTimeFormatter.ofPattern(pattern, Locale.getDefault()))
+    return zoned.format(if (use24h) formatters.full24h else formatters.full12h)
 }
 
 internal fun formatFileSize(bytes: Double): String {

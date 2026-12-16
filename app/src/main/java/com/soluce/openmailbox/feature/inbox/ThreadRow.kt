@@ -35,7 +35,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -119,6 +119,7 @@ fun ThreadRow(
         ThreadRowContent(
             thread = thread,
             isSelected = isSelected,
+            isSelectionMode = isSelectionMode,
             accountDotColor = accountDotColor,
             showContactPicture = showContactPicture,
             timeFormat = timeFormat,
@@ -137,6 +138,7 @@ fun ThreadRow(
 private fun ThreadRowContent(
     thread: ThreadSummary,
     isSelected: Boolean,
+    isSelectionMode: Boolean,
     accountDotColor: Color?,
     showContactPicture: Boolean,
     timeFormat: TimeFormatPreference,
@@ -145,18 +147,25 @@ private fun ThreadRowContent(
     onToggleFlag: () -> Unit,
 ) {
     val isUnread = thread.unreadCount > 0
-    val containerColor by animateColorAsState(
-        targetValue = if (isSelected) {
-            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        label = "threadRowBg",
-    )
+    val targetContainerColor = if (isSelected) {
+        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
+    val containerColor = if (isSelectionMode) {
+        animateColorAsState(
+            targetValue = targetContainerColor,
+            label = "threadRowBg",
+        ).value
+    } else {
+        targetContainerColor
+    }
 
-    val senderName = primarySenderLabel(thread.latest.from)
-    val senderEmail = primarySenderEmail(thread.latest.from)
-    val timestamp = formatThreadTimestamp(thread.lastReceivedAt, timeFormat = timeFormat)
+    val senderName = remember(thread.latest.from) { primarySenderLabel(thread.latest.from) }
+    val senderEmail = remember(thread.latest.from) { primarySenderEmail(thread.latest.from) }
+    val timestamp = remember(thread.lastReceivedAt, timeFormat) {
+        formatThreadTimestamp(thread.lastReceivedAt, timeFormat = timeFormat)
+    }
     val subject = thread.latest.subject?.takeIf { it.isNotBlank() } ?: "(No subject)"
     val preview = thread.latest.preview.orEmpty()
 

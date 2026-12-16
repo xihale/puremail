@@ -18,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,6 +31,7 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+@Immutable
 data class ParsedCalendarEvent(
     val summary: String,
     val startLabel: String?,
@@ -214,22 +216,41 @@ internal fun parseCalendarEvent(ics: String): ParsedCalendarEvent {
     )
 }
 
+private val ICS_UTC_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")
+private val ICS_LOCAL_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss")
+
+@Volatile
+private var cachedIcsLocale: Locale? = null
+
+@Volatile
+private var cachedIcsDisplayFormatter: DateTimeFormatter? = null
+
+private fun icsDisplayFormatter(): DateTimeFormatter {
+    val locale = Locale.getDefault()
+    val existing = cachedIcsDisplayFormatter
+    if (existing != null && cachedIcsLocale == locale) {
+        return existing
+    }
+    return DateTimeFormatter.ofPattern("EEE, MMM d · HH:mm", locale).also {
+        cachedIcsLocale = locale
+        cachedIcsDisplayFormatter = it
+    }
+}
+
 private fun formatIcsDate(raw: String): String? {
     if (raw.isBlank()) return null
     val cleaned = raw.trim()
     return runCatching {
         val zdt = when {
             cleaned.endsWith("Z") && cleaned.length >= 16 -> {
-                val fmt = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")
-                LocalDateTime.parse(cleaned.take(16), fmt).atZone(ZoneOffset.UTC)
+                LocalDateTime.parse(cleaned.take(16), ICS_UTC_FORMATTER).atZone(ZoneOffset.UTC)
             }
             cleaned.contains("T") && cleaned.length >= 15 -> {
-                val fmt = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss")
-                LocalDateTime.parse(cleaned.take(15), fmt).atZone(ZoneOffset.systemDefault())
+                LocalDateTime.parse(cleaned.take(15), ICS_LOCAL_FORMATTER).atZone(ZoneOffset.systemDefault())
             }
             else -> return cleaned
         }
         zdt.withZoneSameInstant(java.time.ZoneId.systemDefault())
-            .format(DateTimeFormatter.ofPattern("EEE, MMM d · HH:mm", Locale.getDefault()))
+            .format(icsDisplayFormatter())
     }.getOrDefault(cleaned)
 }

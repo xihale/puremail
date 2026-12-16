@@ -13,6 +13,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -44,10 +45,28 @@ fun HtmlBodyWebView(
         return
     }
 
-    val textHex = MaterialTheme.colorScheme.onSurface.toHexCss()
-    val linkHex = MaterialTheme.colorScheme.primary.toHexCss()
-    val quoteBorderHex = MaterialTheme.colorScheme.outlineVariant.toHexCss()
-    val bgHex = MaterialTheme.colorScheme.surfaceContainerLowest.toHexCss()
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val primary = MaterialTheme.colorScheme.primary
+    val outlineVariant = MaterialTheme.colorScheme.outlineVariant
+    val surfaceContainerLowest = MaterialTheme.colorScheme.surfaceContainerLowest
+
+    val textHex = remember(onSurface) { onSurface.toHexCss() }
+    val linkHex = remember(primary) { primary.toHexCss() }
+    val quoteBorderHex = remember(outlineVariant) { outlineVariant.toHexCss() }
+    val bgHex = remember(surfaceContainerLowest) { surfaceContainerLowest.toHexCss() }
+
+    val renderKey = remember(html, textHex, linkHex, quoteBorderHex, bgHex, allowRemoteImages) {
+        HtmlRenderKey(
+            htmlIdentity = System.identityHashCode(html),
+            htmlLength = html.length,
+            htmlHash = html.hashCode(),
+            textHex = textHex,
+            linkHex = linkHex,
+            quoteBorderHex = quoteBorderHex,
+            bgHex = bgHex,
+            allowRemoteImages = allowRemoteImages,
+        )
+    }
 
     val wrappedHtml = remember(html, textHex, linkHex, quoteBorderHex, bgHex) {
         buildStyledHtmlDocument(
@@ -75,7 +94,11 @@ fun HtmlBodyWebView(
                     builtInZoomControls = false
                     displayZoomControls = false
                     mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                    cacheMode = WebSettings.LOAD_NO_CACHE
+                    cacheMode = if (allowRemoteImages) {
+                        WebSettings.LOAD_DEFAULT
+                    } else {
+                        WebSettings.LOAD_NO_CACHE
+                    }
                     blockNetworkLoads = !allowRemoteImages
                     blockNetworkImage = !allowRemoteImages
                     loadsImagesAutomatically = allowRemoteImages
@@ -97,28 +120,64 @@ fun HtmlBodyWebView(
                         return true
                     }
                 }
-                tag = Pair(wrappedHtml, allowRemoteImages)
+                tag = renderKey
                 loadDataWithBaseURL(null, wrappedHtml, "text/html", "UTF-8", null)
             }
         },
         update = { webView ->
-            val currentKey = Pair(wrappedHtml, allowRemoteImages)
-            if (webView.tag != currentKey) {
+            if (webView.tag != renderKey) {
                 webView.settings.apply {
+                    cacheMode = if (allowRemoteImages) {
+                        WebSettings.LOAD_DEFAULT
+                    } else {
+                        WebSettings.LOAD_NO_CACHE
+                    }
                     blockNetworkLoads = !allowRemoteImages
                     blockNetworkImage = !allowRemoteImages
                     loadsImagesAutomatically = allowRemoteImages
                 }
-                webView.tag = currentKey
+                webView.tag = renderKey
                 webView.loadDataWithBaseURL(null, wrappedHtml, "text/html", "UTF-8", null)
             }
+        },
+        onRelease = { webView ->
+            webView.stopLoading()
+            webView.loadUrl("about:blank")
+            webView.clearHistory()
+            webView.removeAllViews()
+            webView.destroy()
         },
     )
 }
 
+@Immutable
+private data class HtmlRenderKey(
+    val htmlIdentity: Int,
+    val htmlLength: Int,
+    val htmlHash: Int,
+    val textHex: String,
+    val linkHex: String,
+    val quoteBorderHex: String,
+    val bgHex: String,
+    val allowRemoteImages: Boolean,
+)
+
+private val UPPER_HEX_DIGITS = charArrayOf(
+    '0', '1', '2', '3', '4', '5', '6', '7',
+    '8', '9', 'A', 'B', 'C', 'D', 'E', 'F',
+)
+
 private fun Color.toHexCss(): String {
-    val argb = toArgb()
-    return String.format("#%06X", 0xFFFFFF and argb)
+    val rgb = 0xFFFFFF and toArgb()
+    val chars = CharArray(7)
+    chars[0] = '#'
+    chars[1] = UPPER_HEX_DIGITS[(rgb ushr 20) and 0xF]
+    chars[2] = UPPER_HEX_DIGITS[(rgb ushr 16) and 0xF]
+    chars[3] = UPPER_HEX_DIGITS[(rgb ushr 12) and 0xF]
+    chars[4] = UPPER_HEX_DIGITS[(rgb ushr 8) and 0xF]
+    chars[5] = UPPER_HEX_DIGITS[(rgb ushr 4) and 0xF]
+    chars[6] = UPPER_HEX_DIGITS[rgb and 0xF]
+    return String(chars)
 }
 
 private fun buildStyledHtmlDocument(

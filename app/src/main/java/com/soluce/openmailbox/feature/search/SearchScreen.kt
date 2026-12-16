@@ -219,7 +219,7 @@ fun SearchScreen(
                             contentPadding = PaddingValues(vertical = OpenMailboxSpacing.sm),
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            item(key = "recent_header") {
+                            item(key = "recent_header", contentType = "recent_header") {
                                 Text(
                                     text = "Recent searches",
                                     style = MaterialTheme.typography.titleSmall,
@@ -233,6 +233,7 @@ fun SearchScreen(
                             items(
                                 items = uiState.recentQueries,
                                 key = { "recent_$it" },
+                                contentType = { "recent_query" },
                             ) { recent ->
                                 Row(
                                     modifier = Modifier
@@ -287,6 +288,7 @@ fun SearchScreen(
                         items(
                             items = uiState.results,
                             key = { "${it.mailboxId}:${it.email.id}" },
+                            contentType = { "search_hit" },
                         ) { hit ->
                             val dotColor = if (accounts.size > 1) {
                                 accountById[hit.email.accountId]?.let { accountColorFromArgb(it.color) }
@@ -300,7 +302,7 @@ fun SearchScreen(
                                 showContactPicture = settings.contactPictures,
                                 timeFormat = settings.timeFormat,
                                 onClick = {
-                                    viewModel.submitQuery(uiState.query)
+                                    viewModel.recordRecentQuery(uiState.query)
                                     onOpenThread(hit.email.threadId, hit.mailboxId)
                                 },
                             )
@@ -323,13 +325,24 @@ private fun SearchHitRow(
 ) {
     val email = hit.email
     val isUnread = !email.isSeen
-    val senderName = primarySenderLabel(email.from)
-    val senderEmail = primarySenderEmail(email.from)
+    val senderName = remember(email.from) { primarySenderLabel(email.from) }
+    val senderEmail = remember(email.from) { primarySenderEmail(email.from) }
     val subject = email.subject?.takeIf { it.isNotBlank() } ?: "(No subject)"
     val preview = email.preview.orEmpty()
-    val timestamp = formatThreadTimestamp(email.receivedAt, timeFormat = timeFormat)
+    val timestamp = remember(email.receivedAt, timeFormat) {
+        formatThreadTimestamp(email.receivedAt, timeFormat = timeFormat)
+    }
     val highlightBg = MaterialTheme.colorScheme.primaryContainer
     val highlightFg = MaterialTheme.colorScheme.onPrimaryContainer
+    val highlightedSender = remember(senderName, query, highlightBg, highlightFg) {
+        highlightQuery(senderName, query, highlightBg, highlightFg)
+    }
+    val highlightedSubject = remember(subject, query, highlightBg, highlightFg) {
+        highlightQuery(subject, query, highlightBg, highlightFg)
+    }
+    val highlightedPreview = remember(preview, query, highlightBg, highlightFg) {
+        if (preview.isNotBlank()) highlightQuery(preview, query, highlightBg, highlightFg) else null
+    }
 
     Row(
         modifier = Modifier
@@ -356,7 +369,7 @@ private fun SearchHitRow(
                 horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
             ) {
                 Text(
-                    text = highlightQuery(senderName, query, highlightBg, highlightFg),
+                    text = highlightedSender,
                     style = if (isUnread) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -375,7 +388,7 @@ private fun SearchHitRow(
                 horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
             ) {
                 Text(
-                    text = highlightQuery(subject, query, highlightBg, highlightFg),
+                    text = highlightedSubject,
                     style = if (isUnread) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -391,9 +404,9 @@ private fun SearchHitRow(
                     )
                 }
             }
-            if (preview.isNotBlank()) {
+            if (highlightedPreview != null) {
                 Text(
-                    text = highlightQuery(preview, query, highlightBg, highlightFg),
+                    text = highlightedPreview,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

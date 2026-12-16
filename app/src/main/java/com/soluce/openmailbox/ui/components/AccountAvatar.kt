@@ -1,5 +1,6 @@
 package com.soluce.openmailbox.ui.components
 
+import android.util.LruCache
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -97,11 +98,18 @@ fun AccountAvatar(
     }
 }
 
+private val INITIALS_SPLIT_REGEX = Regex("[\\s._-]+")
+private val LOWER_HEX_DIGITS = charArrayOf(
+    '0', '1', '2', '3', '4', '5', '6', '7',
+    '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
+)
+private val gravatarUrlCache = LruCache<String, String>(256)
+
 private fun computeInitials(name: String?, email: String): String {
     val source = name?.trim()?.takeIf { it.isNotEmpty() }
         ?: email.substringBefore("@").trim()
     if (source.isEmpty()) return "?"
-    val parts = source.split(Regex("[\\s._-]+")).filter { it.isNotEmpty() }
+    val parts = source.split(INITIALS_SPLIT_REGEX).filter { it.isNotEmpty() }
     return when {
         parts.size >= 2 -> "${parts.first().first().uppercaseChar()}${parts.last().first().uppercaseChar()}"
         else -> parts.first().take(1).uppercase()
@@ -110,7 +118,15 @@ private fun computeInitials(name: String?, email: String): String {
 
 private fun gravatarUrlFor(email: String): String {
     val normalized = email.trim().lowercase()
+    gravatarUrlCache.get(normalized)?.let { return it }
     val digest = MessageDigest.getInstance("SHA-256").digest(normalized.toByteArray(Charsets.UTF_8))
-    val hash = digest.joinToString("") { "%02x".format(it) }
-    return "https://www.gravatar.com/avatar/$hash?d=404&s=96"
+    val chars = CharArray(digest.size * 2)
+    for (i in digest.indices) {
+        val v = digest[i].toInt() and 0xFF
+        chars[i * 2] = LOWER_HEX_DIGITS[v ushr 4]
+        chars[i * 2 + 1] = LOWER_HEX_DIGITS[v and 0x0F]
+    }
+    val url = "https://www.gravatar.com/avatar/${String(chars)}?d=404&s=96"
+    gravatarUrlCache.put(normalized, url)
+    return url
 }

@@ -266,11 +266,12 @@ private fun RemindOptionRow(
     }
 }
 
+private val REMIND_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
+private val REMIND_DAY_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, HH:mm")
+
 private fun buildRemindPresets(): List<RemindPreset> {
     val zone = ZoneId.systemDefault()
     val now = ZonedDateTime.now(zone)
-    val timeFmt = DateTimeFormatter.ofPattern("HH:mm")
-    val dayTimeFmt = DateTimeFormatter.ofPattern("EEE, HH:mm")
 
     val laterToday = if (now.hour < 17) {
         now.plusHours(3).withMinute(0).withSecond(0).withNano(0)
@@ -286,25 +287,25 @@ private fun buildRemindPresets(): List<RemindPreset> {
     return listOf(
         RemindPreset(
             title = "Later today",
-            subtitle = laterToday.format(timeFmt),
+            subtitle = laterToday.format(REMIND_TIME_FORMATTER),
             icon = Icons.Outlined.Schedule,
             targetEpochMillis = laterToday.toInstant().toEpochMilli().toDouble(),
         ),
         RemindPreset(
             title = "Tomorrow",
-            subtitle = tomorrow.format(dayTimeFmt),
+            subtitle = tomorrow.format(REMIND_DAY_TIME_FORMATTER),
             icon = Icons.Outlined.WbSunny,
             targetEpochMillis = tomorrow.toInstant().toEpochMilli().toDouble(),
         ),
         RemindPreset(
             title = "This weekend",
-            subtitle = nextWeekend.format(dayTimeFmt),
+            subtitle = nextWeekend.format(REMIND_DAY_TIME_FORMATTER),
             icon = Icons.Outlined.Weekend,
             targetEpochMillis = nextWeekend.toInstant().toEpochMilli().toDouble(),
         ),
         RemindPreset(
             title = "Next week",
-            subtitle = nextWeek.format(dayTimeFmt),
+            subtitle = nextWeek.format(REMIND_DAY_TIME_FORMATTER),
             icon = Icons.Outlined.CalendarMonth,
             targetEpochMillis = nextWeek.toInstant().toEpochMilli().toDouble(),
         ),

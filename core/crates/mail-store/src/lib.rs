@@ -8,7 +8,7 @@ mod reminders;
 mod threads;
 
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard, TryLockError};
 
 use mail_model::{Address, EmailSummary, Error, Result};
 use rusqlite::{Connection, Row, Transaction};
@@ -37,26 +37,33 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0017_body_bcc.sql"),
     include_str!("migrations/0018_future_notified_until.sql"),
     include_str!("migrations/0019_reminders.sql"),
+    include_str!("migrations/0020_unread_indexes.sql"),
 ];
 
 pub struct Store {
     writer: Mutex<Connection>,
-    reader: Mutex<Connection>,
+    readers: [Mutex<Connection>; 2],
 }
 
 impl Store {
     pub fn open(path: &Path) -> Result<Store> {
-        let writer = open_connection(path)?;
+        let writer = open_connection(path, true)?;
         migrate(&writer)?;
-        let reader = open_connection(path)?;
+        let reader_primary = open_connection(path, false)?;
+        let reader_secondary = open_connection(path, false)?;
         Ok(Store {
             writer: Mutex::new(writer),
-            reader: Mutex::new(reader),
+            readers: [Mutex::new(reader_primary), Mutex::new(reader_secondary)],
         })
     }
 
     fn read(&self) -> MutexGuard<'_, Connection> {
-        self.reader
+        match self.readers[0].try_lock() {
+            Ok(guard) => return guard,
+            Err(TryLockError::Poisoned(poisoned)) => return poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => {}
+        }
+        self.readers[1]
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -73,15 +80,21 @@ impl Store {
     }
 }
 
-fn open_connection(path: &Path) -> Result<Connection> {
+fn open_connection(path: &Path, configure_wal: bool) -> Result<Connection> {
     let connection = Connection::open(path).storage()?;
+    if configure_wal {
+        connection
+            .execute_batch("PRAGMA journal_mode = WAL;")
+            .storage()?;
+    }
     connection
         .execute_batch(
-            "PRAGMA journal_mode = WAL;
-             PRAGMA synchronous = NORMAL;
+            "PRAGMA synchronous = NORMAL;
              PRAGMA foreign_keys = ON;
              PRAGMA temp_store = MEMORY;
-             PRAGMA busy_timeout = 5000;",
+             PRAGMA busy_timeout = 5000;
+             PRAGMA cache_size = -16000;
+             PRAGMA mmap_size = 67108864;",
         )
         .storage()?;
     Ok(connection)

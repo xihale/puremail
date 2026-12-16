@@ -5,6 +5,7 @@ import com.soluce.openmailbox.data.AppContainer
 import com.soluce.openmailbox.data.DefaultAppContainer
 import com.soluce.openmailbox.push.PushPreferences
 import com.soluce.openmailbox.push.PushService
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class OpenMailboxApp : Application() {
@@ -15,15 +16,19 @@ class OpenMailboxApp : Application() {
     override fun onCreate() {
         super.onCreate()
         container = DefaultAppContainer(this)
-        container.notificationHelper.ensureChannels()
-        container.syncScheduler.schedulePeriodicSync()
 
-        container.applicationScope.launch {
+        // Boot native mail core and unlock credentials off the Main thread.
+        container.applicationScope.launch(Dispatchers.IO) {
             runCatching { container.mailRepository.boot() }
         }
 
-        if (PushPreferences.isEnabled(this)) {
-            runCatching { PushService.start(this) }
+        // Defer NotificationManager, WorkManager, and PushPreferences disk/IPC work off Main.
+        container.applicationScope.launch(Dispatchers.IO) {
+            runCatching { container.notificationHelper.ensureChannels() }
+            runCatching { container.syncScheduler.schedulePeriodicSync() }
+            if (PushPreferences.isEnabled(this@OpenMailboxApp)) {
+                runCatching { PushService.start(this@OpenMailboxApp) }
+            }
         }
     }
 }

@@ -1,17 +1,22 @@
 package com.soluce.openmailbox.data
 
 import app.cash.turbine.test
+import com.soluce.openmailbox.core.Account
 import com.soluce.openmailbox.core.AccountConfig
 import com.soluce.openmailbox.core.CoreEvent
 import com.soluce.openmailbox.core.Destination
 import com.soluce.openmailbox.core.FakeMailCoreGateway
+import com.soluce.openmailbox.core.MailCoreGateway
 import com.soluce.openmailbox.core.Security
 import com.soluce.openmailbox.core.ServerEndpoint
 import com.soluce.openmailbox.core.SyncStatus
 import com.soluce.openmailbox.core.ThreadScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -128,5 +133,60 @@ class MailRepositoryTest {
         assertTrue(undo.undo())
         val afterUndo = repo.listThreads(ThreadScope.Mailbox("1")).threads
         assertTrue(afterUndo.any { it.threadId == targetThread.threadId })
+    }
+
+    @Test
+    fun `boot is idempotent across concurrent and repeated calls`() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val listAccountsCalls = AtomicInteger(0)
+        val unlockCalls = AtomicInteger(0)
+        val countingGateway = object : MailCoreGateway by delegate {
+            override suspend fun listAccounts(): List<Account> {
+                listAccountsCalls.incrementAndGet()
+                return delegate.listAccounts()
+            }
+
+            override fun unlockAccount(accountId: String, secret: String) {
+                unlockCalls.incrementAndGet()
+                delegate.unlockAccount(accountId, secret)
+            }
+        }
+        val secrets = InMemorySecretStore(mapOf("acc-1" to "secret-1", "acc-2" to "secret-2"))
+        val settings = InMemorySettingsRepository()
+        val undo = UndoManager(backgroundScope)
+        val repo = MailRepository(countingGateway, secrets, settings, undo, backgroundScope)
+
+        listOf(
+            async { repo.boot() },
+            async { repo.boot() },
+            async { repo.boot() },
+        ).awaitAll()
+        repo.boot()
+        runCurrent()
+
+        assertTrue(repo.isBooted.value)
+        assertEquals(1, listAccountsCalls.get())
+        assertEquals(2, unlockCalls.get())
+    }
+
+    @Test
+    fun `MailboxesChanged emits affected mailbox IDs on mailboxChanges`() = runTest {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val repo = MailRepository(
+            gateway = gateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = InMemorySettingsRepository(),
+            undoManager = UndoManager(backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot()
+        runCurrent()
+
+        repo.mailboxChanges.test {
+            gateway.emitEvent(CoreEvent.MailboxesChanged(listOf("2", "4")))
+            runCurrent()
+            assertEquals(setOf("2", "4"), awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
     }
 }

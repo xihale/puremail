@@ -339,6 +339,7 @@ fun MailboxScreen(
                                     items(
                                         items = uiState.threads,
                                         key = { it.key },
+                                        contentType = { "thread" },
                                     ) { thread ->
                                         val isSelected = thread.key in uiState.selectedThreadKeys
                                         val dotColor = if (uiState.scope is ThreadScope.Unified && accounts.size > 1) {
@@ -372,7 +373,7 @@ fun MailboxScreen(
                                     }
 
                                     if (uiState.isLoadingMore) {
-                                        item(key = "loading_more") {
+                                        item(key = "loading_more", contentType = "loading_more") {
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
@@ -399,8 +400,9 @@ fun MailboxScreen(
                         .navigationBarsPadding()
                         .padding(bottom = OpenMailboxSpacing.lg),
                 ) {
-                    val selectedThreads = uiState.threads.filter { it.key in uiState.selectedThreadKeys }
-                    val anyUnread = selectedThreads.any { it.unreadCount > 0 }
+                    val anyUnread = remember(uiState.threads, uiState.selectedThreadKeys) {
+                        uiState.threads.any { it.key in uiState.selectedThreadKeys && it.unreadCount > 0 }
+                    }
                     HorizontalFloatingToolbar(
                         expanded = true,
                         colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
@@ -453,8 +455,10 @@ fun MailboxScreen(
 
     uiState.moveTargetThreads?.let { targets ->
         val targetAccountId = targets.firstOrNull()?.accountId
-        val destinationMailboxes = mailboxes.filter { mb ->
-            mb.selectable && (targetAccountId == null || mb.accountId == targetAccountId)
+        val destinationMailboxes = remember(mailboxes, targetAccountId) {
+            mailboxes.filter { mb ->
+                mb.selectable && (targetAccountId == null || mb.accountId == targetAccountId)
+            }
         }
         MoveToMailboxSheet(
             mailboxes = destinationMailboxes,

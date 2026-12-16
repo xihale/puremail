@@ -1,5 +1,6 @@
 package com.soluce.openmailbox.feature.search
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -17,6 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+@Immutable
 data class SearchUiState(
     val query: String = "",
     val results: List<SearchHit> = emptyList(),
@@ -75,6 +77,16 @@ class SearchViewModel(
             searchJob = viewModelScope.launch {
                 executeSearch(currentQuery, recordRecent = false)
             }
+        }
+    }
+
+    fun recordRecentQuery(query: String) {
+        val raw = query.trim()
+        if (raw.isEmpty()) return
+        _uiState.update { state ->
+            val updatedRecent = (listOf(raw) + state.recentQueries.filterNot { it.equals(raw, ignoreCase = true) })
+                .take(8)
+            state.copy(recentQueries = updatedRecent)
         }
     }
 

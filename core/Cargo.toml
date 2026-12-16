@@ -52,3 +52,22 @@ lto = "fat"
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Optimize CPU-hot runtime crates for speed while keeping global opt-level = "z" for minimal APK size.
+[profile.release.package.mail-parser]
+opt-level = 3
+
+[profile.release.package.encoding_rs]
+opt-level = 3
+
+[profile.release.package.ring]
+opt-level = 3
+
+[profile.release.package.ammonia]
+opt-level = 2
+
+[profile.release.package.rusqlite]
+opt-level = 2
+
+[profile.release.package.libsqlite3-sys]
+opt-level = 2

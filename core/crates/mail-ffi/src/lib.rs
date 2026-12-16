@@ -783,8 +783,13 @@ impl MailCore {
         if let Some(core) = open_cores.get(&data_directory) {
             return Ok(core.clone());
         }
+        let worker_threads = std::thread::available_parallelism()
+            .map(|n| n.get().clamp(2, 4))
+            .unwrap_or(2);
         let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
+            .worker_threads(worker_threads)
+            .max_blocking_threads(8)
+            .thread_keep_alive(std::time::Duration::from_secs(15))
             .thread_name("mail-core")
             .enable_all()
             .build()

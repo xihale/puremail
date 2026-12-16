@@ -1,5 +1,6 @@
 package com.soluce.openmailbox.feature.thread
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -14,6 +15,10 @@ import com.soluce.openmailbox.core.UnsubscribeOutcome
 import com.soluce.openmailbox.data.MailRepository
 import com.soluce.openmailbox.data.SettingsRepository
 import com.soluce.openmailbox.data.UserSettings
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -22,6 +27,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface ThreadEvent {
     data object NavigateBack : ThreadEvent
@@ -30,6 +36,7 @@ sealed interface ThreadEvent {
     data class ShareSourceFile(val path: String) : ThreadEvent
 }
 
+@Immutable
 data class ThreadUiState(
     val threadId: String,
     val mailboxId: String,
@@ -57,6 +64,7 @@ class ThreadViewModel(
     private val settingsRepository: SettingsRepository,
     val threadId: String,
     val mailboxId: String,
+    private val ioDispatcher: CoroutineDispatcher = mailRepository.ioDispatcher,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -70,20 +78,31 @@ class ThreadViewModel(
     val mailboxes: StateFlow<List<Mailbox>> = mailRepository.mailboxes
     val settings: StateFlow<UserSettings> = settingsRepository.settings
 
+    private var loadJob: Job? = null
+
     init {
         loadThread()
     }
 
     fun loadThread() {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             runCatching {
-                val emails = mailRepository.threadEmails(threadId, mailboxId)
-                    .sortedBy { it.receivedAt }
-                val reminder = runCatching {
-                    mailRepository.threadReminder(mailboxId, threadId)
-                }.getOrDefault(ThreadReminder())
-                emails to reminder
+                withContext(ioDispatcher) {
+                    coroutineScope {
+                        val emailsDeferred = async {
+                            mailRepository.threadEmails(threadId, mailboxId)
+                                .sortedBy { it.receivedAt }
+                        }
+                        val reminderDeferred = async {
+                            runCatching {
+                                mailRepository.threadReminder(mailboxId, threadId)
+                            }.getOrDefault(ThreadReminder())
+                        }
+                        emailsDeferred.await() to reminderDeferred.await()
+                    }
+                }
             }.onSuccess { (emails, reminder) ->
                 val defaultExpanded = buildSet {
                     emails.filter { !it.isSeen }.forEach { add(it.id) }
@@ -98,10 +117,10 @@ class ThreadViewModel(
                         errorMessage = null,
                     )
                 }
-                // Mark unseen messages as read
+                // Mark unseen messages as read on IO
                 val unseenIds = emails.filter { !it.isSeen }.map { it.id }
                 if (unseenIds.isNotEmpty()) {
-                    viewModelScope.launch {
+                    viewModelScope.launch(ioDispatcher) {
                         runCatching {
                             mailRepository.setKeywords(unseenIds, add = listOf(Keyword.SEEN))
                         }
@@ -136,7 +155,7 @@ class ThreadViewModel(
         if (emailId in _uiState.value.loadingBodyIds || emailId in _uiState.value.bodies) return
         viewModelScope.launch {
             _uiState.update { it.copy(loadingBodyIds = it.loadingBodyIds + emailId) }
-            runCatching { mailRepository.body(emailId) }
+            runCatching { withContext(ioDispatcher) { mailRepository.body(emailId) } }
                 .onSuccess { body ->
                     _uiState.update {
                         it.copy(
@@ -163,12 +182,14 @@ class ThreadViewModel(
     fun archive() {
         viewModelScope.launch {
             runCatching {
-                mailRepository.moveThreadWithUndo(
-                    mailboxId = mailboxId,
-                    threadId = threadId,
-                    destination = Destination.Archive,
-                    undoMessage = "Conversation archived",
-                )
+                withContext(ioDispatcher) {
+                    mailRepository.moveThreadWithUndo(
+                        mailboxId = mailboxId,
+                        threadId = threadId,
+                        destination = Destination.Archive,
+                        undoMessage = "Conversation archived",
+                    )
+                }
             }.onSuccess {
                 _events.tryEmit(ThreadEvent.NavigateBack)
             }.onFailure { err ->
@@ -180,12 +201,14 @@ class ThreadViewModel(
     fun delete() {
         viewModelScope.launch {
             runCatching {
-                mailRepository.moveThreadWithUndo(
-                    mailboxId = mailboxId,
-                    threadId = threadId,
-                    destination = Destination.Trash,
-                    undoMessage = "Moved to Trash",
-                )
+                withContext(ioDispatcher) {
+                    mailRepository.moveThreadWithUndo(
+                        mailboxId = mailboxId,
+                        threadId = threadId,
+                        destination = Destination.Trash,
+                        undoMessage = "Moved to Trash",
+                    )
+                }
             }.onSuccess {
                 _events.tryEmit(ThreadEvent.NavigateBack)
             }.onFailure { err ->
@@ -197,7 +220,9 @@ class ThreadViewModel(
     fun markUnread() {
         viewModelScope.launch {
             runCatching {
-                mailRepository.markThreadUnreadWithUndo(mailboxId, threadId)
+                withContext(ioDispatcher) {
+                    mailRepository.markThreadUnreadWithUndo(mailboxId, threadId)
+                }
             }.onSuccess {
                 _events.tryEmit(ThreadEvent.NavigateBack)
             }.onFailure { err ->
@@ -210,12 +235,14 @@ class ThreadViewModel(
         val currentlyFlagged = _uiState.value.isFlagged
         viewModelScope.launch {
             runCatching {
-                mailRepository.setThreadKeywords(
-                    mailboxId = mailboxId,
-                    threadId = threadId,
-                    add = if (!currentlyFlagged) listOf(Keyword.FLAGGED) else emptyList(),
-                    remove = if (currentlyFlagged) listOf(Keyword.FLAGGED) else emptyList(),
-                )
+                withContext(ioDispatcher) {
+                    mailRepository.setThreadKeywords(
+                        mailboxId = mailboxId,
+                        threadId = threadId,
+                        add = if (!currentlyFlagged) listOf(Keyword.FLAGGED) else emptyList(),
+                        remove = if (currentlyFlagged) listOf(Keyword.FLAGGED) else emptyList(),
+                    )
+                }
             }.onSuccess {
                 _uiState.update { state ->
                     state.copy(
@@ -232,7 +259,7 @@ class ThreadViewModel(
         if (_uiState.value.unsubscribingEmailId != null) return
         viewModelScope.launch {
             _uiState.update { it.copy(unsubscribingEmailId = emailId) }
-            runCatching { mailRepository.unsubscribe(emailId) }
+            runCatching { withContext(ioDispatcher) { mailRepository.unsubscribe(emailId) } }
                 .onSuccess { outcome ->
                     _uiState.update {
                         it.copy(
@@ -278,7 +305,9 @@ class ThreadViewModel(
         _uiState.update { it.copy(showMoveSheet = false) }
         viewModelScope.launch {
             runCatching {
-                mailRepository.moveThreadWithUndo(mailboxId, threadId, destination)
+                withContext(ioDispatcher) {
+                    mailRepository.moveThreadWithUndo(mailboxId, threadId, destination)
+                }
             }.onSuccess {
                 _events.tryEmit(ThreadEvent.NavigateBack)
             }.onFailure { err ->
@@ -295,7 +324,9 @@ class ThreadViewModel(
         val sender = _uiState.value.latestEmail?.from?.firstOrNull()?.email ?: return
         viewModelScope.launch {
             runCatching {
-                mailRepository.setSenderCategory(sender, category)
+                withContext(ioDispatcher) {
+                    mailRepository.setSenderCategory(sender, category)
+                }
             }.onSuccess {
                 _events.tryEmit(ThreadEvent.ShowMessage("Sender moved to ${category.name.lowercase().replaceFirstChar { it.uppercase() }}"))
             }.onFailure { err ->
@@ -312,7 +343,9 @@ class ThreadViewModel(
         val targetId = _uiState.value.latestEmail?.id ?: return
         viewModelScope.launch {
             runCatching {
-                mailRepository.setReminder(targetId, remindAtEpochMillis)
+                withContext(ioDispatcher) {
+                    mailRepository.setReminder(targetId, remindAtEpochMillis)
+                }
             }.onSuccess {
                 _uiState.update {
                     it.copy(reminder = ThreadReminder(remindAt = remindAtEpochMillis, reminded = false))
@@ -328,7 +361,9 @@ class ThreadViewModel(
         _uiState.update { it.copy(showRemindSheet = false) }
         viewModelScope.launch {
             runCatching {
-                mailRepository.clearThreadReminders(threadId)
+                withContext(ioDispatcher) {
+                    mailRepository.clearThreadReminders(threadId)
+                }
             }.onSuccess {
                 _uiState.update { it.copy(reminder = ThreadReminder()) }
                 _events.tryEmit(ThreadEvent.ShowMessage("Reminder cleared"))
@@ -342,7 +377,9 @@ class ThreadViewModel(
         val targetId = _uiState.value.latestEmail?.id ?: return
         viewModelScope.launch {
             runCatching {
-                mailRepository.saveSource(targetId, directory)
+                withContext(ioDispatcher) {
+                    mailRepository.saveSource(targetId, directory)
+                }
             }.onSuccess { path ->
                 _events.tryEmit(ThreadEvent.ShareSourceFile(path))
             }.onFailure { err ->

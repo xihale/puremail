@@ -174,7 +174,11 @@ fun AddAccountScreen(
                 contentPadding = PaddingValues(horizontal = OpenMailboxSpacing.lg),
                 horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
             ) {
-                items(EmailProvider.entries) { provider ->
+                items(
+                    items = EmailProvider.entries,
+                    key = { it.name },
+                    contentType = { "provider" },
+                ) { provider ->
                     FilterChip(
                         selected = state.provider == provider,
                         onClick = { viewModel.selectProvider(provider) },

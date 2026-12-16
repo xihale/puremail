@@ -128,7 +128,7 @@ fun MessageFileScreen(
                         verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        item(key = "subject") {
+                        item(key = "subject", contentType = "subject") {
                             Text(
                                 text = saved.subject.ifBlank { "(No subject)" },
                                 style = MaterialTheme.typography.headlineMedium,
@@ -136,7 +136,7 @@ fun MessageFileScreen(
                             )
                         }
 
-                        item(key = "card") {
+                        item(key = "card", contentType = "card") {
                             Surface(
                                 shape = MaterialTheme.shapes.large,
                                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -162,8 +162,11 @@ fun MessageFileScreen(
                                                 color = MaterialTheme.colorScheme.onSurface,
                                             )
                                             saved.date?.let { epoch ->
+                                                val formattedDate = remember(epoch) {
+                                                    formatFullDateTime(epoch.toDouble())
+                                                }
                                                 Text(
-                                                    text = formatFullDateTime(epoch.toDouble()),
+                                                    text = formattedDate,
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 )
@@ -216,7 +219,11 @@ fun MessageFileScreen(
                                         LazyRow(
                                             horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                                         ) {
-                                            items(saved.body.attachments, key = { it.index }) { att ->
+                                            items(
+                                                items = saved.body.attachments,
+                                                key = { it.index },
+                                                contentType = { "attachment" },
+                                            ) { att ->
                                                 AssistChip(
                                                     onClick = { onOpenAttachment(filePath, att) },
                                                     label = {

@@ -43,11 +43,7 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        // Ensure repository is booted (idempotent if OpenMailboxApp already started it)
-        lifecycleScope.launch {
-            runCatching { container.mailRepository.boot() }
-        }
-
+        // OpenMailboxApp.onCreate() boots mailRepository asynchronously on Dispatchers.IO.
         intent?.let(::handleIncomingIntent)
 
         setContent {
@@ -112,7 +108,11 @@ class MainActivity : FragmentActivity() {
             enabled = settings.appLockEnabled,
             timeoutSeconds = settings.appLockTimeoutSeconds,
         )
-        runCatching { container.mailRepository.onForeground() }
+        if (container.mailRepository.isBooted.value) {
+            container.applicationScope.launch(Dispatchers.IO) {
+                runCatching { container.mailRepository.onForeground() }
+            }
+        }
     }
 
     override fun onStop() {
@@ -120,7 +120,11 @@ class MainActivity : FragmentActivity() {
         if (!isChangingConfigurations) {
             container.appLockManager.onAppBackgrounded()
         }
-        runCatching { container.mailRepository.onBackground() }
+        if (container.mailRepository.isBooted.value) {
+            container.applicationScope.launch(Dispatchers.IO) {
+                runCatching { container.mailRepository.onBackground() }
+            }
+        }
     }
 
     private fun handleIncomingIntent(intent: Intent) {

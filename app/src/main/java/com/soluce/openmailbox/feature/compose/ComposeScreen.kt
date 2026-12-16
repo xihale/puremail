@@ -785,7 +785,11 @@ private fun ComposeBottomDock(
                 contentPadding = PaddingValues(horizontal = OpenMailboxSpacing.lg),
                 horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
             ) {
-                items(attachments, key = { it.path }) { attachment ->
+                items(
+                    items = attachments,
+                    key = { it.path },
+                    contentType = { "attachment" },
+                ) { attachment ->
                     InputChip(
                         selected = true,
                         onClick = { onRemoveAttachment(attachment.path) },

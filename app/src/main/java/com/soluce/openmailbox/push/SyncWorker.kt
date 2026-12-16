@@ -57,7 +57,10 @@ class SyncScheduler(private val context: Context) {
     private val workManager: WorkManager
         get() = WorkManager.getInstance(context.applicationContext)
 
-    fun schedulePeriodicSync(intervalMinutes: Long = 15L) {
+    fun schedulePeriodicSync(
+        intervalMinutes: Long = 15L,
+        forceUpdate: Boolean = false,
+    ) {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .setRequiresBatteryNotLow(true)
@@ -77,7 +80,7 @@ class SyncScheduler(private val context: Context) {
 
         workManager.enqueueUniquePeriodicWork(
             SyncWorker.PERIODIC_WORK_NAME,
-            ExistingPeriodicWorkPolicy.UPDATE,
+            if (forceUpdate) ExistingPeriodicWorkPolicy.UPDATE else ExistingPeriodicWorkPolicy.KEEP,
             request,
         )
     }

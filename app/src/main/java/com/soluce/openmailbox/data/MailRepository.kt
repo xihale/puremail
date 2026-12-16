@@ -26,7 +26,9 @@ import com.soluce.openmailbox.core.ThreadPage
 import com.soluce.openmailbox.core.ThreadReminder
 import com.soluce.openmailbox.core.ThreadScope
 import com.soluce.openmailbox.core.UnsubscribeOutcome
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,6 +38,10 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.ContinuationInterceptor
 
 /**
  * Reactive single source of truth over [MailCoreGateway], [SecretStore],
@@ -47,7 +53,10 @@ class MailRepository(
     private val settingsRepository: SettingsRepository,
     val undoManager: UndoManager,
     private val scope: CoroutineScope,
+    ioDispatcher: CoroutineDispatcher? = null,
 ) {
+    internal val ioDispatcher: CoroutineDispatcher = ioDispatcher ?: resolveDefaultIoDispatcher(scope)
+
     private val _accounts = MutableStateFlow<List<Account>>(emptyList())
     val accounts: StateFlow<List<Account>> = _accounts.asStateFlow()
 
@@ -66,29 +75,45 @@ class MailRepository(
     private val _mailboxChangeTick = MutableStateFlow(0L)
     val mailboxChangeTick: StateFlow<Long> = _mailboxChangeTick.asStateFlow()
 
+    /**
+     * Emits the set of mailbox IDs affected by each [CoreEvent.MailboxesChanged]
+     * (an empty set signals that all mailboxes may have changed).
+     */
+    private val _mailboxChanges = MutableSharedFlow<Set<String>>(extraBufferCapacity = 64)
+    val mailboxChanges: SharedFlow<Set<String>> = _mailboxChanges.asSharedFlow()
+
     private val _lastError = MutableSharedFlow<String>(extraBufferCapacity = 32)
     val lastError: SharedFlow<String> = _lastError.asSharedFlow()
 
     private val _newMailEvents = MutableSharedFlow<List<NewMessage>>(extraBufferCapacity = 32)
     val newMailEvents: SharedFlow<List<NewMessage>> = _newMailEvents.asSharedFlow()
 
+    private val bootMutex = Mutex()
     private var eventJob: Job? = null
 
     /**
      * Loads accounts & mailboxes, unlocks stored credentials from [SecretStore],
-     * and begins subscribing to [MailCoreGateway.events]. Safe to call multiple times.
+     * and begins subscribing to [MailCoreGateway.events].
+     * Idempotent and thread-safe: concurrent or repeated callers wait for the
+     * single-flight boot on [ioDispatcher] without double-executing.
      */
     suspend fun boot() {
-        if (eventJob == null) {
-            eventJob = scope.launch {
-                gateway.events.collect { event -> handleCoreEvent(event) }
+        if (_isBooted.value) return
+        bootMutex.withLock {
+            if (_isBooted.value) return
+            withContext(ioDispatcher) {
+                if (eventJob == null) {
+                    eventJob = scope.launch(ioDispatcher) {
+                        gateway.events.collect { event -> handleCoreEvent(event) }
+                    }
+                }
+                refreshAccountsAndMailboxes(unlockSecrets = true)
+                _isBooted.value = true
             }
         }
-        refreshAccountsAndMailboxes(unlockSecrets = true)
-        _isBooted.value = true
     }
 
-    suspend fun refreshAccountsAndMailboxes(unlockSecrets: Boolean = false) {
+    suspend fun refreshAccountsAndMailboxes(unlockSecrets: Boolean = false) = withContext(ioDispatcher) {
         val loadedAccounts = gateway.listAccounts()
         val ordered = applyAccountOrder(loadedAccounts, settingsRepository.settings.value.accountOrder)
         _accounts.value = ordered
@@ -97,7 +122,10 @@ class MailRepository(
             unlockAllAccounts(ordered)
         }
 
-        _mailboxes.value = gateway.listMailboxes(null)
+        val loadedMailboxes = gateway.listMailboxes(null)
+        if (loadedMailboxes != _mailboxes.value) {
+            _mailboxes.value = loadedMailboxes
+        }
     }
 
     private fun unlockAllAccounts(accounts: List<Account>) {
@@ -121,26 +149,43 @@ class MailRepository(
         when (event) {
             is CoreEvent.AccountsChanged -> {
                 refreshAccountsAndMailboxes(unlockSecrets = false)
+                _mailboxChangeTick.update { it + 1L }
+                _mailboxChanges.tryEmit(emptySet())
             }
             is CoreEvent.MailboxesChanged -> {
-                _mailboxes.value = gateway.listMailboxes(null)
+                val updatedMailboxes = withContext(ioDispatcher) { gateway.listMailboxes(null) }
+                if (updatedMailboxes != _mailboxes.value) {
+                    _mailboxes.value = updatedMailboxes
+                }
                 _mailboxChangeTick.update { it + 1L }
+                _mailboxChanges.tryEmit(event.mailboxIds.toSet())
             }
             is CoreEvent.SyncState -> {
-                _syncStates.update { it + (event.accountId to event.status) }
+                _syncStates.update { current ->
+                    if (current[event.accountId] == event.status) current
+                    else current + (event.accountId to event.status)
+                }
             }
             is CoreEvent.AuthRequired -> {
-                _authRequiredAccountIds.update { it + event.accountId }
+                _authRequiredAccountIds.update { current ->
+                    if (event.accountId in current) current else current + event.accountId
+                }
             }
             is CoreEvent.SecretChanged -> {
-                secretStore.putAccountSecret(event.accountId, event.secret)
-                _authRequiredAccountIds.update { it - event.accountId }
+                withContext(ioDispatcher) {
+                    secretStore.putAccountSecret(event.accountId, event.secret)
+                }
+                _authRequiredAccountIds.update { current ->
+                    if (event.accountId !in current) current else current - event.accountId
+                }
             }
             is CoreEvent.OpFailed -> {
                 _lastError.tryEmit(event.message)
             }
             is CoreEvent.NewMail -> {
-                val messages = runCatching { gateway.takeNewMail(event.accountId) }.getOrDefault(emptyList())
+                val messages = withContext(ioDispatcher) {
+                    runCatching { gateway.takeNewMail(event.accountId) }.getOrDefault(emptyList())
+                }
                 if (messages.isNotEmpty()) {
                     _newMailEvents.tryEmit(messages)
                 }
@@ -156,13 +201,14 @@ class MailRepository(
 
     // --- Account & Auth Operations ---
 
-    suspend fun discover(email: String): ServerConfig = gateway.discover(email)
+    suspend fun discover(email: String): ServerConfig =
+        withContext(ioDispatcher) { gateway.discover(email) }
 
     suspend fun addAccount(
         config: AccountConfig,
         secret: String,
         smtpSecret: String? = null,
-    ): Account {
+    ): Account = withContext(ioDispatcher) {
         val account = gateway.addAccount(config, secret, smtpSecret)
         secretStore.putAccountSecret(account.id, secret)
         if (!smtpSecret.isNullOrEmpty()) {
@@ -170,39 +216,41 @@ class MailRepository(
         }
         _authRequiredAccountIds.update { it - account.id }
         refreshAccountsAndMailboxes()
-        return account
+        account
     }
 
     fun beginSignIn(provider: Authentication, loginHint: String? = null): SignInRequest =
         gateway.beginSignIn(provider, loginHint)
 
     suspend fun probeOAuth(email: String, imap: ServerEndpoint): String? =
-        gateway.probeOAuth(email, imap)
+        withContext(ioDispatcher) { gateway.probeOAuth(email, imap) }
 
     suspend fun beginServerSignIn(email: String, servers: ServerConfig): SignInRequest =
-        gateway.beginServerSignIn(email, servers)
+        withContext(ioDispatcher) { gateway.beginServerSignIn(email, servers) }
 
     fun beginAccountSignIn(accountId: String): SignInRequest =
         gateway.beginAccountSignIn(accountId)
 
-    suspend fun addOAuthAccount(callbackUrl: String, displayName: String): Account {
-        val account = gateway.addOAuthAccount(callbackUrl, displayName)
-        _authRequiredAccountIds.update { it - account.id }
-        refreshAccountsAndMailboxes()
-        return account
-    }
+    suspend fun addOAuthAccount(callbackUrl: String, displayName: String): Account =
+        withContext(ioDispatcher) {
+            val account = gateway.addOAuthAccount(callbackUrl, displayName)
+            _authRequiredAccountIds.update { it - account.id }
+            refreshAccountsAndMailboxes()
+            account
+        }
 
-    suspend fun reauthorize(accountId: String, callbackUrl: String) {
-        gateway.reauthorize(accountId, callbackUrl)
-        _authRequiredAccountIds.update { it - accountId }
-    }
+    suspend fun reauthorize(accountId: String, callbackUrl: String) =
+        withContext(ioDispatcher) {
+            gateway.reauthorize(accountId, callbackUrl)
+            _authRequiredAccountIds.update { it - accountId }
+        }
 
     suspend fun updateServers(
         accountId: String,
         servers: ServerConfig,
         secret: String? = null,
         smtpSecret: String? = null,
-    ) {
+    ) = withContext(ioDispatcher) {
         gateway.updateServers(accountId, servers, secret, smtpSecret)
         if (secret != null) {
             secretStore.putAccountSecret(accountId, secret)
@@ -214,17 +262,19 @@ class MailRepository(
         refreshAccountsAndMailboxes()
     }
 
-    suspend fun renameAccount(accountId: String, displayName: String) {
-        gateway.renameAccount(accountId, displayName)
-        refreshAccountsAndMailboxes()
-    }
+    suspend fun renameAccount(accountId: String, displayName: String) =
+        withContext(ioDispatcher) {
+            gateway.renameAccount(accountId, displayName)
+            refreshAccountsAndMailboxes()
+        }
 
-    suspend fun setAccountColor(accountId: String, color: Long) {
-        gateway.setAccountColor(accountId, color)
-        refreshAccountsAndMailboxes()
-    }
+    suspend fun setAccountColor(accountId: String, color: Long) =
+        withContext(ioDispatcher) {
+            gateway.setAccountColor(accountId, color)
+            refreshAccountsAndMailboxes()
+        }
 
-    suspend fun removeAccount(accountId: String) {
+    suspend fun removeAccount(accountId: String) = withContext(ioDispatcher) {
         gateway.removeAccount(accountId)
         secretStore.deleteAccountSecrets(accountId)
         _authRequiredAccountIds.update { it - accountId }
@@ -240,21 +290,24 @@ class MailRepository(
         category: Category? = null,
         cursor: String? = null,
         limit: Int = 50,
-    ): ThreadPage = gateway.listThreads(scope, filter, category, cursor, limit)
+    ): ThreadPage = withContext(ioDispatcher) {
+        gateway.listThreads(scope, filter, category, cursor, limit)
+    }
 
     suspend fun threadEmails(threadId: String, contextMailboxId: String? = null): List<EmailSummary> =
-        gateway.threadEmails(threadId, contextMailboxId)
+        withContext(ioDispatcher) { gateway.threadEmails(threadId, contextMailboxId) }
 
-    suspend fun body(emailId: String): RenderedBody = gateway.body(emailId)
+    suspend fun body(emailId: String): RenderedBody =
+        withContext(ioDispatcher) { gateway.body(emailId) }
 
     suspend fun search(
         query: String,
         limit: Int = 50,
         mailboxIds: List<String> = emptyList(),
-    ): List<SearchHit> = gateway.search(query, limit, mailboxIds)
+    ): List<SearchHit> = withContext(ioDispatcher) { gateway.search(query, limit, mailboxIds) }
 
     suspend fun suggestAddresses(query: String, limit: Int = 10): List<Address> =
-        gateway.suggestAddresses(query, limit)
+        withContext(ioDispatcher) { gateway.suggestAddresses(query, limit) }
 
     // --- Reversible Mutations & Undo ---
 
@@ -264,7 +317,7 @@ class MailRepository(
         destination: Destination,
         undoMessage: String = defaultMoveUndoMessage(destination),
         holdMs: Int = UndoManager.DEFAULT_HOLD_MS.toInt(),
-    ): Relocation {
+    ): Relocation = withContext(ioDispatcher) {
         val relocation = gateway.moveThread(mailboxId, threadId, destination, holdMs)
         val targetId = relocation.targetMailboxId
         if (targetId != null && relocation.emailIds.isNotEmpty()) {
@@ -272,15 +325,17 @@ class MailRepository(
                 message = undoMessage,
                 holdMs = holdMs.toLong(),
             ) {
-                gateway.moveEmails(
-                    emailIds = relocation.emailIds,
-                    fromMailboxId = targetId,
-                    destination = Destination.Mailbox(mailboxId),
-                    holdMs = 0,
-                )
+                withContext(ioDispatcher) {
+                    gateway.moveEmails(
+                        emailIds = relocation.emailIds,
+                        fromMailboxId = targetId,
+                        destination = Destination.Mailbox(mailboxId),
+                        holdMs = 0,
+                    )
+                }
             }
         }
-        return relocation
+        relocation
     }
 
     suspend fun moveEmailsWithUndo(
@@ -289,7 +344,7 @@ class MailRepository(
         destination: Destination,
         undoMessage: String = defaultMoveUndoMessage(destination),
         holdMs: Int = UndoManager.DEFAULT_HOLD_MS.toInt(),
-    ): Relocation {
+    ): Relocation = withContext(ioDispatcher) {
         val relocation = gateway.moveEmails(emailIds, fromMailboxId, destination, holdMs)
         val targetId = relocation.targetMailboxId
         if (targetId != null && relocation.emailIds.isNotEmpty()) {
@@ -297,96 +352,128 @@ class MailRepository(
                 message = undoMessage,
                 holdMs = holdMs.toLong(),
             ) {
-                gateway.moveEmails(
-                    emailIds = relocation.emailIds,
-                    fromMailboxId = targetId,
-                    destination = Destination.Mailbox(fromMailboxId),
-                    holdMs = 0,
-                )
+                withContext(ioDispatcher) {
+                    gateway.moveEmails(
+                        emailIds = relocation.emailIds,
+                        fromMailboxId = targetId,
+                        destination = Destination.Mailbox(fromMailboxId),
+                        holdMs = 0,
+                    )
+                }
             }
         }
-        return relocation
+        relocation
     }
 
     suspend fun setKeywords(
         emailIds: List<String>,
         add: List<Keyword> = emptyList(),
         remove: List<Keyword> = emptyList(),
-    ) = gateway.setKeywords(emailIds, add, remove)
+    ) = withContext(ioDispatcher) { gateway.setKeywords(emailIds, add, remove) }
 
     suspend fun setThreadKeywords(
         mailboxId: String,
         threadId: String,
         add: List<Keyword> = emptyList(),
         remove: List<Keyword> = emptyList(),
-    ) = gateway.setThreadKeywords(mailboxId, threadId, add, remove)
+    ) = withContext(ioDispatcher) { gateway.setThreadKeywords(mailboxId, threadId, add, remove) }
 
     suspend fun markThreadUnreadWithUndo(
         mailboxId: String,
         threadId: String,
         undoMessage: String = "Marked as unread",
-    ) {
+    ) = withContext(ioDispatcher) {
         gateway.setThreadKeywords(mailboxId, threadId, remove = listOf(Keyword.SEEN))
         undoManager.enqueue(message = undoMessage) {
-            gateway.setThreadKeywords(mailboxId, threadId, add = listOf(Keyword.SEEN))
+            withContext(ioDispatcher) {
+                gateway.setThreadKeywords(mailboxId, threadId, add = listOf(Keyword.SEEN))
+            }
         }
     }
 
     suspend fun setSenderCategory(sender: String, category: Category) =
-        gateway.setSenderCategory(sender, category)
+        withContext(ioDispatcher) { gateway.setSenderCategory(sender, category) }
 
     // --- Reminders ---
 
-    suspend fun setReminder(emailId: String, remindAt: Double) = gateway.setReminder(emailId, remindAt)
+    suspend fun setReminder(emailId: String, remindAt: Double) =
+        withContext(ioDispatcher) { gateway.setReminder(emailId, remindAt) }
 
-    suspend fun clearThreadReminders(threadId: String): List<String> = gateway.clearThreadReminders(threadId)
+    suspend fun clearThreadReminders(threadId: String): List<String> =
+        withContext(ioDispatcher) { gateway.clearThreadReminders(threadId) }
 
-    suspend fun surfaceDueReminders(): List<String> = gateway.surfaceDueReminders()
+    suspend fun surfaceDueReminders(): List<String> =
+        withContext(ioDispatcher) { gateway.surfaceDueReminders() }
 
     suspend fun threadReminder(mailboxId: String, threadId: String): ThreadReminder =
-        gateway.threadReminder(mailboxId, threadId)
+        withContext(ioDispatcher) { gateway.threadReminder(mailboxId, threadId) }
 
-    suspend fun pendingReminders(): List<String> = gateway.pendingReminders()
+    suspend fun pendingReminders(): List<String> =
+        withContext(ioDispatcher) { gateway.pendingReminders() }
 
     // --- Compose, Attachments & Misc ---
 
-    suspend fun send(draft: Draft) = gateway.send(draft)
+    suspend fun send(draft: Draft) =
+        withContext(ioDispatcher) { gateway.send(draft) }
 
-    suspend fun saveDraft(draft: Draft) = gateway.saveDraft(draft)
+    suspend fun saveDraft(draft: Draft) =
+        withContext(ioDispatcher) { gateway.saveDraft(draft) }
 
-    suspend fun unsubscribe(emailId: String): UnsubscribeOutcome = gateway.unsubscribe(emailId)
+    suspend fun unsubscribe(emailId: String): UnsubscribeOutcome =
+        withContext(ioDispatcher) { gateway.unsubscribe(emailId) }
 
-    suspend fun readMessageFile(path: String): SavedMessage = gateway.readMessageFile(path)
+    suspend fun readMessageFile(path: String): SavedMessage =
+        withContext(ioDispatcher) { gateway.readMessageFile(path) }
 
     suspend fun saveAttachmentFromFile(path: String, index: Int, directory: String): String =
-        gateway.saveAttachmentFromFile(path, index, directory)
+        withContext(ioDispatcher) { gateway.saveAttachmentFromFile(path, index, directory) }
 
-    suspend fun readableImage(path: String): String? = gateway.readableImage(path)
+    suspend fun readableImage(path: String): String? =
+        withContext(ioDispatcher) { gateway.readableImage(path) }
 
     suspend fun saveAttachment(emailId: String, index: Int, directory: String): String =
-        gateway.saveAttachment(emailId, index, directory)
+        withContext(ioDispatcher) { gateway.saveAttachment(emailId, index, directory) }
 
     suspend fun saveSource(emailId: String, directory: String): String =
-        gateway.saveSource(emailId, directory)
+        withContext(ioDispatcher) { gateway.saveSource(emailId, directory) }
 
     // --- Sync Lifecycle ---
 
-    fun syncNow(accountId: String? = null) = gateway.syncNow(accountId)
+    fun syncNow(accountId: String? = null) {
+        scope.launch(ioDispatcher) {
+            runCatching { gateway.syncNow(accountId) }
+        }
+    }
 
-    suspend fun openMailbox(mailboxId: String) = gateway.openMailbox(mailboxId)
+    suspend fun openMailbox(mailboxId: String) =
+        withContext(ioDispatcher) { gateway.openMailbox(mailboxId) }
 
-    suspend fun loadOlder(mailboxId: String) = gateway.loadOlder(mailboxId)
+    suspend fun loadOlder(mailboxId: String) =
+        withContext(ioDispatcher) { gateway.loadOlder(mailboxId) }
 
-    suspend fun checkNewMail(budgetMs: Int = 15_000): List<NewMessage> = gateway.checkNewMail(budgetMs)
+    suspend fun checkNewMail(budgetMs: Int = 15_000): List<NewMessage> =
+        withContext(ioDispatcher) { gateway.checkNewMail(budgetMs) }
 
     suspend fun unreadInboxEmailIds(emailIds: List<String>): List<String> =
-        gateway.unreadInboxEmailIds(emailIds)
+        withContext(ioDispatcher) { gateway.unreadInboxEmailIds(emailIds) }
 
-    fun onForeground() = gateway.onForeground()
+    fun onForeground() {
+        scope.launch(ioDispatcher) {
+            runCatching { gateway.onForeground() }
+        }
+    }
 
-    fun onBackground() = gateway.onBackground()
+    fun onBackground() {
+        scope.launch(ioDispatcher) {
+            runCatching { gateway.onBackground() }
+        }
+    }
 
-    fun setBackgroundWatch(enabled: Boolean) = gateway.setBackgroundWatch(enabled)
+    fun setBackgroundWatch(enabled: Boolean) {
+        scope.launch(ioDispatcher) {
+            runCatching { gateway.setBackgroundWatch(enabled) }
+        }
+    }
 
     private fun defaultMoveUndoMessage(destination: Destination): String = when (destination) {
         Destination.Archive -> "Archived"
@@ -394,5 +481,18 @@ class MailRepository(
         Destination.Junk -> "Moved to Junk"
         Destination.Inbox -> "Moved to Inbox"
         is Destination.Mailbox -> "Conversation moved"
+    }
+
+    private companion object {
+        fun resolveDefaultIoDispatcher(scope: CoroutineScope): CoroutineDispatcher {
+            val interceptor = scope.coroutineContext[ContinuationInterceptor]
+            return if (interceptor is CoroutineDispatcher &&
+                interceptor.javaClass.name.startsWith("kotlinx.coroutines.test.")
+            ) {
+                interceptor
+            } else {
+                Dispatchers.IO
+            }
+        }
     }
 }

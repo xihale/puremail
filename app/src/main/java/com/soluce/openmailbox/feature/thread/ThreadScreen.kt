@@ -277,7 +277,7 @@ fun ThreadScreen(
                         verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        item(key = "subject_header") {
+                        item(key = "subject_header", contentType = "subject_header") {
                             ThreadSubjectHeader(
                                 subject = uiState.subject,
                                 isFlagged = uiState.isFlagged,
@@ -292,6 +292,13 @@ fun ThreadScreen(
                         items(
                             items = uiState.emails,
                             key = { it.id },
+                            contentType = {
+                                if (it.id in uiState.expandedEmailIds) {
+                                    "message_expanded"
+                                } else {
+                                    "message_collapsed"
+                                }
+                            },
                         ) { email ->
                             val isExpanded = email.id in uiState.expandedEmailIds
                             val body = uiState.bodies[email.id]
@@ -350,8 +357,10 @@ fun ThreadScreen(
 
     if (uiState.showMoveSheet) {
         val accountId = uiState.latestEmail?.accountId
-        val destinations = mailboxes.filter { mb ->
-            mb.selectable && (accountId == null || mb.accountId == accountId)
+        val destinations = remember(mailboxes, accountId) {
+            mailboxes.filter { mb ->
+                mb.selectable && (accountId == null || mb.accountId == accountId)
+            }
         }
         MoveToMailboxSheet(
             mailboxes = destinations,
@@ -467,8 +476,14 @@ private fun MessageCard(
     onAnswerInvite: (String) -> Unit,
     onOpenAttachment: (Attachment) -> Unit,
 ) {
-    val senderName = primarySenderLabel(email.from)
-    val senderEmail = primarySenderEmail(email.from)
+    val senderName = remember(email.from) { primarySenderLabel(email.from) }
+    val senderEmail = remember(email.from) { primarySenderEmail(email.from) }
+    val shortTimestamp = remember(email.receivedAt, timeFormat) {
+        formatThreadTimestamp(email.receivedAt, timeFormat = timeFormat)
+    }
+    val fullTimestamp = remember(email.receivedAt, timeFormat) {
+        formatFullDateTime(email.receivedAt, timeFormat = timeFormat)
+    }
     var showRecipients by remember { mutableStateOf(false) }
 
     Surface(
@@ -514,7 +529,7 @@ private fun MessageCard(
                     )
                 }
                 Text(
-                    text = formatThreadTimestamp(email.receivedAt, timeFormat = timeFormat),
+                    text = shortTimestamp,
                     style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -569,7 +584,7 @@ private fun MessageCard(
                         }
                     }
                     Text(
-                        text = formatThreadTimestamp(email.receivedAt, timeFormat = timeFormat),
+                        text = shortTimestamp,
                         style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -592,7 +607,7 @@ private fun MessageCard(
                             if (body != null && body.bcc.isNotEmpty()) {
                                 HeaderDetailRow("Bcc", formatAddressList(body.bcc))
                             }
-                            HeaderDetailRow("Date", formatFullDateTime(email.receivedAt, timeFormat = timeFormat))
+                            HeaderDetailRow("Date", fullTimestamp)
                         }
                     }
                 }
@@ -703,6 +718,7 @@ private fun MessageCard(
                                 items(
                                     items = body.attachments,
                                     key = { "${email.id}_att_${it.index}" },
+                                    contentType = { "attachment" },
                                 ) { attachment ->
                                     AssistChip(
                                         onClick = { onOpenAttachment(attachment) },
