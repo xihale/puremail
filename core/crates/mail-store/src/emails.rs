@@ -18,12 +18,15 @@ use crate::{
 
 const INDEXED_BODY_LIMIT: usize = 20_000;
 
+// Allow a small 10-second clock-skew / SMTP transit tolerance on received_at while still
+// relying on `e.id > a.notified_email_id` to guarantee every email is notified at most once
+// and preventing old historical emails (loaded via LoadOlder) from triggering notifications.
 const NEW_MAIL: &str = "FROM email e
      JOIN email_mailbox em ON em.email_id = e.id
      JOIN mailbox m ON m.id = em.mailbox_id
      JOIN account a ON a.id = m.account_id
      WHERE m.account_id = ?1 AND m.role = 'inbox' AND e.is_seen = 0
-       AND e.received_at >= a.notified_until AND e.id > a.notified_email_id";
+       AND e.received_at >= (a.notified_until - 10000) AND e.id > a.notified_email_id";
 
 fn new_mail(connection: &Connection, account_id: &str) -> Result<Vec<NewMessage>> {
     let mut statement = connection

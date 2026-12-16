@@ -13,6 +13,10 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkRequest
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import top.xihale.puremail.PureMailApp
 import java.util.concurrent.TimeUnit
 
@@ -28,38 +32,48 @@ class SyncWorker(
     override suspend fun doWork(): Result {
         val app = applicationContext as? PureMailApp ?: return Result.failure()
         val container = app.container
-        return runCatching {
-            if (!container.mailRepository.isBooted.value) {
-                container.mailRepository.boot()
-            }
-            val newMessages = container.mailRepository.checkNewMail(budgetMs = 15_000)
-            val settings = container.settingsRepository.settings.value
-            Log.i(
-                TAG,
-                "checkNewMail returned ${newMessages.size} message(s); " +
-                    "notificationsEnabled=${settings.notificationsEnabled}, " +
-                    "hasPermission=${container.notificationHelper.hasNotificationPermission()}",
-            )
-            if (newMessages.isNotEmpty()) {
-                val accounts = container.mailRepository.accounts.value.ifEmpty {
-                    container.mailRepository.gateway.listAccounts()
+        return syncMutex.withLock {
+            runCatching {
+                val startMs = System.currentTimeMillis()
+                if (!container.mailRepository.isBooted.value) {
+                    container.mailRepository.boot()
                 }
-                val accountsById = accounts.associateBy { it.id }
-                container.notificationHelper.notifyNewMail(
-                    messages = newMessages,
-                    accounts = accountsById,
-                    settings = settings,
+                val newMessages = container.mailRepository.checkNewMail(budgetMs = 15_000)
+                val elapsedMs = System.currentTimeMillis() - startMs
+                val settings = container.settingsRepository.settings.value
+                Log.i(
+                    TAG,
+                    "work=${id} checkNewMail returned ${newMessages.size} message(s) in ${elapsedMs}ms; " +
+                        "notificationsEnabled=${settings.notificationsEnabled}, " +
+                        "hasPermission=${container.notificationHelper.hasNotificationPermission()}",
                 )
+                if (newMessages.isNotEmpty()) {
+                    // Once take_new_mail() has consumed these messages and advanced the high-water
+                    // mark, never allow coroutine cancellation to drop the notification.
+                    withContext(NonCancellable) {
+                        val accounts = container.mailRepository.accounts.value.ifEmpty {
+                            container.mailRepository.gateway.listAccounts()
+                        }
+                        val accountsById = accounts.associateBy { it.id }
+                        container.notificationHelper.notifyNewMail(
+                            messages = newMessages,
+                            accounts = accountsById,
+                            settings = settings,
+                        )
+                    }
+                }
+                container.mailRepository.surfaceDueReminders()
+                Result.success()
+            }.getOrElse { err ->
+                Log.w(TAG, "work=${id} failed, scheduling retry: ${err.message}")
+                Result.retry()
             }
-            container.mailRepository.surfaceDueReminders()
-            Result.success()
-        }.getOrElse {
-            Result.retry()
         }
     }
 
     companion object {
         private const val TAG = "SyncWorker"
+        private val syncMutex = Mutex()
         const val PERIODIC_WORK_NAME = "puremail_periodic_sync"
         const val ONE_TIME_WORK_NAME = "puremail_immediate_sync"
 
@@ -119,7 +133,7 @@ class SyncScheduler(private val context: Context) {
             .build()
         workManager.enqueueUniqueWork(
             SyncWorker.ONE_TIME_WORK_NAME,
-            ExistingWorkPolicy.REPLACE,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
             request,
         )
     }
