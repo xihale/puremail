@@ -1,61 +1,61 @@
-# OpenMailbox Baseline Profile (Human-Readable Format)
-# Pre-compiles hot startup paths (cold start -> MainActivity -> OpenMailboxNavGraph -> MailboxScreen)
+# PureMail Baseline Profile (Human-Readable Format)
+# Pre-compiles hot startup paths (cold start -> MainActivity -> PureMailNavGraph -> MailboxScreen)
 # and guides R8 dex startup layout optimization.
 
 # --- Application & Activity startup ---
-Lcom/soluce/openmailbox/OpenMailboxApp;
-HSPLcom/soluce/openmailbox/OpenMailboxApp;->**(**)**
-Lcom/soluce/openmailbox/MainActivity;
-HSPLcom/soluce/openmailbox/MainActivity;->**(**)**
-Lcom/soluce/openmailbox/MainActivity$*;
-HSPLcom/soluce/openmailbox/MainActivity$*;->**(**)**
+Ltop/xihale/puremail/PureMailApp;
+HSPLtop/xihale/puremail/PureMailApp;->**(**)**
+Ltop/xihale/puremail/MainActivity;
+HSPLtop/xihale/puremail/MainActivity;->**(**)**
+Ltop/xihale/puremail/MainActivity$*;
+HSPLtop/xihale/puremail/MainActivity$*;->**(**)**
 
 # --- DI Container, Gateway, Repository, Settings & Security ---
-Lcom/soluce/openmailbox/data/AppContainer;
-Lcom/soluce/openmailbox/data/DefaultAppContainer;
-HSPLcom/soluce/openmailbox/data/DefaultAppContainer;->**(**)**
-Lcom/soluce/openmailbox/data/LazyMailCoreGateway;
-HSPLcom/soluce/openmailbox/data/LazyMailCoreGateway;->**(**)**
-Lcom/soluce/openmailbox/data/LazyMailCoreGateway$*;
-HSPLcom/soluce/openmailbox/data/LazyMailCoreGateway$*;->**(**)**
-Lcom/soluce/openmailbox/data/MailRepository;
-HSPLcom/soluce/openmailbox/data/MailRepository;->**(**)**
-Lcom/soluce/openmailbox/data/MailRepository$*;
-HSPLcom/soluce/openmailbox/data/MailRepository$*;->**(**)**
-Lcom/soluce/openmailbox/data/SettingsRepository;
-Lcom/soluce/openmailbox/data/DataStoreSettingsRepository;
-HSPLcom/soluce/openmailbox/data/DataStoreSettingsRepository;->**(**)**
-Lcom/soluce/openmailbox/data/DataStoreSettingsRepository$*;
-HSPLcom/soluce/openmailbox/data/DataStoreSettingsRepository$*;->**(**)**
-Lcom/soluce/openmailbox/data/UserSettings;
-Lcom/soluce/openmailbox/data/ThemePreference;
-Lcom/soluce/openmailbox/data/SecretStore;
-Lcom/soluce/openmailbox/data/AndroidKeystoreSecretStore;
-HSPLcom/soluce/openmailbox/data/AndroidKeystoreSecretStore;->**(**)**
-Lcom/soluce/openmailbox/security/AppLockManager;
-HSPLcom/soluce/openmailbox/security/AppLockManager;->**(**)**
+Ltop/xihale/puremail/data/AppContainer;
+Ltop/xihale/puremail/data/DefaultAppContainer;
+HSPLtop/xihale/puremail/data/DefaultAppContainer;->**(**)**
+Ltop/xihale/puremail/data/LazyMailCoreGateway;
+HSPLtop/xihale/puremail/data/LazyMailCoreGateway;->**(**)**
+Ltop/xihale/puremail/data/LazyMailCoreGateway$*;
+HSPLtop/xihale/puremail/data/LazyMailCoreGateway$*;->**(**)**
+Ltop/xihale/puremail/data/MailRepository;
+HSPLtop/xihale/puremail/data/MailRepository;->**(**)**
+Ltop/xihale/puremail/data/MailRepository$*;
+HSPLtop/xihale/puremail/data/MailRepository$*;->**(**)**
+Ltop/xihale/puremail/data/SettingsRepository;
+Ltop/xihale/puremail/data/DataStoreSettingsRepository;
+HSPLtop/xihale/puremail/data/DataStoreSettingsRepository;->**(**)**
+Ltop/xihale/puremail/data/DataStoreSettingsRepository$*;
+HSPLtop/xihale/puremail/data/DataStoreSettingsRepository$*;->**(**)**
+Ltop/xihale/puremail/data/UserSettings;
+Ltop/xihale/puremail/data/ThemePreference;
+Ltop/xihale/puremail/data/SecretStore;
+Ltop/xihale/puremail/data/AndroidKeystoreSecretStore;
+HSPLtop/xihale/puremail/data/AndroidKeystoreSecretStore;->**(**)**
+Ltop/xihale/puremail/security/AppLockManager;
+HSPLtop/xihale/puremail/security/AppLockManager;->**(**)**
 
 # --- Theme & Navigation ---
-Lcom/soluce/openmailbox/theme/**;
-HSPLcom/soluce/openmailbox/theme/**;->**(**)**
-Lcom/soluce/openmailbox/navigation/**;
-HSPLcom/soluce/openmailbox/navigation/**;->**(**)**
+Ltop/xihale/puremail/theme/**;
+HSPLtop/xihale/puremail/theme/**;->**(**)**
+Ltop/xihale/puremail/navigation/**;
+HSPLtop/xihale/puremail/navigation/**;->**(**)**
 
 # --- Inbox / Mailbox first-frame UI ---
-Lcom/soluce/openmailbox/feature/inbox/MailboxScreenKt;
-HSPLcom/soluce/openmailbox/feature/inbox/MailboxScreenKt;->**(**)**
-Lcom/soluce/openmailbox/feature/inbox/MailboxScreenKt$*;
-HSPLcom/soluce/openmailbox/feature/inbox/MailboxScreenKt$*;->**(**)**
-Lcom/soluce/openmailbox/feature/inbox/MailboxViewModel;
-HSPLcom/soluce/openmailbox/feature/inbox/MailboxViewModel;->**(**)**
-Lcom/soluce/openmailbox/feature/inbox/MailboxViewModel$*;
-HSPLcom/soluce/openmailbox/feature/inbox/MailboxViewModel$*;->**(**)**
-Lcom/soluce/openmailbox/feature/inbox/ThreadRowKt;
-HSPLcom/soluce/openmailbox/feature/inbox/ThreadRowKt;->**(**)**
-Lcom/soluce/openmailbox/feature/inbox/ThreadRowKt$*;
-HSPLcom/soluce/openmailbox/feature/inbox/ThreadRowKt$*;->**(**)**
-Lcom/soluce/openmailbox/feature/inbox/DateFormattersKt;
-HSPLcom/soluce/openmailbox/feature/inbox/DateFormattersKt;->**(**)**
+Ltop/xihale/puremail/feature/inbox/MailboxScreenKt;
+HSPLtop/xihale/puremail/feature/inbox/MailboxScreenKt;->**(**)**
+Ltop/xihale/puremail/feature/inbox/MailboxScreenKt$*;
+HSPLtop/xihale/puremail/feature/inbox/MailboxScreenKt$*;->**(**)**
+Ltop/xihale/puremail/feature/inbox/MailboxViewModel;
+HSPLtop/xihale/puremail/feature/inbox/MailboxViewModel;->**(**)**
+Ltop/xihale/puremail/feature/inbox/MailboxViewModel$*;
+HSPLtop/xihale/puremail/feature/inbox/MailboxViewModel$*;->**(**)**
+Ltop/xihale/puremail/feature/inbox/ThreadRowKt;
+HSPLtop/xihale/puremail/feature/inbox/ThreadRowKt;->**(**)**
+Ltop/xihale/puremail/feature/inbox/ThreadRowKt$*;
+HSPLtop/xihale/puremail/feature/inbox/ThreadRowKt$*;->**(**)**
+Ltop/xihale/puremail/feature/inbox/DateFormattersKt;
+HSPLtop/xihale/puremail/feature/inbox/DateFormattersKt;->**(**)**
 
 # --- Jetpack Compose Runtime / UI / Foundation / Material 3 startup ---
 Landroidx/compose/runtime/**;

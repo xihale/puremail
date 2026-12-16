@@ -26,8 +26,8 @@ fn microsoft_request_uses_pkce_and_hint() {
     assert_eq!(url.path(), "/common/oauth2/v2.0/authorize");
     let query = query(&request.url);
     assert_eq!(query["client_id"], "37493326-2866-414d-bc1b-58b84101bac1");
-    assert_eq!(query["redirect_uri"], "openmailbox://oauth");
-    assert_eq!(request.redirect_uri, "openmailbox://oauth");
+    assert_eq!(query["redirect_uri"], "puremail://oauth");
+    assert_eq!(request.redirect_uri, "puremail://oauth");
     assert_eq!(query["response_type"], "code");
     assert_eq!(query["code_challenge_method"], "S256");
     let digest = ring::digest::digest(&ring::digest::SHA256, pending.verifier.as_bytes());
@@ -68,26 +68,26 @@ fn callback_checks_state() {
     let state = &pending.state;
     assert_eq!(
         authorization_code(
-            &format!("openmailbox://oauth?code=abc&state={state}"),
+            &format!("puremail://oauth?code=abc&state={state}"),
             &pending
         )
         .unwrap(),
         "abc"
     );
     assert!(matches!(
-        authorization_code("openmailbox://oauth?code=abc&state=other", &pending),
+        authorization_code("puremail://oauth?code=abc&state=other", &pending),
         Err(Error::InvalidInput(_))
     ));
     assert!(matches!(
         authorization_code(
-            &format!("openmailbox://oauth?error=access_denied&error_subcode=cancel&state={state}"),
+            &format!("puremail://oauth?error=access_denied&error_subcode=cancel&state={state}"),
             &pending
         ),
         Err(Error::Cancelled)
     ));
     assert!(matches!(
         authorization_code(
-            &format!("openmailbox://oauth?error=consent_required&error_description=Need%20admin&state={state}"),
+            &format!("puremail://oauth?error=consent_required&error_description=Need%20admin&state={state}"),
             &pending
         ),
         Err(Error::Server(message)) if message == "Need admin"
@@ -242,9 +242,9 @@ fn a_server_sign_in_asks_for_mail_consent_on_every_mail_host() {
     assert_eq!(value("client_id").as_deref(), Some("swc1.abc"));
     assert_eq!(
         value("redirect_uri").as_deref(),
-        Some("com.soluce.openmailbox:/oauth")
+        Some("top.xihale.puremail:/oauth")
     );
-    assert_eq!(request.redirect_uri, "com.soluce.openmailbox:/oauth");
+    assert_eq!(request.redirect_uri, "top.xihale.puremail:/oauth");
     assert_eq!(
         value("scope").as_deref(),
         Some("urn:ietf:params:oauth:scope:mail openid offline_access")
@@ -266,7 +266,7 @@ fn a_server_sign_in_asks_for_mail_consent_on_every_mail_host() {
 fn a_server_answer_must_come_from_its_issuer() {
     let (_, pending) = begin_server(&stalwart(), "alice@example.org", &[]).unwrap();
     let state = &pending.state;
-    let callback = |iss: &str| format!("com.soluce.openmailbox:/oauth?code=abc&state={state}{iss}");
+    let callback = |iss: &str| format!("top.xihale.puremail:/oauth?code=abc&state={state}{iss}");
     assert_eq!(
         authorization_code(&callback("&iss=https%3A%2F%2Fmail.example.org"), &pending).unwrap(),
         "abc"

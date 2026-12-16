@@ -1,0 +1,183 @@
+package top.xihale.puremail.core
+
+import kotlinx.coroutines.flow.SharedFlow
+
+/**
+ * Kotlin-native gateway over the Rust `mail-ffi` `MailCore` engine.
+ * Implemented by [NativeMailCoreGateway] in production and [FakeMailCoreGateway] in tests/previews.
+ */
+interface MailCoreGateway {
+    val events: SharedFlow<CoreEvent>
+
+    suspend fun discover(email: String): ServerConfig
+
+    suspend fun addAccount(
+        config: AccountConfig,
+        secret: String,
+        smtpSecret: String? = null,
+    ): Account
+
+    fun beginSignIn(
+        provider: Authentication,
+        loginHint: String? = null,
+    ): SignInRequest
+
+    suspend fun probeOAuth(
+        email: String,
+        imap: ServerEndpoint,
+    ): String?
+
+    suspend fun beginServerSignIn(
+        email: String,
+        servers: ServerConfig,
+    ): SignInRequest
+
+    fun beginAccountSignIn(accountId: String): SignInRequest
+
+    suspend fun addOAuthAccount(
+        callbackUrl: String,
+        displayName: String,
+    ): Account
+
+    suspend fun reauthorize(
+        accountId: String,
+        callbackUrl: String,
+    )
+
+    fun unlockAccount(accountId: String, secret: String)
+
+    fun unlockSmtp(accountId: String, secret: String)
+
+    suspend fun updateServers(
+        accountId: String,
+        servers: ServerConfig,
+        secret: String? = null,
+        smtpSecret: String? = null,
+    )
+
+    suspend fun listAccounts(): List<Account>
+
+    suspend fun renameAccount(accountId: String, displayName: String)
+
+    suspend fun setAccountColor(accountId: String, color: Long)
+
+    suspend fun removeAccount(accountId: String)
+
+    suspend fun listMailboxes(accountId: String? = null): List<Mailbox>
+
+    suspend fun listThreads(
+        scope: ThreadScope,
+        filter: ThreadFilter = ThreadFilter(),
+        category: Category? = null,
+        cursor: String? = null,
+        limit: Int = 50,
+    ): ThreadPage
+
+    suspend fun threadEmails(
+        threadId: String,
+        contextMailboxId: String? = null,
+    ): List<EmailSummary>
+
+    suspend fun checkNewMail(budgetMs: Int = 15_000): List<NewMessage>
+
+    suspend fun unreadInboxEmailIds(emailIds: List<String>): List<String>
+
+    suspend fun takeNewMail(accountId: String): List<NewMessage>
+
+    suspend fun body(emailId: String): RenderedBody
+
+    suspend fun unsubscribe(emailId: String): UnsubscribeOutcome
+
+    suspend fun readMessageFile(path: String): SavedMessage
+
+    suspend fun saveAttachmentFromFile(
+        path: String,
+        index: Int,
+        directory: String,
+    ): String
+
+    suspend fun readableImage(path: String): String?
+
+    suspend fun saveAttachment(
+        emailId: String,
+        index: Int,
+        directory: String,
+    ): String
+
+    suspend fun saveSource(
+        emailId: String,
+        directory: String,
+    ): String
+
+    suspend fun suggestAddresses(
+        query: String,
+        limit: Int = 10,
+    ): List<Address>
+
+    suspend fun search(
+        query: String,
+        limit: Int = 50,
+        mailboxIds: List<String> = emptyList(),
+    ): List<SearchHit>
+
+    suspend fun setSenderCategory(
+        sender: String,
+        category: Category,
+    )
+
+    suspend fun setKeywords(
+        emailIds: List<String>,
+        add: List<Keyword> = emptyList(),
+        remove: List<Keyword> = emptyList(),
+    )
+
+    suspend fun setReminder(emailId: String, remindAt: Double)
+
+    suspend fun clearThreadReminders(threadId: String): List<String>
+
+    suspend fun surfaceDueReminders(): List<String>
+
+    suspend fun threadReminder(
+        mailboxId: String,
+        threadId: String,
+    ): ThreadReminder
+
+    suspend fun pendingReminders(): List<String>
+
+    suspend fun setThreadKeywords(
+        mailboxId: String,
+        threadId: String,
+        add: List<Keyword> = emptyList(),
+        remove: List<Keyword> = emptyList(),
+    )
+
+    suspend fun moveThread(
+        mailboxId: String,
+        threadId: String,
+        destination: Destination,
+        holdMs: Int = 0,
+    ): Relocation
+
+    suspend fun moveEmails(
+        emailIds: List<String>,
+        fromMailboxId: String,
+        destination: Destination,
+        holdMs: Int = 0,
+    ): Relocation
+
+    suspend fun send(draft: Draft)
+
+    suspend fun saveDraft(draft: Draft)
+
+    fun syncNow(accountId: String? = null)
+
+    suspend fun openMailbox(mailboxId: String)
+
+    suspend fun loadOlder(mailboxId: String)
+
+    fun onForeground()
+
+    fun onBackground()
+
+    fun setBackgroundWatch(enabled: Boolean)
+}

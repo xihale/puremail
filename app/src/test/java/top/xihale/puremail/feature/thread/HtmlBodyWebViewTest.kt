@@ -1,0 +1,129 @@
+package top.xihale.puremail.feature.thread
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class HtmlBodyWebViewTest {
+
+    private val darkPalette = HtmlThemePalette(
+        isDark = true,
+        surfaceHex = "#141218",
+        surfaceContainerLowHex = "#1D1B20",
+        onSurfaceHex = "#E6E0E9",
+        onSurfaceVariantHex = "#CAC4D0",
+        primaryHex = "#D0BCFF",
+        primaryContainerHex = "#4F378B",
+        onPrimaryContainerHex = "#EADDFF",
+        outlineVariantHex = "#49454F",
+    )
+
+    private val lightPalette = HtmlThemePalette(
+        isDark = false,
+        surfaceHex = "#FEF7FF",
+        surfaceContainerLowHex = "#F7F2FA",
+        onSurfaceHex = "#1D1B20",
+        onSurfaceVariantHex = "#49454F",
+        primaryHex = "#6750A4",
+        primaryContainerHex = "#EADDFF",
+        onPrimaryContainerHex = "#21005D",
+        outlineVariantHex = "#CAC4D0",
+    )
+
+    @Test
+    fun colorToCssHex_formatsRgbAndMasksAlpha() {
+        assertEquals("#141218", colorToCssHex(0xFF141218.toInt()))
+        assertEquals("#FFFFFF", colorToCssHex(0xFFFFFFFF.toInt()))
+        assertEquals("#000000", colorToCssHex(0x80000000.toInt()))
+        assertEquals("#0B57D0", colorToCssHex(0xFF0B57D0.toInt()))
+    }
+
+    @Test
+    fun stripColorSchemeMeta_removesPayPalAndVariants() {
+        val input = """
+            <meta name="color-scheme" content="light dark">
+            <meta name='supported-color-schemes' content='light dark' />
+            <META CONTENT="light dark" NAME="color-scheme">
+            <meta name=color-scheme content="dark">
+            <meta name="viewport" content="width=device-width">
+            <p>Your PayPal security code is 123456</p>
+        """.trimIndent()
+
+        val cleaned = stripColorSchemeMeta(input)
+        assertFalse(cleaned.contains("color-scheme", ignoreCase = true))
+        assertTrue(cleaned.contains("""<meta name="viewport" content="width=device-width">"""))
+        assertTrue(cleaned.contains("Your PayPal security code is 123456"))
+    }
+
+    @Test
+    fun buildStyledHtmlDocument_harmonizedDark_injectsMd3PaletteAndStripsBodyColorScheme() {
+        val paypalBody = """
+            <meta name="color-scheme" content="light dark">
+            <style>body { background: #ffffff !important; color: #000000 !important; }</style>
+            <table bgcolor="#ffffff"><tr><td><p>Code: <b>987654</b></p></td></tr></table>
+        """.trimIndent()
+
+        val doc = buildStyledHtmlDocument(
+            bodyHtml = paypalBody,
+            allowRemoteImages = false,
+            forceLightMode = false,
+            palette = darkPalette,
+        )
+
+        assertTrue(doc.contains("""<meta name="color-scheme" content="dark" />"""))
+        assertFalse(doc.contains("""content="light dark""""))
+        assertTrue(doc.contains("""<style id="om-md3-theme">"""))
+        assertTrue(doc.contains("margin: 0 !important;"))
+        assertTrue(doc.contains("padding: 12px 0 !important;"))
+        assertTrue(doc.contains("width: 100% !important;"))
+        assertTrue(doc.contains("max-width: 100% !important;"))
+        assertTrue(doc.contains("box-sizing: border-box !important;"))
+        assertTrue(doc.contains("background-color: #141218 !important;"))
+        assertTrue(doc.contains("color: #E6E0E9 !important;"))
+        assertTrue(doc.contains("background-color: transparent !important;"))
+        assertTrue(doc.contains("background-image: none !important;"))
+        assertTrue(doc.contains("color: inherit !important;"))
+        assertTrue(doc.contains("border-color: #49454F !important;"))
+        assertTrue(doc.contains("color: #D0BCFF !important;"))
+        assertTrue(doc.contains("background-color: #4F378B !important;"))
+        assertTrue(doc.contains("color: #EADDFF !important;"))
+        assertTrue(doc.contains("background-color: #1D1B20 !important;"))
+        // Harmonized override style must appear AFTER the email body so it wins the cascade.
+        assertTrue(doc.indexOf("""<style id="om-md3-theme">""") > doc.indexOf("Code: <b>987654</b>"))
+    }
+
+    @Test
+    fun buildStyledHtmlDocument_harmonizedLight_usesLightColorSchemeAndMd3Palette() {
+        val doc = buildStyledHtmlDocument(
+            bodyHtml = "<p>Hello light theme</p>",
+            allowRemoteImages = true,
+            forceLightMode = false,
+            palette = lightPalette,
+        )
+
+        assertTrue(doc.contains("""<meta name="color-scheme" content="light" />"""))
+        assertTrue(doc.contains("""<style id="om-md3-theme">"""))
+        assertTrue(doc.contains("background-color: #FEF7FF !important;"))
+        assertTrue(doc.contains("color: #1D1B20 !important;"))
+        assertFalse(doc.contains("""img[src^="http://" i]"""))
+    }
+
+    @Test
+    fun buildStyledHtmlDocument_forceLightMode_preservesOriginalStylingWithoutWrapperOverride() {
+        val doc = buildStyledHtmlDocument(
+            bodyHtml = """<div style="background:#ffeeaa"><p>Newsletter</p></div>""",
+            allowRemoteImages = false,
+            forceLightMode = true,
+            palette = darkPalette,
+        )
+
+        assertTrue(doc.contains("""<meta name="color-scheme" content="light" />"""))
+        assertTrue(doc.contains("margin: 0 !important;"))
+        assertTrue(doc.contains("padding: 14px 16px !important;"))
+        assertTrue(doc.contains("background-color: #ffffff;"))
+        assertTrue(doc.contains("color: #1c1b1f;"))
+        assertFalse(doc.contains("""<style id="om-md3-theme">"""))
+        assertTrue(doc.contains("""img[src^="http://" i]"""))
+    }
+}

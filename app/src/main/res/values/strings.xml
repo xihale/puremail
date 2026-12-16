@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">OpenMailbox</string>
+    <string name="app_name">PureMail</string>
 
     <!-- Notification Channels -->
     <string name="channel_new_mail_name">New Mail</string>
@@ -11,7 +11,7 @@
     <string name="channel_reminders_description">Scheduled email follow-up reminders</string>
 
     <!-- Push Service -->
-    <string name="push_service_title">OpenMailbox</string>
+    <string name="push_service_title">PureMail</string>
     <string name="push_service_text">Connected for instant mail</string>
     <string name="push_service_stopped_text">Background mail connection paused. Tap to reconnect.</string>
 

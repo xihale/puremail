@@ -1,20 +1,30 @@
 cff-version: 1.2.0
 message: If you use this software, please cite it as below.
 type: software
-title: Open Mailbox
-abstract: An open source mail client for iOS and Android, with no server in between.
+title: PureMail
+abstract: An open-source Android-native email client built with Kotlin, Jetpack Compose, Material 3 Expressive, and a Rust IMAP/SMTP core, with zero middle servers. Derived from OpenMailbox.
 authors:
-  - given-names: Charles
-    family-names: Gauthereau
-  - name: Soluce Technologies
-version: 1.9.0
+  - alias: xihale
+version: 0.1.0
+date-released: 2026-12-16
 license: AGPL-3.0-only
-url: https://openmailbox.eu
-repository-code: https://github.com/SoluceTechnologies/openmailbox
+repository-code: https://github.com/xihale/puremail
 keywords:
   - email
+  - android
+  - kotlin
+  - jetpack-compose
+  - material-3
   - imap
   - smtp
-  - react-native
-  - expo
   - rust
+references:
+  - type: software
+    title: Open Mailbox
+    authors:
+      - given-names: Charles
+        family-names: Gauthereau
+      - name: Soluce Technologies
+    license: AGPL-3.0-only
+    url: https://openmailbox.eu
+    repository-code: https://github.com/SoluceTechnologies/openmailbox

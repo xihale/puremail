@@ -5,15 +5,15 @@ plugins {
 }
 
 android {
-    namespace = "com.soluce.openmailbox"
+    namespace = "top.xihale.puremail"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.soluce.openmailbox"
+        applicationId = "top.xihale.puremail"
         minSdk = 26
         targetSdk = 36
-        versionCode = 190
-        versionName = "1.9.0"
+        versionCode = 1
+        versionName = "0.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -23,14 +23,22 @@ android {
         }
     }
 
-    val releaseKeystorePath = System.getenv("OPENMAILBOX_KEYSTORE_FILE")
+    val releaseKeystorePath = System.getenv("PUREMAIL_KEYSTORE_FILE")
+        ?.takeIf { it.isNotBlank() }
+        ?: System.getenv("OPENMAILBOX_KEYSTORE_FILE")
     signingConfigs {
         if (!releaseKeystorePath.isNullOrBlank() && file(releaseKeystorePath).exists()) {
             create("release") {
                 storeFile = file(releaseKeystorePath)
-                storePassword = System.getenv("OPENMAILBOX_KEYSTORE_PASSWORD").orEmpty()
-                keyAlias = System.getenv("OPENMAILBOX_KEY_ALIAS").orEmpty()
-                keyPassword = System.getenv("OPENMAILBOX_KEY_PASSWORD").orEmpty()
+                storePassword = (System.getenv("PUREMAIL_KEYSTORE_PASSWORD")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: System.getenv("OPENMAILBOX_KEYSTORE_PASSWORD")).orEmpty()
+                keyAlias = (System.getenv("PUREMAIL_KEY_ALIAS")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: System.getenv("OPENMAILBOX_KEY_ALIAS")).orEmpty()
+                keyPassword = (System.getenv("PUREMAIL_KEY_PASSWORD")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: System.getenv("OPENMAILBOX_KEY_PASSWORD")).orEmpty()
             }
         }
     }

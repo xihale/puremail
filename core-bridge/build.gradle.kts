@@ -3,7 +3,7 @@ plugins {
 }
 
 android {
-    namespace = "com.soluce.openmailbox.core"
+    namespace = "top.xihale.puremail.core"
     compileSdk = 37
 
     defaultConfig {

@@ -1,0 +1,672 @@
+package top.xihale.puremail.feature.compose
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import top.xihale.puremail.core.Account
+import top.xihale.puremail.core.Address
+import top.xihale.puremail.core.Draft
+import top.xihale.puremail.core.EmailSummary
+import top.xihale.puremail.core.MailCoreException
+import top.xihale.puremail.core.OutgoingAttachment
+import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.data.SettingsRepository
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.net.URLDecoder
+
+enum class ComposeMode {
+    NEW,
+    REPLY,
+    REPLY_ALL,
+    FORWARD,
+    DRAFT,
+}
+
+enum class RecipientField {
+    TO,
+    CC,
+    BCC,
+}
+
+data class ComposeInitialParams(
+    val mode: ComposeMode = ComposeMode.NEW,
+    val accountId: String? = null,
+    val replyToEmailId: String? = null,
+    val threadId: String? = null,
+    val mailboxId: String? = null,
+    val prefillTo: List<String> = emptyList(),
+    val prefillCc: List<String> = emptyList(),
+    val prefillBcc: List<String> = emptyList(),
+    val prefillSubject: String = "",
+    val prefillBody: String = "",
+    val mailtoUri: String? = null,
+    val sharedAttachments: List<OutgoingAttachment> = emptyList(),
+)
+
+data class ComposeUiState(
+    val mode: ComposeMode = ComposeMode.NEW,
+    val accounts: List<Account> = emptyList(),
+    val selectedAccountId: String? = null,
+    val availableFromIdentities: List<Address> = emptyList(),
+    val selectedFrom: Address? = null,
+    val to: List<Address> = emptyList(),
+    val cc: List<Address> = emptyList(),
+    val bcc: List<Address> = emptyList(),
+    val toInput: String = "",
+    val ccInput: String = "",
+    val bccInput: String = "",
+    val activeRecipientField: RecipientField = RecipientField.TO,
+    val showCcBcc: Boolean = false,
+    val suggestions: List<Address> = emptyList(),
+    val subject: String = "",
+    val body: String = "",
+    val signature: String = "",
+    val includeSentFromFooter: Boolean = false,
+    val quotedText: String? = null,
+    val attachments: List<OutgoingAttachment> = emptyList(),
+    val inReplyToEmailId: String? = null,
+    val draftEmailId: String? = null,
+    val canUndoBody: Boolean = false,
+    val isLoading: Boolean = false,
+    val isSending: Boolean = false,
+    val isSavingDraft: Boolean = false,
+    val error: String? = null,
+    val sentSuccess: Boolean = false,
+    val draftSaved: Boolean = false,
+    val hasUnsavedChanges: Boolean = false,
+)
+
+class ComposeViewModel(
+    private val mailRepository: MailRepository,
+    private val settingsRepository: SettingsRepository,
+    private val initialParams: ComposeInitialParams = ComposeInitialParams(),
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(
+        ComposeUiState(
+            mode = initialParams.mode,
+            attachments = initialParams.sharedAttachments,
+        ),
+    )
+    val uiState: StateFlow<ComposeUiState> = _uiState.asStateFlow()
+
+    private val bodyHistory = ArrayDeque<String>()
+    private var suggestionJob: Job? = null
+
+    init {
+        initialize()
+    }
+
+    private fun initialize() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoading = true) }
+
+            val accounts = mailRepository.accounts.value.ifEmpty {
+                runCatching { mailRepository.gateway.listAccounts() }.getOrDefault(emptyList())
+            }
+            val settings = settingsRepository.settings.value
+
+            // Determine initial account
+            var chosenAccount = accounts.firstOrNull { it.id == initialParams.accountId }
+                ?: accounts.firstOrNull { it.id == settings.defaultAccountId }
+                ?: accounts.firstOrNull()
+
+            // Parse mailto: URI if provided
+            val parsedMailto = initialParams.mailtoUri?.let(::parseMailtoUri)
+
+            var toList = (initialParams.prefillTo + parsedMailto?.to.orEmpty())
+                .mapNotNull(::parseAddress)
+                .distinctBy { it.email.lowercase() }
+            var ccList = (initialParams.prefillCc + parsedMailto?.cc.orEmpty())
+                .mapNotNull(::parseAddress)
+                .distinctBy { it.email.lowercase() }
+            var bccList = (initialParams.prefillBcc + parsedMailto?.bcc.orEmpty())
+                .mapNotNull(::parseAddress)
+                .distinctBy { it.email.lowercase() }
+            var subject = initialParams.prefillSubject.ifBlank { parsedMailto?.subject.orEmpty() }
+            var body = initialParams.prefillBody.ifBlank { parsedMailto?.body.orEmpty() }
+            var quotedText: String? = null
+            var inReplyToId: String? = null
+            var draftEmailId: String? = null
+
+            // Load reference email for Reply / ReplyAll / Forward / Draft
+            val refEmailId = initialParams.replyToEmailId
+            if (refEmailId != null && initialParams.mode != ComposeMode.NEW) {
+                val refEmail = findReferenceEmail(
+                    emailId = refEmailId,
+                    threadId = initialParams.threadId,
+                    mailboxId = initialParams.mailboxId,
+                )
+                val refBody = runCatching { mailRepository.body(refEmailId) }.getOrNull()
+
+                if (refEmail != null) {
+                    chosenAccount = accounts.firstOrNull { it.id == refEmail.accountId } ?: chosenAccount
+                    val selfEmail = chosenAccount?.email?.lowercase()
+
+                    when (initialParams.mode) {
+                        ComposeMode.REPLY -> {
+                            inReplyToId = refEmail.id
+                            toList = (refEmail.replyTo.ifEmpty { refEmail.from })
+                                .distinctBy { it.email.lowercase() }
+                            subject = prefixSubject(refEmail.subject.orEmpty(), "Re:")
+                            quotedText = buildQuotedBlock(refEmail, refBody?.text.orEmpty())
+                        }
+                        ComposeMode.REPLY_ALL -> {
+                            inReplyToId = refEmail.id
+                            val primaryTo = refEmail.replyTo.ifEmpty { refEmail.from }
+                            toList = primaryTo.distinctBy { it.email.lowercase() }
+                            val toEmails = toList.map { it.email.lowercase() }.toSet()
+                            ccList = (refEmail.to + refEmail.cc)
+                                .filter { addr ->
+                                    val lower = addr.email.lowercase()
+                                    lower != selfEmail && lower !in toEmails
+                                }
+                                .distinctBy { it.email.lowercase() }
+                            subject = prefixSubject(refEmail.subject.orEmpty(), "Re:")
+                            quotedText = buildQuotedBlock(refEmail, refBody?.text.orEmpty())
+                        }
+                        ComposeMode.FORWARD -> {
+                            toList = emptyList()
+                            ccList = emptyList()
+                            subject = prefixSubject(refEmail.subject.orEmpty(), "Fwd:")
+                            quotedText = buildForwardedBlock(refEmail, refBody?.text.orEmpty())
+                        }
+                        ComposeMode.DRAFT -> {
+                            draftEmailId = refEmail.id
+                            toList = refEmail.to
+                            ccList = refEmail.cc
+                            bccList = refBody?.bcc.orEmpty()
+                            subject = refEmail.subject.orEmpty()
+                            body = refBody?.text.orEmpty()
+                        }
+                        ComposeMode.NEW -> Unit
+                    }
+                }
+            }
+
+            val accountId = chosenAccount?.id
+            val fromIdentities = buildFromIdentities(chosenAccount, settings)
+            val signature = accountId?.let { settings.signatures[it].orEmpty() }.orEmpty()
+
+            _uiState.update {
+                it.copy(
+                    accounts = accounts,
+                    selectedAccountId = accountId,
+                    availableFromIdentities = fromIdentities,
+                    selectedFrom = fromIdentities.firstOrNull(),
+                    to = toList,
+                    cc = ccList,
+                    bcc = bccList,
+                    showCcBcc = ccList.isNotEmpty() || bccList.isNotEmpty(),
+                    subject = subject,
+                    body = body,
+                    signature = signature,
+                    includeSentFromFooter = settings.sentFromFooter,
+                    quotedText = quotedText,
+                    inReplyToEmailId = inReplyToId,
+                    draftEmailId = draftEmailId,
+                    isLoading = false,
+                )
+            }
+        }
+    }
+
+    private suspend fun findReferenceEmail(
+        emailId: String,
+        threadId: String?,
+        mailboxId: String?,
+    ): EmailSummary? {
+        if (threadId != null) {
+            val emails = runCatching { mailRepository.threadEmails(threadId, mailboxId) }
+                .getOrDefault(emptyList())
+            return emails.firstOrNull { it.id == emailId } ?: emails.lastOrNull()
+        }
+        return null
+    }
+
+    fun selectAccount(accountId: String) {
+        val account = _uiState.value.accounts.firstOrNull { it.id == accountId } ?: return
+        val settings = settingsRepository.settings.value
+        val identities = buildFromIdentities(account, settings)
+        val signature = settings.signatures[account.id].orEmpty()
+        _uiState.update {
+            it.copy(
+                selectedAccountId = account.id,
+                availableFromIdentities = identities,
+                selectedFrom = identities.firstOrNull(),
+                signature = signature,
+                error = null,
+            )
+        }
+    }
+
+    fun selectFromIdentity(address: Address) {
+        _uiState.update { it.copy(selectedFrom = address, error = null) }
+    }
+
+    fun setShowCcBcc(show: Boolean) {
+        _uiState.update { it.copy(showCcBcc = show) }
+    }
+
+    fun updateRecipientInput(field: RecipientField, value: String) {
+        // Auto-commit when user types comma, semicolon, or newline
+        if (value.endsWith(",") || value.endsWith(";") || value.endsWith("\n")) {
+            val token = value.dropLast(1).trim()
+            if (token.isNotEmpty()) {
+                addRecipientToken(field, token)
+            } else {
+                setFieldInput(field, "")
+            }
+            return
+        }
+
+        setFieldInput(field, value)
+        _uiState.update { it.copy(activeRecipientField = field, error = null) }
+        querySuggestions(value.trim())
+    }
+
+    fun commitRecipientInput(field: RecipientField) {
+        val raw = when (field) {
+            RecipientField.TO -> _uiState.value.toInput
+            RecipientField.CC -> _uiState.value.ccInput
+            RecipientField.BCC -> _uiState.value.bccInput
+        }.trim()
+        if (raw.isNotEmpty()) {
+            addRecipientToken(field, raw)
+        }
+    }
+
+    fun selectSuggestion(address: Address) {
+        val field = _uiState.value.activeRecipientField
+        addRecipient(field, address)
+        setFieldInput(field, "")
+        _uiState.update { it.copy(suggestions = emptyList()) }
+    }
+
+    fun removeRecipient(field: RecipientField, email: String) {
+        _uiState.update { state ->
+            when (field) {
+                RecipientField.TO -> state.copy(
+                    to = state.to.filterNot { it.email.equals(email, ignoreCase = true) },
+                    hasUnsavedChanges = true,
+                )
+                RecipientField.CC -> state.copy(
+                    cc = state.cc.filterNot { it.email.equals(email, ignoreCase = true) },
+                    hasUnsavedChanges = true,
+                )
+                RecipientField.BCC -> state.copy(
+                    bcc = state.bcc.filterNot { it.email.equals(email, ignoreCase = true) },
+                    hasUnsavedChanges = true,
+                )
+            }
+        }
+    }
+
+    private fun addRecipientToken(field: RecipientField, token: String) {
+        val parsed = parseAddress(token)
+        if (parsed == null) {
+            _uiState.update { it.copy(error = "Invalid email address: $token") }
+            return
+        }
+        addRecipient(field, parsed)
+        setFieldInput(field, "")
+        _uiState.update { it.copy(suggestions = emptyList(), error = null) }
+    }
+
+    private fun addRecipient(field: RecipientField, address: Address) {
+        _uiState.update { state ->
+            when (field) {
+                RecipientField.TO -> {
+                    if (state.to.any { it.email.equals(address.email, ignoreCase = true) }) {
+                        state
+                    } else {
+                        state.copy(to = state.to + address, hasUnsavedChanges = true)
+                    }
+                }
+                RecipientField.CC -> {
+                    if (state.cc.any { it.email.equals(address.email, ignoreCase = true) }) {
+                        state
+                    } else {
+                        state.copy(cc = state.cc + address, showCcBcc = true, hasUnsavedChanges = true)
+                    }
+                }
+                RecipientField.BCC -> {
+                    if (state.bcc.any { it.email.equals(address.email, ignoreCase = true) }) {
+                        state
+                    } else {
+                        state.copy(bcc = state.bcc + address, showCcBcc = true, hasUnsavedChanges = true)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun setFieldInput(field: RecipientField, value: String) {
+        _uiState.update { state ->
+            when (field) {
+                RecipientField.TO -> state.copy(toInput = value)
+                RecipientField.CC -> state.copy(ccInput = value)
+                RecipientField.BCC -> state.copy(bccInput = value)
+            }
+        }
+    }
+
+    private fun querySuggestions(query: String) {
+        suggestionJob?.cancel()
+        if (query.length < 2) {
+            _uiState.update { it.copy(suggestions = emptyList()) }
+            return
+        }
+        suggestionJob = viewModelScope.launch {
+            delay(150)
+            val results = runCatching { mailRepository.suggestAddresses(query, limit = 6) }
+                .getOrDefault(emptyList())
+            _uiState.update { it.copy(suggestions = results) }
+        }
+    }
+
+    fun updateSubject(value: String) {
+        _uiState.update { it.copy(subject = value, hasUnsavedChanges = true, error = null) }
+    }
+
+    fun updateBody(value: String) {
+        val prev = _uiState.value.body
+        if (prev != value) {
+            pushBodyHistory(prev)
+            _uiState.update {
+                it.copy(
+                    body = value,
+                    canUndoBody = bodyHistory.isNotEmpty(),
+                    hasUnsavedChanges = true,
+                    error = null,
+                )
+            }
+        }
+    }
+
+    fun applyBodySnippet(snippet: String) {
+        val current = _uiState.value.body
+        pushBodyHistory(current)
+        val separator = if (current.isEmpty() || current.endsWith("\n") || current.endsWith(" ")) "" else " "
+        _uiState.update {
+            it.copy(
+                body = current + separator + snippet,
+                canUndoBody = bodyHistory.isNotEmpty(),
+                hasUnsavedChanges = true,
+            )
+        }
+    }
+
+    fun undoBody() {
+        val previous = bodyHistory.removeLastOrNull() ?: return
+        _uiState.update {
+            it.copy(
+                body = previous,
+                canUndoBody = bodyHistory.isNotEmpty(),
+            )
+        }
+    }
+
+    private fun pushBodyHistory(text: String) {
+        if (bodyHistory.size >= 25) bodyHistory.removeFirst()
+        bodyHistory.addLast(text)
+    }
+
+    fun addAttachments(newAttachments: List<OutgoingAttachment>) {
+        if (newAttachments.isEmpty()) return
+        _uiState.update { state ->
+            val existingPaths = state.attachments.map { it.path }.toSet()
+            val deduped = newAttachments.filterNot { it.path in existingPaths }
+            state.copy(
+                attachments = state.attachments + deduped,
+                hasUnsavedChanges = true,
+            )
+        }
+    }
+
+    fun removeAttachment(path: String) {
+        _uiState.update { state ->
+            state.copy(
+                attachments = state.attachments.filterNot { it.path == path },
+                hasUnsavedChanges = true,
+            )
+        }
+    }
+
+    fun clearError() {
+        _uiState.update { it.copy(error = null) }
+    }
+
+    fun send() {
+        commitPendingInputs()
+        val state = _uiState.value
+        val accountId = state.selectedAccountId
+        if (accountId == null) {
+            _uiState.update { it.copy(error = "Add an email account before sending.") }
+            return
+        }
+        if (state.to.isEmpty() && state.cc.isEmpty() && state.bcc.isEmpty()) {
+            _uiState.update { it.copy(error = "Add at least one recipient.") }
+            return
+        }
+
+        val draft = buildDraft(state, accountId)
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSending = true, error = null) }
+            runCatching { mailRepository.send(draft) }
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            isSending = false,
+                            sentSuccess = true,
+                            hasUnsavedChanges = false,
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSending = false,
+                            error = friendlyError(err, "Failed to send message."),
+                        )
+                    }
+                }
+        }
+    }
+
+    fun saveDraft() {
+        commitPendingInputs()
+        val state = _uiState.value
+        val accountId = state.selectedAccountId
+        if (accountId == null) {
+            _uiState.update { it.copy(error = "No account available to save draft.") }
+            return
+        }
+
+        val draft = buildDraft(state, accountId)
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingDraft = true, error = null) }
+            runCatching { mailRepository.saveDraft(draft) }
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            isSavingDraft = false,
+                            draftSaved = true,
+                            hasUnsavedChanges = false,
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isSavingDraft = false,
+                            error = friendlyError(err, "Failed to save draft."),
+                        )
+                    }
+                }
+        }
+    }
+
+    private fun commitPendingInputs() {
+        if (_uiState.value.toInput.isNotBlank()) commitRecipientInput(RecipientField.TO)
+        if (_uiState.value.ccInput.isNotBlank()) commitRecipientInput(RecipientField.CC)
+        if (_uiState.value.bccInput.isNotBlank()) commitRecipientInput(RecipientField.BCC)
+    }
+
+    private fun buildDraft(state: ComposeUiState, accountId: String): Draft {
+        val fullBody = buildString {
+            append(state.body.trimEnd())
+            if (state.signature.isNotBlank()) {
+                if (isNotEmpty()) append("\n\n")
+                append("-- \n")
+                append(state.signature.trim())
+            }
+            if (state.includeSentFromFooter) {
+                if (isNotEmpty()) append("\n\n")
+                append("Sent from PureMail")
+            }
+            if (!state.quotedText.isNullOrBlank()) {
+                if (isNotEmpty()) append("\n\n")
+                append(state.quotedText)
+            }
+        }
+
+        return Draft(
+            accountId = accountId,
+            to = state.to,
+            cc = state.cc,
+            bcc = state.bcc,
+            subject = state.subject.trim(),
+            bodyText = fullBody,
+            inReplyToEmailId = state.inReplyToEmailId,
+            draftEmailId = state.draftEmailId,
+            attachments = state.attachments,
+            from = state.selectedFrom,
+        )
+    }
+
+    private fun buildFromIdentities(
+        account: Account?,
+        settings: top.xihale.puremail.data.UserSettings,
+    ): List<Address> {
+        if (account == null) return emptyList()
+        val displayName = settings.accountNames[account.id]?.takeIf { it.isNotBlank() }
+            ?: account.displayName.takeIf { it.isNotBlank() }
+        val primary = Address(name = displayName, email = account.email)
+        val aliases = settings.identities[account.id].orEmpty().map {
+            Address(name = it.name.takeIf { n -> n.isNotBlank() }, email = it.email)
+        }
+        return (listOf(primary) + aliases).distinctBy { it.email.lowercase() }
+    }
+
+    private fun friendlyError(error: Throwable, fallback: String): String = when (error) {
+        is MailCoreException.Auth -> "Authentication required for this account."
+        is MailCoreException.Network -> "Network error: ${error.detail}"
+        is MailCoreException.Server -> "Server error: ${error.detail}"
+        is MailCoreException.InvalidInput -> error.detail
+        else -> error.message?.takeIf { it.isNotBlank() } ?: fallback
+    }
+
+    companion object {
+        fun factory(
+            mailRepository: MailRepository,
+            settingsRepository: SettingsRepository,
+            initialParams: ComposeInitialParams = ComposeInitialParams(),
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                return ComposeViewModel(mailRepository, settingsRepository, initialParams) as T
+            }
+        }
+    }
+}
+
+internal data class ParsedMailto(
+    val to: List<String> = emptyList(),
+    val cc: List<String> = emptyList(),
+    val bcc: List<String> = emptyList(),
+    val subject: String = "",
+    val body: String = "",
+)
+
+internal fun parseMailtoUri(uri: String): ParsedMailto {
+    if (!uri.startsWith("mailto:", ignoreCase = true)) return ParsedMailto()
+    val withoutScheme = uri.substring(7)
+    val parts = withoutScheme.split("?", limit = 2)
+    val toPart = decodeUrlPart(parts[0])
+    val to = toPart.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+
+    val cc = mutableListOf<String>()
+    val bcc = mutableListOf<String>()
+    var subject = ""
+    var body = ""
+
+    if (parts.size == 2) {
+        parts[1].split("&").forEach { pair ->
+            val kv = pair.split("=", limit = 2)
+            if (kv.size == 2) {
+                val key = kv[0].lowercase()
+                val value = decodeUrlPart(kv[1])
+                when (key) {
+                    "cc" -> cc += value.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                    "bcc" -> bcc += value.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                    "subject" -> subject = value
+                    "body" -> body = value
+                }
+            }
+        }
+    }
+    return ParsedMailto(to = to, cc = cc, bcc = bcc, subject = subject, body = body)
+}
+
+private fun decodeUrlPart(raw: String): String =
+    runCatching { URLDecoder.decode(raw, Charsets.UTF_8.name()) }.getOrDefault(raw)
+
+internal fun parseAddress(raw: String): Address? {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return null
+    val angleStart = trimmed.indexOf('<')
+    val angleEnd = trimmed.indexOf('>')
+    if (angleStart >= 0 && angleEnd > angleStart) {
+        val name = trimmed.substring(0, angleStart).trim().trim('"').takeIf { it.isNotEmpty() }
+        val email = trimmed.substring(angleStart + 1, angleEnd).trim()
+        return if (isLikelyEmail(email)) Address(name = name, email = email) else null
+    }
+    return if (isLikelyEmail(trimmed)) Address(name = null, email = trimmed) else null
+}
+
+private fun isLikelyEmail(email: String): Boolean {
+    val at = email.indexOf('@')
+    return at > 0 && at < email.lastIndex && email.indexOf('.', at) > at + 1 && !email.contains(' ')
+}
+
+private fun prefixSubject(subject: String, prefix: String): String {
+    val trimmed = subject.trim()
+    return if (trimmed.startsWith(prefix, ignoreCase = true)) trimmed else "$prefix $trimmed".trim()
+}
+
+private fun buildQuotedBlock(email: EmailSummary, originalText: String): String {
+    val sender = email.from.firstOrNull()?.let { addr ->
+        addr.name?.takeIf { it.isNotBlank() }?.let { "$it <${addr.email}>" } ?: addr.email
+    } ?: "Unknown sender"
+    val quotedLines = originalText.lines().joinToString("\n") { "> $it" }
+    return "On earlier message, $sender wrote:\n$quotedLines"
+}
+
+private fun buildForwardedBlock(email: EmailSummary, originalText: String): String {
+    val sender = email.from.firstOrNull()?.email.orEmpty()
+    val subject = email.subject.orEmpty()
+    return buildString {
+        append("---------- Forwarded message ---------\n")
+        if (sender.isNotBlank()) append("From: $sender\n")
+        if (subject.isNotBlank()) append("Subject: $subject\n")
+        append("\n")
+        append(originalText)
+    }
+}

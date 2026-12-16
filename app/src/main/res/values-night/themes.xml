@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.OpenMailbox" parent="android:Theme.Material.NoActionBar">
+    <style name="Theme.PureMail" parent="android:Theme.Material.NoActionBar">
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 
-    <style name="Theme.OpenMailbox.Starting" parent="Theme.SplashScreen">
+    <style name="Theme.PureMail.Starting" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">#0E1513</item>
         <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
-        <item name="postSplashScreenTheme">@style/Theme.OpenMailbox</item>
+        <item name="postSplashScreenTheme">@style/Theme.PureMail</item>
     </style>
 </resources>

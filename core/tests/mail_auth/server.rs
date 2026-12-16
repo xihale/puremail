@@ -103,7 +103,7 @@ fn registration_asks_for_a_public_mail_client() {
     let body = registration_body();
     assert_eq!(
         body["redirect_uris"],
-        serde_json::json!(["com.soluce.openmailbox:/oauth"])
+        serde_json::json!(["top.xihale.puremail:/oauth"])
     );
     assert_eq!(body["token_endpoint_auth_method"], "none");
     assert_eq!(
@@ -115,7 +115,7 @@ fn registration_asks_for_a_public_mail_client() {
         body["scope"],
         "urn:ietf:params:oauth:scope:mail openid offline_access"
     );
-    assert_eq!(body["client_name"], "Open Mailbox");
+    assert_eq!(body["client_name"], "PureMail");
 }
 
 #[test]
@@ -123,7 +123,7 @@ fn a_registration_answer_must_keep_our_redirect_and_mail_scope() {
     let answer = |overrides: serde_json::Value| {
         let mut document = serde_json::json!({
             "client_id": "swc1.abc",
-            "redirect_uris": ["com.soluce.openmailbox:/oauth"],
+            "redirect_uris": ["top.xihale.puremail:/oauth"],
             "scope": "urn:ietf:params:oauth:scope:mail openid offline_access"
         });
         for (key, value) in overrides.as_object().unwrap() {

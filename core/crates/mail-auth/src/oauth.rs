@@ -28,7 +28,7 @@ const MICROSOFT: Provider = Provider {
     authorize_url: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
     token_url: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
     client_id: "37493326-2866-414d-bc1b-58b84101bac1",
-    redirect_uri: "openmailbox://oauth",
+    redirect_uri: "puremail://oauth",
     scope: "openid email profile offline_access https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send",
     parameters: &[("prompt", "select_account")],
 };
@@ -36,7 +36,7 @@ const MICROSOFT: Provider = Provider {
 #[cfg(target_os = "android")]
 const GOOGLE_CLIENT: (&str, &str) = (
     "894628345620-57teil6uf23hnhek3in2g82b19b9ieac.apps.googleusercontent.com",
-    "com.soluce.openmailbox:/oauth2redirect",
+    "top.xihale.puremail:/oauth2redirect",
 );
 
 #[cfg(not(target_os = "android"))]

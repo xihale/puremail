@@ -1,0 +1,166 @@
+package top.xihale.puremail.feature.thread
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.LinkInteractionListener
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.fromHtml
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/**
+ * Native Compose renderer for simple rich-text HTML emails (zero WebView overhead).
+ *
+ * Uses [AnnotatedString.fromHtml] with Material 3 typography and link styling,
+ * validates link schemes against [HtmlSafetyPolicy.isAllowedExternalScheme], and
+ * intercepts suspicious/phishing links via [HtmlSafetyPolicy.isSuspiciousLink].
+ */
+@Composable
+fun NativeHtmlBody(
+    html: String,
+    modifier: Modifier = Modifier,
+    onSuspiciousLink: ((displayText: String?, url: String) -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    val linkColor = MaterialTheme.colorScheme.primary
+    val currentOnSuspiciousLink by rememberUpdatedState(onSuspiciousLink)
+    var pendingSuspiciousUrl by remember { mutableStateOf<Pair<String?, String>?>(null) }
+
+    val annotatedText = remember(html, linkColor) {
+        var parsed = AnnotatedString("")
+        val listener = LinkInteractionListener { link ->
+            if (link is LinkAnnotation.Url) {
+                val href = link.url
+                if (!HtmlSafetyPolicy.isAllowedExternalScheme(href)) {
+                    return@LinkInteractionListener
+                }
+                val displayText = parsed
+                    .getLinkAnnotations(0, parsed.length)
+                    .firstOrNull { it.item === link || (it.item as? LinkAnnotation.Url)?.url == href }
+                    ?.let { range -> parsed.text.substring(range.start, range.end) }
+
+                if (HtmlSafetyPolicy.isSuspiciousLink(displayText, href)) {
+                    val callback = currentOnSuspiciousLink
+                    if (callback != null) {
+                        callback(displayText, href)
+                    } else {
+                        pendingSuspiciousUrl = displayText to href
+                    }
+                } else {
+                    openExternalUrl(context, href)
+                }
+            }
+        }
+
+        parsed = AnnotatedString.fromHtml(
+            htmlString = html,
+            linkStyles = TextLinkStyles(
+                style = SpanStyle(
+                    color = linkColor,
+                    textDecoration = TextDecoration.Underline,
+                ),
+            ),
+            linkInteractionListener = listener,
+        )
+        val trimmedEnd = parsed.text.indexOfLast { !it.isWhitespace() } + 1
+        if (trimmedEnd < parsed.length) {
+            parsed = parsed.subSequence(0, trimmedEnd)
+        }
+        parsed
+    }
+
+    SelectionContainer(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Text(
+            text = annotatedText,
+            style = MaterialTheme.typography.bodyMedium.copy(
+                fontSize = 15.5.sp,
+                lineHeight = 24.sp,
+            ),
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+
+    val suspicious = pendingSuspiciousUrl
+    if (suspicious != null) {
+        val (displayText, targetUrl) = suspicious
+        SuspiciousLinkDialog(
+            displayText = displayText,
+            targetUrl = targetUrl,
+            onConfirm = {
+                pendingSuspiciousUrl = null
+                openExternalUrl(context, targetUrl)
+            },
+            onDismiss = { pendingSuspiciousUrl = null },
+        )
+    }
+}
+
+@Composable
+internal fun SuspiciousLinkDialog(
+    displayText: String?,
+    targetUrl: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Suspicious link") },
+        text = {
+            Text(
+                text = buildString {
+                    append("This link points to a different or obfuscated destination:\n\n")
+                    if (!displayText.isNullOrBlank()) {
+                        append("Shown: ")
+                        append(displayText)
+                        append("\n")
+                    }
+                    append("Actual: ")
+                    append(targetUrl)
+                },
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text("Open anyway")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+    )
+}
+
+internal fun openExternalUrl(context: Context, url: String) {
+    runCatching {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(intent)
+    }
+}

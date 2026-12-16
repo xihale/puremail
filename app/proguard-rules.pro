@@ -23,14 +23,14 @@
 -keepclasseswithmembers class kotlinx.serialization.json.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
--keep,includedescriptorclasses class com.soluce.openmailbox.**$$serializer { *; }
--keepclassmembers class com.soluce.openmailbox.** {
+-keep,includedescriptorclasses class top.xihale.puremail.**$$serializer { *; }
+-keepclassmembers class top.xihale.puremail.** {
     *** Companion;
 }
--keepclasseswithmembers class com.soluce.openmailbox.** {
+-keepclasseswithmembers class top.xihale.puremail.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
--keep @kotlinx.serialization.Serializable class com.soluce.openmailbox.** { *; }
+-keep @kotlinx.serialization.Serializable class top.xihale.puremail.** { *; }
 
 # --- Kotlin Coroutines ---
 -keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}

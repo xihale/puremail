@@ -5,7 +5,7 @@
 # Usage: tools/android-benchmark.sh [launches] [flings]
 set -euo pipefail
 
-package=com.soluce.openmailbox
+package=top.xihale.puremail
 launches="${1:-10}"
 flings="${2:-40}"
 
@@ -21,7 +21,7 @@ done
 sorted=($(printf '%s\n' "${cold_starts[@]}" | sort -n))
 echo "Cold start to first frame: median ${sorted[$((launches / 2))]} ms, best ${sorted[0]} ms, worst ${sorted[${#sorted[@]}-1]} ms"
 
-adb shell am start -W -a android.intent.action.VIEW -d "openmailbox://mailbox/unified" "$package" > /dev/null
+adb shell am start -W -a android.intent.action.VIEW -d "puremail://mailbox/unified" "$package" > /dev/null
 sleep 3
 adb shell dumpsys gfxinfo "$package" reset > /dev/null
 x=$((width / 2))

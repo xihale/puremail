@@ -26,6 +26,6 @@ buildCache {
     }
 }
 
-rootProject.name = "OpenMailbox"
+rootProject.name = "PureMail"
 include(":core-bridge")
 include(":app")

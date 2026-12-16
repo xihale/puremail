@@ -1153,7 +1153,7 @@ fn an_account_signs_in_again_where_it_first_signed_in() {
     assert!(server.url.starts_with("https://mail.example.org/login?"));
     assert_eq!(query(&server.url)["client_id"], "swc1.abc");
     assert_eq!(query(&server.url)["login_hint"], "server@example.com");
-    assert_eq!(server.redirect_uri, "com.soluce.openmailbox:/oauth");
+    assert_eq!(server.redirect_uri, "top.xihale.puremail:/oauth");
 
     let microsoft = engine.begin_account_sign_in("microsoft").unwrap();
     assert!(
@@ -1175,14 +1175,14 @@ fn an_oauth_sign_in_only_accepts_the_answer_to_its_own_request() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let engine = Engine::open(&directory, runtime.handle().clone()).unwrap();
     assert!(matches!(
-        runtime.block_on(engine.add_oauth_account("openmailbox://oauth?code=x&state=y", "")),
+        runtime.block_on(engine.add_oauth_account("puremail://oauth?code=x&state=y", "")),
         Err(Error::InvalidInput(_))
     ));
     engine
         .begin_sign_in(Authentication::Microsoft, None)
         .unwrap();
     assert!(matches!(
-        runtime.block_on(engine.add_oauth_account("openmailbox://oauth?code=x&state=forged", "")),
+        runtime.block_on(engine.add_oauth_account("puremail://oauth?code=x&state=forged", "")),
         Err(Error::InvalidInput(_))
     ));
     assert!(engine.list_accounts().unwrap().is_empty());

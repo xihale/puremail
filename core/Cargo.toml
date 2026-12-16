@@ -6,6 +6,9 @@ members = ["crates/*"]
 version = "0.1.0"
 edition = "2024"
 license = "AGPL-3.0-only"
+authors = ["xihale", "Charles Gauthereau", "Soluce Technologies"]
+repository = "https://github.com/xihale/puremail"
+description = "PureMail Rust mail core (derived from OpenMailbox by Charles Gauthereau & Soluce Technologies)"
 
 [workspace.dependencies]
 mail-model = { path = "crates/mail-model" }

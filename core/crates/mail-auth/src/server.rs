@@ -3,7 +3,7 @@ use std::time::Duration;
 use mail_model::{Error, OAuthServer, Result};
 use serde::Deserialize;
 
-pub const REDIRECT_URI: &str = "com.soluce.openmailbox:/oauth";
+pub const REDIRECT_URI: &str = "top.xihale.puremail:/oauth";
 pub const MAIL_SCOPE: &str = "urn:ietf:params:oauth:scope:mail openid offline_access";
 const MAIL_SCOPE_NAME: &str = "urn:ietf:params:oauth:scope:mail";
 const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
@@ -137,7 +137,7 @@ fn registration_body() -> serde_json::Value {
         "grant_types": ["authorization_code", "refresh_token"],
         "response_types": ["code"],
         "scope": MAIL_SCOPE,
-        "client_name": "Open Mailbox",
+        "client_name": "PureMail",
     })
 }
 

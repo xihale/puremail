@@ -1,0 +1,55 @@
+PureMail
+Copyright (C) 2026 xihale
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as published by
+the Free Software Foundation, version 3 of the License (GNU AGPL-3.0-only).
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program in the root LICENSE file (and core/LICENSE).
+If not, see <https://www.gnu.org/licenses/agpl-3.0.html>.
+
+================================================================================
+MODIFICATION NOTICE (GNU AGPL-3.0-only §5(a))
+================================================================================
+
+PureMail (top.xihale.puremail, v0.1.0) is a modified derivative work based on
+OpenMailbox.
+
+Date of modifications: 2026-12-16
+Modified by: xihale
+
+Summary of major modifications from upstream OpenMailbox:
+  - Replaced the cross-platform React Native / Expo frontend with a pure
+    Android-native Jetpack Compose and Material 3 Expressive UI.
+  - Removed iOS, React Native, and Expo targets and dependencies.
+  - Targeted Android arm64-v8a with 16 KB ELF page-size alignment.
+  - Added encrypted `.ombak` account and configuration backup & restore.
+  - Added biometric app lock protection.
+  - Added automatic OTP / verification-code extraction in the inbox and reader.
+  - Migrated HTML/CSS email sanitization to standard `ammonia`, `cssparser`,
+    and `html5ever` crates in the Rust core.
+  - Applied startup, rendering, and binary-size optimizations across Android
+    and Rust layers.
+  - Rebranded application identifiers, OAuth custom URI schemes, and metadata
+    to PureMail (`top.xihale.puremail`).
+
+================================================================================
+UPSTREAM ATTRIBUTION & COPYRIGHT RETENTION (GNU AGPL-3.0-only §4, §5(b)-(d), §6)
+================================================================================
+
+This project incorporates and derives from OpenMailbox:
+
+  Project:    OpenMailbox
+  Copyright:  Copyright (C) Charles Gauthereau & Soluce Technologies
+  Upstream:   https://github.com/SoluceTechnologies/openmailbox
+  Website:    https://openmailbox.eu
+  License:    GNU Affero General Public License v3.0 only (AGPL-3.0-only)
+
+All original copyright notices, license notices, and warranty disclaimers from
+upstream OpenMailbox are retained in full under GNU AGPL-3.0-only.

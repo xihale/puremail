@@ -14,20 +14,20 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application
-        android:name=".OpenMailboxApp"
+        android:name=".PureMailApp"
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
-        android:theme="@style/Theme.OpenMailbox">
+        android:theme="@style/Theme.PureMail">
 
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
-            android:theme="@style/Theme.OpenMailbox.Starting"
+            android:theme="@style/Theme.PureMail.Starting"
             android:windowSoftInputMode="adjustResize">
 
             <intent-filter>
@@ -40,8 +40,8 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="openmailbox" />
-                <data android:scheme="com.soluce.openmailbox" />
+                <data android:scheme="puremail" />
+                <data android:scheme="top.xihale.puremail" />
                 <data android:scheme="com.googleusercontent.apps.894628345620-n02dmit6km3lipioghk4r6unjnmr5l98" />
             </intent-filter>
 
@@ -68,7 +68,7 @@
         </activity>
 
         <!-- Disable automatic WorkManager and EmojiCompat startup initializers;
-             WorkManager initializes lazily via Configuration.Provider on OpenMailboxApp. -->
+             WorkManager initializes lazily via Configuration.Provider on PureMailApp. -->
         <provider
             android:name="androidx.startup.InitializationProvider"
             android:authorities="${applicationId}.androidx-startup"
