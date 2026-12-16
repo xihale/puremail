@@ -185,7 +185,7 @@ class NotificationHelper(private val context: Context) {
             }
         }
         val builder = NotificationCompat.Builder(appContext, CHANNEL_NEW_MAIL)
-            .setSmallIcon(R.drawable.ic_notification)
+            .setSmallIcon(R.drawable.ic_stat_puremail)
             .setContentTitle(sender)
             .setContentText(contentText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
@@ -336,7 +336,7 @@ class NotificationHelper(private val context: Context) {
         )
 
         val builder = NotificationCompat.Builder(appContext, CHANNEL_NEW_MAIL)
-            .setSmallIcon(R.drawable.ic_notification)
+            .setSmallIcon(R.drawable.ic_stat_puremail)
             .setContentTitle(summaryTitle)
             .setContentText(summaryText)
             .setStyle(inboxStyle)
@@ -364,7 +364,7 @@ class NotificationHelper(private val context: Context) {
     private fun buildPublicRedactedNotification(count: Int): Notification {
         val appName = appContext.getString(R.string.app_name)
         return NotificationCompat.Builder(appContext, CHANNEL_NEW_MAIL)
-            .setSmallIcon(R.drawable.ic_notification)
+            .setSmallIcon(R.drawable.ic_stat_puremail)
             .setContentTitle(NotificationPolicy.redactedTitle(appName))
             .setContentText(NotificationPolicy.redactedText(count))
             .setCategory(NotificationCompat.CATEGORY_EMAIL)
@@ -396,7 +396,7 @@ class NotificationHelper(private val context: Context) {
         )
 
         val notification = NotificationCompat.Builder(appContext, CHANNEL_REMINDERS)
-            .setSmallIcon(R.drawable.ic_notification)
+            .setSmallIcon(R.drawable.ic_stat_puremail)
             .setContentTitle("Reminder: $sender")
             .setContentText(subject.ifBlank { appContext.getString(R.string.no_subject) })
             .setCategory(NotificationCompat.CATEGORY_REMINDER)

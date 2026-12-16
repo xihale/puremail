@@ -52,6 +52,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -102,6 +103,8 @@ fun BackupSettingsScreen(
     secretStore: SecretStore,
     onNavigateBack: () -> Unit,
     onOpenAddAccount: (EmailProvider) -> Unit = {},
+    fromOnboarding: Boolean = false,
+    onRestoreCompletedWithAccounts: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -168,6 +171,14 @@ fun BackupSettingsScreen(
         showImportPassphraseDialog = true
     }
 
+    var autoLaunchedImport by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(fromOnboarding) {
+        if (fromOnboarding && !autoLaunchedImport) {
+            autoLaunchedImport = true
+            openDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*"))
+        }
+    }
+
     val passphrasesMatch = exportPassphrase.isNotEmpty() && exportPassphrase == confirmPassphrase
     val canExport = passphrasesMatch && !isExporting && !isImporting
 
@@ -182,9 +193,22 @@ fun BackupSettingsScreen(
         topBar = {
             TopAppBar(
                 scrollBehavior = scrollBehavior,
-                title = { Text("Backup & Restore", style = MaterialTheme.typography.titleLarge) },
+                title = {
+                    Text(
+                        text = if (fromOnboarding) "Import Backup" else "Backup & Restore",
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                },
                 navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
+                    IconButton(
+                        onClick = {
+                            if (fromOnboarding && accounts.isNotEmpty() && onRestoreCompletedWithAccounts != null) {
+                                onRestoreCompletedWithAccounts()
+                            } else {
+                                onNavigateBack()
+                            }
+                        },
+                    ) {
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                     }
                 },
@@ -203,12 +227,13 @@ fun BackupSettingsScreen(
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState()),
         ) {
-            // --- Export Card ---
-            SectionHeader("Export encrypted backup")
-            SectionCard(
-                itemCount = 2,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) { index ->
+            // --- Export Card (hidden during initial Onboarding restore when no accounts exist) ---
+            if (!fromOnboarding || accounts.isNotEmpty()) {
+                SectionHeader("Export encrypted backup")
+                SectionCard(
+                    itemCount = 2,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) { index ->
                 when (index) {
                     0 -> SectionItem(
                         title = "Include account passwords",
@@ -339,6 +364,7 @@ fun BackupSettingsScreen(
                     }
                 }
             }
+            }
 
             // --- Import Card ---
             SectionHeader("Restore from backup")
@@ -389,6 +415,11 @@ fun BackupSettingsScreen(
                             }
                         },
                         onDismiss = { importResult = null },
+                        onContinueToInbox = if (accounts.isNotEmpty() && onRestoreCompletedWithAccounts != null) {
+                            onRestoreCompletedWithAccounts
+                        } else {
+                            null
+                        },
                     )
                 }
             }
@@ -619,7 +650,12 @@ fun BackupSettingsScreen(
                             previewState = null
                             outcome.onSuccess { res ->
                                 importResult = res
-                                snackbarHostState.showSnackbar("Backup restore complete.")
+                                val hasRestoredAccounts = mailRepository.accounts.value.isNotEmpty()
+                                if (hasRestoredAccounts && res.oauthHints.isEmpty() && onRestoreCompletedWithAccounts != null) {
+                                    onRestoreCompletedWithAccounts()
+                                } else {
+                                    snackbarHostState.showSnackbar("Backup restore complete.")
+                                }
                             }.onFailure { err ->
                                 snackbarHostState.showSnackbar(err.message ?: "Restore failed.")
                             }
@@ -653,6 +689,7 @@ private fun ImportResultSummaryContent(
     result: BackupImportResult,
     onSignInOAuth: (OAuthAccountHint) -> Unit,
     onDismiss: () -> Unit,
+    onContinueToInbox: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -732,10 +769,16 @@ private fun ImportResultSummaryContent(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End,
+            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm, Alignment.End),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             TextButton(onClick = onDismiss) {
                 Text("Dismiss")
+            }
+            if (onContinueToInbox != null) {
+                Button(onClick = onContinueToInbox) {
+                    Text("Continue to Inbox")
+                }
             }
         }
     }

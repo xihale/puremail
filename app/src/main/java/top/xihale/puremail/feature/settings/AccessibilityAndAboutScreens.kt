@@ -1,6 +1,5 @@
 package top.xihale.puremail.feature.settings
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -8,7 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -18,7 +16,6 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.MarkEmailRead
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Vibration
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -26,7 +23,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -43,8 +39,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import top.xihale.puremail.BuildConfig
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
-import top.xihale.puremail.theme.BrandCerulean
 import top.xihale.puremail.theme.OpenMailboxSpacing
+import top.xihale.puremail.ui.components.PureMailLogo
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
@@ -184,20 +180,10 @@ fun AboutSettingsScreen(
         ) {
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.lg))
 
-            Surface(
-                modifier = Modifier.size(68.dp),
-                shape = MaterialTheme.shapes.extraLarge,
-                color = MaterialTheme.colorScheme.primaryContainer,
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.MarkEmailRead,
-                        contentDescription = null,
-                        tint = BrandCerulean,
-                        modifier = Modifier.size(34.dp),
-                    )
-                }
-            }
+            PureMailLogo(
+                size = 68.dp,
+                contentDescription = "PureMail",
+            )
 
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.md))
 

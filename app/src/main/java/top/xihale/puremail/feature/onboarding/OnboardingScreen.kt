@@ -26,9 +26,10 @@ import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Mail
-import androidx.compose.material.icons.rounded.MarkEmailRead
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.WorkOutline
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -44,8 +45,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import top.xihale.puremail.feature.accounts.EmailProvider
-import top.xihale.puremail.theme.BrandCerulean
 import top.xihale.puremail.theme.OpenMailboxSpacing
+import top.xihale.puremail.ui.components.PureMailLogo
 
 /**
  * Minimalist Material 3 Expressive welcome & provider selection screen
@@ -54,6 +55,7 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 @Composable
 fun OnboardingScreen(
     onSelectProvider: (EmailProvider) -> Unit,
+    onImportBackup: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Scaffold(
@@ -72,21 +74,11 @@ fun OnboardingScreen(
         ) {
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.lg))
 
-            // Centered cerulean envelope emblem
-            Surface(
-                modifier = Modifier.size(76.dp),
-                shape = MaterialTheme.shapes.extraLarge,
-                color = MaterialTheme.colorScheme.primaryContainer,
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Rounded.MarkEmailRead,
-                        contentDescription = null,
-                        tint = BrandCerulean,
-                        modifier = Modifier.size(38.dp),
-                    )
-                }
-            }
+            // Unified MD3 PureMail brand emblem
+            PureMailLogo(
+                size = 76.dp,
+                contentDescription = "PureMail",
+            )
 
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xl))
 
@@ -119,6 +111,22 @@ fun OnboardingScreen(
                         onClick = { onSelectProvider(provider) },
                     )
                 }
+            }
+
+            Spacer(modifier = Modifier.height(OpenMailboxSpacing.lg))
+
+            FilledTonalButton(
+                onClick = onImportBackup,
+                shape = CircleShape,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Restore,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
+                Text(text = "Import backup (.ombak)")
             }
 
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xl))

@@ -64,6 +64,7 @@ import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
+import top.xihale.puremail.ui.components.PureMailLogo
 
 /**
  * Material 3 Expressive Navigation Drawer listing Unified Inbox, collapsible
@@ -305,11 +306,17 @@ private fun DrawerHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(
-            text = "PureMail",
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+        ) {
+            PureMailLogo(size = 30.dp)
+            Text(
+                text = "PureMail",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+        }
         SyncStatusPill(state = aggregateStatus)
     }
 }

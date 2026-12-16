@@ -130,7 +130,9 @@ sealed interface Route {
     data object SettingsAccessibility : Route
 
     @Serializable
-    data object SettingsBackup : Route
+    data class SettingsBackup(
+        val fromOnboarding: Boolean = false,
+    ) : Route
 
     @Serializable
     data object SettingsSecurity : Route
@@ -248,6 +250,9 @@ fun PureMailNavGraph(
             OnboardingScreen(
                 onSelectProvider = { provider ->
                     navController.navigate(Route.AddAccount(provider.name))
+                },
+                onImportBackup = {
+                    navController.navigate(Route.SettingsBackup(fromOnboarding = true))
                 },
             )
         }
@@ -482,7 +487,7 @@ fun PureMailNavGraph(
                 onOpenReading = { navController.navigate(Route.SettingsReading) },
                 onOpenNotifications = { navController.navigate(Route.SettingsNotifications) },
                 onOpenAccessibility = { navController.navigate(Route.SettingsAccessibility) },
-                onOpenBackup = { navController.navigate(Route.SettingsBackup) },
+                onOpenBackup = { navController.navigate(Route.SettingsBackup()) },
                 onOpenSecurity = { navController.navigate(Route.SettingsSecurity) },
                 onOpenAbout = { navController.navigate(Route.SettingsAbout) },
             )
@@ -566,14 +571,26 @@ fun PureMailNavGraph(
             )
         }
 
-        composable<Route.SettingsBackup> {
+        composable<Route.SettingsBackup> { entry ->
+            val route = entry.toRoute<Route.SettingsBackup>()
             BackupSettingsScreen(
                 mailRepository = mailRepository,
                 settingsRepository = settingsRepository,
                 secretStore = resolvedSecretStore,
+                fromOnboarding = route.fromOnboarding,
                 onNavigateBack = { navController.popBackStack() },
                 onOpenAddAccount = { provider ->
                     navController.navigate(Route.AddAccount(provider.name))
+                },
+                onRestoreCompletedWithAccounts = if (route.fromOnboarding) {
+                    {
+                        navController.navigate(Route.Mailbox) {
+                            popUpTo(0) { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    }
+                } else {
+                    null
                 },
             )
         }

@@ -135,7 +135,7 @@ class PushService : Service() {
             )
 
             val notification = NotificationCompat.Builder(appContext, channelId)
-                .setSmallIcon(R.drawable.ic_notification)
+                .setSmallIcon(R.drawable.ic_stat_puremail)
                 .setContentTitle(PushPreferences.title(appContext))
                 .setContentText(PushPreferences.stoppedText(appContext))
                 .setAutoCancel(true)
@@ -171,7 +171,7 @@ class PushService : Service() {
             )
 
             return NotificationCompat.Builder(context, NotificationHelper.CHANNEL_PUSH_SERVICE)
-                .setSmallIcon(R.drawable.ic_notification)
+                .setSmallIcon(R.drawable.ic_stat_puremail)
                 .setContentTitle(PushPreferences.title(context))
                 .setContentText(PushPreferences.text(context))
                 .setCategory(NotificationCompat.CATEGORY_SERVICE)
