@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
@@ -81,13 +82,28 @@ class NotificationHelper(private val context: Context) {
         settings: UserSettings,
         currentHour: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
     ) {
-        if (!settings.notificationsEnabled || !hasNotificationPermission()) return
+        if (!settings.notificationsEnabled || !hasNotificationPermission()) {
+            Log.w(
+                TAG,
+                "Skipping ${messages.size} new mail notification(s): " +
+                    "enabled=${settings.notificationsEnabled}, permission=${hasNotificationPermission()}",
+            )
+            return
+        }
         ensureChannels()
 
         val eligible = messages.filter { msg ->
             NotificationPolicy.shouldNotifyAccount(msg.email.accountId, msg.category, settings)
         }
-        if (eligible.isEmpty()) return
+        if (eligible.isEmpty()) {
+            Log.i(
+                TAG,
+                "Filtered out all ${messages.size} new mail(s) by category/silence policy " +
+                    "(categories=${messages.map { it.category }}, allowed=${settings.notificationCategories})",
+            )
+            return
+        }
+        Log.i(TAG, "Posting ${eligible.size} new mail notification(s)")
 
         val silent = NotificationPolicy.isSilentNow(settings, currentHour)
         val grouped: Map<String, List<NewMessage>> = if (settings.notificationGroupByAccount) {
@@ -426,6 +442,7 @@ class NotificationHelper(private val context: Context) {
     }
 
     companion object {
+        private const val TAG = "NotificationHelper"
         const val CHANNEL_NEW_MAIL = "new-mail"
         const val CHANNEL_PUSH_SERVICE = "push-service"
         const val CHANNEL_REMINDERS = "reminders"

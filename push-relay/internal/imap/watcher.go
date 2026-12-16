@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Package imap maintains persistent go-imap/v2 IDLE sessions and emits zero-knowledge
-// wake-up events whenever new mail arrives in a watched mailbox.
+// Package imap maintains persistent go-imap/v2 sessions (IDLE when supported, or
+// 15-second NOOP+STATUS polling fallback on servers like QQ Mail that do not advertise IDLE)
+// and emits zero-knowledge wake-up events whenever new mail arrives in a watched mailbox.
 package imap
 
 import (
@@ -14,14 +15,19 @@ import (
 	"sync"
 	"time"
 
+	goimap "github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
 	"github.com/xihale/puremail-push-relay/internal/relay"
 )
 
 const (
-	defaultIdleRefresh = 20 * time.Minute // RFC 2177 recommends < 29 minutes
-	initialBackoff     = 2 * time.Second
-	maxBackoff         = 60 * time.Second
+	defaultIdleRefresh  = 15 * time.Minute // RFC 2177 recommends < 29 minutes
+	defaultPollInterval = 15 * time.Second // Fallback poll interval when server lacks IDLE
+	dialTimeout         = 15 * time.Second
+	stepTimeout         = 20 * time.Second
+	pollCmdTimeout      = 15 * time.Second
+	initialBackoff      = 2 * time.Second
+	maxBackoff          = 60 * time.Second
 )
 
 // AccountSpec describes an IMAP account watched by the self-hosted relay.
@@ -36,21 +42,23 @@ type AccountSpec struct {
 	Mailbox   string // defaults to "INBOX"
 }
 
-// WakeupHandler is invoked whenever an IMAP IDLE session observes a new message.
+// WakeupHandler is invoked whenever an IMAP session observes a new message.
 type WakeupHandler func(ctx context.Context, payload relay.WakeupPayload) error
 
-// AccountWatcher maintains a persistent IMAP IDLE connection for one account.
+// AccountWatcher maintains a persistent IMAP connection for one account.
 type AccountWatcher interface {
 	Watch(ctx context.Context, spec AccountSpec, onWakeup WakeupHandler) error
 }
 
-// IDLEWatcher implements AccountWatcher using github.com/emersion/go-imap/v2.
+// IDLEWatcher implements AccountWatcher using github.com/emersion/go-imap/v2 with
+// automatic fallback to NOOP + STATUS polling when IDLE is unsupported.
 type IDLEWatcher struct {
-	IdleRefresh time.Duration
+	IdleRefresh  time.Duration
+	PollInterval time.Duration
 }
 
-// Watch connects to the IMAP server, enters IDLE on INBOX, refreshes every 20 minutes,
-// and reconnects with exponential backoff until ctx is canceled.
+// Watch connects to the IMAP server, enters IDLE (or 15s NOOP+STATUS polling if IDLE is
+// unsupported), and reconnects with exponential backoff until ctx is canceled.
 func (w IDLEWatcher) Watch(ctx context.Context, spec AccountSpec, onWakeup WakeupHandler) error {
 	mailbox := strings.TrimSpace(spec.Mailbox)
 	if mailbox == "" {
@@ -68,6 +76,10 @@ func (w IDLEWatcher) Watch(ctx context.Context, spec AccountSpec, onWakeup Wakeu
 	if refreshInterval <= 0 {
 		refreshInterval = defaultIdleRefresh
 	}
+	pollInterval := w.PollInterval
+	if pollInterval <= 0 {
+		pollInterval = defaultPollInterval
+	}
 
 	backoff := initialBackoff
 	for {
@@ -75,7 +87,7 @@ func (w IDLEWatcher) Watch(ctx context.Context, spec AccountSpec, onWakeup Wakeu
 			return nil
 		}
 
-		connected, err := w.runSession(ctx, spec, mailbox, port, refreshInterval, onWakeup)
+		connected, err := w.runSession(ctx, spec, mailbox, port, refreshInterval, pollInterval, onWakeup)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -100,23 +112,40 @@ func (w IDLEWatcher) Watch(ctx context.Context, spec AccountSpec, onWakeup Wakeu
 	}
 }
 
+func dialIPv4Preferred(ctx context.Context, addr string) (net.Conn, error) {
+	dialer := &net.Dialer{
+		Timeout:   dialTimeout,
+		KeepAlive: 30 * time.Second,
+	}
+	dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
+	defer cancel()
+
+	// Prefer IPv4 first to avoid stalled IPv6 routes on some VPSes (e.g. imap.qq.com AAAA).
+	if conn, err := dialer.DialContext(dialCtx, "tcp4", addr); err == nil {
+		return conn, nil
+	}
+	return dialer.DialContext(dialCtx, "tcp", addr)
+}
+
 func (w IDLEWatcher) runSession(
 	ctx context.Context,
 	spec AccountSpec,
 	mailbox string,
 	port int,
 	refreshInterval time.Duration,
+	pollInterval time.Duration,
 	onWakeup WakeupHandler,
 ) (bool, error) {
 	addr := net.JoinHostPort(spec.Host, strconv.Itoa(port))
 	updates := make(chan uint32, 16)
 
+	tlsCfg := &tls.Config{
+		ServerName: spec.Host,
+		MinVersion: tls.VersionTLS12,
+	}
 	options := &imapclient.Options{
-		TLSConfig: &tls.Config{
-			ServerName: spec.Host,
-			MinVersion: tls.VersionTLS12,
-		},
-		Dialer: &net.Dialer{Timeout: 20 * time.Second},
+		TLSConfig: tlsCfg,
+		Dialer:    &net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second},
 		UnilateralDataHandler: &imapclient.UnilateralDataHandler{
 			Mailbox: func(data *imapclient.UnilateralDataMailbox) {
 				if data != nil && data.NumMessages != nil {
@@ -131,42 +160,165 @@ func (w IDLEWatcher) runSession(
 
 	var (
 		client *imapclient.Client
+		conn   net.Conn
 		err    error
 	)
+
 	switch strings.ToLower(strings.TrimSpace(spec.TLSMode)) {
 	case "starttls":
 		client, err = imapclient.DialStartTLS(addr, options)
+		if err != nil {
+			return false, fmt.Errorf("dial starttls %s: %w", addr, err)
+		}
 	case "none":
-		client, err = imapclient.DialInsecure(addr, options)
+		conn, err = dialIPv4Preferred(ctx, addr)
+		if err != nil {
+			return false, fmt.Errorf("dial tcp %s: %w", addr, err)
+		}
+		_ = conn.SetDeadline(time.Now().Add(stepTimeout))
+		client = imapclient.New(conn, options)
 	default:
-		client, err = imapclient.DialTLS(addr, options)
-	}
-	if err != nil {
-		return false, fmt.Errorf("dial %s: %w", addr, err)
+		rawConn, dialErr := dialIPv4Preferred(ctx, addr)
+		if dialErr != nil {
+			return false, fmt.Errorf("dial tls %s: %w", addr, dialErr)
+		}
+		tlsConn := tls.Client(rawConn, tlsCfg)
+		hsCtx, hsCancel := context.WithTimeout(ctx, dialTimeout)
+		hsErr := tlsConn.HandshakeContext(hsCtx)
+		hsCancel()
+		if hsErr != nil {
+			_ = rawConn.Close()
+			return false, fmt.Errorf("tls handshake %s: %w", addr, hsErr)
+		}
+		conn = tlsConn
+		_ = conn.SetDeadline(time.Now().Add(stepTimeout))
+		client = imapclient.New(conn, options)
 	}
 	defer client.Close()
 
+	remoteStr := addr
+	if conn != nil {
+		remoteStr = conn.RemoteAddr().String()
+	}
+	log.Printf("imap watcher [%s/%s]: dialed (%s)", spec.AccountID, spec.Host, remoteStr)
+
+	setStepDeadline := func(d time.Duration) {
+		if conn != nil {
+			if d > 0 {
+				_ = conn.SetDeadline(time.Now().Add(d))
+			} else {
+				_ = conn.SetDeadline(time.Time{})
+			}
+		}
+	}
+
+	setStepDeadline(stepTimeout)
 	if err := client.Login(spec.Username, spec.Password).Wait(); err != nil {
 		return false, fmt.Errorf("login: %w", err)
 	}
+	log.Printf("imap watcher [%s/%s]: logged in", spec.AccountID, spec.Host)
 
+	setStepDeadline(stepTimeout)
+	caps := client.Caps()
+	hasIdle := caps != nil && caps.Has(goimap.CapIdle)
+
+	setStepDeadline(stepTimeout)
 	selectData, err := client.Select(mailbox, nil).Wait()
 	if err != nil {
 		return false, fmt.Errorf("select %s: %w", mailbox, err)
 	}
+	setStepDeadline(0)
 
 	lastCount := selectData.NumMessages
-	log.Printf("imap watcher [%s/%s]: IDLE started on %s (messages=%d)", spec.AccountID, spec.Host, mailbox, lastCount)
+	lastUIDNext := selectData.UIDNext
+	log.Printf(
+		"imap watcher [%s/%s]: selected %s (messages=%d, uidnext=%d, idle=%v)",
+		spec.AccountID,
+		spec.Host,
+		mailbox,
+		lastCount,
+		lastUIDNext,
+		hasIdle,
+	)
 
+	fireWakeup := func(uid uint32) {
+		payload := relay.WakeupPayload{
+			AccountID: spec.AccountID,
+			Mailbox:   mailbox,
+			UID:       uid,
+			Timestamp: time.Now().Unix(),
+		}
+		go func(p relay.WakeupPayload) {
+			wakeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			defer cancel()
+			if err := onWakeup(wakeCtx, p); err != nil {
+				log.Printf("imap watcher [%s]: wakeup delivery error: %v", spec.AccountID, err)
+			}
+		}(payload)
+	}
+
+	if hasIdle {
+		fallback, err := w.runIdleLoop(
+			ctx,
+			client,
+			spec,
+			mailbox,
+			refreshInterval,
+			updates,
+			&lastCount,
+			setStepDeadline,
+			fireWakeup,
+		)
+		if !fallback {
+			return true, err
+		}
+		log.Printf("imap watcher [%s/%s]: IDLE unavailable (%v), falling back to %s NOOP+STATUS polling", spec.AccountID, spec.Host, err, pollInterval)
+	} else {
+		log.Printf("imap watcher [%s/%s]: server does not advertise IDLE; using %s NOOP+STATUS polling", spec.AccountID, spec.Host, pollInterval)
+	}
+
+	err = w.runPollLoop(
+		ctx,
+		client,
+		mailbox,
+		pollInterval,
+		updates,
+		&lastCount,
+		&lastUIDNext,
+		setStepDeadline,
+		fireWakeup,
+	)
+	return true, err
+}
+
+func (w IDLEWatcher) runIdleLoop(
+	ctx context.Context,
+	client *imapclient.Client,
+	spec AccountSpec,
+	mailbox string,
+	refreshInterval time.Duration,
+	updates <-chan uint32,
+	lastCount *uint32,
+	setDeadline func(time.Duration),
+	fireWakeup func(uid uint32),
+) (fallbackToPoll bool, err error) {
+	idleEnteredOnce := false
 	for {
 		if ctx.Err() != nil {
-			return true, nil
+			return false, nil
 		}
 
+		setDeadline(stepTimeout)
 		idleCmd, err := client.Idle()
 		if err != nil {
-			return true, fmt.Errorf("start idle: %w", err)
+			setDeadline(0)
+			if !idleEnteredOnce {
+				return true, fmt.Errorf("start idle: %w", err)
+			}
+			return false, fmt.Errorf("start idle: %w", err)
 		}
+		setDeadline(0)
+		idleEnteredOnce = true
 
 		idleDone := make(chan error, 1)
 		go func() {
@@ -183,55 +335,110 @@ func (w IDLEWatcher) runSession(
 				refreshTimer.Stop()
 				_ = idleCmd.Close()
 				<-idleDone
-				return true, nil
+				return false, nil
 
 			case err := <-idleDone:
 				refreshTimer.Stop()
 				if err != nil {
-					return true, fmt.Errorf("idle ended: %w", err)
+					return false, fmt.Errorf("idle ended: %w", err)
 				}
 				break idleLoop
 
 			case <-refreshTimer.C:
 				refreshNeeded = true
+				setDeadline(stepTimeout)
 				_ = idleCmd.Close()
-				if err := <-idleDone; err != nil {
-					return true, fmt.Errorf("idle refresh close: %w", err)
+				err := <-idleDone
+				setDeadline(0)
+				if err != nil {
+					return false, fmt.Errorf("idle refresh close: %w", err)
 				}
 				break idleLoop
 
 			case count := <-updates:
-				if count > lastCount {
-					lastCount = count
-					payload := relay.WakeupPayload{
-						AccountID: spec.AccountID,
-						Mailbox:   mailbox,
-						UID:       0,
-						Timestamp: time.Now().Unix(),
-					}
-					go func(p relay.WakeupPayload) {
-						wakeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-						defer cancel()
-						if err := onWakeup(wakeCtx, p); err != nil {
-							log.Printf("imap watcher [%s]: wakeup delivery error: %v", spec.AccountID, err)
-						}
-					}(payload)
-				} else if count < lastCount {
-					lastCount = count
+				if count > *lastCount {
+					*lastCount = count
+					fireWakeup(0)
+				} else if count < *lastCount {
+					*lastCount = count
 				}
 			}
 		}
 
 		if refreshNeeded {
-			// Periodic NOOP keeps NAT/firewalls alive between IDLE cycles.
-			if err := client.Noop().Wait(); err != nil {
-				return true, fmt.Errorf("noop after idle refresh: %w", err)
+			setDeadline(pollCmdTimeout)
+			noopErr := client.Noop().Wait()
+			setDeadline(0)
+			if noopErr != nil {
+				return false, fmt.Errorf("noop after idle refresh: %w", noopErr)
 			}
 		}
 	}
 }
 
-// Manager coordinates per-user IMAP IDLE watcher goroutines.
+func (w IDLEWatcher) runPollLoop(
+	ctx context.Context,
+	client *imapclient.Client,
+	mailbox string,
+	pollInterval time.Duration,
+	updates <-chan uint32,
+	lastCount *uint32,
+	lastUIDNext *goimap.UID,
+	setDeadline func(time.Duration),
+	fireWakeup func(uid uint32),
+) error {
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+
+		case count := <-updates:
+			if count > *lastCount {
+				*lastCount = count
+				fireWakeup(uint32(*lastUIDNext))
+			} else if count < *lastCount {
+				*lastCount = count
+			}
+
+		case <-ticker.C:
+			setDeadline(pollCmdTimeout)
+			if err := client.Noop().Wait(); err != nil {
+				setDeadline(0)
+				return fmt.Errorf("poll noop: %w", err)
+			}
+			statusData, err := client.Status(mailbox, &goimap.StatusOptions{
+				NumMessages: true,
+				UIDNext:     true,
+			}).Wait()
+			setDeadline(0)
+			if err != nil {
+				return fmt.Errorf("poll status %s: %w", mailbox, err)
+			}
+
+			shouldWake := false
+			if statusData.NumMessages != nil {
+				if *statusData.NumMessages > *lastCount {
+					shouldWake = true
+				}
+				*lastCount = *statusData.NumMessages
+			}
+			if statusData.UIDNext > 0 {
+				if *lastUIDNext > 0 && statusData.UIDNext > *lastUIDNext {
+					shouldWake = true
+				}
+				*lastUIDNext = statusData.UIDNext
+			}
+			if shouldWake {
+				fireWakeup(uint32(*lastUIDNext))
+			}
+		}
+	}
+}
+
+// Manager coordinates per-user IMAP watcher goroutines.
 type Manager struct {
 	watcher AccountWatcher
 

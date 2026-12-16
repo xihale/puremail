@@ -1,6 +1,7 @@
 package top.xihale.puremail.push
 
 import android.content.Context
+import android.util.Log
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -32,12 +33,22 @@ class SyncWorker(
                 container.mailRepository.boot()
             }
             val newMessages = container.mailRepository.checkNewMail(budgetMs = 15_000)
+            val settings = container.settingsRepository.settings.value
+            Log.i(
+                TAG,
+                "checkNewMail returned ${newMessages.size} message(s); " +
+                    "notificationsEnabled=${settings.notificationsEnabled}, " +
+                    "hasPermission=${container.notificationHelper.hasNotificationPermission()}",
+            )
             if (newMessages.isNotEmpty()) {
-                val accountsById = container.mailRepository.accounts.value.associateBy { it.id }
+                val accounts = container.mailRepository.accounts.value.ifEmpty {
+                    container.mailRepository.gateway.listAccounts()
+                }
+                val accountsById = accounts.associateBy { it.id }
                 container.notificationHelper.notifyNewMail(
                     messages = newMessages,
                     accounts = accountsById,
-                    settings = container.settingsRepository.settings.value,
+                    settings = settings,
                 )
             }
             container.mailRepository.surfaceDueReminders()
@@ -48,6 +59,7 @@ class SyncWorker(
     }
 
     companion object {
+        private const val TAG = "SyncWorker"
         const val PERIODIC_WORK_NAME = "puremail_periodic_sync"
         const val ONE_TIME_WORK_NAME = "puremail_immediate_sync"
 
