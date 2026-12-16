@@ -13,6 +13,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MarkEmailRead
@@ -61,6 +62,7 @@ fun SettingsScreen(
     onOpenAbout: () -> Unit,
     onOpenBackup: () -> Unit = {},
     onOpenSecurity: () -> Unit = {},
+    onOpenPushRelay: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = viewModel(
         factory = SettingsViewModel.factory(mailRepository, settingsRepository),
@@ -160,7 +162,7 @@ fun SettingsScreen(
 
             SectionHeader(stringResource(R.string.settings_section_preferences))
             SectionCard(
-                itemCount = 3,
+                itemCount = 4,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
@@ -176,11 +178,21 @@ fun SettingsScreen(
                         icon = Icons.Rounded.MarkEmailRead,
                         onClick = onOpenReading,
                     )
-                    else -> SectionItem(
+                    2 -> SectionItem(
                         title = stringResource(R.string.settings_notifications_title),
                         subtitle = notificationsSubtitle,
                         icon = Icons.Rounded.Notifications,
                         onClick = onOpenNotifications,
+                    )
+                    else -> SectionItem(
+                        title = stringResource(R.string.settings_push_relay_title),
+                        subtitle = if (state.settings.pushRelayEnabled && state.settings.pushRelayUrl.isNotBlank()) {
+                            stringResource(R.string.settings_push_relay_subtitle_on, state.settings.pushRelayUrl)
+                        } else {
+                            stringResource(R.string.settings_push_relay_subtitle_off)
+                        },
+                        icon = Icons.Rounded.CloudSync,
+                        onClick = onOpenPushRelay,
                     )
                 }
             }

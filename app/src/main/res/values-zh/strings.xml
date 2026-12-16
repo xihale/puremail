@@ -44,6 +44,38 @@
     <string name="notif_redacted_multiple">%1$d 封新邮件</string>
     <string name="notif_reminder_title">提醒：%1$s</string>
 
+    <!-- Self-Hosted Push Relay -->
+    <string name="settings_push_relay_title">自建推送中转</string>
+    <string name="settings_push_relay_subtitle_off">未配置 · 仅支持用户自部署</string>
+    <string name="settings_push_relay_subtitle_on">已启用 · %1$s</string>
+    <string name="settings_push_relay_notice">PureMail 不提供官方推送服务器。请连接您自行部署的推送中转服务（puremail-pushd），以零知识方式唤醒客户端同步新邮件。</string>
+    <string name="settings_push_relay_section_connection">中转服务器</string>
+    <string name="settings_push_relay_enable_title">启用自建推送中转</string>
+    <string name="settings_push_relay_enable_subtitle">通过您自己的中转服务器接收即时唤醒通知</string>
+    <string name="settings_push_relay_url_label">中转服务器地址</string>
+    <string name="settings_push_relay_url_placeholder">https://push.example.com</string>
+    <string name="settings_push_relay_url_invalid">请使用 https://（本地调试允许 http://localhost）</string>
+    <string name="settings_push_relay_token_label">Bearer Token</string>
+    <string name="settings_push_relay_token_placeholder">可选，填写服务端 AUTH_TOKEN</string>
+    <string name="settings_push_relay_token_show">显示令牌</string>
+    <string name="settings_push_relay_token_hide">隐藏令牌</string>
+    <string name="settings_push_relay_section_transport">传输模式</string>
+    <string name="settings_push_relay_mode_unified_push">UnifiedPush</string>
+    <string name="settings_push_relay_mode_unified_push_desc">通过本地 UnifiedPush 分发器（ntfy、Sunup、NextPush 等）接收零知识唤醒</string>
+    <string name="settings_push_relay_mode_webhook">Direct Webhook</string>
+    <string name="settings_push_relay_mode_webhook_desc">直接向您的自建中转服务器注册 Webhook 唤醒</string>
+    <string name="settings_push_relay_endpoint_label">UnifiedPush 端点</string>
+    <string name="settings_push_relay_endpoint_empty">等待分发器注册</string>
+    <string name="settings_push_relay_test_button">测试连接</string>
+    <string name="settings_push_relay_testing">测试中…</string>
+    <string name="settings_push_relay_save_button">保存</string>
+    <string name="settings_push_relay_saved">推送中转设置已保存。</string>
+    <string name="settings_push_relay_status_ok">连接成功（HTTP %1$d）</string>
+    <string name="settings_push_relay_status_invalid_url">地址无效：请使用 https://（本地调试允许 http://localhost）</string>
+    <string name="settings_push_relay_status_unauthorized">认证失败（HTTP %1$d），请检查 Bearer Token。</string>
+    <string name="settings_push_relay_status_http_error">服务器返回 HTTP %1$d</string>
+    <string name="settings_push_relay_status_network_error">连接失败：%1$s</string>
+
     <!-- ==================== Onboarding, Compose, Search & Attachments ==================== -->
 <!-- Compose -->
     <string name="compose_discard_dialog_title">保存草稿？</string>

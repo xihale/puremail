@@ -37,7 +37,14 @@ interface SecretStore {
         delete(smtpKey(accountId))
     }
 
+    fun getPushRelayToken(): String? = get(PUSH_RELAY_TOKEN_KEY)
+    fun putPushRelayToken(token: String) {
+        if (token.isBlank()) delete(PUSH_RELAY_TOKEN_KEY) else put(PUSH_RELAY_TOKEN_KEY, token.trim())
+    }
+    fun deletePushRelayToken() = delete(PUSH_RELAY_TOKEN_KEY)
+
     companion object {
+        const val PUSH_RELAY_TOKEN_KEY = "push_relay_bearer_token"
         fun smtpKey(accountId: String): String = "$accountId-smtp"
     }
 }

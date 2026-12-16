@@ -50,6 +50,10 @@ class SyncWorker(
     companion object {
         const val PERIODIC_WORK_NAME = "puremail_periodic_sync"
         const val ONE_TIME_WORK_NAME = "puremail_immediate_sync"
+
+        fun enqueueImmediate(context: Context) {
+            SyncScheduler(context.applicationContext).triggerImmediateSync()
+        }
     }
 }
 

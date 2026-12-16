@@ -44,6 +44,38 @@
     <string name="notif_redacted_multiple">%1$d new emails</string>
     <string name="notif_reminder_title">Reminder: %1$s</string>
 
+    <!-- Self-Hosted Push Relay -->
+    <string name="settings_push_relay_title">Push Relay (Self-Hosted)</string>
+    <string name="settings_push_relay_subtitle_off">Not configured · Self-hosted only</string>
+    <string name="settings_push_relay_subtitle_on">Connected · %1$s</string>
+    <string name="settings_push_relay_notice">PureMail does not host push servers. Connect your own self-hosted relay (puremail-pushd) for zero-knowledge wake-up notifications.</string>
+    <string name="settings_push_relay_section_connection">Relay server</string>
+    <string name="settings_push_relay_enable_title">Enable Push Relay</string>
+    <string name="settings_push_relay_enable_subtitle">Receive instant wake-ups via your own relay server</string>
+    <string name="settings_push_relay_url_label">Relay Server URL</string>
+    <string name="settings_push_relay_url_placeholder">https://push.example.com</string>
+    <string name="settings_push_relay_url_invalid">Use https:// (or http://localhost for local development)</string>
+    <string name="settings_push_relay_token_label">Bearer Token</string>
+    <string name="settings_push_relay_token_placeholder">Optional or server AUTH_TOKEN</string>
+    <string name="settings_push_relay_token_show">Show token</string>
+    <string name="settings_push_relay_token_hide">Hide token</string>
+    <string name="settings_push_relay_section_transport">Transport mode</string>
+    <string name="settings_push_relay_mode_unified_push">UnifiedPush</string>
+    <string name="settings_push_relay_mode_unified_push_desc">Deliver zero-knowledge wake-ups through a local UnifiedPush distributor (ntfy, Sunup, NextPush)</string>
+    <string name="settings_push_relay_mode_webhook">Direct Webhook</string>
+    <string name="settings_push_relay_mode_webhook_desc">Register directly with your self-hosted relay webhook endpoint</string>
+    <string name="settings_push_relay_endpoint_label">UnifiedPush endpoint</string>
+    <string name="settings_push_relay_endpoint_empty">Waiting for distributor registration</string>
+    <string name="settings_push_relay_test_button">Test Connection</string>
+    <string name="settings_push_relay_testing">Testing…</string>
+    <string name="settings_push_relay_save_button">Save</string>
+    <string name="settings_push_relay_saved">Push relay settings saved.</string>
+    <string name="settings_push_relay_status_ok">Connected successfully (HTTP %1$d)</string>
+    <string name="settings_push_relay_status_invalid_url">Invalid URL: use https:// (or http://localhost)</string>
+    <string name="settings_push_relay_status_unauthorized">Authentication failed (HTTP %1$d). Check your Bearer Token.</string>
+    <string name="settings_push_relay_status_http_error">Server returned HTTP %1$d</string>
+    <string name="settings_push_relay_status_network_error">Connection failed: %1$s</string>
+
     <!-- ==================== Onboarding, Compose, Search & Attachments ==================== -->
 <!-- Compose -->
     <string name="compose_discard_dialog_title">Save draft?</string>

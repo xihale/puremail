@@ -8,6 +8,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.ThreadFilter
+import top.xihale.puremail.push.PushRelayConfig
+import top.xihale.puremail.push.PushTransportMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -122,7 +124,19 @@ data class UserSettings(
     val quietHoursEndHour: Int = 7,
     val notificationGroupByAccount: Boolean = true,
     val notificationShowQuickActions: Boolean = true,
-)
+    // Self-Hosted Push Relay
+    val pushRelayEnabled: Boolean = false,
+    val pushRelayUrl: String = "",
+    val pushRelayMode: PushTransportMode = PushTransportMode.UNIFIED_PUSH,
+    val unifiedPushEndpoint: String = "",
+) {
+    fun toPushRelayConfig(): PushRelayConfig = PushRelayConfig(
+        enabled = pushRelayEnabled,
+        serverUrl = pushRelayUrl,
+        mode = pushRelayMode,
+        unifiedPushEndpoint = unifiedPushEndpoint,
+    )
+}
 
 interface SettingsRepository {
     val settings: StateFlow<UserSettings>
@@ -213,6 +227,24 @@ interface SettingsRepository {
         update { it.copy(notificationGroupByAccount = enabled) }
     suspend fun setNotificationShowQuickActions(enabled: Boolean) =
         update { it.copy(notificationShowQuickActions = enabled) }
+
+    // Self-Hosted Push Relay
+    suspend fun setPushRelayEnabled(enabled: Boolean) =
+        update { it.copy(pushRelayEnabled = enabled) }
+    suspend fun setPushRelayUrl(url: String) =
+        update { it.copy(pushRelayUrl = url.trim()) }
+    suspend fun setPushRelayMode(mode: PushTransportMode) =
+        update { it.copy(pushRelayMode = mode) }
+    suspend fun setUnifiedPushEndpoint(endpoint: String) =
+        update { it.copy(unifiedPushEndpoint = endpoint.trim()) }
+    suspend fun updatePushRelayConfig(enabled: Boolean, url: String, mode: PushTransportMode) =
+        update {
+            it.copy(
+                pushRelayEnabled = enabled,
+                pushRelayUrl = url.trim(),
+                pushRelayMode = mode,
+            )
+        }
 
     suspend fun resetAll() = update { UserSettings() }
 }

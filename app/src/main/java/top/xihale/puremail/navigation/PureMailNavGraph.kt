@@ -42,6 +42,7 @@ import top.xihale.puremail.feature.settings.AppearanceSettingsScreen
 import top.xihale.puremail.feature.settings.BackupSettingsScreen
 import top.xihale.puremail.feature.settings.IdentitySettingsScreen
 import top.xihale.puremail.feature.settings.NotificationsSettingsScreen
+import top.xihale.puremail.feature.settings.PushRelaySettingsScreen
 import top.xihale.puremail.feature.settings.ReadingSettingsScreen
 import top.xihale.puremail.feature.settings.SecuritySettingsScreen
 import top.xihale.puremail.feature.settings.ServersSettingsScreen
@@ -127,6 +128,9 @@ sealed interface Route {
 
     @Serializable
     data object SettingsNotifications : Route
+
+    @Serializable
+    data object SettingsPushRelay : Route
 
     @Serializable
     data object SettingsAccessibility : Route
@@ -488,6 +492,7 @@ fun PureMailNavGraph(
                 onOpenAppearance = { navController.navigate(Route.SettingsAppearance) },
                 onOpenReading = { navController.navigate(Route.SettingsReading) },
                 onOpenNotifications = { navController.navigate(Route.SettingsNotifications) },
+                onOpenPushRelay = { navController.navigate(Route.SettingsPushRelay) },
                 onOpenAccessibility = { navController.navigate(Route.SettingsAccessibility) },
                 onOpenBackup = { navController.navigate(Route.SettingsBackup()) },
                 onOpenSecurity = { navController.navigate(Route.SettingsSecurity) },
@@ -561,6 +566,14 @@ fun PureMailNavGraph(
             NotificationsSettingsScreen(
                 mailRepository = mailRepository,
                 settingsRepository = settingsRepository,
+                onNavigateBack = { navController.popBackStack() },
+            )
+        }
+
+        composable<Route.SettingsPushRelay> {
+            PushRelaySettingsScreen(
+                settingsRepository = settingsRepository,
+                secretStore = resolvedSecretStore,
                 onNavigateBack = { navController.popBackStack() },
             )
         }
