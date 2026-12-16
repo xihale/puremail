@@ -3,6 +3,7 @@ package com.soluce.openmailbox.feature.thread
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,6 +53,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -65,7 +67,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SplitButtonDefaults
 import androidx.compose.material3.SplitButtonLayout
-import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -80,9 +81,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -278,12 +282,12 @@ fun ThreadScreen(
                 else -> {
                     LazyColumn(
                         contentPadding = PaddingValues(
-                            start = 12.dp,
-                            end = 12.dp,
+                            start = 0.dp,
+                            end = 0.dp,
                             top = OpenMailboxSpacing.xs,
-                            bottom = 96.dp,
+                            bottom = 112.dp,
                         ),
-                        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+                        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         item(key = "subject_header", contentType = "subject_header") {
@@ -335,19 +339,34 @@ fun ThreadScreen(
                         }
                     }
 
-                    // Bottom centered M3 Expressive HorizontalFloatingToolbar with SplitButton
+                    // Bottom centered M3 Expressive HorizontalFloatingToolbar with SplitButton + gradient scrim
                     val latestId = uiState.latestEmail?.id
                     if (latestId != null) {
-                        ThreadBottomToolbar(
-                            onReply = { onReply(latestId, false) },
-                            onReplyAll = { onReply(latestId, true) },
-                            onForward = { onForward(latestId) },
-                            onRemind = viewModel::openRemindSheet,
-                            onMove = viewModel::openMoveSheet,
+                        val surfaceColor = MaterialTheme.colorScheme.surface
+                        Box(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
-                                .padding(bottom = OpenMailboxSpacing.md),
-                        )
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            surfaceColor.copy(alpha = 0.92f),
+                                            surfaceColor,
+                                        ),
+                                    ),
+                                )
+                                .padding(top = 24.dp, bottom = OpenMailboxSpacing.md),
+                            contentAlignment = Alignment.BottomCenter,
+                        ) {
+                            ThreadBottomToolbar(
+                                onReply = { onReply(latestId, false) },
+                                onReplyAll = { onReply(latestId, true) },
+                                onForward = { onForward(latestId) },
+                                onRemind = viewModel::openRemindSheet,
+                                onMove = viewModel::openMoveSheet,
+                            )
+                        }
                     }
                 }
             }
@@ -396,7 +415,9 @@ private fun ThreadSubjectHeader(
     onOpenRemind: () -> Unit,
 ) {
     Column(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
     ) {
         Row(
@@ -406,13 +427,18 @@ private fun ThreadSubjectHeader(
         ) {
             Text(
                 text = subject,
-                style = MaterialTheme.typography.headlineMedium,
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 27.sp,
+                ),
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
             IconToggleButton(
                 checked = isFlagged,
                 onCheckedChange = { onToggleFlag() },
+                modifier = Modifier.size(32.dp),
             ) {
                 Icon(
                     imageVector = if (isFlagged) Icons.Filled.Star else Icons.Outlined.StarOutline,
@@ -422,6 +448,7 @@ private fun ThreadSubjectHeader(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
+                    modifier = Modifier.size(22.dp),
                 )
             }
         }
@@ -430,37 +457,55 @@ private fun ThreadSubjectHeader(
             horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SuggestionChip(
+            Surface(
                 onClick = onOpenCategory,
-                label = { Text("Category") },
-                icon = {
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.height(28.dp),
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Outlined.Label,
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
                     )
-                },
-                shape = MaterialTheme.shapes.extraSmall,
-            )
+                    Text(
+                        text = "Category",
+                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             if (remindAt != null) {
-                SuggestionChip(
+                Surface(
                     onClick = onOpenRemind,
-                    label = {
-                        Text(
-                            text = "Remind · ${formatThreadTimestamp(remindAt, timeFormat = timeFormat)}",
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                    },
-                    icon = {
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier.height(28.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
                         Icon(
                             imageVector = Icons.Outlined.Alarm,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(14.dp),
                         )
-                    },
-                    shape = MaterialTheme.shapes.extraSmall,
-                )
+                        Text(
+                            text = "Remind · ${formatThreadTimestamp(remindAt, timeFormat = timeFormat)}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
             }
         }
     }
@@ -507,17 +552,19 @@ private fun MessageCard(
     val hasLightModeOption = isWebViewEmail && isDarkTheme
     val hasViewMenuOptions = hasPlainTextOption || hasLightModeOption
 
-    Surface(
-        shape = if (isExpanded) MaterialTheme.shapes.large else MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        if (!isExpanded) {
+    if (!isExpanded) {
+        Surface(
+            shape = MaterialTheme.shapes.medium,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp),
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClick = onToggleExpand)
-                    .padding(OpenMailboxSpacing.lg),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
             ) {
@@ -549,308 +596,355 @@ private fun MessageCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        } else {
-            Column(
+        }
+    } else {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            // Header row
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+                    .clickable(onClick = onToggleExpand)
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
             ) {
-                // Header row
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable(onClick = onToggleExpand),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
-                ) {
-                    AccountAvatar(
-                        name = senderName,
-                        email = senderEmail,
-                        size = 40.dp,
-                        showContactPicture = showContactPicture,
+                AccountAvatar(
+                    name = senderName,
+                    email = senderEmail,
+                    size = 40.dp,
+                    showContactPicture = showContactPicture,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = senderName,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                    Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.clickable { showRecipients = !showRecipients },
+                    ) {
                         Text(
-                            text = senderName,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            text = "to ${recipientsSummary(email.to)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
                         )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.clickable { showRecipients = !showRecipients },
+                        Icon(
+                            imageVector = if (showRecipients) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                            contentDescription = "Toggle recipient details",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = shortTimestamp,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (hasViewMenuOptions) {
+                    Box {
+                        IconButton(
+                            onClick = { messageMenuExpanded = true },
+                            modifier = Modifier.size(32.dp),
                         ) {
-                            Text(
-                                text = "to ${recipientsSummary(email.to)}",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
                             Icon(
-                                imageVector = if (showRecipients) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                                contentDescription = "Toggle recipient details",
+                                imageVector = Icons.Outlined.MoreVert,
+                                contentDescription = "Message view options",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(20.dp),
                             )
                         }
-                    }
-                    Text(
-                        text = shortTimestamp,
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (hasViewMenuOptions) {
-                        Box {
-                            IconButton(
-                                onClick = { messageMenuExpanded = true },
-                                modifier = Modifier.size(32.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.MoreVert,
-                                    contentDescription = "Message view options",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(20.dp),
+                        DropdownMenu(
+                            expanded = messageMenuExpanded,
+                            onDismissRequest = { messageMenuExpanded = false },
+                        ) {
+                            if (hasLightModeOption) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(if (forceLightMode) "Dark email view" else "Light email view")
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = if (forceLightMode) {
+                                                Icons.Outlined.DarkMode
+                                            } else {
+                                                Icons.Outlined.LightMode
+                                            },
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        messageMenuExpanded = false
+                                        forceLightMode = !forceLightMode
+                                    },
                                 )
                             }
-                            DropdownMenu(
-                                expanded = messageMenuExpanded,
-                                onDismissRequest = { messageMenuExpanded = false },
-                            ) {
-                                if (hasLightModeOption) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(if (forceLightMode) "Dark email view" else "Light email view")
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = if (forceLightMode) {
-                                                    Icons.Outlined.DarkMode
-                                                } else {
-                                                    Icons.Outlined.LightMode
-                                                },
-                                                contentDescription = null,
-                                            )
-                                        },
-                                        onClick = {
-                                            messageMenuExpanded = false
-                                            forceLightMode = !forceLightMode
-                                        },
-                                    )
-                                }
-                                if (hasPlainTextOption) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(if (showPlainTextFallback) "Formatted view" else "Plain text")
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Code,
-                                                contentDescription = null,
-                                            )
-                                        },
-                                        onClick = {
-                                            messageMenuExpanded = false
-                                            showPlainTextFallback = !showPlainTextFallback
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Expandable recipient details
-                AnimatedVisibility(visible = showRecipients) {
-                    Surface(
-                        shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(OpenMailboxSpacing.md),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            HeaderDetailRow("From", formatAddressList(email.from))
-                            if (email.to.isNotEmpty()) HeaderDetailRow("To", formatAddressList(email.to))
-                            if (email.cc.isNotEmpty()) HeaderDetailRow("Cc", formatAddressList(email.cc))
-                            if (body != null && body.bcc.isNotEmpty()) {
-                                HeaderDetailRow("Bcc", formatAddressList(body.bcc))
-                            }
-                            HeaderDetailRow("Date", fullTimestamp)
-                        }
-                    }
-                }
-
-                // List-Unsubscribe banner
-                if (body?.unsubscribe != null) {
-                    Surface(
-                        shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = OpenMailboxSpacing.md, vertical = OpenMailboxSpacing.sm),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Unsubscribe,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = if (isUnsubscribed) "Unsubscribe requested" else "Mailing list",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (!isUnsubscribed) {
-                                TextButton(
-                                    onClick = onUnsubscribe,
-                                    enabled = !isUnsubscribing,
-                                ) {
-                                    Text(if (isUnsubscribing) "Working…" else "Unsubscribe")
-                                }
-                            }
-                        }
-                    }
-                }
-
-                // Remote images blocked banner
-                if (body != null && body.hasRemoteContent && !allowRemoteImages) {
-                    Surface(
-                        shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = OpenMailboxSpacing.md, vertical = OpenMailboxSpacing.sm),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.HideImage,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Text(
-                                text = "Remote images blocked",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(onClick = onAllowRemoteImages) {
-                                Text("Load")
-                            }
-                        }
-                    }
-                }
-
-                // Message body
-                when {
-                    isBodyLoading -> {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = OpenMailboxSpacing.lg),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            ExpressiveLoadingIndicator(size = 32.dp)
-                        }
-                    }
-                    body != null -> {
-                        if (!html.isNullOrBlank()) {
-                            if (canRenderNatively) {
-                                NativeHtmlBody(html = html)
-                            } else if (showPlainTextFallback && body.text.isNotBlank()) {
-                                SelectionContainer(modifier = Modifier.fillMaxWidth()) {
-                                    Text(
-                                        text = body.text,
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontSize = 15.sp,
-                                            lineHeight = 22.sp,
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
-                            } else {
-                                HtmlBodyWebView(
-                                    html = html,
-                                    plainText = body.text,
-                                    allowRemoteImages = allowRemoteImages,
-                                    forceLightMode = forceLightMode,
+                            if (hasPlainTextOption) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(if (showPlainTextFallback) "Formatted view" else "Plain text")
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Code,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        messageMenuExpanded = false
+                                        showPlainTextFallback = !showPlainTextFallback
+                                    },
                                 )
                             }
-                        } else {
-                            SelectionContainer(modifier = Modifier.fillMaxWidth()) {
+                        }
+                    }
+                }
+            }
+
+            // Expandable recipient details
+            AnimatedVisibility(visible = showRecipients) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = OpenMailboxSpacing.sm),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(OpenMailboxSpacing.md),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        HeaderDetailRow("From", formatAddressList(email.from))
+                        if (email.to.isNotEmpty()) HeaderDetailRow("To", formatAddressList(email.to))
+                        if (email.cc.isNotEmpty()) HeaderDetailRow("Cc", formatAddressList(email.cc))
+                        if (body != null && body.bcc.isNotEmpty()) {
+                            HeaderDetailRow("Bcc", formatAddressList(body.bcc))
+                        }
+                        HeaderDetailRow("Date", fullTimestamp)
+                    }
+                }
+            }
+
+            // List-Unsubscribe banner (compact tonal strip)
+            if (body?.unsubscribe != null) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = OpenMailboxSpacing.sm)
+                        .height(36.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = 12.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Unsubscribe,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = if (isUnsubscribed) "Unsubscribe requested" else "Mailing list",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (!isUnsubscribed) {
+                            TextButton(
+                                onClick = onUnsubscribe,
+                                enabled = !isUnsubscribing,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                modifier = Modifier.height(32.dp),
+                            ) {
+                                Text(
+                                    text = if (isUnsubscribing) "Working…" else "Unsubscribe",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Remote images blocked banner (sleek 36dp tonal strip)
+            if (body != null && body.hasRemoteContent && !allowRemoteImages) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = OpenMailboxSpacing.sm)
+                        .height(36.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(start = 12.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.HideImage,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "Remote images blocked",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            onClick = onAllowRemoteImages,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                            modifier = Modifier.height(32.dp),
+                        ) {
+                            Text(
+                                text = "Load",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+            )
+
+            // Message body (full-bleed editorial width)
+            when {
+                isBodyLoading -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = OpenMailboxSpacing.lg),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        ExpressiveLoadingIndicator(size = 32.dp)
+                    }
+                }
+                body != null -> {
+                    if (!html.isNullOrBlank()) {
+                        if (canRenderNatively) {
+                            NativeHtmlBody(html = html)
+                        } else if (showPlainTextFallback && body.text.isNotBlank()) {
+                            SelectionContainer(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                            ) {
                                 Text(
                                     text = body.text,
                                     style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontSize = 15.sp,
-                                        lineHeight = 22.sp,
+                                        fontSize = 15.5.sp,
+                                        lineHeight = 24.sp,
                                     ),
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                             }
+                        } else {
+                            HtmlBodyWebView(
+                                html = html,
+                                plainText = body.text,
+                                allowRemoteImages = allowRemoteImages,
+                                forceLightMode = forceLightMode,
+                            )
                         }
+                    } else {
+                        SelectionContainer(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                        ) {
+                            Text(
+                                text = body.text,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 15.5.sp,
+                                    lineHeight = 24.sp,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
 
-                        if (!body.calendar.isNullOrBlank()) {
+                    if (!body.calendar.isNullOrBlank()) {
+                        Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = OpenMailboxSpacing.sm)) {
                             CalendarInviteCard(
                                 icsContent = body.calendar!!,
                                 selectedAnswer = inviteAnswer,
                                 onAnswer = onAnswerInvite,
                             )
                         }
+                    }
 
-                        if (body.attachments.isNotEmpty()) {
-                            LazyRow(
-                                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                                modifier = Modifier.fillMaxWidth(),
-                            ) {
-                                items(
-                                    items = body.attachments,
-                                    key = { "${email.id}_att_${it.index}" },
-                                    contentType = { "attachment" },
-                                ) { attachment ->
-                                    AssistChip(
-                                        onClick = { onOpenAttachment(attachment) },
-                                        label = {
-                                            Text(
-                                                text = "${attachment.filename} · ${formatFileSize(attachment.size)}",
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Outlined.AttachFile,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                        },
-                                        shape = MaterialTheme.shapes.small,
-                                    )
-                                }
+                    if (body.attachments.isNotEmpty()) {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = OpenMailboxSpacing.sm),
+                        ) {
+                            items(
+                                items = body.attachments,
+                                key = { "${email.id}_att_${it.index}" },
+                                contentType = { "attachment" },
+                            ) { attachment ->
+                                AssistChip(
+                                    onClick = { onOpenAttachment(attachment) },
+                                    label = {
+                                        Text(
+                                            text = "${attachment.filename} · ${formatFileSize(attachment.size)}",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.AttachFile,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    },
+                                    shape = MaterialTheme.shapes.small,
+                                )
                             }
                         }
                     }
-                    else -> {
-                        Text(
-                            text = email.preview.orEmpty(),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+                }
+                else -> {
+                    Text(
+                        text = email.preview.orEmpty(),
+                        style = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 15.5.sp,
+                            lineHeight = 24.sp,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    )
                 }
             }
         }

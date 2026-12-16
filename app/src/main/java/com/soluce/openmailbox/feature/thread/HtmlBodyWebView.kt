@@ -23,7 +23,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
@@ -55,12 +54,16 @@ fun HtmlBodyWebView(
     modifier: Modifier = Modifier,
 ) {
     if (html.isNullOrBlank()) {
-        SelectionContainer(modifier = modifier.fillMaxWidth()) {
+        SelectionContainer(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        ) {
             Text(
                 text = plainText,
                 style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 15.sp,
-                    lineHeight = 22.sp,
+                    fontSize = 15.5.sp,
+                    lineHeight = 24.sp,
                 ),
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -69,14 +72,14 @@ fun HtmlBodyWebView(
     }
 
     val context = LocalContext.current
-    val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val surfaceContainerLow = MaterialTheme.colorScheme.surfaceContainerLow
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val isDarkTheme = surfaceColor.luminance() < 0.5f
     val useAlgorithmicDarkening =
         isDarkTheme && !forceLightMode && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
     val useLightPaper =
         forceLightMode || (isDarkTheme && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU)
     val webViewBgColor = if (useAlgorithmicDarkening) {
-        surfaceContainerLow.toArgb()
+        surfaceColor.toArgb()
     } else {
         AndroidColor.WHITE
     }
@@ -232,20 +235,14 @@ fun HtmlBodyWebView(
         Surface(
             shape = MaterialTheme.shapes.medium,
             color = Color.White,
-            modifier = modifier.fillMaxWidth(),
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 4.dp),
         ) {
-            webViewContent(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(8.dp),
-            )
+            webViewContent(Modifier.fillMaxWidth())
         }
     } else {
-        webViewContent(
-            modifier
-                .fillMaxWidth()
-                .clip(MaterialTheme.shapes.medium),
-        )
+        webViewContent(modifier.fillMaxWidth())
     }
 
     val suspiciousUrl = pendingSuspiciousUrl
@@ -273,11 +270,74 @@ private data class HtmlRenderKey(
     val isDarkTheme: Boolean,
 )
 
+private val GMAIL_QUOTE_DIV_REGEX = Regex(
+    pattern = """<div\b[^>]*\bclass\s*=\s*["'][^"']*\bgmail_quote\b[^"']*["'][^>]*>""",
+    options = setOf(RegexOption.IGNORE_CASE),
+)
+
+private val GMAIL_QUOTE_BLOCKQUOTE_REGEX = Regex(
+    pattern = """<blockquote\b[^>]*\bclass\s*=\s*["'][^"']*\bgmail_quote\b[^"']*["'][^>]*>""",
+    options = setOf(RegexOption.IGNORE_CASE),
+)
+
+private val QQ_ORIGINAL_QUOTE_REGEX = Regex(
+    pattern = """(?:<div\b[^>]*>\s*)?-{6,}(?:\s|&nbsp;)*(?:原始邮件|Original(?:\s+Message)?)(?:\s|&nbsp;)*-{6,}""",
+    options = setOf(RegexOption.IGNORE_CASE),
+)
+
+private val CLOSING_BODY_TAG_REGEX = Regex(
+    pattern = """</body\s*>""",
+    options = setOf(RegexOption.IGNORE_CASE),
+)
+
+private val STRIP_NON_VISIBLE_HTML_REGEX = Regex(
+    pattern = """<(?:style|head|script)\b[^>]*>[\s\S]*?</(?:style|head|script)>|<!--[\s\S]*?-->|<[^>]+>|&nbsp;""",
+    options = setOf(RegexOption.IGNORE_CASE),
+)
+
+private fun hasVisibleContentBefore(html: String, index: Int): Boolean {
+    if (index <= 0) return false
+    val prefix = html.substring(0, index)
+    return STRIP_NON_VISIBLE_HTML_REGEX.replace(prefix, "").isNotBlank()
+}
+
+internal fun collapseQuotedReplies(bodyHtml: String): String {
+    if (bodyHtml.contains("class=\"om-quote\"", ignoreCase = true)) {
+        return bodyHtml
+    }
+    val candidateIndex = listOf(
+        GMAIL_QUOTE_DIV_REGEX,
+        GMAIL_QUOTE_BLOCKQUOTE_REGEX,
+        QQ_ORIGINAL_QUOTE_REGEX,
+    ).mapNotNull { regex ->
+        regex.find(bodyHtml)?.range?.first
+    }.filter { idx ->
+        hasVisibleContentBefore(bodyHtml, idx)
+    }.minOrNull() ?: return bodyHtml
+
+    val closingBodyMatch = CLOSING_BODY_TAG_REGEX.find(bodyHtml, startIndex = candidateIndex)
+    val endIndex = closingBodyMatch?.range?.first ?: bodyHtml.length
+    if (endIndex <= candidateIndex) return bodyHtml
+
+    val beforeQuote = bodyHtml.substring(0, candidateIndex)
+    val quotedPart = bodyHtml.substring(candidateIndex, endIndex)
+    val afterQuote = bodyHtml.substring(endIndex)
+
+    return buildString(bodyHtml.length + 96) {
+        append(beforeQuote)
+        append("""<details class="om-quote"><summary class="om-quote-btn">•••</summary>""")
+        append(quotedPart)
+        append("</details>")
+        append(afterQuote)
+    }
+}
+
 private fun buildStyledHtmlDocument(
     bodyHtml: String,
     allowRemoteImages: Boolean,
 ): String {
     val csp = HtmlSafetyPolicy.buildCspHeader(allowRemoteImages)
+    val processedBodyHtml = collapseQuotedReplies(bodyHtml)
     val hideBlockedRemoteImagesCss = if (!allowRemoteImages) {
         """
         img[src^="http://" i], img[src^="https://" i], img[src^="//"] {
@@ -302,19 +362,34 @@ private fun buildStyledHtmlDocument(
         }
         body {
           margin: 0;
-          padding: 10px 12px;
+          padding: 14px 16px;
           background-color: #ffffff;
           color: #1f1f1f;
-          font-family: -apple-system, Roboto, sans-serif;
-          font-size: 15px;
-          line-height: 1.55;
+          font-family: -apple-system, 'Roboto', system-ui, sans-serif;
+          font-size: 15.5px;
+          line-height: 1.6;
           overflow-wrap: anywhere;
           word-break: break-word;
           box-sizing: border-box;
         }
+        p {
+          margin: 0 0 0.8em 0;
+        }
+        h1 {
+          font-size: 1.35em;
+          line-height: 1.3;
+        }
+        h2 {
+          font-size: 1.2em;
+        }
+        h3 {
+          font-size: 1.08em;
+        }
         a {
           color: #0B57D0;
           text-decoration: underline;
+          text-underline-offset: 2px;
+          text-decoration-thickness: 1px;
           overflow-wrap: anywhere;
           word-break: break-word;
         }
@@ -326,22 +401,63 @@ private fun buildStyledHtmlDocument(
           max-width: 100% !important;
           border-collapse: collapse;
         }
+        hr {
+          border: none;
+          border-top: 1px solid rgba(128,128,128,0.28);
+          margin: 14px 0;
+        }
         pre, code {
           white-space: pre-wrap;
           overflow-wrap: anywhere;
           font-family: monospace;
-          font-size: 13px;
+          font-size: 0.9em;
+          background: rgba(128,128,128,0.12);
+          border-radius: 6px;
+          padding: 2px 5px;
+        }
+        pre {
+          padding: 10px 12px;
+          overflow-x: auto;
+        }
+        pre code {
+          background: none;
+          padding: 0;
+          border-radius: 0;
         }
         blockquote {
-          margin: 8px 0;
-          padding-left: 12px;
-          border-left: 2px solid #DADCE0;
-          opacity: 0.85;
+          margin: 10px 0;
+          padding: 2px 0 2px 12px;
+          border-left: 3px solid #5F9EE8;
+          opacity: 0.84;
+        }
+        details.om-quote {
+          margin-top: 12px;
+        }
+        summary.om-quote-btn {
+          display: inline-flex;
+          align-items: center;
+          padding: 2px 10px;
+          border-radius: 12px;
+          background: rgba(128,128,128,0.18);
+          color: inherit;
+          font-size: 13px;
+          line-height: 1.2;
+          letter-spacing: 2px;
+          cursor: pointer;
+          list-style: none;
+          user-select: none;
+          -webkit-tap-highlight-color: transparent;
+        }
+        summary.om-quote-btn::-webkit-details-marker {
+          display: none;
+        }
+        details.om-quote[open] > summary.om-quote-btn {
+          margin-bottom: 8px;
         }
         $hideBlockedRemoteImagesCss
       </style>
     </head>
-    <body>$bodyHtml</body>
+    <body>$processedBodyHtml</body>
     </html>
 """.trimIndent()
 }

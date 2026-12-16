@@ -1,5 +1,6 @@
 package com.soluce.openmailbox.feature.search
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -28,6 +30,7 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,8 +43,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -51,6 +60,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.soluce.openmailbox.core.SearchHit
@@ -287,28 +297,36 @@ fun SearchScreen(
                         contentPadding = PaddingValues(bottom = OpenMailboxSpacing.xl),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        items(
+                        itemsIndexed(
                             items = uiState.results,
-                            key = { "${it.mailboxId}:${it.email.id}" },
-                            contentType = { "search_hit" },
-                        ) { hit ->
+                            key = { _, it -> "${it.mailboxId}:${it.email.id}" },
+                            contentType = { _, _ -> "search_hit" },
+                        ) { index, hit ->
                             val dotColor = if (accounts.size > 1) {
                                 accountById[hit.email.accountId]?.let { accountColorFromArgb(it.color) }
                             } else {
                                 null
                             }
-                            SearchHitRow(
-                                hit = hit,
-                                query = uiState.query,
-                                accountDotColor = dotColor,
-                                showContactPicture = settings.contactPictures,
-                                timeFormat = settings.timeFormat,
-                                onClick = {
-                                    viewModel.recordRecentQuery(uiState.query)
-                                    onOpenThread(hit.email.threadId, hit.mailboxId)
-                                },
-                                modifier = Modifier.animateItem(),
-                            )
+                            Column(modifier = Modifier.animateItem()) {
+                                SearchHitRow(
+                                    hit = hit,
+                                    query = uiState.query,
+                                    accountDotColor = dotColor,
+                                    showContactPicture = settings.contactPictures,
+                                    timeFormat = settings.timeFormat,
+                                    onClick = {
+                                        viewModel.recordRecentQuery(uiState.query)
+                                        onOpenThread(hit.email.threadId, hit.mailboxId)
+                                    },
+                                )
+                                if (index < uiState.results.lastIndex) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(start = 72.dp, end = 16.dp),
+                                        thickness = 0.5.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -348,9 +366,30 @@ private fun SearchHitRow(
         if (preview.isNotBlank()) highlightQuery(preview, query, highlightBg, highlightFg) else null
     }
 
+    val rowBackground = if (isUnread) {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    } else {
+        Color.Transparent
+    }
+    val unreadAccentColor = MaterialTheme.colorScheme.primary
+
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .background(rowBackground)
+            .drawBehind {
+                if (isUnread) {
+                    val pillWidth = 3.dp.toPx()
+                    val verticalInset = 8.dp.toPx()
+                    val pillHeight = (size.height - verticalInset * 2).coerceAtLeast(0f)
+                    drawRoundRect(
+                        color = unreadAccentColor,
+                        topLeft = Offset(0f, verticalInset),
+                        size = Size(pillWidth, pillHeight),
+                        cornerRadius = CornerRadius(pillWidth, pillWidth),
+                    )
+                }
+            }
             .clickable(onClick = onClick)
             .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
         verticalAlignment = Alignment.Top,
@@ -372,18 +411,48 @@ private fun SearchHitRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
             ) {
+                if (isUnread) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.primary),
+                    )
+                }
                 Text(
                     text = highlightedSender,
-                    style = if (isUnread) MaterialTheme.typography.titleMedium else MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    style = if (isUnread) {
+                        MaterialTheme.typography.titleMedium.copy(
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    } else {
+                        MaterialTheme.typography.bodyLarge.copy(
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    },
+                    color = if (isUnread) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.76f)
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
                 Text(
                     text = timestamp,
-                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = 12.sp,
+                        fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Normal,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = if (isUnread) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.80f)
+                    },
                 )
             }
             Row(
@@ -393,8 +462,22 @@ private fun SearchHitRow(
             ) {
                 Text(
                     text = highlightedSubject,
-                    style = if (isUnread) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    style = if (isUnread) {
+                        MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    } else {
+                        MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Normal,
+                        )
+                    },
+                    color = if (isUnread) {
+                        MaterialTheme.colorScheme.onSurface
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -411,9 +494,17 @@ private fun SearchHitRow(
             if (highlightedPreview != null) {
                 Text(
                     text = highlightedPreview,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Normal,
+                        lineHeight = 18.sp,
+                    ),
+                    color = if (isUnread) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f)
+                    },
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }

@@ -54,6 +54,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -364,41 +365,49 @@ fun MailboxScreen(
                                     ),
                                     modifier = Modifier.fillMaxSize(),
                                 ) {
-                                    items(
+                                    itemsIndexed(
                                         items = uiState.threads,
-                                        key = { it.key },
-                                        contentType = { "thread" },
-                                    ) { thread ->
+                                        key = { _, it -> it.key },
+                                        contentType = { _, _ -> "thread" },
+                                    ) { index, thread ->
                                         val isSelected = thread.key in uiState.selectedThreadKeys
                                         val dotColor = if (uiState.scope is ThreadScope.Unified && accounts.size > 1) {
                                             accountById[thread.accountId]?.let { accountColorFromArgb(it.color) }
                                         } else {
                                             null
                                         }
-                                        ThreadRow(
-                                            thread = thread,
-                                            isSelected = isSelected,
-                                            isSelectionMode = uiState.isSelectionMode,
-                                            accountDotColor = dotColor,
-                                            showContactPicture = settings.contactPictures,
-                                            timeFormat = settings.timeFormat,
-                                            swipeLeftAction = settings.swipeLeft,
-                                            swipeRightAction = settings.swipeRight,
-                                            hapticsEnabled = settings.hapticsEnabled,
-                                            onClick = {
-                                                if (uiState.isSelectionMode) {
-                                                    viewModel.toggleSelection(thread.key)
-                                                } else {
-                                                    onOpenThread(thread.threadId, thread.mailboxId)
-                                                }
-                                            },
-                                            onLongClick = { viewModel.toggleSelection(thread.key) },
-                                            onToggleFlag = { viewModel.toggleFlag(thread) },
-                                            onSwipeAction = { action ->
-                                                viewModel.performSwipeAction(thread, action)
-                                            },
-                                            modifier = Modifier.animateItem(),
-                                        )
+                                        Column(modifier = Modifier.animateItem()) {
+                                            ThreadRow(
+                                                thread = thread,
+                                                isSelected = isSelected,
+                                                isSelectionMode = uiState.isSelectionMode,
+                                                accountDotColor = dotColor,
+                                                showContactPicture = settings.contactPictures,
+                                                timeFormat = settings.timeFormat,
+                                                swipeLeftAction = settings.swipeLeft,
+                                                swipeRightAction = settings.swipeRight,
+                                                hapticsEnabled = settings.hapticsEnabled,
+                                                onClick = {
+                                                    if (uiState.isSelectionMode) {
+                                                        viewModel.toggleSelection(thread.key)
+                                                    } else {
+                                                        onOpenThread(thread.threadId, thread.mailboxId)
+                                                    }
+                                                },
+                                                onLongClick = { viewModel.toggleSelection(thread.key) },
+                                                onToggleFlag = { viewModel.toggleFlag(thread) },
+                                                onSwipeAction = { action ->
+                                                    viewModel.performSwipeAction(thread, action)
+                                                },
+                                            )
+                                            if (index < uiState.threads.lastIndex) {
+                                                HorizontalDivider(
+                                                    modifier = Modifier.padding(start = 72.dp, end = 16.dp),
+                                                    thickness = 0.5.dp,
+                                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
+                                                )
+                                            }
+                                        }
                                     }
 
                                     if (uiState.isLoadingMore) {
@@ -681,11 +690,8 @@ private fun MailboxCategoryRow(
 ) {
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(
-            start = OpenMailboxSpacing.lg,
-            end = OpenMailboxSpacing.xl,
-        ),
-        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+        contentPadding = PaddingValues(horizontal = OpenMailboxSpacing.lg),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         itemsIndexed(
@@ -706,6 +712,7 @@ private fun MailboxCategoryRow(
                 checked = isSelected,
                 onCheckedChange = { checked -> if (checked) onSelect(category) },
                 shapes = shapes,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 colors = ToggleButtonDefaults.colors(
                     containerColor = MaterialTheme.colorScheme.surfaceContainer,
                     contentColor = MaterialTheme.colorScheme.onSurfaceVariant,

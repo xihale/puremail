@@ -40,6 +40,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -47,6 +51,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.text.HtmlCompat
 import com.soluce.openmailbox.core.ThreadSummary
 import com.soluce.openmailbox.data.SwipeAction
 import com.soluce.openmailbox.data.TimeFormatPreference
@@ -121,6 +127,7 @@ fun ThreadRow(
             thread = thread,
             isSelected = isSelected,
             isSelectionMode = isSelectionMode,
+            isSwiping = dismissState.dismissDirection != SwipeToDismissBoxValue.Settled,
             accountDotColor = accountDotColor,
             showContactPicture = showContactPicture,
             timeFormat = timeFormat,
@@ -140,6 +147,7 @@ private fun ThreadRowContent(
     thread: ThreadSummary,
     isSelected: Boolean,
     isSelectionMode: Boolean,
+    isSwiping: Boolean,
     accountDotColor: Color?,
     showContactPicture: Boolean,
     timeFormat: TimeFormatPreference,
@@ -148,10 +156,11 @@ private fun ThreadRowContent(
     onToggleFlag: () -> Unit,
 ) {
     val isUnread = thread.unreadCount > 0
-    val targetContainerColor = if (isSelected) {
-        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
-    } else {
-        MaterialTheme.colorScheme.surface
+    val targetContainerColor = when {
+        isSelected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+        isUnread -> MaterialTheme.colorScheme.surfaceContainerLow
+        isSwiping -> MaterialTheme.colorScheme.surface
+        else -> Color.Transparent
     }
     val containerColor = if (isSelectionMode) {
         animateColorAsState(
@@ -162,6 +171,7 @@ private fun ThreadRowContent(
     } else {
         targetContainerColor
     }
+    val unreadAccentColor = MaterialTheme.colorScheme.primary
 
     val senderName = remember(thread.latest.from) { primarySenderLabel(thread.latest.from) }
     val senderEmail = remember(thread.latest.from) { primarySenderEmail(thread.latest.from) }
@@ -185,6 +195,19 @@ private fun ThreadRowContent(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .drawBehind {
+                    if (isUnread && !isSelected) {
+                        val pillWidth = 3.dp.toPx()
+                        val verticalInset = 8.dp.toPx()
+                        val pillHeight = (size.height - verticalInset * 2).coerceAtLeast(0f)
+                        drawRoundRect(
+                            color = unreadAccentColor,
+                            topLeft = Offset(0f, verticalInset),
+                            size = Size(pillWidth, pillHeight),
+                            cornerRadius = CornerRadius(pillWidth, pillWidth),
+                        )
+                    }
+                }
                 .padding(
                     horizontal = OpenMailboxSpacing.lg,
                     vertical = OpenMailboxSpacing.md,
@@ -238,14 +261,20 @@ private fun ThreadRowContent(
                     Text(
                         text = senderName,
                         style = if (isUnread) {
-                            MaterialTheme.typography.titleMedium
+                            MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
                         } else {
-                            MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium)
+                            MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
                         },
                         color = if (isUnread) {
                             MaterialTheme.colorScheme.onSurface
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.76f)
                         },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -269,13 +298,14 @@ private fun ThreadRowContent(
                     Text(
                         text = timestamp,
                         style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = if (isUnread) FontWeight.SemiBold else FontWeight.Normal,
+                            fontSize = 12.sp,
+                            fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Normal,
                             fontFeatureSettings = "tnum",
                         ),
                         color = if (isUnread) {
                             MaterialTheme.colorScheme.primary
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.80f)
                         },
                     )
                 }
@@ -285,62 +315,92 @@ private fun ThreadRowContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
                 ) {
-                    Text(
-                        text = subject,
-                        style = if (isUnread) {
-                            MaterialTheme.typography.titleSmall
-                        } else {
-                            MaterialTheme.typography.bodyMedium
-                        },
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Column(
                         modifier = Modifier.weight(1f),
-                    )
-                    if (thread.remindAt != null || thread.reminded) {
-                        Icon(
-                            imageVector = Icons.Outlined.Alarm,
-                            contentDescription = "Reminder set",
-                            tint = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                    if (thread.hasAttachment) {
-                        Icon(
-                            imageVector = Icons.Outlined.AttachFile,
-                            contentDescription = "Has attachment",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                        ) {
+                            Text(
+                                text = subject,
+                                style = if (isUnread) {
+                                    MaterialTheme.typography.titleSmall.copy(
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                } else {
+                                    MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Normal,
+                                    )
+                                },
+                                color = if (isUnread) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (thread.remindAt != null || thread.reminded) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Alarm,
+                                    contentDescription = "Reminder set",
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                            if (thread.hasAttachment) {
+                                Icon(
+                                    imageVector = Icons.Outlined.AttachFile,
+                                    contentDescription = "Has attachment",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                ) {
-                    Text(
-                        text = preview,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(
-                        imageVector = if (thread.isFlagged) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                        contentDescription = if (thread.isFlagged) "Unflag" else "Flag",
-                        tint = if (thread.isFlagged) {
-                            MaterialTheme.colorScheme.tertiary
-                        } else {
-                            MaterialTheme.colorScheme.outlineVariant
-                        },
+                        if (preview.isNotBlank()) {
+                            Text(
+                                text = preview,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Normal,
+                                    lineHeight = 18.sp,
+                                ),
+                                color = if (isUnread) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f)
+                                },
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    Box(
                         modifier = Modifier
-                            .size(20.dp)
+                            .size(36.dp)
                             .clip(CircleShape)
                             .combinedClickable(onClick = onToggleFlag),
-                    )
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (thread.isFlagged) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                            contentDescription = if (thread.isFlagged) "Unflag" else "Flag",
+                            tint = if (thread.isFlagged) {
+                                Color(0xFFF5B400)
+                            } else {
+                                MaterialTheme.colorScheme.outline
+                            },
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
             }
         }
@@ -423,46 +483,18 @@ private fun swipeActionStyle(
     )
 }
 
-private val NUMERIC_ENTITY_REGEX = Regex("&#(?:x([0-9a-fA-F]+)|([0-9]+));")
 private val WHITESPACE_COLLAPSE_REGEX = Regex("[\\s\\u00A0\\u200B\\u200C\\u200D\\uFEFF]+")
 
 /**
- * Decodes common named & numeric HTML entities (including `&nbsp;`) and collapses
- * runs of whitespace / invisible characters so inbox & search preview snippets stay clean.
+ * Decodes HTML entities via [HtmlCompat.fromHtml] (escaping literal `<` first so
+ * angle-bracketed text isn't stripped as tags) and collapses runs of whitespace /
+ * invisible characters so inbox & search preview snippets stay clean.
  */
 internal fun cleanPreviewSnippet(raw: String?): String {
     if (raw.isNullOrBlank()) return ""
-    var decoded = raw
-        .replace("&nbsp;", " ", ignoreCase = true)
-        .replace("&amp;", "&", ignoreCase = true)
-        .replace("&lt;", "<", ignoreCase = true)
-        .replace("&gt;", ">", ignoreCase = true)
-        .replace("&quot;", "\"", ignoreCase = true)
-        .replace("&#39;", "'")
-        .replace("&apos;", "'", ignoreCase = true)
-        .replace("&mdash;", "—", ignoreCase = true)
-        .replace("&ndash;", "–", ignoreCase = true)
-        .replace("&hellip;", "…", ignoreCase = true)
-        .replace("&copy;", "©", ignoreCase = true)
-        .replace("&reg;", "®", ignoreCase = true)
-
-    if (decoded.contains("&#")) {
-        decoded = NUMERIC_ENTITY_REGEX.replace(decoded) { match ->
-            val hex = match.groupValues[1]
-            val dec = match.groupValues[2]
-            val codePoint = when {
-                hex.isNotEmpty() -> hex.toIntOrNull(16)
-                dec.isNotEmpty() -> dec.toIntOrNull(10)
-                else -> null
-            }
-            when {
-                codePoint == null || codePoint <= 0 -> match.value
-                codePoint == 0x00A0 -> " "
-                Character.isValidCodePoint(codePoint) -> String(Character.toChars(codePoint))
-                else -> match.value
-            }
-        }
-    }
-
+    val escaped = raw.replace("<", "&lt;")
+    val decoded = HtmlCompat.fromHtml(escaped, HtmlCompat.FROM_HTML_MODE_LEGACY)
+        .toString()
+        .replace('\u00A0', ' ')
     return WHITESPACE_COLLAPSE_REGEX.replace(decoded, " ").trim()
 }
