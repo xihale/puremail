@@ -9,18 +9,18 @@ uniffi::setup_scaffolding!();
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum CoreError {
-    #[error("network: {message}")]
-    Network { message: String },
+    #[error("network: {detail}")]
+    Network { detail: String },
     #[error("authentication failed")]
     Auth,
-    #[error("server: {message}")]
-    Server { message: String },
-    #[error("storage: {message}")]
-    Storage { message: String },
+    #[error("server: {detail}")]
+    Server { detail: String },
+    #[error("storage: {detail}")]
+    Storage { detail: String },
     #[error("not found")]
     NotFound,
-    #[error("invalid input: {message}")]
-    InvalidInput { message: String },
+    #[error("invalid input: {detail}")]
+    InvalidInput { detail: String },
     #[error("cancelled")]
     Cancelled,
     #[error("account already added")]
@@ -31,12 +31,12 @@ impl From<mail_model::Error> for CoreError {
     fn from(error: mail_model::Error) -> CoreError {
         use mail_model::Error;
         match error {
-            Error::Network(message) => CoreError::Network { message },
+            Error::Network(detail) => CoreError::Network { detail },
             Error::Auth => CoreError::Auth,
-            Error::Server(message) => CoreError::Server { message },
-            Error::Storage(message) => CoreError::Storage { message },
+            Error::Server(detail) => CoreError::Server { detail },
+            Error::Storage(detail) => CoreError::Storage { detail },
             Error::NotFound => CoreError::NotFound,
-            Error::InvalidInput(message) => CoreError::InvalidInput { message },
+            Error::InvalidInput(detail) => CoreError::InvalidInput { detail },
             Error::Cancelled => CoreError::Cancelled,
             Error::AccountExists => CoreError::AccountExists,
         }
@@ -47,7 +47,7 @@ type CoreResult<T> = Result<T, CoreError>;
 
 fn parse_id(value: &str) -> CoreResult<i64> {
     value.parse().map_err(|_| CoreError::InvalidInput {
-        message: format!("invalid id: {value}"),
+        detail: format!("invalid id: {value}"),
     })
 }
 
@@ -751,7 +751,7 @@ impl MailCore {
             .spawn_blocking(move || work(&engine))
             .await
             .map_err(|error| CoreError::Storage {
-                message: error.to_string(),
+                detail: error.to_string(),
             })?
             .map_err(Into::into)
     }
@@ -767,7 +767,7 @@ impl MailCore {
             .spawn(work(self.engine.clone()))
             .await
             .map_err(|error| CoreError::Network {
-                message: error.to_string(),
+                detail: error.to_string(),
             })?
             .map_err(Into::into)
     }
@@ -789,7 +789,7 @@ impl MailCore {
             .enable_all()
             .build()
             .map_err(|error| CoreError::Storage {
-                message: error.to_string(),
+                detail: error.to_string(),
             })?;
         let engine = Engine::open(&PathBuf::from(&data_directory), runtime.handle().clone())?;
         let core = Arc::new(MailCore { engine, runtime });

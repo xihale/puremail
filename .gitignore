@@ -1,75 +1,35 @@
-# Learn more https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files
-
-# dependencies
-node_modules/
-.yarn/install-state.gz
-
-# Expo
-.expo/
-dist/
-web-build/
-expo-env.d.ts
-
-# Native
+# Android / Gradle
+.gradle/
+build/
+*/build/
+local.properties
+*.iml
+.idea/
 .kotlin/
-modules/*/android/build/
-modules/*/android/.gradle/
-modules/*/android/.cxx/
-*.orig.*
+captures/
+*.hprof
+
+# Signing keys & secrets
 *.jks
+*.keystore
 *.p8
 *.p12
 *.key
-*.mobileprovision
-
-# Metro
-.metro-health-check*
-
-# debug
-npm-debug.*
-yarn-debug.*
-yarn-error.*
-
-# macOS
-.DS_Store
 *.pem
-
-# local env files
+.env
 .env*.local
 
-# typescript
-*.tsbuildinfo
+# Rust
+core/target/
+core-bridge/src/main/jniLibs/
 
-ios/
-!ios/OpenMailbox
-!ios/OpenMailbox.xcodeproj/xcshareddata/xcschemes
-ios/Podfile
+# Local test mail server
+tools/mail-server/.certificates/
 
-!modules/**/ios/
-!modules/**/ios/**
-android/**
-android/*
-!android/app/
-!android/app/src/
-!android/app/src/main/
-!android/app/src/main/AndroidManifest.xml
-
+# OS / Editor
+.DS_Store
+Thumbs.db
 .claude
 .superpowers
 .codex
 /docs
-
-.idea
-.env
-# Local test mail server
-tools/mail-server/.certificates/
-
-# Rust
-core/target/
-
-# Native builds of the Rust core
-modules/mail-core/android/src/main/jniLibs/
-modules/mail-core/android/build/
-modules/mail-core/android/.cxx/
-modules/mail-core/build/
-modules/mail-core/*.xcframework

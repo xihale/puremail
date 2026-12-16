@@ -6,7 +6,11 @@ license.workspace = true
 
 [lib]
 name = "mail_ffi"
-crate-type = ["lib", "staticlib"]
+crate-type = ["lib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi_bindgen.rs"
 
 [features]
 test-ca = ["mail-sync/test-ca"]
@@ -16,4 +20,4 @@ mail-model.workspace = true
 mail-sync.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
-uniffi.workspace = true
+uniffi = { workspace = true, features = ["cli"] }

@@ -1,0 +1,269 @@
+package com.soluce.openmailbox.core
+
+sealed class MailCoreException(message: String, cause: Throwable? = null) : Exception(message, cause) {
+    class Network(val detail: String, cause: Throwable? = null) : MailCoreException("network: $detail", cause)
+    class Auth(cause: Throwable? = null) : MailCoreException("authentication failed", cause)
+    class Server(val detail: String, cause: Throwable? = null) : MailCoreException("server: $detail", cause)
+    class Storage(val detail: String, cause: Throwable? = null) : MailCoreException("storage: $detail", cause)
+    class NotFound(cause: Throwable? = null) : MailCoreException("not found", cause)
+    class InvalidInput(val detail: String, cause: Throwable? = null) : MailCoreException("invalid input: $detail", cause)
+    class Cancelled(cause: Throwable? = null) : MailCoreException("cancelled", cause)
+    class AccountExists(cause: Throwable? = null) : MailCoreException("account already added", cause)
+}
+
+enum class Security {
+    TLS,
+    START_TLS,
+}
+
+data class ServerEndpoint(
+    val host: String,
+    val port: Int,
+    val security: Security,
+)
+
+data class ServerConfig(
+    val imap: ServerEndpoint,
+    val smtp: ServerEndpoint,
+    val username: String,
+    val smtpUsername: String? = null,
+)
+
+data class AccountConfig(
+    val email: String,
+    val displayName: String,
+    val username: String,
+    val smtpUsername: String? = null,
+    val imap: ServerEndpoint,
+    val smtp: ServerEndpoint,
+)
+
+enum class Authentication {
+    PASSWORD,
+    MICROSOFT,
+    GOOGLE,
+    SERVER,
+}
+
+data class SignInRequest(
+    val url: String,
+    val redirectUri: String,
+)
+
+data class Account(
+    val id: String,
+    val email: String,
+    val displayName: String,
+    val username: String,
+    val smtpUsername: String? = null,
+    val imap: ServerEndpoint,
+    val smtp: ServerEndpoint,
+    val color: Long,
+    val authentication: Authentication,
+)
+
+enum class MailboxRole {
+    INBOX,
+    SENT,
+    DRAFTS,
+    TRASH,
+    JUNK,
+    ARCHIVE,
+    ALL,
+    FLAGGED,
+}
+
+data class Mailbox(
+    val id: String,
+    val accountId: String,
+    val name: String,
+    val depth: Int,
+    val parentId: String? = null,
+    val role: MailboxRole? = null,
+    val selectable: Boolean = true,
+    val totalCount: Int = 0,
+    val unreadCount: Int = 0,
+)
+
+data class Address(
+    val name: String? = null,
+    val email: String,
+)
+
+data class EmailSummary(
+    val id: String,
+    val accountId: String,
+    val threadId: String,
+    val subject: String? = null,
+    val from: List<Address> = emptyList(),
+    val to: List<Address> = emptyList(),
+    val cc: List<Address> = emptyList(),
+    val replyTo: List<Address> = emptyList(),
+    val preview: String? = null,
+    val receivedAt: Double,
+    val isSeen: Boolean = false,
+    val isFlagged: Boolean = false,
+    val isAnswered: Boolean = false,
+    val hasAttachment: Boolean = false,
+    val originalSender: String? = null,
+)
+
+data class SearchHit(
+    val email: EmailSummary,
+    val mailboxId: String,
+)
+
+enum class Category {
+    PRIMARY,
+    TRANSACTIONS,
+    UPDATES,
+    PROMOTIONS,
+}
+
+data class ThreadSummary(
+    val key: String,
+    val threadId: String,
+    val mailboxId: String,
+    val accountId: String,
+    val latest: EmailSummary,
+    val messageCount: Int,
+    val unreadCount: Int,
+    val isFlagged: Boolean,
+    val hasAttachment: Boolean,
+    val lastReceivedAt: Double,
+    val category: Category,
+    val remindAt: Double? = null,
+    val reminded: Boolean = false,
+)
+
+data class ThreadReminder(
+    val remindAt: Double? = null,
+    val reminded: Boolean = false,
+)
+
+data class NewMessage(
+    val mailboxId: String,
+    val email: EmailSummary,
+    val category: Category,
+)
+
+data class ThreadPage(
+    val threads: List<ThreadSummary>,
+    val nextCursor: String? = null,
+)
+
+data class Attachment(
+    val index: Int,
+    val filename: String,
+    val mimeType: String,
+    val size: Double,
+)
+
+data class Unsubscribe(
+    val httpsUrl: String? = null,
+    val mailto: String? = null,
+    val oneClick: Boolean = false,
+)
+
+sealed class UnsubscribeOutcome {
+    data object Done : UnsubscribeOutcome()
+    data class OpenInBrowser(val url: String) : UnsubscribeOutcome()
+}
+
+data class RenderedBody(
+    val html: String? = null,
+    val text: String,
+    val bcc: List<Address> = emptyList(),
+    val hasRemoteContent: Boolean = false,
+    val attachments: List<Attachment> = emptyList(),
+    val unsubscribe: Unsubscribe? = null,
+    val calendar: String? = null,
+)
+
+data class OutgoingAttachment(
+    val path: String,
+    val filename: String,
+    val mimeType: String,
+)
+
+data class Draft(
+    val accountId: String,
+    val to: List<Address> = emptyList(),
+    val cc: List<Address> = emptyList(),
+    val bcc: List<Address> = emptyList(),
+    val subject: String = "",
+    val bodyText: String = "",
+    val bodyHtml: String? = null,
+    val inReplyToEmailId: String? = null,
+    val draftEmailId: String? = null,
+    val attachments: List<OutgoingAttachment> = emptyList(),
+    val from: Address? = null,
+    val calendar: String? = null,
+)
+
+data class SavedMessage(
+    val subject: String,
+    val from: List<Address>,
+    val to: List<Address>,
+    val cc: List<Address>,
+    val date: Long? = null,
+    val body: RenderedBody,
+)
+
+enum class Keyword {
+    SEEN,
+    FLAGGED,
+    ANSWERED,
+}
+
+sealed class Destination {
+    data class Mailbox(val mailboxId: String) : Destination()
+    data object Inbox : Destination()
+    data object Archive : Destination()
+    data object Junk : Destination()
+    data object Trash : Destination()
+}
+
+data class Relocation(
+    val emailIds: List<String>,
+    val targetMailboxId: String? = null,
+)
+
+sealed class ThreadScope {
+    data object Unified : ThreadScope()
+    data class Mailbox(val mailboxId: String) : ThreadScope()
+}
+
+data class ThreadFilter(
+    val unread: Boolean = false,
+    val flagged: Boolean = false,
+    val toMe: Boolean = false,
+    val ccMe: Boolean = false,
+    val withAttachment: Boolean = false,
+    val since: Double? = null,
+    val accountIds: List<String> = emptyList(),
+    val keepThreadIds: List<String> = emptyList(),
+)
+
+enum class SyncErrorKind {
+    NETWORK,
+    AUTH,
+    SERVER,
+}
+
+sealed class SyncStatus {
+    data class Idle(val lastSyncedAt: Double? = null) : SyncStatus()
+    data object Syncing : SyncStatus()
+    data class Failed(val kind: SyncErrorKind, val message: String) : SyncStatus()
+    data object Offline : SyncStatus()
+}
+
+sealed class CoreEvent {
+    data class MailboxesChanged(val mailboxIds: List<String>) : CoreEvent()
+    data object AccountsChanged : CoreEvent()
+    data class SyncState(val accountId: String, val status: SyncStatus) : CoreEvent()
+    data class AuthRequired(val accountId: String) : CoreEvent()
+    data class OpFailed(val accountId: String, val message: String) : CoreEvent()
+    data class SecretChanged(val accountId: String, val secret: String) : CoreEvent()
+    data class NewMail(val accountId: String) : CoreEvent()
+}
