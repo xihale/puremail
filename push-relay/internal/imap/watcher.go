@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	defaultIdleRefresh  = 15 * time.Minute // RFC 2177 recommends < 29 minutes
+	defaultIdleRefresh  = 30 * time.Second // Keeps QQ Mail IDLE alive & guarantees <=30s catch-up
 	defaultPollInterval = 15 * time.Second // Fallback poll interval when server lacks IDLE
 	dialTimeout         = 15 * time.Second
 	stepTimeout         = 20 * time.Second
@@ -31,6 +31,43 @@ const (
 	initialBackoff      = 2 * time.Second
 	maxBackoff          = 60 * time.Second
 )
+
+// mailboxState tracks the observed INBOX high-water marks across IDLE refreshes and reconnects.
+type mailboxState struct {
+	initialized bool
+	lastCount   uint32
+	lastUIDNext goimap.UID
+}
+
+// observe updates the state with a newly observed (count, uidNext) pair and returns true if
+// new mail arrived since the previous observation.
+func (s *mailboxState) observe(count *uint32, uidNext goimap.UID) bool {
+	if !s.initialized {
+		s.initialized = true
+		if count != nil {
+			s.lastCount = *count
+		}
+		if uidNext > 0 {
+			s.lastUIDNext = uidNext
+		}
+		return false
+	}
+
+	shouldWake := false
+	if count != nil {
+		if *count > s.lastCount {
+			shouldWake = true
+		}
+		s.lastCount = *count
+	}
+	if uidNext > 0 {
+		if s.lastUIDNext > 0 && uidNext > s.lastUIDNext {
+			shouldWake = true
+		}
+		s.lastUIDNext = uidNext
+	}
+	return shouldWake
+}
 
 // AccountSpec describes an IMAP account watched by the self-hosted relay.
 type AccountSpec struct {
@@ -86,12 +123,13 @@ func (w IDLEWatcher) Watch(ctx context.Context, spec AccountSpec, onWakeup Wakeu
 	}
 
 	backoff := initialBackoff
+	state := &mailboxState{}
 	for {
 		if ctx.Err() != nil {
 			return nil
 		}
 
-		connected, err := w.runSession(ctx, spec, mailbox, port, refreshInterval, pollInterval, onWakeup)
+		connected, err := w.runSession(ctx, spec, mailbox, port, refreshInterval, pollInterval, state, onWakeup)
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -175,6 +213,7 @@ func (w IDLEWatcher) runSession(
 	port int,
 	refreshInterval time.Duration,
 	pollInterval time.Duration,
+	state *mailboxState,
 	onWakeup WakeupHandler,
 ) (bool, error) {
 	addr := net.JoinHostPort(spec.Host, strconv.Itoa(port))
@@ -287,18 +326,6 @@ func (w IDLEWatcher) runSession(
 		return false, fmt.Errorf("select %s: %w", mailbox, err)
 	}
 
-	lastCount := selectData.NumMessages
-	lastUIDNext := selectData.UIDNext
-	log.Printf(
-		"imap watcher [%s/%s]: selected %s (messages=%d, uidnext=%d, idle=%v)",
-		spec.AccountID,
-		spec.Host,
-		mailbox,
-		lastCount,
-		lastUIDNext,
-		hasIdle,
-	)
-
 	fireWakeup := func(uid uint32) {
 		payload := relay.WakeupPayload{
 			AccountID: spec.AccountID,
@@ -315,14 +342,31 @@ func (w IDLEWatcher) runSession(
 		}(payload)
 	}
 
+	selCount := selectData.NumMessages
+	missedDuringReconnect := state.observe(&selCount, selectData.UIDNext)
+	log.Printf(
+		"imap watcher [%s/%s]: selected %s (messages=%d, uidnext=%d, idle=%v)",
+		spec.AccountID,
+		spec.Host,
+		mailbox,
+		selectData.NumMessages,
+		selectData.UIDNext,
+		hasIdle,
+	)
+	if missedDuringReconnect {
+		log.Printf("imap watcher [%s/%s]: detected new mail on reconnect select; firing wakeup", spec.AccountID, spec.Host)
+		fireWakeup(uint32(state.lastUIDNext))
+	}
+
 	if hasIdle {
 		fallback, err := w.runIdleLoop(
 			ctx,
 			client,
 			abortConn,
+			mailbox,
 			refreshInterval,
 			updates,
-			&lastCount,
+			state,
 			fireWakeup,
 		)
 		if !fallback {
@@ -340,8 +384,7 @@ func (w IDLEWatcher) runSession(
 		mailbox,
 		pollInterval,
 		updates,
-		&lastCount,
-		&lastUIDNext,
+		state,
 		fireWakeup,
 	)
 	return true, err
@@ -351,9 +394,10 @@ func (w IDLEWatcher) runIdleLoop(
 	ctx context.Context,
 	client *imapclient.Client,
 	abortConn func(),
+	mailbox string,
 	refreshInterval time.Duration,
 	updates <-chan uint32,
-	lastCount *uint32,
+	state *mailboxState,
 	fireWakeup func(uid uint32),
 ) (fallbackToPoll bool, err error) {
 	idleEnteredOnce := false
@@ -412,20 +456,33 @@ func (w IDLEWatcher) runIdleLoop(
 				break idleLoop
 
 			case count := <-updates:
-				if count > *lastCount {
-					*lastCount = count
-					fireWakeup(0)
-				} else if count < *lastCount {
-					*lastCount = count
+				c := count
+				if state.observe(&c, 0) {
+					fireWakeup(uint32(state.lastUIDNext))
 				}
 			}
 		}
 
 		if refreshNeeded {
+			var statusData *goimap.StatusData
 			if err := runWithWatchdog(ctx, pollCmdTimeout, abortConn, func() error {
-				return client.Noop().Wait()
+				if err := client.Noop().Wait(); err != nil {
+					return fmt.Errorf("noop after idle refresh: %w", err)
+				}
+				var stErr error
+				statusData, stErr = client.Status(mailbox, &goimap.StatusOptions{
+					NumMessages: true,
+					UIDNext:     true,
+				}).Wait()
+				if stErr != nil {
+					return fmt.Errorf("status %s after idle refresh: %w", mailbox, stErr)
+				}
+				return nil
 			}); err != nil {
-				return false, fmt.Errorf("noop after idle refresh: %w", err)
+				return false, err
+			}
+			if statusData != nil && state.observe(statusData.NumMessages, statusData.UIDNext) {
+				fireWakeup(uint32(state.lastUIDNext))
 			}
 		}
 	}
@@ -438,8 +495,7 @@ func (w IDLEWatcher) runPollLoop(
 	mailbox string,
 	pollInterval time.Duration,
 	updates <-chan uint32,
-	lastCount *uint32,
-	lastUIDNext *goimap.UID,
+	state *mailboxState,
 	fireWakeup func(uid uint32),
 ) error {
 	ticker := time.NewTicker(pollInterval)
@@ -451,11 +507,9 @@ func (w IDLEWatcher) runPollLoop(
 			return nil
 
 		case count := <-updates:
-			if count > *lastCount {
-				*lastCount = count
-				fireWakeup(uint32(*lastUIDNext))
-			} else if count < *lastCount {
-				*lastCount = count
+			c := count
+			if state.observe(&c, 0) {
+				fireWakeup(uint32(state.lastUIDNext))
 			}
 
 		case <-ticker.C:
@@ -477,21 +531,8 @@ func (w IDLEWatcher) runPollLoop(
 				return err
 			}
 
-			shouldWake := false
-			if statusData.NumMessages != nil {
-				if *statusData.NumMessages > *lastCount {
-					shouldWake = true
-				}
-				*lastCount = *statusData.NumMessages
-			}
-			if statusData.UIDNext > 0 {
-				if *lastUIDNext > 0 && statusData.UIDNext > *lastUIDNext {
-					shouldWake = true
-				}
-				*lastUIDNext = statusData.UIDNext
-			}
-			if shouldWake {
-				fireWakeup(uint32(*lastUIDNext))
+			if statusData != nil && state.observe(statusData.NumMessages, statusData.UIDNext) {
+				fireWakeup(uint32(state.lastUIDNext))
 			}
 		}
 	}
