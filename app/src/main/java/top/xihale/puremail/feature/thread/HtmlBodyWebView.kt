@@ -2,12 +2,10 @@ package top.xihale.puremail.feature.thread
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.os.Build
-import android.os.SystemClock
+import android.view.MotionEvent
 import android.view.ViewGroup
-import android.view.ViewTreeObserver
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -47,9 +45,10 @@ import java.util.Locale
 
 private val MIN_INITIAL_HEIGHT_DP = 96.dp
 private val MIN_MEASURED_HEIGHT_DP = 48.dp
-private const val CONTENT_HEIGHT_BUFFER_DP = 4
 private const val READY_FALLBACK_DELAY_MS = 350L
 private const val FADE_IN_DURATION_MS = 120
+private const val MAX_MOBILE_HORIZONTAL_PADDING_PX = 20
+private const val CLAMPED_HORIZONTAL_PADDING_PX = 12
 
 /**
  * Sandboxed HTML email renderer using Android [WebView] with JavaScript disabled,
@@ -160,7 +159,7 @@ fun HtmlBodyWebView(
     val currentOnReady by rememberUpdatedState(newValue = { isReady = true })
     val currentOnContentHeightChanged by rememberUpdatedState(
         newValue = { heightCssPx: Int ->
-            val targetDp = (heightCssPx + CONTENT_HEIGHT_BUFFER_DP)
+            val targetDp = heightCssPx
                 .dp
                 .coerceAtLeast(MIN_MEASURED_HEIGHT_DP)
             if (contentHeightDp != targetDp) {
@@ -204,7 +203,10 @@ fun HtmlBodyWebView(
                         }
                         @Suppress("DEPRECATION")
                         settings.apply {
-                            javaScriptEnabled = false
+                            // CSP `script-src 'none'` blocks all email scripts & inline handlers;
+                            // host-only `evaluateJavascript` runs in the isolated host context
+                            // to normalize desktop spacer tables and measure `#puremail-body-root`.
+                            javaScriptEnabled = true
                             allowFileAccess = false
                             allowContentAccess = false
                             domStorageEnabled = false
@@ -354,9 +356,13 @@ fun HtmlBodyWebView(
 }
 
 /**
- * [WebView] subclass that reliably tracks Chromium [getContentHeight] updates
- * inside Compose `LazyColumn` so complex emails never collapse to `0dp` and
- * dynamically expand when inline elements (such as `<details>` quotes) open.
+ * [WebView] subclass that measures the intrinsic height of `#puremail-body-root`
+ * via host-only `evaluateJavascript` (while email scripts remain blocked by CSP
+ * `script-src 'none'`).
+ *
+ * Measuring `#puremail-body-root`'s `getBoundingClientRect().height` is completely
+ * independent of the WebView's own layout height, eliminating the classic Chromium
+ * `getContentHeight()` + `PreDrawListener` infinite-growth feedback loop during scroll.
  */
 private class AutoSizingWebView(context: Context) : WebView(context) {
     var onContentHeightChanged: ((Int) -> Unit)? = null
@@ -365,58 +371,26 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
     private var isDestroyed: Boolean = false
     private var loadGeneration: Long = 0L
     private var lastReportedContentHeight: Int = 0
-    private var lastThrottledCheckUptimeMs: Long = 0L
-    private var pendingImmediateCheck: Boolean = false
     private val delayedRunnables = mutableListOf<Runnable>()
-
-    private val immediateCheckRunnable = Runnable {
-        pendingImmediateCheck = false
-        syncContentHeight()
-    }
-
-    private val preDrawListener = ViewTreeObserver.OnPreDrawListener {
-        syncContentHeightThrottled()
-        true
-    }
 
     init {
         isInitialized = true
     }
 
-    override fun onAttachedToWindow() {
-        super.onAttachedToWindow()
-        if (!isDestroyed) {
-            val vto = viewTreeObserver
-            if (vto != null && vto.isAlive) {
-                vto.addOnPreDrawListener(preDrawListener)
-            }
-        }
-    }
-
     override fun onDetachedFromWindow() {
-        removePreDrawListenerSafely()
         cancelPendingChecks()
         super.onDetachedFromWindow()
     }
 
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        syncContentHeightThrottled()
-    }
-
-    override fun invalidate() {
-        super.invalidate()
-        syncContentHeightThrottled()
-    }
-
-    override fun onOverScrolled(
-        scrollX: Int,
-        scrollY: Int,
-        clampedX: Boolean,
-        clampedY: Boolean,
-    ) {
-        super.onOverScrolled(scrollX, scrollY, clampedX, clampedY)
-        syncContentHeightThrottled()
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent?): Boolean {
+        val handled = super.onTouchEvent(event)
+        // Re-measure shortly after tap release so `<details class="om-quote">`
+        // expand/collapse updates height without ever firing during LazyColumn scroll.
+        if (event?.actionMasked == MotionEvent.ACTION_UP) {
+            scheduleTapHeightRecheck()
+        }
+        return handled
     }
 
     fun loadHtmlDocument(html: String) {
@@ -424,7 +398,6 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
         cancelPendingChecks()
         loadGeneration += 1L
         lastReportedContentHeight = 0
-        lastThrottledCheckUptimeMs = 0L
         loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
         scheduleDelayedHeightChecks()
     }
@@ -460,34 +433,43 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
         }
     }
 
+    private fun scheduleTapHeightRecheck() {
+        if (!isInitialized || isDestroyed) return
+        val generation = loadGeneration
+        for (delayMs in TAP_RECHECK_DELAYS_MS) {
+            val runnable = Runnable {
+                if (!isDestroyed && generation == loadGeneration) {
+                    syncContentHeight()
+                }
+            }
+            delayedRunnables.add(runnable)
+            postDelayed(runnable, delayMs)
+        }
+    }
+
     fun syncContentHeight() {
         if (!isInitialized || isDestroyed) return
-        val measured = contentHeight
-        if (measured > 0 && measured != lastReportedContentHeight) {
-            lastReportedContentHeight = measured
-            onContentHeightChanged?.invoke(measured)
+        val expectedGen = loadGeneration
+        evaluateJavascript(LAYOUT_NORMALIZE_AND_MEASURE_JS) { rawResult ->
+            if (isDestroyed || expectedGen != loadGeneration) return@evaluateJavascript
+            val measured = parseMeasuredCssHeight(rawResult)
+            if (measured > 0) {
+                reportHeightIfMeaningful(measured)
+            }
         }
     }
 
-    private fun syncContentHeightThrottled() {
-        if (!isInitialized || isDestroyed || pendingImmediateCheck) return
-        val now = SystemClock.uptimeMillis()
-        if (now - lastThrottledCheckUptimeMs < HEIGHT_CHECK_THROTTLE_MS) return
-        lastThrottledCheckUptimeMs = now
-        pendingImmediateCheck = true
-        post(immediateCheckRunnable)
-    }
-
-    private fun removePreDrawListenerSafely() {
-        val vto = viewTreeObserver
-        if (vto != null && vto.isAlive) {
-            vto.removeOnPreDrawListener(preDrawListener)
+    private fun reportHeightIfMeaningful(measuredCssPx: Int) {
+        if (measuredCssPx <= 0) return
+        // Ignore 1-2px subpixel rounding jitter once initial height is settled.
+        if (lastReportedContentHeight > 0 && kotlin.math.abs(measuredCssPx - lastReportedContentHeight) <= 2) {
+            return
         }
+        lastReportedContentHeight = measuredCssPx
+        onContentHeightChanged?.invoke(measuredCssPx)
     }
 
     private fun cancelPendingChecks() {
-        removeCallbacks(immediateCheckRunnable)
-        pendingImmediateCheck = false
         for (runnable in delayedRunnables) {
             removeCallbacks(runnable)
         }
@@ -497,7 +479,6 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
     fun cleanup() {
         isDestroyed = true
         onContentHeightChanged = null
-        removePreDrawListenerSafely()
         cancelPendingChecks()
         stopLoading()
         loadUrl("about:blank")
@@ -507,10 +488,79 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
     }
 
     companion object {
-        private val HEIGHT_RECHECK_DELAYS_MS = longArrayOf(50L, 200L, 500L)
-        private const val HEIGHT_CHECK_THROTTLE_MS = 50L
+        private val HEIGHT_RECHECK_DELAYS_MS = longArrayOf(60L, 220L, 600L, 1200L)
+        private val TAP_RECHECK_DELAYS_MS = longArrayOf(80L, 240L)
     }
 }
+
+internal fun parseMeasuredCssHeight(rawJsResult: String?): Int {
+    if (rawJsResult.isNullOrBlank() || rawJsResult == "null" || rawJsResult == "undefined") return 0
+    val cleaned = rawJsResult.trim().trim('"')
+    return cleaned.toDoubleOrNull()?.let { kotlin.math.ceil(it).toInt() }?.coerceAtLeast(0) ?: 0
+}
+
+internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
+(function() {
+  var root = document.getElementById('puremail-body-root');
+  if (!root) return Math.ceil(document.body ? document.body.scrollHeight : 0);
+
+  // 1. Neutralize pure spacer <td>/<th> cells in multi-cell rows (e.g. 3-column centering tables).
+  var cells = root.querySelectorAll('td, th');
+  for (var i = 0; i < cells.length; i++) {
+    var cell = cells[i];
+    var row = cell.parentElement;
+    var siblingCount = row ? row.children.length : 1;
+    if (siblingCount > 1) {
+      var text = (cell.textContent || '').replace(/[\s\u00a0\u200b\ufeff]/g, '');
+      var hasRealImg = false;
+      var imgs = cell.querySelectorAll('img');
+      for (var j = 0; j < imgs.length; j++) {
+        var img = imgs[j];
+        var w = img.naturalWidth || img.width || parseInt(img.getAttribute('width') || '0', 10) || 0;
+        var h = img.naturalHeight || img.height || parseInt(img.getAttribute('height') || '0', 10) || 0;
+        if (w > 4 && h > 4) { hasRealImg = true; break; }
+      }
+      if (text.length === 0 && !hasRealImg) {
+        cell.style.setProperty('display', 'none', 'important');
+        continue;
+      }
+      if (cell.hasAttribute('width') || (cell.style && cell.style.width)) {
+        cell.style.setProperty('width', 'auto', 'important');
+      }
+    }
+  }
+
+  // 2. Clamp excessive desktop horizontal padding/margins on mobile viewports.
+  var containers = root.querySelectorAll('table, td, th, div, section, article, center');
+  for (var k = 0; k < containers.length; k++) {
+    var el = containers[k];
+    var cs = window.getComputedStyle(el);
+    if (!cs) continue;
+    var pl = parseFloat(cs.paddingLeft) || 0;
+    var pr = parseFloat(cs.paddingRight) || 0;
+    if (pl > $MAX_MOBILE_HORIZONTAL_PADDING_PX) {
+      el.style.setProperty('padding-left', '${CLAMPED_HORIZONTAL_PADDING_PX}px', 'important');
+    }
+    if (pr > $MAX_MOBILE_HORIZONTAL_PADDING_PX) {
+      el.style.setProperty('padding-right', '${CLAMPED_HORIZONTAL_PADDING_PX}px', 'important');
+    }
+    var ml = parseFloat(cs.marginLeft) || 0;
+    var mr = parseFloat(cs.marginRight) || 0;
+    if (ml > 24) {
+      el.style.setProperty('margin-left', '0px', 'important');
+    }
+    if (mr > 24) {
+      el.style.setProperty('margin-right', '0px', 'important');
+    }
+  }
+
+  // 3. Measure intrinsic height of #puremail-body-root + body vertical padding (viewport-independent).
+  var bodyCs = window.getComputedStyle(document.body);
+  var padY = (parseFloat(bodyCs.paddingTop) || 0) + (parseFloat(bodyCs.paddingBottom) || 0);
+  var rectHeight = root.getBoundingClientRect().height || 0;
+  return Math.ceil(rectHeight + padY);
+})();
+""".trimIndent()
 
 @Immutable
 internal data class HtmlThemePalette(
@@ -640,14 +690,34 @@ internal fun buildStyledHtmlDocument(
     val harmonizedOverrideBlock = if (!forceLightMode) {
         """
         <style id="om-md3-theme">
-          html, body {
+          html {
+            margin: 0 !important;
+            padding: 0 !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            height: auto !important;
+            min-height: 0 !important;
+            box-sizing: border-box !important;
+            background-color: ${palette.surfaceHex} !important;
+            color: ${palette.onSurfaceHex} !important;
+          }
+          body {
             margin: 0 !important;
             padding: 12px 0 !important;
             width: 100% !important;
             max-width: 100% !important;
+            height: auto !important;
+            min-height: 0 !important;
             box-sizing: border-box !important;
             background-color: ${palette.surfaceHex} !important;
             color: ${palette.onSurfaceHex} !important;
+          }
+          #puremail-body-root {
+            display: flow-root !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            height: auto !important;
+            min-height: 0 !important;
           }
           table, thead, tbody, tfoot, tr, td, th,
           div, section, article, header, footer, main, center,
@@ -746,13 +816,29 @@ internal fun buildStyledHtmlDocument(
           font-family: -apple-system, 'Roboto', system-ui, sans-serif;
           font-size: 15.5px;
           line-height: 1.6;
-          overflow-wrap: anywhere;
-          word-break: break-word;
+          overflow-wrap: break-word;
+          word-break: normal;
           box-sizing: border-box !important;
+        }
+        #puremail-body-root {
+          display: flow-root !important;
+          width: 100% !important;
+          max-width: 100% !important;
+          height: auto !important;
+          min-height: 0 !important;
+          overflow-x: hidden !important;
         }
         div, section, article, header, footer, main, aside, nav, center, table, tbody, thead, tfoot, tr, td, th {
           min-width: 0 !important;
           max-width: 100% !important;
+        }
+        table, tbody, thead, tfoot, tr, td, th {
+          height: auto !important;
+          min-height: 0 !important;
+        }
+        td:empty, th:empty {
+          width: 0 !important;
+          padding: 0 !important;
         }
         td, th, div, p, span {
           white-space: normal;
@@ -791,8 +877,8 @@ internal fun buildStyledHtmlDocument(
         td, th {
           max-width: 100% !important;
           min-width: 0 !important;
-          word-break: break-word !important;
-          overflow-wrap: anywhere !important;
+          word-break: normal;
+          overflow-wrap: break-word;
         }
         hr {
           border: none;
@@ -853,7 +939,7 @@ internal fun buildStyledHtmlDocument(
         $hideBlockedRemoteImagesCss
       </style>
     </head>
-    <body>$sanitizedBodyHtml
+    <body><div id="puremail-body-root">$sanitizedBodyHtml</div>
     $harmonizedOverrideBlock
     </body>
     </html>

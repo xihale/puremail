@@ -126,4 +126,44 @@ class HtmlBodyWebViewTest {
         assertFalse(doc.contains("""<style id="om-md3-theme">"""))
         assertTrue(doc.contains("""img[src^="http://" i]"""))
     }
+
+    @Test
+    fun buildStyledHtmlDocument_wrapsBodyInPuremailRootAndAvoidsHtmlPaddingRunaway() {
+        val doc = buildStyledHtmlDocument(
+            bodyHtml = """<table height="100%"><tr><td><pre>License key block</pre></td></tr></table>""",
+            allowRemoteImages = false,
+            forceLightMode = false,
+            palette = darkPalette,
+        )
+
+        assertTrue(doc.contains("""<body><div id="puremail-body-root">"""))
+        assertTrue(doc.contains("display: flow-root !important;"))
+        assertTrue(doc.contains("height: auto !important;"))
+        assertTrue(doc.contains("min-height: 0 !important;"))
+        // html must keep padding: 0 so root padding never inflates WebView height
+        assertFalse(doc.contains("html, body {\n            margin: 0 !important;\n            padding: 12px 0 !important;"))
+        // td/th must use break-word rather than anywhere to prevent 1-char vertical columns
+        assertTrue(doc.contains("overflow-wrap: break-word;"))
+        assertTrue(doc.contains("td:empty, th:empty"))
+    }
+
+    @Test
+    fun layoutNormalizeAndMeasureJs_targetsRootBoundingRectAndClampsSpacersAndPadding() {
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("getElementById('puremail-body-root')"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("getBoundingClientRect().height"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("setProperty('display', 'none', 'important')"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("setProperty('padding-left'"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("setProperty('padding-right'"))
+    }
+
+    @Test
+    fun parseMeasuredCssHeight_handlesNumbersFloatsAndInvalidValues() {
+        assertEquals(420, parseMeasuredCssHeight("420"))
+        assertEquals(421, parseMeasuredCssHeight("420.2"))
+        assertEquals(315, parseMeasuredCssHeight("\"314.8\""))
+        assertEquals(0, parseMeasuredCssHeight("null"))
+        assertEquals(0, parseMeasuredCssHeight("undefined"))
+        assertEquals(0, parseMeasuredCssHeight("-12"))
+        assertEquals(0, parseMeasuredCssHeight(null))
+    }
 }
