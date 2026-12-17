@@ -1,6 +1,5 @@
 package top.xihale.puremail.feature.onboarding
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Restore
@@ -23,13 +21,11 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import top.xihale.puremail.R
@@ -38,8 +34,8 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.PureMailLogo
 
 /**
- * Ultra-minimalist Material Design 3 Expressive Welcome screen.
- * Generous breathing room with a single elevated bottom action deck.
+ * Native Material Design 3 Expressive Welcome screen aligned 1:1 with PureMail's
+ * `surface` + dynamic-color typography and pill button system.
  */
 @Composable
 fun OnboardingScreen(
@@ -57,7 +53,7 @@ fun OnboardingScreen(
                 .padding(innerPadding)
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.xl),
+                .padding(horizontal = OpenMailboxSpacing.xl, vertical = OpenMailboxSpacing.xl),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(modifier = Modifier.weight(1f))
@@ -71,7 +67,7 @@ fun OnboardingScreen(
 
             Text(
                 text = stringResource(R.string.onboarding_welcome_title),
-                style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.displaySmall,
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
             )
@@ -85,68 +81,56 @@ fun OnboardingScreen(
                 textAlign = TextAlign.Center,
             )
 
-            Spacer(modifier = Modifier.weight(1.2f))
+            Spacer(modifier = Modifier.weight(1.3f))
 
-            // Elevated layered bottom action deck (28.dp expressive radius)
-            Surface(
-                shape = RoundedCornerShape(28.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                tonalElevation = 1.dp,
-                border = BorderStroke(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
-                ),
+            Column(
                 modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
             ) {
-                Column(
+                Button(
+                    onClick = { onSelectProvider(EmailProvider.GOOGLE) },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(OpenMailboxSpacing.lg),
-                    verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                        .height(52.dp),
                 ) {
-                    Button(
-                        onClick = { onSelectProvider(EmailProvider.GOOGLE) },
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.onboarding_add_account_cta),
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
+                    Text(
+                        text = stringResource(R.string.onboarding_add_account_cta),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                    Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
 
-                    FilledTonalButton(
-                        onClick = onImportBackup,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(50.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Restore,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                        Text(
-                            text = stringResource(R.string.onboarding_import_backup),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    }
+                FilledTonalButton(
+                    onClick = onImportBackup,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Restore,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
+                    Text(
+                        text = stringResource(R.string.onboarding_import_backup),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
                 }
             }
+
+            Spacer(modifier = Modifier.height(OpenMailboxSpacing.md))
         }
     }
 }
