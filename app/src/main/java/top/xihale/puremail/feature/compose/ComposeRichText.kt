@@ -63,6 +63,120 @@ object ComposeRichText {
         ComposeFormatAction.LINK -> insertLink(value)
     }
 
+    /**
+     * Intercepts single-newline (`Enter`) edits so pressing Enter inside `**bold**` / `*italic*` /
+     * `***bold+italic***` never carries a stray closing `*` onto the next line, and handles
+     * `- ` bullet list auto-continue / empty-bullet exit cleanly.
+     */
+    fun handleBodyEdit(previous: TextFieldValue, incoming: TextFieldValue): TextFieldValue {
+        if (!incoming.selection.collapsed) return incoming
+        if (incoming.text.length != previous.text.length + 1) return incoming
+        val insertPos = incoming.selection.min - 1
+        if (insertPos < 0 || insertPos >= incoming.text.length) return incoming
+        if (incoming.text[insertPos] != '\n') return incoming
+        if (incoming.text.removeRange(insertPos, insertPos + 1) != previous.text) return incoming
+
+        val prevText = previous.text
+        val lineStart = prevText.lastIndexOf('\n', (insertPos - 1).coerceAtLeast(0))
+            .let { if (it < 0 || insertPos == 0) 0 else it + 1 }
+        val lineEnd = prevText.indexOf('\n', insertPos).let { if (it < 0) prevText.length else it }
+        val isBulletLine = prevText.startsWith("- ", startIndex = lineStart)
+
+        // Empty bullet line (`- |` + Enter) -> exit list cleanly by removing `- `
+        if (isBulletLine && prevText.substring(lineStart, lineEnd) == "- " && insertPos == lineEnd) {
+            val updated = prevText.removeRange(lineStart, lineEnd)
+            return TextFieldValue(updated, TextRange(lineStart))
+        }
+
+        // Check if cursor sits inside an empty inline delimiter pair (`**|**`, `*|**`, `***|***`)
+        val leadingStars = countLeadingStars(prevText, insertPos)
+        val trailingStars = countTrailingStars(prevText, insertPos)
+        if (leadingStars > 0 && trailingStars > 0) {
+            val d = minOf(leadingStars, trailingStars).coerceAtMost(3)
+            val withoutEmpty = prevText.removeRange(insertPos - d, insertPos + d)
+            val newPos = insertPos - d
+            val nextPrefix = if (isBulletLine) "- " else ""
+            val updated = buildString(withoutEmpty.length + 1 + nextPrefix.length) {
+                append(withoutEmpty, 0, newPos)
+                append('\n')
+                append(nextPrefix)
+                append(withoutEmpty, newPos, withoutEmpty.length)
+            }
+            return TextFieldValue(updated, TextRange(newPos + 1 + nextPrefix.length))
+        }
+
+        // Check if cursor sits inside a matched inline span (`***...***`, `**...**`, `*...*`)
+        val spanMatch = findEnclosingInlineSpan(prevText, insertPos)
+        if (spanMatch != null) {
+            val (range, d) = spanMatch
+            val delim = "*".repeat(d)
+            val contentStart = range.first + d
+            val contentEnd = range.last + 1 - d
+            val nextPrefix = if (isBulletLine) "- " else ""
+            return when {
+                insertPos >= contentEnd -> {
+                    // End of span (`**hello|**` + Enter) -> keep closing `**` on line 1
+                    val afterClose = range.last + 1
+                    val updated = buildString(prevText.length + 1 + nextPrefix.length) {
+                        append(prevText, 0, afterClose)
+                        append('\n')
+                        append(nextPrefix)
+                        append(prevText, afterClose, prevText.length)
+                    }
+                    TextFieldValue(updated, TextRange(afterClose + 1 + nextPrefix.length))
+                }
+                insertPos <= contentStart -> {
+                    // Start of span (`**|hello**` + Enter) -> newline before opening `**`
+                    val beforeOpen = range.first
+                    val updated = buildString(prevText.length + 1 + nextPrefix.length) {
+                        append(prevText, 0, beforeOpen)
+                        append('\n')
+                        append(nextPrefix)
+                        append(prevText, beforeOpen, prevText.length)
+                    }
+                    TextFieldValue(updated, TextRange(beforeOpen + 1 + nextPrefix.length + d))
+                }
+                else -> {
+                    // Middle of span (`**hel|lo**` + Enter) -> split cleanly into `**hel**\n**lo**`
+                    val updated = buildString(prevText.length + 1 + d * 2 + nextPrefix.length) {
+                        append(prevText, 0, insertPos)
+                        append(delim)
+                        append('\n')
+                        append(nextPrefix)
+                        append(delim)
+                        append(prevText, insertPos, prevText.length)
+                    }
+                    TextFieldValue(updated, TextRange(insertPos + d + 1 + nextPrefix.length + d))
+                }
+            }
+        }
+
+        // Non-empty bullet line (`- item|` + Enter) -> auto-continue with `- `
+        if (isBulletLine) {
+            val updated = buildString(incoming.text.length + 2) {
+                append(incoming.text, 0, insertPos + 1)
+                append("- ")
+                append(incoming.text, insertPos + 1, incoming.text.length)
+            }
+            return TextFieldValue(updated, TextRange(insertPos + 3))
+        }
+
+        return incoming
+    }
+
+    private fun findEnclosingInlineSpan(text: String, cursor: Int): Pair<IntRange, Int>? {
+        for (m in BOLD_ITALIC_REGEX.findAll(text)) {
+            if (cursor in (m.range.first + 3)..(m.range.last + 1 - 3)) return m.range to 3
+        }
+        for (m in BOLD_REGEX.findAll(text)) {
+            if (cursor in (m.range.first + 2)..(m.range.last + 1 - 2)) return m.range to 2
+        }
+        for (m in ITALIC_REGEX.findAll(text)) {
+            if (cursor in (m.range.first + 1)..(m.range.last)) return m.range to 1
+        }
+        return null
+    }
+
     fun insertLinkWithDetails(
         value: TextFieldValue,
         label: String,

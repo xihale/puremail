@@ -184,4 +184,52 @@ class ComposeRichTextTest {
         assertEquals("Check out [PureMail](https://puremail.app)", linked.text)
         assertEquals(TextRange(linked.text.length), linked.selection)
     }
+
+    @Test
+    fun enterAtEndOfBoldOrItalic_keepsClosingMarkerOnPreviousLine() {
+        val prevBold = TextFieldValue("**hello**", TextRange(7))
+        val enterBold = TextFieldValue("**hello\n**", TextRange(8))
+        val handledBold = ComposeRichText.handleBodyEdit(prevBold, enterBold)
+        assertEquals("**hello**\n", handledBold.text)
+        assertEquals(TextRange(10), handledBold.selection)
+
+        val prevItalic = TextFieldValue("*中文*", TextRange(3))
+        val enterItalic = TextFieldValue("*中文\n*", TextRange(4))
+        val handledItalic = ComposeRichText.handleBodyEdit(prevItalic, enterItalic)
+        assertEquals("*中文*\n", handledItalic.text)
+        assertEquals(TextRange(5), handledItalic.selection)
+    }
+
+    @Test
+    fun enterInsideEmptyBoldOrItalic_removesEmptyMarkers() {
+        val prevEmptyBold = TextFieldValue("Hi ****", TextRange(5))
+        val enterEmptyBold = TextFieldValue("Hi **\n**", TextRange(6))
+        val handled = ComposeRichText.handleBodyEdit(prevEmptyBold, enterEmptyBold)
+        assertEquals("Hi \n", handled.text)
+        assertEquals(TextRange(4), handled.selection)
+    }
+
+    @Test
+    fun enterInMiddleOfBold_splitsCleanlyAcrossBothLines() {
+        val prev = TextFieldValue("**hello**", TextRange(5))
+        val enter = TextFieldValue("**hel\nlo**", TextRange(6))
+        val handled = ComposeRichText.handleBodyEdit(prev, enter)
+        assertEquals("**hel**\n**lo**", handled.text)
+        assertEquals(TextRange(10), handled.selection)
+    }
+
+    @Test
+    fun enterOnBulletList_continuesListAndExitsOnEmptyBullet() {
+        val prevItem = TextFieldValue("- **item**", TextRange(8))
+        val enterItem = TextFieldValue("- **item\n**", TextRange(9))
+        val continued = ComposeRichText.handleBodyEdit(prevItem, enterItem)
+        assertEquals("- **item**\n- ", continued.text)
+        assertEquals(TextRange(continued.text.length), continued.selection)
+
+        val prevEmptyBullet = TextFieldValue("- item\n- ", TextRange(9))
+        val enterEmptyBullet = TextFieldValue("- item\n- \n", TextRange(10))
+        val exited = ComposeRichText.handleBodyEdit(prevEmptyBullet, enterEmptyBullet)
+        assertEquals("- item\n", exited.text)
+        assertEquals(TextRange(7), exited.selection)
+    }
 }

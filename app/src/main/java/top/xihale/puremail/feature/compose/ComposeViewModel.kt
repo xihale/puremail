@@ -397,12 +397,13 @@ class ComposeViewModel(
 
     fun updateBodyValue(value: TextFieldValue) {
         val prev = _uiState.value.bodyValue
-        if (prev.text != value.text) {
+        val normalized = ComposeRichText.handleBodyEdit(prev, value)
+        if (prev.text != normalized.text) {
             pushBodyHistory(prev)
             _uiState.update {
                 it.copy(
-                    body = value.text,
-                    bodyValue = value,
+                    body = normalized.text,
+                    bodyValue = normalized,
                     canUndoBody = bodyHistory.isNotEmpty(),
                     hasUnsavedChanges = true,
                     error = null,
@@ -410,8 +411,8 @@ class ComposeViewModel(
                     errorArg = null,
                 )
             }
-        } else if (prev.selection != value.selection || prev.composition != value.composition) {
-            _uiState.update { it.copy(bodyValue = value) }
+        } else if (prev.selection != normalized.selection || prev.composition != normalized.composition) {
+            _uiState.update { it.copy(bodyValue = normalized) }
         }
     }
 
