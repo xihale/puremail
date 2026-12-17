@@ -15,10 +15,10 @@ class SettingsRepositoryTest {
         val repo = InMemorySettingsRepository()
 
         assertEquals(ThemePreference.SYSTEM, repo.settings.value.themePreference)
-        assertTrue(repo.settings.value.dynamicColor)
+        assertFalse(repo.settings.value.dynamicColor)
 
         repo.setThemePreference(ThemePreference.DARK)
-        repo.setDynamicColor(false)
+        repo.setDynamicColor(true)
         repo.setPureDark(true)
         repo.setLoadRemoteImages(true)
         repo.setSwipeLeft(SwipeAction.DELETE)
@@ -28,7 +28,7 @@ class SettingsRepositoryTest {
 
         val current = repo.settings.value
         assertEquals(ThemePreference.DARK, current.themePreference)
-        assertFalse(current.dynamicColor)
+        assertTrue(current.dynamicColor)
         assertTrue(current.pureDark)
         assertTrue(current.loadRemoteImages)
         assertEquals(SwipeAction.DELETE, current.swipeLeft)

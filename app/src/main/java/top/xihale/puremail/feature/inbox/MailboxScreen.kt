@@ -34,6 +34,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -51,8 +52,9 @@ import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.HorizontalFloatingToolbar
@@ -115,6 +117,7 @@ import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
 import top.xihale.puremail.ui.components.displayLabel
 import top.xihale.puremail.ui.components.editorialHairlineBorder
+import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import kotlinx.coroutines.launch
 
 /**
@@ -293,20 +296,24 @@ fun MailboxScreen(
                     exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()) +
                         slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it / 2 },
                 ) {
-                    ExtendedFloatingActionButton(
+                    // Things 3 signature circular Magic Plus (+) Inbox Blue FAB
+                    FloatingActionButton(
                         onClick = { onOpenCompose(activeAccount?.id) },
-                        expanded = fabExpanded,
-                        shape = RoundedCornerShape(20.dp),
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Outlined.Edit,
-                                contentDescription = stringResource(R.string.inbox_compose),
-                            )
-                        },
-                        text = { Text(stringResource(R.string.inbox_compose)) },
-                    )
+                        shape = CircleShape,
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        elevation = FloatingActionButtonDefaults.elevation(
+                            defaultElevation = 4.dp,
+                            pressedElevation = 6.dp,
+                        ),
+                        modifier = Modifier.size(56.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = stringResource(R.string.inbox_compose),
+                            modifier = Modifier.size(26.dp),
+                        )
+                    }
                 }
             },
         ) { innerPadding ->
@@ -587,6 +594,7 @@ private fun DockedMailboxSearchBar(
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             border = editorialHairlineBorder(),
+            shadowElevation = thingsPaperShadowElevation(),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(56.dp),

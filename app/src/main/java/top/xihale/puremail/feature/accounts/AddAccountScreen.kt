@@ -101,8 +101,13 @@ import top.xihale.puremail.core.Security
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
+import top.xihale.puremail.ui.components.StationeryFeaturedTileShape
+import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.StationeryTileShape
+import top.xihale.puremail.ui.components.editorialHairlineBorder
 import top.xihale.puremail.ui.components.iconRes
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
+import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 
 private enum class AddAccountStep {
     PROVIDER_SELECTION,
@@ -381,14 +386,16 @@ private fun EditorialBentoProviderStep(
             )
         }
 
-        // Bottom full-width Custom IMAP / SMTP strip (64.dp, 22.dp radius)
+        // Bottom full-width Custom IMAP / SMTP strip (64.dp, tactile paper card)
         Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = StationeryTileShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = editorialHairlineBorder(),
+            shadowElevation = thingsPaperShadowElevation(),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(64.dp)
-                .clip(RoundedCornerShape(22.dp))
+                .clip(StationeryTileShape)
                 .clickable { onChooseProvider(EmailProvider.CUSTOM) },
         ) {
             Row(
@@ -443,11 +450,13 @@ private fun FeaturedBentoTile(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(28.dp),
+        shape = StationeryFeaturedTileShape,
         color = containerColor,
+        border = editorialHairlineBorder(subtle = true),
+        shadowElevation = thingsPaperShadowElevation(),
         modifier = modifier
             .height(124.dp)
-            .clip(RoundedCornerShape(28.dp))
+            .clip(StationeryFeaturedTileShape)
             .clickable(onClick = onClick),
     ) {
         Column(
@@ -502,15 +511,13 @@ private fun CompactBentoTile(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = StationeryTileShape,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-        ),
+        border = editorialHairlineBorder(),
+        shadowElevation = thingsPaperShadowElevation(),
         modifier = modifier
             .height(76.dp)
-            .clip(RoundedCornerShape(22.dp))
+            .clip(StationeryTileShape)
             .clickable(onClick = onClick),
     ) {
         Row(

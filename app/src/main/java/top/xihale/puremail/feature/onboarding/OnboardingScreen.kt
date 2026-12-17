@@ -35,6 +35,7 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.EditorialHairline
 import top.xihale.puremail.ui.components.PureMailSealBadge
 import top.xihale.puremail.ui.components.StationeryDeckShape
+import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 
 /**
  * Editorial Stationery (极简信纸美学) Welcome screen in Material Design 3 Expressive.
@@ -102,6 +103,7 @@ fun OnboardingScreen(
             Surface(
                 shape = StationeryDeckShape,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shadowElevation = thingsPaperShadowElevation(),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(

@@ -87,7 +87,7 @@ data class FilterCriteria(
 @Serializable
 data class UserSettings(
     val themePreference: ThemePreference = ThemePreference.SYSTEM,
-    val dynamicColor: Boolean = true,
+    val dynamicColor: Boolean = false,
     val pureDark: Boolean = false,
     val language: String = "system",
     val timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,

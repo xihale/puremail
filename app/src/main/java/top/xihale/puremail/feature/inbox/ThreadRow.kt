@@ -73,6 +73,7 @@ import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
+import top.xihale.puremail.ui.components.thingsTodayYellowColor
 import top.xihale.puremail.util.VerificationCodeExtractor
 import kotlinx.coroutines.delay
 
@@ -437,7 +438,7 @@ private fun ThreadRowContent(
                                 if (thread.isFlagged) R.string.inbox_cd_unflag else R.string.inbox_cd_flag,
                             ),
                             tint = if (thread.isFlagged) {
-                                Color(0xFFF5B400)
+                                thingsTodayYellowColor()
                             } else {
                                 MaterialTheme.colorScheme.outline
                             },
@@ -576,17 +577,17 @@ private fun VerificationCodeChip(
 
     val containerColor by animateColorAsState(
         targetValue = if (copied) {
-            MaterialTheme.colorScheme.tertiaryContainer
+            MaterialTheme.colorScheme.tertiary
         } else {
-            MaterialTheme.colorScheme.primaryContainer
+            MaterialTheme.colorScheme.tertiaryContainer
         },
         label = "otp_chip_container",
     )
     val contentColor by animateColorAsState(
         targetValue = if (copied) {
-            MaterialTheme.colorScheme.onTertiaryContainer
+            MaterialTheme.colorScheme.onTertiary
         } else {
-            MaterialTheme.colorScheme.onPrimaryContainer
+            MaterialTheme.colorScheme.onTertiaryContainer
         },
         label = "otp_chip_content",
     )
@@ -606,13 +607,13 @@ private fun VerificationCodeChip(
             }
             copied = true
         },
-        shape = RoundedCornerShape(8.dp),
+        shape = CircleShape,
         color = containerColor,
         contentColor = contentColor,
         modifier = modifier,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {

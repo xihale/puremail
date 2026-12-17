@@ -6,97 +6,104 @@ import androidx.compose.ui.graphics.Color
 import kotlin.math.abs
 
 /**
- * OpenMailbox brand accent extracted from Stitch (`assets/1585307ca8bb46289b6b14d782e153a9`).
+ * Things 3 × PureMail signature micro-accents (`DESIGN.md` §2):
+ * - Inbox Blue (`#2D7FF9` Light / `#4C96FF` Dark)
+ * - Verified Teal (`#219A8F` Light / `#3CC2B5` Dark)
+ * - Today Yellow (`#E6A800` Light / `#FFC933` Dark)
  */
-val BrandCerulean = Color(0xFF109BE6)
-val PrimaryFixedLight = Color(0xFFCCE5FF)
-val OnPrimaryFixedLight = Color(0xFF001E31)
+val BrandCerulean = Color(0xFF2D7FF9)
+val PrimaryFixedLight = Color(0xFFE8F1FF)
+val OnPrimaryFixedLight = Color(0xFF0B3D91)
+
+val ThingsTodayYellowLight = Color(0xFFE6A800)
+val ThingsTodayYellowDark = Color(0xFFFFC933)
 
 /**
- * Light ColorScheme — Stitch Cerulean `#109BE6` FIDELITY fallback when Dynamic Color is off
- * or on Android < 12.
+ * Light ColorScheme — Things 3 tactile paper-on-tray palette (`#F5F6F8` tray, `#FFFFFF` paper,
+ * `#E4E7EC` hairline, Inbox Blue `#2D7FF9`, Verified Teal `#219A8F`).
  */
 val OpenMailboxLightColorScheme = lightColorScheme(
-    primary = Color(0xFF006497),
+    primary = Color(0xFF2D7FF9),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFCCE5FF),
-    onPrimaryContainer = Color(0xFF002F4A),
-    secondary = Color(0xFF496171),
+    primaryContainer = Color(0xFFE8F1FF),
+    onPrimaryContainer = Color(0xFF0B3D91),
+    secondary = Color(0xFF4B5563),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFCCE6F9),
-    onSecondaryContainer = Color(0xFF324A59),
-    tertiary = Color(0xFF8A5100),
+    secondaryContainer = Color(0xFFECEFF3),
+    onSecondaryContainer = Color(0xFF1C2129),
+    tertiary = Color(0xFF219A8F),
     onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFFFDCBD),
-    onTertiaryContainer = Color(0xFF2C1600),
-    error = Color(0xFFBA1A1A),
+    tertiaryContainer = Color(0xFFE3F5F3),
+    onTertiaryContainer = Color(0xFF0D4F49),
+    error = Color(0xFFE54D4D),
     onError = Color(0xFFFFFFFF),
-    errorContainer = Color(0xFFFFDAD6),
-    onErrorContainer = Color(0xFF93000A),
-    background = Color(0xFFF7F9FC),
-    onBackground = Color(0xFF191C1E),
-    surface = Color(0xFFF7F9FC),
-    onSurface = Color(0xFF191C1E),
-    surfaceVariant = Color(0xFFECEEF1),
-    onSurfaceVariant = Color(0xFF3F4851),
+    errorContainer = Color(0xFFFDECEC),
+    onErrorContainer = Color(0xFF8C1D1D),
+    background = Color(0xFFF5F6F8),
+    onBackground = Color(0xFF1C2129),
+    surface = Color(0xFFF5F6F8),
+    onSurface = Color(0xFF1C2129),
+    surfaceVariant = Color(0xFFECEFF3),
+    onSurfaceVariant = Color(0xFF667085),
     surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFF2F4F7),
-    surfaceContainer = Color(0xFFECEEF1),
-    surfaceContainerHigh = Color(0xFFE6E8EB),
-    surfaceContainerHighest = Color(0xFFE0E3E6),
-    outline = Color(0xFF6F7882),
-    outlineVariant = Color(0xFFBEC7D2),
-    inverseSurface = Color(0xFF2D3133),
-    inverseOnSurface = Color(0xFFEFF1F4),
-    inversePrimary = Color(0xFF92CCFF),
+    surfaceContainerLow = Color(0xFFFFFFFF),
+    surfaceContainer = Color(0xFFECEFF3),
+    surfaceContainerHigh = Color(0xFFE5E9F0),
+    surfaceContainerHighest = Color(0xFFDCE1E8),
+    outline = Color(0xFF98A2B3),
+    outlineVariant = Color(0xFFE4E7EC),
+    inverseSurface = Color(0xFF1B1F25),
+    inverseOnSurface = Color(0xFFF2F4F8),
+    inversePrimary = Color(0xFF4C96FF),
     scrim = Color(0xFF000000),
 )
 
 /**
- * Dark ColorScheme — Stitch Cerulean `#109BE6` FIDELITY dark tonal palette.
+ * Dark ColorScheme — Things 3 deep cool slate palette (`#1B1F25` tray, `#242932` elevated cards,
+ * `#313844` hairline, Inbox Blue `#4C96FF`, Verified Teal `#3CC2B5`).
  */
 val OpenMailboxDarkColorScheme = darkColorScheme(
-    primary = Color(0xFF92CCFF),
-    onPrimary = Color(0xFF003351),
-    primaryContainer = Color(0xFF004B73),
-    onPrimaryContainer = Color(0xFFCCE5FF),
-    secondary = Color(0xFFB1CADC),
-    onSecondary = Color(0xFF1C3342),
-    secondaryContainer = Color(0xFF324A59),
-    onSecondaryContainer = Color(0xFFCCE6F9),
-    tertiary = Color(0xFFFFB86F),
-    onTertiary = Color(0xFF4A2800),
-    tertiaryContainer = Color(0xFF693C00),
-    onTertiaryContainer = Color(0xFFFFDCBD),
-    error = Color(0xFFFFB4AB),
-    onError = Color(0xFF690005),
-    errorContainer = Color(0xFF93000A),
-    onErrorContainer = Color(0xFFFFDAD6),
-    background = Color(0xFF111416),
-    onBackground = Color(0xFFE1E2E6),
-    surface = Color(0xFF111416),
-    onSurface = Color(0xFFE1E2E6),
-    surfaceVariant = Color(0xFF1D2023),
-    onSurfaceVariant = Color(0xFFBEC7D2),
-    surfaceContainerLowest = Color(0xFF0C0F11),
-    surfaceContainerLow = Color(0xFF191C1E),
-    surfaceContainer = Color(0xFF1D2023),
-    surfaceContainerHigh = Color(0xFF272B2E),
-    surfaceContainerHighest = Color(0xFF323639),
-    outline = Color(0xFF89929B),
-    outlineVariant = Color(0xFF3F4851),
-    inverseSurface = Color(0xFFE1E2E6),
-    inverseOnSurface = Color(0xFF2D3133),
-    inversePrimary = Color(0xFF006497),
+    primary = Color(0xFF4C96FF),
+    onPrimary = Color(0xFF062552),
+    primaryContainer = Color(0xFF1E3252),
+    onPrimaryContainer = Color(0xFFBFD9FF),
+    secondary = Color(0xFF9AA3B2),
+    onSecondary = Color(0xFF1B1F25),
+    secondaryContainer = Color(0xFF2C323D),
+    onSecondaryContainer = Color(0xFFE5EAF2),
+    tertiary = Color(0xFF3CC2B5),
+    onTertiary = Color(0xFF063733),
+    tertiaryContainer = Color(0xFF193836),
+    onTertiaryContainer = Color(0xFFA7EAE3),
+    error = Color(0xFFFF6B6B),
+    onError = Color(0xFF5C0A0A),
+    errorContainer = Color(0xFF4A1F24),
+    onErrorContainer = Color(0xFFFFD6D6),
+    background = Color(0xFF1B1F25),
+    onBackground = Color(0xFFF2F4F8),
+    surface = Color(0xFF1B1F25),
+    onSurface = Color(0xFFF2F4F8),
+    surfaceVariant = Color(0xFF2C323D),
+    onSurfaceVariant = Color(0xFF9AA3B2),
+    surfaceContainerLowest = Color(0xFF242932),
+    surfaceContainerLow = Color(0xFF242932),
+    surfaceContainer = Color(0xFF2C323D),
+    surfaceContainerHigh = Color(0xFF343B47),
+    surfaceContainerHighest = Color(0xFF3E4654),
+    outline = Color(0xFF687385),
+    outlineVariant = Color(0xFF313844),
+    inverseSurface = Color(0xFFF5F6F8),
+    inverseOnSurface = Color(0xFF1C2129),
+    inversePrimary = Color(0xFF2D7FF9),
     scrim = Color(0xFF000000),
 )
 
 val OpenMailboxPureDarkColorScheme = OpenMailboxDarkColorScheme.copy(
     background = Color(0xFF000000),
     surface = Color(0xFF000000),
-    surfaceContainerLowest = Color(0xFF000000),
-    surfaceContainerLow = Color(0xFF0D0F10),
-    surfaceContainer = Color(0xFF141719),
+    surfaceContainerLowest = Color(0xFF0F1216),
+    surfaceContainerLow = Color(0xFF0F1216),
+    surfaceContainer = Color(0xFF171B21),
 )
 
 /**

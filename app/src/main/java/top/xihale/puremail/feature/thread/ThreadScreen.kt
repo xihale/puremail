@@ -130,6 +130,7 @@ import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
 import top.xihale.puremail.ui.components.editorialHairlineBorder
+import top.xihale.puremail.ui.components.thingsTodayYellowColor
 import top.xihale.puremail.ui.components.displayLabel
 import top.xihale.puremail.util.ExtractedVerificationCode
 import top.xihale.puremail.util.VerificationCodeExtractor
@@ -503,7 +504,7 @@ private fun ThreadSubjectHeader(
                         if (isFlagged) R.string.thread_cd_unflag_conversation else R.string.thread_cd_flag_conversation,
                     ),
                     tint = if (isFlagged) {
-                        MaterialTheme.colorScheme.tertiary
+                        thingsTodayYellowColor()
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },

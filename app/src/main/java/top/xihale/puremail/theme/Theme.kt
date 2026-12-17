@@ -17,15 +17,15 @@ import top.xihale.puremail.data.ThemePreference
 val LocalReduceMotion = staticCompositionLocalOf { false }
 
 /**
- * Root Material 3 Expressive theme for OpenMailbox.
- * Uses Android 12+ Dynamic Color when enabled, falling back to the Stitch Cerulean `#109BE6`
- * tonal palette, and applies `MotionScheme.expressive()` (or `standard()` when `reduceMotion` is on).
+ * Root Material 3 Expressive theme for PureMail.
+ * Defaults to the signature Things 3 tactile paper-on-tray palette (`dynamicColor = false`),
+ * while supporting optional Android 12+ Material You Dynamic Color when enabled by the user.
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun PureMailTheme(
     themePreference: ThemePreference = ThemePreference.SYSTEM,
-    dynamicColor: Boolean = true,
+    dynamicColor: Boolean = false,
     pureDark: Boolean = false,
     reduceMotion: Boolean = false,
     content: @Composable () -> Unit,

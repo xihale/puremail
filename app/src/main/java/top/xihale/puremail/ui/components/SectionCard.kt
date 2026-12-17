@@ -77,6 +77,7 @@ fun SectionCard(
                 shape = segmentedItemShape(index, itemCount),
                 color = containerColor,
                 border = border,
+                shadowElevation = thingsPaperShadowElevation(),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 itemContent(index)

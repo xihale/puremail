@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -34,19 +35,33 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.xihale.puremail.R
 import top.xihale.puremail.feature.accounts.EmailProvider
+import top.xihale.puremail.theme.ThingsTodayYellowDark
+import top.xihale.puremail.theme.ThingsTodayYellowLight
 
 /**
- * Shared Editorial Stationery (极简信纸美学) design primitives aligned with `DESIGN.md`.
+ * Shared Things 3 × PureMail tactile paper-on-tray design primitives aligned with `DESIGN.md`.
  */
 val StationeryDeckShape: Shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
-val StationeryFeaturedTileShape: Shape = RoundedCornerShape(28.dp)
-val StationeryTileShape: Shape = RoundedCornerShape(22.dp)
-val StationeryInputShape: Shape = RoundedCornerShape(18.dp)
-val StationeryIconBadgeShape: Shape = RoundedCornerShape(14.dp)
+val StationeryFeaturedTileShape: Shape = RoundedCornerShape(24.dp)
+val StationeryTileShape: Shape = RoundedCornerShape(20.dp)
+val StationeryInputShape: Shape = RoundedCornerShape(16.dp)
+val StationeryIconBadgeShape: Shape = RoundedCornerShape(12.dp)
+
+@Composable
+fun thingsPaperShadowElevation(): Dp =
+    if (MaterialTheme.colorScheme.surface.luminance() >= 0.5f) 1.5.dp else 0.dp
+
+@Composable
+fun thingsTodayYellowColor(): Color =
+    if (MaterialTheme.colorScheme.surface.luminance() >= 0.5f) {
+        ThingsTodayYellowLight
+    } else {
+        ThingsTodayYellowDark
+    }
 
 @Composable
 fun editorialHairlineColor(subtle: Boolean = false): Color =
-    MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (subtle) 0.25f else 0.35f)
+    MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (subtle) 0.55f else 0.85f)
 
 @Composable
 fun editorialHairlineBorder(subtle: Boolean = false): BorderStroke =
@@ -124,12 +139,10 @@ fun PureMailSealBadge(
     }
 
     Surface(
-        shape = RoundedCornerShape(26.dp),
+        shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-        ),
+        border = editorialHairlineBorder(),
+        shadowElevation = thingsPaperShadowElevation(),
         modifier = modifier
             .size(badgeSize)
             .graphicsLayer {
