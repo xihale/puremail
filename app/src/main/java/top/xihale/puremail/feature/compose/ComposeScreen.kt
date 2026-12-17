@@ -31,10 +31,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -44,14 +43,13 @@ import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Drafts
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FormatBold
 import androidx.compose.material.icons.rounded.FormatItalic
-import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -59,10 +57,8 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -91,30 +87,39 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
+import top.xihale.puremail.feature.inbox.attachmentIconFor
+import top.xihale.puremail.feature.inbox.formatAttachmentChipDisplay
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
 import top.xihale.puremail.ui.components.ConfirmDialog
-import top.xihale.puremail.ui.components.EditorialHairline
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
+import top.xihale.puremail.ui.components.ProviderEmblemBadge
 import top.xihale.puremail.ui.components.StationeryInputShape
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import top.xihale.puremail.ui.components.StationeryTileShape
+import top.xihale.puremail.ui.components.providerIconResForHostOrEmail
+import top.xihale.puremail.ui.components.thingsPaperBorder
+import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import java.io.File
 import java.util.UUID
 
+private val ADDRESS_LABEL_MIN_WIDTH = 56.dp
+
 /**
- * Material 3 Expressive Compose Email screen matching `stitch_design_spec.md` §5.4.
- * Supports New, Reply, ReplyAll, Forward, Draft, and `mailto:` prefill, with
- * From identity selector, To/Cc/Bcc chip inputs, attachment picker, signature preview,
- * and floating tonal formatting dock above the IME.
+ * Things 3 × PureMail tactile paper-on-tray Compose screen:
+ * - Calm chrome-free top header (`Close` + title + `Save Draft` + Inbox Blue `Send` pill)
+ * - Elevated Addressing Paper Card (`From` with bespoke provider emblem + aligned `To`/`Cc`/`Bcc`)
+ * - Dedicated Tactile Writing Paper Sheet (Subject + airy Body + inline type-specific attachments)
+ * - Single clean IME-aware accessory pill with thumb-reachable Attach + formatting/undo actions
  */
 @OptIn(
     ExperimentalMaterial3Api::class,
@@ -176,7 +181,7 @@ fun ComposeScreen(
             message = stringResource(R.string.compose_discard_dialog_message),
             confirmLabel = stringResource(R.string.compose_save_draft),
             dismissLabel = stringResource(R.string.compose_discard),
-            icon = Icons.Rounded.Drafts,
+            icon = Icons.Rounded.BookmarkBorder,
             onConfirm = {
                 showDiscardDialog = false
                 viewModel.saveDraft()
@@ -208,7 +213,7 @@ fun ComposeScreen(
                 scrollBehavior = scrollBehavior,
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surface,
                 ),
                 navigationIcon = {
                     IconButton(onClick = handleClose) {
@@ -229,21 +234,13 @@ fun ComposeScreen(
                 },
                 actions = {
                     IconButton(
-                        onClick = { documentPickerLauncher.launch(arrayOf("*/*")) },
-                        enabled = !state.isSending,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AttachFile,
-                            contentDescription = stringResource(R.string.compose_attach_file),
-                        )
-                    }
-                    IconButton(
                         onClick = viewModel::saveDraft,
                         enabled = !state.isSending && !state.isSavingDraft,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Drafts,
+                            imageVector = Icons.Rounded.BookmarkBorder,
                             contentDescription = stringResource(R.string.compose_save_draft),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                     Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
@@ -251,12 +248,14 @@ fun ComposeScreen(
                         onClick = viewModel::send,
                         enabled = !state.isSending && !state.isLoading,
                         shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
                         ),
-                        modifier = Modifier.padding(end = OpenMailboxSpacing.sm),
+                        modifier = Modifier
+                            .padding(end = OpenMailboxSpacing.md)
+                            .height(40.dp),
                     ) {
                         if (state.isSending) {
                             ExpressiveLoadingIndicator(
@@ -266,13 +265,15 @@ fun ComposeScreen(
                         } else {
                             Text(
                                 text = stringResource(R.string.compose_send),
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.Send,
                                 contentDescription = null,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(15.dp),
                             )
                         }
                     }
@@ -280,10 +281,10 @@ fun ComposeScreen(
             )
         },
         bottomBar = {
-            ComposeBottomDock(
-                attachments = state.attachments,
+            ComposeAccessoryBar(
                 canUndo = state.canUndoBody,
-                onRemoveAttachment = viewModel::removeAttachment,
+                enabled = !state.isSending,
+                onAttach = { documentPickerLauncher.launch(arrayOf("*/*")) },
                 onBold = { viewModel.applyBodySnippet(context.getString(R.string.compose_snippet_bold)) },
                 onItalic = { viewModel.applyBodySnippet(context.getString(R.string.compose_snippet_italic)) },
                 onBulletList = { viewModel.applyBodySnippet("\n- ") },
@@ -304,9 +305,11 @@ fun ComposeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
         ) {
-            // Inline error banner
+            // Inline error banner (only when present)
             val resolvedError = when {
                 state.errorResId != null && state.errorArg != null ->
                     stringResource(state.errorResId!!, state.errorArg!!)
@@ -324,9 +327,7 @@ fun ComposeScreen(
                 Surface(
                     shape = StationeryInputShape,
                     color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.sm),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
                         modifier = Modifier.padding(OpenMailboxSpacing.md),
@@ -360,129 +361,166 @@ fun ComposeScreen(
                 }
             }
 
-            // From selector row
+            // 1. Elevated Addressing Paper Card (From / To / Cc / Bcc)
             val selectedAccount = state.accounts.firstOrNull { it.id == state.selectedAccountId }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.sm),
-                verticalAlignment = Alignment.CenterVertically,
+            Surface(
+                shape = StationeryTileShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = thingsPaperBorder(),
+                shadowElevation = thingsPaperShadowElevation(),
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(
-                    text = stringResource(R.string.compose_field_from),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.width(48.dp),
-                )
-                Box {
-                    InputChip(
-                        selected = true,
-                        onClick = { showFromMenu = true },
-                        label = {
-                            Text(
-                                text = state.selectedFrom?.email
-                                    ?: selectedAccount?.email
-                                    ?: stringResource(R.string.compose_no_account),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    // From selector row
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { showFromMenu = true }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.compose_field_from),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.widthIn(min = ADDRESS_LABEL_MIN_WIDTH),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Box(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (selectedAccount != null) {
+                                    ProviderEmblemBadge(
+                                        iconRes = providerIconResForHostOrEmail(
+                                            selectedAccount.imap.host,
+                                            selectedAccount.email,
+                                        ),
+                                        size = 26.dp,
+                                        iconSize = 14.dp,
+                                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
+                                        shape = RoundedCornerShape(8.dp),
+                                    )
+                                }
+                                Text(
+                                    text = state.selectedFrom?.email
+                                        ?: selectedAccount?.email
+                                        ?: stringResource(R.string.compose_no_account),
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.ExpandMore,
+                                    contentDescription = stringResource(R.string.compose_choose_sender),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            FromIdentityDropdownMenu(
+                                expanded = showFromMenu,
+                                accounts = state.accounts,
+                                selectedAccountId = state.selectedAccountId,
+                                identities = state.availableFromIdentities,
+                                onDismiss = { showFromMenu = false },
+                                onSelectAccount = { id ->
+                                    viewModel.selectAccount(id)
+                                    showFromMenu = false
+                                },
+                                onSelectIdentity = { addr ->
+                                    viewModel.selectFromIdentity(addr)
+                                    showFromMenu = false
+                                },
                             )
-                        },
-                        leadingIcon = selectedAccount?.let { account ->
-                            {
-                                Box(
+                        }
+                    }
+
+                    // To row + Cc/Bcc expand toggle
+                    RecipientChipRow(
+                        label = stringResource(R.string.compose_field_to),
+                        recipients = state.to,
+                        input = state.toInput,
+                        onInputChange = { viewModel.updateRecipientInput(RecipientField.TO, it) },
+                        onCommit = { viewModel.commitRecipientInput(RecipientField.TO) },
+                        onRemove = { viewModel.removeRecipient(RecipientField.TO, it) },
+                        trailingAction = {
+                            Surface(
+                                onClick = { viewModel.setShowCcBcc(!state.showCcBcc) },
+                                shape = CircleShape,
+                                color = if (state.showCcBcc) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainer
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = if (state.showCcBcc) {
+                                        Icons.Rounded.ExpandLess
+                                    } else {
+                                        Icons.Rounded.ExpandMore
+                                    },
+                                    contentDescription = if (state.showCcBcc) {
+                                        stringResource(R.string.compose_hide_cc_bcc)
+                                    } else {
+                                        stringResource(R.string.compose_show_cc_bcc)
+                                    },
+                                    tint = if (state.showCcBcc) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                     modifier = Modifier
-                                        .size(10.dp)
-                                        .clip(CircleShape)
-                                        .background(accountColorFromArgb(account.color)),
+                                        .padding(6.dp)
+                                        .size(18.dp),
                                 )
                             }
                         },
-                        trailingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.ExpandMore,
-                                contentDescription = stringResource(R.string.compose_choose_sender),
-                                modifier = Modifier.size(18.dp),
+                    )
+
+                    // Collapsible Cc & Bcc rows
+                    AnimatedVisibility(
+                        visible = state.showCcBcc,
+                        enter = expandVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                            fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                        exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                            fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            RecipientChipRow(
+                                label = stringResource(R.string.compose_field_cc),
+                                recipients = state.cc,
+                                input = state.ccInput,
+                                onInputChange = { viewModel.updateRecipientInput(RecipientField.CC, it) },
+                                onCommit = { viewModel.commitRecipientInput(RecipientField.CC) },
+                                onRemove = { viewModel.removeRecipient(RecipientField.CC, it) },
                             )
-                        },
-                    )
-                    FromIdentityDropdownMenu(
-                        expanded = showFromMenu,
-                        accounts = state.accounts,
-                        selectedAccountId = state.selectedAccountId,
-                        identities = state.availableFromIdentities,
-                        onDismiss = { showFromMenu = false },
-                        onSelectAccount = { id ->
-                            viewModel.selectAccount(id)
-                            showFromMenu = false
-                        },
-                        onSelectIdentity = { addr ->
-                            viewModel.selectFromIdentity(addr)
-                            showFromMenu = false
-                        },
-                    )
-                }
-            }
-
-            EditorialHairline()
-
-            // To field
-            RecipientChipRow(
-                label = stringResource(R.string.compose_field_to),
-                recipients = state.to,
-                input = state.toInput,
-                onInputChange = { viewModel.updateRecipientInput(RecipientField.TO, it) },
-                onCommit = { viewModel.commitRecipientInput(RecipientField.TO) },
-                onRemove = { viewModel.removeRecipient(RecipientField.TO, it) },
-                trailingAction = {
-                    IconButton(onClick = { viewModel.setShowCcBcc(!state.showCcBcc) }) {
-                        Icon(
-                            imageVector = if (state.showCcBcc) {
-                                Icons.Rounded.ExpandLess
-                            } else {
-                                Icons.Rounded.ExpandMore
-                            },
-                            contentDescription = if (state.showCcBcc) {
-                                stringResource(R.string.compose_hide_cc_bcc)
-                            } else {
-                                stringResource(R.string.compose_show_cc_bcc)
-                            },
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                            RecipientChipRow(
+                                label = stringResource(R.string.compose_field_bcc),
+                                recipients = state.bcc,
+                                input = state.bccInput,
+                                onInputChange = { viewModel.updateRecipientInput(RecipientField.BCC, it) },
+                                onCommit = { viewModel.commitRecipientInput(RecipientField.BCC) },
+                                onRemove = { viewModel.removeRecipient(RecipientField.BCC, it) },
+                            )
+                        }
                     }
-                },
-            )
-
-            // Cc & Bcc fields
-            AnimatedVisibility(
-                visible = state.showCcBcc,
-                enter = expandVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
-                    fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
-                exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
-                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
-            ) {
-                Column {
-                    EditorialHairline()
-                    RecipientChipRow(
-                        label = stringResource(R.string.compose_field_cc),
-                        recipients = state.cc,
-                        input = state.ccInput,
-                        onInputChange = { viewModel.updateRecipientInput(RecipientField.CC, it) },
-                        onCommit = { viewModel.commitRecipientInput(RecipientField.CC) },
-                        onRemove = { viewModel.removeRecipient(RecipientField.CC, it) },
-                    )
-                    EditorialHairline()
-                    RecipientChipRow(
-                        label = stringResource(R.string.compose_field_bcc),
-                        recipients = state.bcc,
-                        input = state.bccInput,
-                        onInputChange = { viewModel.updateRecipientInput(RecipientField.BCC, it) },
-                        onCommit = { viewModel.commitRecipientInput(RecipientField.BCC) },
-                        onRemove = { viewModel.removeRecipient(RecipientField.BCC, it) },
-                    )
                 }
             }
 
-            // Autocomplete address suggestions
+            // Autocomplete address suggestions (elevated paper dropdown)
             AnimatedVisibility(
                 visible = state.suggestions.isNotEmpty(),
                 enter = expandVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
@@ -491,19 +529,19 @@ fun ComposeScreen(
                     fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
             ) {
                 Surface(
-                    shape = MaterialTheme.shapes.medium,
+                    shape = StationeryInputShape,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.xs),
+                    border = thingsPaperBorder(),
+                    shadowElevation = thingsPaperShadowElevation(),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Column {
-                        state.suggestions.forEachIndexed { idx, address ->
+                    Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                        state.suggestions.forEach { address ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { viewModel.selectSuggestion(address) }
-                                    .padding(horizontal = OpenMailboxSpacing.md, vertical = 10.dp),
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
@@ -521,160 +559,185 @@ fun ComposeScreen(
                                     )
                                 }
                             }
-                            if (idx < state.suggestions.lastIndex) {
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                        }
+                    }
+                }
+            }
+
+            // 2. Dedicated Tactile Writing Paper Sheet (Subject + Body + Inline Attachments)
+            Surface(
+                shape = StationeryTileShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = thingsPaperBorder(),
+                shadowElevation = thingsPaperShadowElevation(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 360.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    // Editorial Subject input
+                    BasicTextField(
+                        value = state.subject,
+                        onValueChange = viewModel::updateSubject,
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.3).sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        modifier = Modifier.fillMaxWidth(),
+                        decorationBox = { innerTextField ->
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                if (state.subject.isEmpty()) {
+                                    Text(
+                                        text = stringResource(R.string.compose_field_subject),
+                                        style = MaterialTheme.typography.titleLarge.copy(
+                                            fontSize = 20.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            letterSpacing = (-0.3).sp,
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        },
+                    )
+
+                    // Spacious Body editor
+                    BasicTextField(
+                        value = state.body,
+                        onValueChange = viewModel::updateBody,
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                            fontSize = 15.5.sp,
+                            lineHeight = 24.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 240.dp),
+                        decorationBox = { innerTextField ->
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                if (state.body.isEmpty()) {
+                                    Text(
+                                        text = stringResource(R.string.compose_body_placeholder),
+                                        style = MaterialTheme.typography.bodyLarge.copy(
+                                            fontSize = 15.5.sp,
+                                            lineHeight = 24.sp,
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.50f),
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        },
+                    )
+
+                    // Inline type-specific attachment chips inside the writing paper
+                    if (state.attachments.isNotEmpty()) {
+                        FlowRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            state.attachments.forEach { attachment ->
+                                ComposeAttachmentChip(
+                                    attachment = attachment,
+                                    onRemove = { viewModel.removeAttachment(attachment.path) },
                                 )
+                            }
+                        }
+                    }
+
+                    // Muted inline signature block
+                    if (state.signature.isNotBlank() || state.includeSentFromFooter) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            if (state.signature.isNotBlank()) {
+                                Text(
+                                    text = state.signature,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                )
+                            }
+                            if (state.includeSentFromFooter) {
+                                Text(
+                                    text = stringResource(R.string.compose_sent_from_footer),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                )
+                            }
+                        }
+                    }
+
+                    // Collapsible quoted / forwarded text pill
+                    if (!state.quotedText.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { showQuoted = !showQuoted },
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text(
+                                        text = if (showQuoted) {
+                                            stringResource(R.string.compose_hide_quoted)
+                                        } else {
+                                            stringResource(R.string.compose_show_quoted)
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Icon(
+                                        imageVector = if (showQuoted) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                AnimatedVisibility(
+                                    visible = showQuoted,
+                                    enter = expandVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                                        fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                                    exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
+                                        fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+                                ) {
+                                    Text(
+                                        text = state.quotedText.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(top = OpenMailboxSpacing.sm),
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
 
-            EditorialHairline()
-
-            // Subject input
-            BasicTextField(
-                value = state.subject,
-                onValueChange = viewModel::updateSubject,
-                singleLine = true,
-                textStyle = MaterialTheme.typography.titleLarge.copy(
-                    color = MaterialTheme.colorScheme.onSurface,
-                ),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                decorationBox = { innerTextField ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = OpenMailboxSpacing.lg, vertical = 14.dp),
-                    ) {
-                        if (state.subject.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.compose_field_subject),
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                            )
-                        }
-                        innerTextField()
-                    }
-                },
-            )
-
-            EditorialHairline()
-
-            // Body editor
-            BasicTextField(
-                value = state.body,
-                onValueChange = viewModel::updateBody,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                    color = MaterialTheme.colorScheme.onSurface,
-                ),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                decorationBox = { innerTextField ->
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .defaultMinSize(minHeight = 200.dp)
-                            .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.lg),
-                    ) {
-                        if (state.body.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.compose_body_placeholder),
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                            )
-                        }
-                        innerTextField()
-                    }
-                },
-            )
-
-            // Muted auto-appended signature preview block
-            if (state.signature.isNotBlank() || state.includeSentFromFooter) {
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.sm),
-                ) {
-                    Column(modifier = Modifier.padding(OpenMailboxSpacing.md)) {
-                        Text(
-                            text = stringResource(R.string.compose_signature_label),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
-                        if (state.signature.isNotBlank()) {
-                            Text(
-                                text = state.signature,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        if (state.includeSentFromFooter) {
-                            Text(
-                                text = stringResource(R.string.compose_sent_from_footer),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Collapsible quoted / forwarded text preview
-            if (!state.quotedText.isNullOrBlank()) {
-                Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.sm)
-                        .clickable { showQuoted = !showQuoted },
-                ) {
-                    Column(modifier = Modifier.padding(OpenMailboxSpacing.md)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(
-                                text = if (showQuoted) {
-                                    stringResource(R.string.compose_hide_quoted)
-                                } else {
-                                    stringResource(R.string.compose_show_quoted)
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            Icon(
-                                imageVector = if (showQuoted) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        AnimatedVisibility(
-                            visible = showQuoted,
-                            enter = expandVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
-                                fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
-                            exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
-                                fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
-                        ) {
-                            Text(
-                                text = state.quotedText.orEmpty(),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = OpenMailboxSpacing.sm),
-                            )
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(OpenMailboxSpacing.xl))
+            Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
         }
     }
 }
@@ -709,11 +772,13 @@ private fun FromIdentityDropdownMenu(
                     }
                 },
                 leadingIcon = {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(accountColorFromArgb(account.color)),
+                    ProviderEmblemBadge(
+                        iconRes = providerIconResForHostOrEmail(account.imap.host, account.email),
+                        size = 28.dp,
+                        iconSize = 15.dp,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                        shape = RoundedCornerShape(8.dp),
                     )
                 },
                 onClick = { onSelectAccount(account.id) },
@@ -721,7 +786,6 @@ private fun FromIdentityDropdownMenu(
         }
         val extraAliases = identities.drop(1)
         if (extraAliases.isNotEmpty() && selectedAccountId != null) {
-            HorizontalDivider()
             extraAliases.forEach { alias ->
                 DropdownMenuItem(
                     text = {
@@ -758,162 +822,257 @@ private fun RecipientChipRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .defaultMinSize(minHeight = 52.dp)
-            .padding(start = OpenMailboxSpacing.lg, end = OpenMailboxSpacing.sm, top = 6.dp, bottom = 6.dp),
+            .defaultMinSize(minHeight = 44.dp)
+            .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(48.dp),
+            modifier = Modifier.widthIn(min = ADDRESS_LABEL_MIN_WIDTH),
         )
+        Spacer(modifier = Modifier.width(12.dp))
         FlowRow(
             modifier = Modifier.weight(1f),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             recipients.forEach { address ->
-                InputChip(
-                    selected = false,
+                Surface(
                     onClick = { onRemove(address.email) },
-                    shape = MaterialTheme.shapes.extraSmall,
-                    label = {
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         Text(
                             text = address.name?.takeIf { it.isNotBlank() } ?: address.email,
+                            style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 180.dp),
                         )
-                    },
-                    trailingIcon = {
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = stringResource(R.string.compose_remove_recipient, address.email),
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(14.dp),
                         )
-                    },
-                )
+                    }
+                }
             }
             BasicTextField(
                 value = input,
                 onValueChange = onInputChange,
                 singleLine = true,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                textStyle = MaterialTheme.typography.bodyMedium.copy(
                     color = MaterialTheme.colorScheme.onSurface,
                 ),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Email,
-                    imeAction = ImeAction.Done,
+                    imeAction = ImeAction.Next,
                 ),
-                keyboardActions = KeyboardActions(onDone = { onCommit() }),
+                keyboardActions = KeyboardActions(
+                    onNext = { onCommit() },
+                    onDone = { onCommit() },
+                ),
                 modifier = Modifier
                     .widthIn(min = 120.dp)
-                    .padding(vertical = 8.dp),
+                    .padding(vertical = 6.dp),
                 decorationBox = { innerTextField ->
                     if (input.isEmpty() && recipients.isEmpty()) {
                         Text(
                             text = stringResource(R.string.compose_add_recipient),
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
                         )
                     }
                     innerTextField()
                 },
             )
         }
-        trailingAction?.invoke()
+        if (trailingAction != null) {
+            Spacer(modifier = Modifier.width(6.dp))
+            trailingAction()
+        }
     }
 }
 
 @Composable
-private fun ComposeBottomDock(
-    attachments: List<OutgoingAttachment>,
+private fun ComposeAttachmentChip(
+    attachment: OutgoingAttachment,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val fallbackTitle = stringResource(R.string.inbox_attachment_badge)
+    val display = remember(attachment.filename, attachment.mimeType, fallbackTitle) {
+        formatAttachmentChipDisplay(
+            filename = attachment.filename,
+            mimeType = attachment.mimeType,
+            fallbackTitle = fallbackTitle,
+        )
+    }
+    val icon = remember(attachment.filename, attachment.mimeType) {
+        attachmentIconFor(attachment.filename, attachment.mimeType)
+    }
+
+    Surface(
+        onClick = onRemove,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(15.dp),
+            )
+            Text(
+                text = display.title,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 156.dp),
+            )
+            if (display.typeTag != null) {
+                Surface(
+                    shape = RoundedCornerShape(4.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                ) {
+                    Text(
+                        text = display.typeTag,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.4.sp,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                    )
+                }
+            }
+            Icon(
+                imageVector = Icons.Rounded.Close,
+                contentDescription = stringResource(R.string.compose_remove_attachment),
+                modifier = Modifier.size(15.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Single clean IME-aware floating accessory pill (no double-boxed bar):
+ * thumb-reachable Attach on the left, compact formatting & undo on the right.
+ */
+@Composable
+private fun ComposeAccessoryBar(
     canUndo: Boolean,
-    onRemoveAttachment: (String) -> Unit,
+    enabled: Boolean,
+    onAttach: () -> Unit,
     onBold: () -> Unit,
     onItalic: () -> Unit,
     onBulletList: () -> Unit,
     onLink: () -> Unit,
     onUndo: () -> Unit,
 ) {
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceContainerLowest)
             .navigationBarsPadding()
             .imePadding()
-            .padding(bottom = OpenMailboxSpacing.sm),
-        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+            .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.sm),
+        contentAlignment = Alignment.Center,
     ) {
-        if (attachments.isNotEmpty()) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = OpenMailboxSpacing.lg),
-                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-            ) {
-                items(
-                    items = attachments,
-                    key = { it.path },
-                    contentType = { "attachment" },
-                ) { attachment ->
-                    InputChip(
-                        selected = true,
-                        onClick = { onRemoveAttachment(attachment.path) },
-                        shape = MaterialTheme.shapes.small,
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.InsertDriveFile,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = attachment.filename,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 180.dp),
-                            )
-                        },
-                        trailingIcon = {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.compose_remove_attachment),
-                                modifier = Modifier.size(16.dp),
-                            )
-                        },
-                    )
-                }
-            }
-        }
-
-        // M3 Expressive tonal pill formatting toolbar
         Surface(
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .padding(horizontal = OpenMailboxSpacing.lg),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = thingsPaperBorder(),
+            shadowElevation = thingsPaperShadowElevation(),
+            modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = OpenMailboxSpacing.sm, vertical = 2.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                IconButton(onClick = onBold) {
-                    Icon(Icons.Rounded.FormatBold, contentDescription = stringResource(R.string.compose_format_bold))
+                Surface(
+                    onClick = onAttach,
+                    enabled = enabled,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AttachFile,
+                            contentDescription = stringResource(R.string.compose_attach_file),
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.inbox_attachment_badge),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                        )
+                    }
                 }
-                IconButton(onClick = onItalic) {
-                    Icon(Icons.Rounded.FormatItalic, contentDescription = stringResource(R.string.compose_format_italic))
-                }
-                IconButton(onClick = onBulletList) {
-                    Icon(Icons.AutoMirrored.Rounded.FormatListBulleted, contentDescription = stringResource(R.string.compose_format_bullet_list))
-                }
-                IconButton(onClick = onLink) {
-                    Icon(Icons.Rounded.Link, contentDescription = stringResource(R.string.compose_format_insert_link))
-                }
-                IconButton(onClick = onUndo, enabled = canUndo) {
-                    Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = stringResource(R.string.compose_format_undo))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    IconButton(onClick = onBold, modifier = Modifier.size(38.dp)) {
+                        Icon(
+                            Icons.Rounded.FormatBold,
+                            contentDescription = stringResource(R.string.compose_format_bold),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(onClick = onItalic, modifier = Modifier.size(38.dp)) {
+                        Icon(
+                            Icons.Rounded.FormatItalic,
+                            contentDescription = stringResource(R.string.compose_format_italic),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(onClick = onBulletList, modifier = Modifier.size(38.dp)) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.FormatListBulleted,
+                            contentDescription = stringResource(R.string.compose_format_bullet_list),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(onClick = onLink, modifier = Modifier.size(38.dp)) {
+                        Icon(
+                            Icons.Rounded.Link,
+                            contentDescription = stringResource(R.string.compose_format_insert_link),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(onClick = onUndo, enabled = canUndo, modifier = Modifier.size(38.dp)) {
+                        Icon(
+                            Icons.AutoMirrored.Rounded.Undo,
+                            contentDescription = stringResource(R.string.compose_format_undo),
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
             }
         }

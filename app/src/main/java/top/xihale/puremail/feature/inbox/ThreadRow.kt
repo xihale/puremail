@@ -706,7 +706,7 @@ internal fun formatAttachmentChipDisplay(
     return AttachmentChipDisplay(title = baseTitle, typeTag = typeTag)
 }
 
-private fun attachmentIconFor(filename: String, mimeType: String): ImageVector {
+internal fun attachmentIconFor(filename: String, mimeType: String): ImageVector {
     val mime = mimeType.trim().lowercase()
     val ext = filename.substringAfterLast('.', "").trim().lowercase()
     return when {
