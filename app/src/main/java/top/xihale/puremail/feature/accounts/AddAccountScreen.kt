@@ -7,7 +7,6 @@ import androidx.activity.compose.BackHandler
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -48,11 +47,10 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.HelpOutline
-import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Mail
 import androidx.compose.material.icons.rounded.OpenInBrowser
-import androidx.compose.material.icons.rounded.SettingsEthernet
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WorkOutline
@@ -63,8 +61,8 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -84,7 +82,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -130,9 +127,9 @@ fun launchCustomTab(context: Context, url: String) {
 }
 
 /**
- * Material Design 3 Expressive 2-step guided Add Account wizard:
- * - Step 1: Layered Provider Selection (Google 16-char App Password, QQ, 163, Microsoft, Fastmail, iCloud, Custom)
- * - Step 2: Guided Credentials with collapsible setup guide, elevated form card, and collapsible IMAP/SMTP settings
+ * Ultra-minimalist Material Design 3 Expressive 2-step guided Add Account flow.
+ * - Step 1: Layered Provider Selection (icon + name + chevron only)
+ * - Step 2: Focused 2-field Credentials card + on-demand help BottomSheet + collapsed Advanced row
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -153,22 +150,19 @@ fun AddAccountScreen(
     var currentStep by rememberSaveable { mutableStateOf(AddAccountStep.PROVIDER_SELECTION) }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var smtpPasswordVisible by rememberSaveable { mutableStateOf(false) }
-    var guideExpanded by rememberSaveable { mutableStateOf(true) }
-    var advancedServersExpanded by rememberSaveable { mutableStateOf(false) }
+    var showGuideSheet by rememberSaveable { mutableStateOf(false) }
+    var advancedExpanded by rememberSaveable { mutableStateOf(false) }
 
-    // System back on Step 2 returns cleanly to Step 1 Provider Selection before popping screen.
     BackHandler(enabled = currentStep == AddAccountStep.CREDENTIALS) {
         currentStep = AddAccountStep.PROVIDER_SELECTION
     }
 
-    // Trigger Chrome Custom Tabs when an OAuth sign-in URL is generated.
     LaunchedEffect(state.pendingSignInRequest) {
         val request = state.pendingSignInRequest ?: return@LaunchedEffect
         viewModel.consumeSignInRequest()
         launchCustomTab(context, request.url)
     }
 
-    // Complete OAuth callback delivered from MainActivity deep link.
     LaunchedEffect(oauthCallbackUrl) {
         val callback = oauthCallbackUrl ?: return@LaunchedEffect
         currentStep = AddAccountStep.CREDENTIALS
@@ -176,19 +170,66 @@ fun AddAccountScreen(
         viewModel.completeOAuthCallback(callback)
     }
 
-    // Navigate forward once account creation succeeds.
     LaunchedEffect(state.addedAccount) {
         val added = state.addedAccount ?: return@LaunchedEffect
         onAccountAdded(added)
     }
 
+    if (showGuideSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showGuideSheet = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = OpenMailboxSpacing.xl, vertical = OpenMailboxSpacing.md),
+                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+            ) {
+                Text(
+                    text = stringResource(
+                        if (state.provider == EmailProvider.GOOGLE) {
+                            R.string.account_google_guide_title
+                        } else {
+                            state.provider.displayNameRes
+                        },
+                    ),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (state.provider == EmailProvider.GOOGLE) {
+                    Text(
+                        text = stringResource(R.string.account_google_guide_step1),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = stringResource(R.string.account_google_guide_step2),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = stringResource(R.string.account_google_guide_step3),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    state.provider.credentialHintRes?.let { hintRes ->
+                        Text(
+                            text = stringResource(hintRes),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(OpenMailboxSpacing.lg))
+            }
+        }
+    }
+
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     val stepNumber = if (currentStep == AddAccountStep.PROVIDER_SELECTION) 1 else 2
-    val progress by animateFloatAsState(
-        targetValue = if (currentStep == AddAccountStep.PROVIDER_SELECTION) 0.5f else 1f,
-        animationSpec = tween(durationMillis = 280),
-        label = "add_account_step_progress",
-    )
 
     Scaffold(
         modifier = modifier
@@ -201,12 +242,9 @@ fun AddAccountScreen(
                 title = {
                     Text(
                         text = if (currentStep == AddAccountStep.PROVIDER_SELECTION) {
-                            stringResource(R.string.onboarding_add_account_cta)
+                            stringResource(R.string.account_step1_title)
                         } else {
-                            stringResource(
-                                R.string.account_add_provider_title,
-                                stringResource(state.provider.displayNameRes),
-                            )
+                            stringResource(state.provider.displayNameRes)
                         },
                         style = MaterialTheme.typography.titleLarge,
                     )
@@ -228,32 +266,17 @@ fun AddAccountScreen(
                     }
                 },
                 actions = {
-                    // 2-step progress indicator pill
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         modifier = Modifier.padding(end = OpenMailboxSpacing.md),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.account_step_indicator, stepNumber),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            LinearProgressIndicator(
-                                progress = { progress },
-                                strokeCap = StrokeCap.Round,
-                                color = MaterialTheme.colorScheme.primary,
-                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                modifier = Modifier
-                                    .width(44.dp)
-                                    .height(6.dp),
-                            )
-                        }
+                        Text(
+                            text = stringResource(R.string.account_step_indicator, stepNumber),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -267,11 +290,11 @@ fun AddAccountScreen(
             targetState = currentStep,
             transitionSpec = {
                 if (targetState == AddAccountStep.CREDENTIALS) {
-                    (slideInHorizontally(tween(260)) { it / 3 } + fadeIn(tween(220))) togetherWith
-                        (slideOutHorizontally(tween(220)) { -it / 4 } + fadeOut(tween(180)))
+                    (slideInHorizontally(tween(240)) { it / 3 } + fadeIn(tween(200))) togetherWith
+                        (slideOutHorizontally(tween(200)) { -it / 4 } + fadeOut(tween(160)))
                 } else {
-                    (slideInHorizontally(tween(260)) { -it / 3 } + fadeIn(tween(220))) togetherWith
-                        (slideOutHorizontally(tween(220)) { it / 4 } + fadeOut(tween(180)))
+                    (slideInHorizontally(tween(240)) { -it / 3 } + fadeIn(tween(200))) togetherWith
+                        (slideOutHorizontally(tween(200)) { it / 4 } + fadeOut(tween(160)))
                 }
             },
             label = "add_account_wizard_step",
@@ -285,8 +308,7 @@ fun AddAccountScreen(
                 AddAccountStep.PROVIDER_SELECTION -> ProviderSelectionStep(
                     onChooseProvider = { provider ->
                         viewModel.selectProvider(provider)
-                        guideExpanded = provider == EmailProvider.GOOGLE
-                        advancedServersExpanded = provider == EmailProvider.CUSTOM
+                        advancedExpanded = provider == EmailProvider.CUSTOM
                         currentStep = AddAccountStep.CREDENTIALS
                     },
                 )
@@ -297,10 +319,9 @@ fun AddAccountScreen(
                     onTogglePasswordVisible = { passwordVisible = !passwordVisible },
                     smtpPasswordVisible = smtpPasswordVisible,
                     onToggleSmtpPasswordVisible = { smtpPasswordVisible = !smtpPasswordVisible },
-                    guideExpanded = guideExpanded,
-                    onToggleGuideExpanded = { guideExpanded = !guideExpanded },
-                    advancedServersExpanded = advancedServersExpanded,
-                    onToggleAdvancedServers = { advancedServersExpanded = !advancedServersExpanded },
+                    advancedExpanded = advancedExpanded,
+                    onToggleAdvanced = { advancedExpanded = !advancedExpanded },
+                    onOpenGuide = { showGuideSheet = true },
                     onChangeProvider = { currentStep = AddAccountStep.PROVIDER_SELECTION },
                     viewModel = viewModel,
                 )
@@ -327,41 +348,28 @@ private fun ProviderSelectionStep(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
-        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                text = stringResource(R.string.account_step1_title),
-                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-                text = stringResource(R.string.account_step1_subtitle),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-
         // Layered tonal group container (surfaceContainerLow -> elevated surfaceContainerLowest cards)
         Surface(
-            shape = RoundedCornerShape(28.dp),
+            shape = RoundedCornerShape(26.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             border = BorderStroke(
                 width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
             ),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 presetProviders.forEach { provider ->
-                    ElevatedProviderRowCard(
+                    MinimalProviderCard(
                         provider = provider,
-                        badgeText = if (provider == EmailProvider.GOOGLE) {
+                        chipText = if (provider == EmailProvider.GOOGLE) {
                             stringResource(R.string.account_provider_google_badge)
                         } else {
                             null
@@ -372,28 +380,28 @@ private fun ProviderSelectionStep(
             }
         }
 
-        // Distinct tonal accent card for Custom IMAP / SMTP
+        // Compact distinct Custom IMAP / SMTP card (icon + title + chevron only)
         Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
             border = BorderStroke(
                 width = 1.dp,
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.3f),
             ),
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
+                .clip(RoundedCornerShape(22.dp))
                 .clickable { onChooseProvider(EmailProvider.CUSTOM) },
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = OpenMailboxSpacing.lg, vertical = 16.dp),
+                    .padding(horizontal = OpenMailboxSpacing.md, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primary),
                     contentAlignment = Alignment.Center,
@@ -402,22 +410,16 @@ private fun ProviderSelectionStep(
                         imageVector = Icons.Rounded.AutoFixHigh,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(20.dp),
                     )
                 }
                 Spacer(modifier = Modifier.width(OpenMailboxSpacing.md))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = stringResource(EmailProvider.CUSTOM.displayNameRes),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = stringResource(EmailProvider.CUSTOM.subtitleRes),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Text(
+                    text = stringResource(EmailProvider.CUSTOM.displayNameRes),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                     contentDescription = null,
@@ -426,38 +428,38 @@ private fun ProviderSelectionStep(
             }
         }
 
-        Spacer(modifier = Modifier.height(OpenMailboxSpacing.lg))
+        Spacer(modifier = Modifier.height(OpenMailboxSpacing.md))
     }
 }
 
 @Composable
-private fun ElevatedProviderRowCard(
+private fun MinimalProviderCard(
     provider: EmailProvider,
-    badgeText: String?,
+    chipText: String?,
     onClick: () -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         tonalElevation = 1.dp,
         border = BorderStroke(
             width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = OpenMailboxSpacing.md, vertical = 14.dp),
+                .padding(horizontal = OpenMailboxSpacing.md, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(40.dp)
                     .clip(CircleShape)
                     .background(providerBadgeContainerColor(provider)),
                 contentAlignment = Alignment.Center,
@@ -466,49 +468,32 @@ private fun ElevatedProviderRowCard(
                     imageVector = providerIcon(provider),
                     contentDescription = null,
                     tint = providerBadgeContentColor(provider),
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(20.dp),
                 )
             }
             Spacer(modifier = Modifier.width(OpenMailboxSpacing.md))
-            Column(
+            Text(
+                text = stringResource(provider.displayNameRes),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+            )
+            if (chipText != null) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
                 ) {
                     Text(
-                        text = stringResource(provider.displayNameRes),
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                        text = chipText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                     )
-                    if (badgeText != null) {
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                        ) {
-                            Text(
-                                text = badgeText,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
                 }
-                Text(
-                    text = stringResource(provider.subtitleRes),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Spacer(modifier = Modifier.width(6.dp))
             }
-            Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
@@ -525,10 +510,9 @@ private fun GuidedCredentialsStep(
     onTogglePasswordVisible: () -> Unit,
     smtpPasswordVisible: Boolean,
     onToggleSmtpPasswordVisible: () -> Unit,
-    guideExpanded: Boolean,
-    onToggleGuideExpanded: () -> Unit,
-    advancedServersExpanded: Boolean,
-    onToggleAdvancedServers: () -> Unit,
+    advancedExpanded: Boolean,
+    onToggleAdvanced: () -> Unit,
+    onOpenGuide: () -> Unit,
     onChangeProvider: () -> Unit,
     viewModel: AddAccountViewModel,
 ) {
@@ -542,6 +526,12 @@ private fun GuidedCredentialsStep(
         else stringResource(loc.resId, *loc.args.toTypedArray())
     } ?: state.connectionTestMessage
 
+    val passwordLabelRes = when (state.provider) {
+        EmailProvider.GOOGLE -> R.string.account_google_app_password_label
+        EmailProvider.QQ_MAIL, EmailProvider.NETEASE_163 -> R.string.account_auth_code_label
+        else -> R.string.account_password_label
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -549,21 +539,21 @@ private fun GuidedCredentialsStep(
             .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
         verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
     ) {
-        // Selected Provider Header Pill
+        // Compact Provider Pill (icon + name + Change)
         Surface(
-            shape = RoundedCornerShape(24.dp),
+            shape = RoundedCornerShape(20.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = OpenMailboxSpacing.md, vertical = 12.dp),
+                    .padding(horizontal = OpenMailboxSpacing.md, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .background(providerBadgeContainerColor(state.provider)),
                     contentAlignment = Alignment.Center,
@@ -572,117 +562,26 @@ private fun GuidedCredentialsStep(
                         imageVector = providerIcon(state.provider),
                         contentDescription = null,
                         tint = providerBadgeContentColor(state.provider),
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
                 Spacer(modifier = Modifier.width(OpenMailboxSpacing.md))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = providerDisplayName,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        text = stringResource(state.provider.subtitleRes),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                FilledTonalButton(
-                    onClick = onChangeProvider,
-                    shape = CircleShape,
-                ) {
-                    Text(
-                        text = stringResource(R.string.account_provider_change),
-                        style = MaterialTheme.typography.labelMedium,
-                    )
+                Text(
+                    text = providerDisplayName,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onChangeProvider) {
+                    Text(stringResource(R.string.account_provider_change))
                 }
             }
         }
 
-        // Collapsible Tonal Setup Guide Card
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(24.dp))
-                .clickable(onClick = onToggleGuideExpanded),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = OpenMailboxSpacing.lg, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = if (state.provider == EmailProvider.GOOGLE) Icons.Rounded.Key else Icons.Rounded.HelpOutline,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                    Text(
-                        text = stringResource(
-                            if (state.provider == EmailProvider.GOOGLE) {
-                                R.string.account_google_guide_title
-                            } else {
-                                R.string.account_guide_title
-                            },
-                        ),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(
-                        imageVector = if (guideExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                }
-
-                AnimatedVisibility(visible = guideExpanded) {
-                    if (state.provider == EmailProvider.GOOGLE) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = stringResource(R.string.account_google_guide_step1),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                            Text(
-                                text = stringResource(R.string.account_google_guide_step2),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                            Text(
-                                text = stringResource(R.string.account_google_guide_step3),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                        }
-                    } else {
-                        state.provider.credentialHintRes?.let { hintRes ->
-                            Text(
-                                text = stringResource(hintRes),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Error Banner
+        // Error Banner (only when present)
         AnimatedVisibility(visible = resolvedError != null) {
             Surface(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.errorContainer,
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -706,10 +605,10 @@ private fun GuidedCredentialsStep(
             }
         }
 
-        // Connection Test / Discovery Success Banner
+        // Connection Test Success Banner (only when present)
         AnimatedVisibility(visible = resolvedConnectionTest != null) {
             Surface(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -733,14 +632,14 @@ private fun GuidedCredentialsStep(
             }
         }
 
-        // Elevated Main Form Card (surfaceContainerLowest, 24.dp radius)
+        // Focused Elevated Form Card — ONLY 2 inputs (Email + App Password/Code)
         Surface(
             shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.surfaceContainerLowest,
             tonalElevation = 1.dp,
             border = BorderStroke(
                 width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
             ),
             modifier = Modifier.fillMaxWidth(),
         ) {
@@ -750,17 +649,6 @@ private fun GuidedCredentialsStep(
                     .padding(OpenMailboxSpacing.lg),
                 verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
             ) {
-                OutlinedTextField(
-                    value = state.displayName,
-                    onValueChange = viewModel::updateDisplayName,
-                    label = { Text(stringResource(R.string.account_your_name_label)) },
-                    placeholder = { Text(stringResource(R.string.account_your_name_placeholder)) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-
                 OutlinedTextField(
                     value = state.email,
                     onValueChange = viewModel::updateEmail,
@@ -775,7 +663,7 @@ private fun GuidedCredentialsStep(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                // OAuth primary action for OAuth-first providers (e.g. Microsoft) or discovered server OAuth
+                // OAuth primary action for OAuth-first providers (Microsoft) or discovered OAuth
                 val showPrimaryOAuth = (state.provider.supportsOAuth && !state.provider.defaultToAppPassword) ||
                     state.discoveredOAuthIssuer != null
                 if (showPrimaryOAuth) {
@@ -827,9 +715,8 @@ private fun GuidedCredentialsStep(
                     }
                 }
 
-                // Credentials fields (shown by default for Google, QQ, 163, Fastmail, iCloud, Custom)
                 AnimatedVisibility(visible = state.showManualServerFields) {
-                    Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm)) {
                         if (state.provider == EmailProvider.CUSTOM) {
                             FilledTonalButton(
                                 onClick = viewModel::discoverServers,
@@ -856,22 +743,7 @@ private fun GuidedCredentialsStep(
                         OutlinedTextField(
                             value = state.password,
                             onValueChange = viewModel::updatePassword,
-                            label = {
-                                Text(
-                                    stringResource(
-                                        if (state.provider == EmailProvider.GOOGLE) {
-                                            R.string.account_google_app_password_label
-                                        } else {
-                                            R.string.account_password_label
-                                        },
-                                    ),
-                                )
-                            },
-                            supportingText = if (state.provider == EmailProvider.GOOGLE) {
-                                { Text(stringResource(R.string.account_google_app_password_helper)) }
-                            } else {
-                                null
-                            },
+                            label = { Text(stringResource(passwordLabelRes)) },
                             singleLine = true,
                             shape = RoundedCornerShape(16.dp),
                             visualTransformation = if (passwordVisible) {
@@ -880,19 +752,30 @@ private fun GuidedCredentialsStep(
                                 PasswordVisualTransformation()
                             },
                             trailingIcon = {
-                                IconButton(onClick = onTogglePasswordVisible) {
-                                    Icon(
-                                        imageVector = if (passwordVisible) {
-                                            Icons.Rounded.VisibilityOff
-                                        } else {
-                                            Icons.Rounded.Visibility
-                                        },
-                                        contentDescription = if (passwordVisible) {
-                                            stringResource(R.string.account_hide_password_cd)
-                                        } else {
-                                            stringResource(R.string.account_show_password_cd)
-                                        },
-                                    )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(onClick = onTogglePasswordVisible) {
+                                        Icon(
+                                            imageVector = if (passwordVisible) {
+                                                Icons.Rounded.VisibilityOff
+                                            } else {
+                                                Icons.Rounded.Visibility
+                                            },
+                                            contentDescription = if (passwordVisible) {
+                                                stringResource(R.string.account_hide_password_cd)
+                                            } else {
+                                                stringResource(R.string.account_show_password_cd)
+                                            },
+                                        )
+                                    }
+                                    if (state.provider.credentialHintRes != null) {
+                                        IconButton(onClick = onOpenGuide) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.HelpOutline,
+                                                contentDescription = stringResource(R.string.account_guide_title),
+                                                tint = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    }
                                 }
                             },
                             keyboardOptions = KeyboardOptions(
@@ -901,41 +784,46 @@ private fun GuidedCredentialsStep(
                             ),
                             modifier = Modifier.fillMaxWidth(),
                         )
+
+                        if (state.provider.credentialHintRes != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (state.provider == EmailProvider.GOOGLE) {
+                                    Text(
+                                        text = stringResource(R.string.account_google_app_password_helper),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                } else {
+                                    Spacer(modifier = Modifier.width(1.dp))
+                                }
+                                Text(
+                                    text = stringResource(R.string.account_guide_title),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable(onClick = onOpenGuide)
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
 
-        // Collapsible Advanced Server Settings (IMAP / SMTP) Tonal Card
+        // Single Quiet Collapsed "Advanced" Row (Display Name, IMAP/SMTP, Test Connection)
         AnimatedVisibility(visible = state.showManualServerFields) {
-            val serverSummary = if (state.imapHost.isNotBlank() && state.smtpHost.isNotBlank()) {
-                stringResource(
-                    R.string.account_advanced_server_summary,
-                    state.imapHost,
-                    state.imapPort,
-                    if (state.imapSecurity == Security.TLS) {
-                        stringResource(R.string.account_security_tls)
-                    } else {
-                        stringResource(R.string.account_security_starttls)
-                    },
-                    state.smtpHost,
-                    state.smtpPort,
-                    if (state.smtpSecurity == Security.TLS) {
-                        stringResource(R.string.account_security_tls)
-                    } else {
-                        stringResource(R.string.account_security_starttls)
-                    },
-                )
-            } else {
-                stringResource(R.string.account_advanced_server_unconfigured)
-            }
-
             Surface(
-                shape = RoundedCornerShape(24.dp),
+                shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(
                     width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
                 ),
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -943,40 +831,32 @@ private fun GuidedCredentialsStep(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(24.dp))
-                            .clickable(onClick = onToggleAdvancedServers)
-                            .padding(horizontal = OpenMailboxSpacing.lg, vertical = 14.dp),
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable(onClick = onToggleAdvanced)
+                            .padding(horizontal = OpenMailboxSpacing.lg, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.SettingsEthernet,
+                            imageVector = Icons.Rounded.Tune,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.account_advanced_server_title),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = serverSummary,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                        Text(
+                            text = stringResource(R.string.account_advanced_server_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
                         Icon(
-                            imageVector = if (advancedServersExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            imageVector = if (advancedExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
 
-                    AnimatedVisibility(visible = advancedServersExpanded) {
+                    AnimatedVisibility(visible = advancedExpanded) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -987,6 +867,16 @@ private fun GuidedCredentialsStep(
                                 ),
                             verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
                         ) {
+                            OutlinedTextField(
+                                value = state.displayName,
+                                onValueChange = viewModel::updateDisplayName,
+                                label = { Text(stringResource(R.string.account_your_name_label)) },
+                                placeholder = { Text(stringResource(R.string.account_your_name_placeholder)) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+
                             OutlinedTextField(
                                 value = state.username,
                                 onValueChange = viewModel::updateUsername,
@@ -1121,77 +1011,70 @@ private fun GuidedCredentialsStep(
                                     )
                                 }
                             }
+
+                            OutlinedButton(
+                                onClick = viewModel::testConnection,
+                                enabled = !state.isTestingConnection && !state.isConnecting,
+                                shape = CircleShape,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                if (state.isTestingConnection) {
+                                    ExpressiveLoadingIndicator(size = 18.dp)
+                                } else {
+                                    Text(stringResource(R.string.account_test_button))
+                                }
+                            }
                         }
                     }
                 }
             }
         }
 
-        // Primary Action Buttons
+        // Single Prominent Full-Width Connect Pill CTA
         AnimatedVisibility(visible = state.showManualServerFields) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+            Button(
+                onClick = viewModel::connectManual,
+                enabled = !state.isConnecting && !state.isTestingConnection,
+                shape = CircleShape,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp),
             ) {
-                OutlinedButton(
-                    onClick = viewModel::testConnection,
-                    enabled = !state.isTestingConnection && !state.isConnecting,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(52.dp),
-                ) {
-                    if (state.isTestingConnection) {
-                        ExpressiveLoadingIndicator(size = 18.dp)
-                    } else {
-                        Text(stringResource(R.string.account_test_button))
-                    }
-                }
-
-                Button(
-                    onClick = viewModel::connectManual,
-                    enabled = !state.isConnecting && !state.isTestingConnection,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                    modifier = Modifier
-                        .weight(1.6f)
-                        .height(52.dp),
-                ) {
-                    if (state.isConnecting) {
-                        ExpressiveLoadingIndicator(
-                            size = 20.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                        )
-                        Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                        Text(stringResource(R.string.account_connecting))
-                    } else {
-                        Text(stringResource(R.string.account_connect_button))
-                    }
+                if (state.isConnecting) {
+                    ExpressiveLoadingIndicator(
+                        size = 20.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                    Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
+                    Text(stringResource(R.string.account_connecting))
+                } else {
+                    Text(
+                        text = stringResource(R.string.account_connect_button),
+                        style = MaterialTheme.typography.titleMedium,
+                    )
                 }
             }
         }
 
-        // Subtle secondary OAuth option for App-Password-first providers (Google Workspace)
+        // Single Tiny Quiet OAuth Link for Google
         if (state.provider.supportsOAuth && state.provider.defaultToAppPassword) {
             TextButton(
                 onClick = viewModel::startOAuthSignIn,
                 enabled = !state.isConnecting && !state.isTestingConnection,
                 modifier = Modifier.align(Alignment.CenterHorizontally),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.OpenInBrowser,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
+                Text(
+                    text = stringResource(R.string.account_use_google_oauth_instead),
+                    style = MaterialTheme.typography.labelMedium,
                 )
-                Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
-                Text(stringResource(R.string.account_use_google_oauth_instead))
             }
         }
 
-        Spacer(modifier = Modifier.height(OpenMailboxSpacing.xl))
+        Spacer(modifier = Modifier.height(OpenMailboxSpacing.lg))
     }
 }
 
