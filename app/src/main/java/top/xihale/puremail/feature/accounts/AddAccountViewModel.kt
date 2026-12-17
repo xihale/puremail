@@ -30,6 +30,7 @@ enum class EmailProvider(
     @StringRes val subtitleRes: Int,
     val supportsOAuth: Boolean,
     val oauthAuthentication: Authentication?,
+    val defaultToAppPassword: Boolean = false,
     val defaultImapHost: String = "",
     val defaultImapPort: Int = 993,
     val defaultImapSecurity: Security = Security.TLS,
@@ -46,13 +47,14 @@ enum class EmailProvider(
         subtitleRes = R.string.account_provider_google_subtitle,
         supportsOAuth = true,
         oauthAuthentication = Authentication.GOOGLE,
+        defaultToAppPassword = true,
         defaultImapHost = "imap.gmail.com",
         defaultImapPort = 993,
         defaultImapSecurity = Security.TLS,
         defaultSmtpHost = "smtp.gmail.com",
         defaultSmtpPort = 465,
         defaultSmtpSecurity = Security.TLS,
-        credentialHint = "Sign in securely with Google OAuth, or use a 16-character App Password.",
+        credentialHint = "Use a 16-character Google App Password (Google Account → Security → 2-Step Verification → App passwords). Spaces are removed automatically.",
         credentialHintRes = R.string.account_provider_google_hint,
     ),
     MICROSOFT(
@@ -494,7 +496,8 @@ class AddAccountViewModel(
             }
             return
         }
-        if (state.password.isEmpty()) {
+        val normalizedPassword = normalizePassword(state.provider, state.password)
+        if (normalizedPassword.isEmpty()) {
             _uiState.update {
                 it.copy(
                     error = "Enter your password or app-specific password.",
@@ -509,7 +512,7 @@ class AddAccountViewModel(
             email.substringBefore('@')
         }
         val smtpSecret = if (state.useSeparateSmtpCredentials && state.smtpPassword.isNotEmpty()) {
-            state.smtpPassword
+            normalizePassword(state.provider, state.smtpPassword).takeIf { it.isNotEmpty() }
         } else {
             null
         }
@@ -527,7 +530,7 @@ class AddAccountViewModel(
             runCatching {
                 mailRepository.addAccount(
                     config = config,
-                    secret = state.password,
+                    secret = normalizedPassword,
                     smtpSecret = smtpSecret,
                 )
             }.onSuccess { account ->
@@ -615,8 +618,15 @@ class AddAccountViewModel(
         smtpHost = provider.defaultSmtpHost,
         smtpPort = provider.defaultSmtpPort.toString(),
         smtpSecurity = provider.defaultSmtpSecurity,
-        showManualServerFields = !provider.supportsOAuth,
+        showManualServerFields = !provider.supportsOAuth || provider.defaultToAppPassword,
     )
+
+    private fun normalizePassword(provider: EmailProvider, raw: String): String =
+        if (provider == EmailProvider.GOOGLE) {
+            raw.filterNot { it.isWhitespace() }
+        } else {
+            raw
+        }
 
     private fun isValidEmail(email: String): Boolean {
         val at = email.indexOf('@')

@@ -316,8 +316,10 @@ fun AddAccountScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                // OAuth primary action for Google / Microsoft or discovered server OAuth
-                if (state.provider.supportsOAuth || state.discoveredOAuthIssuer != null) {
+                // OAuth primary action for OAuth-first providers (e.g. Microsoft) or discovered server OAuth
+                val showPrimaryOAuth = (state.provider.supportsOAuth && !state.provider.defaultToAppPassword) ||
+                    state.discoveredOAuthIssuer != null
+                if (showPrimaryOAuth) {
                     Button(
                         onClick = viewModel::startOAuthSignIn,
                         enabled = !state.isConnecting,
@@ -397,7 +399,17 @@ fun AddAccountScreen(
                         OutlinedTextField(
                             value = state.password,
                             onValueChange = viewModel::updatePassword,
-                            label = { Text(stringResource(R.string.account_password_label)) },
+                            label = {
+                                Text(
+                                    stringResource(
+                                        if (state.provider == EmailProvider.GOOGLE) {
+                                            R.string.account_google_app_password_label
+                                        } else {
+                                            R.string.account_password_label
+                                        },
+                                    ),
+                                )
+                            },
                             singleLine = true,
                             shape = MaterialTheme.shapes.small,
                             visualTransformation = if (passwordVisible) {
@@ -629,6 +641,23 @@ fun AddAccountScreen(
                                 }
                             }
                         }
+                    }
+                }
+
+                // Subtle secondary OAuth option for App-Password-first providers (Google Workspace)
+                if (state.provider.supportsOAuth && state.provider.defaultToAppPassword) {
+                    TextButton(
+                        onClick = viewModel::startOAuthSignIn,
+                        enabled = !state.isConnecting && !state.isTestingConnection,
+                        modifier = Modifier.align(Alignment.CenterHorizontally),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.OpenInBrowser,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
+                        Text(stringResource(R.string.account_use_google_oauth_instead))
                     }
                 }
             }

@@ -10,7 +10,8 @@ Deploy `puremail-pushd` on your own server behind HTTPS (e.g. Caddy or Nginx) an
 
 - **Multi-user isolation**: Configure `AUTH_TOKENS=alice:tok1,bob:tok2` (or single-user `AUTH_TOKEN=tok` mapped to `default`). Devices, IMAP accounts, and watchers are strictly isolated per user.
 - **Encrypted persistence**: Set `STATE_ENCRYPTION_KEY` (64-hex AES-256 key) and `STATE_FILE` (default `/data/state.enc`) to persist devices & synced IMAP accounts encrypted with AES-256-GCM.
-- **Real IMAP IDLE**: Uses `github.com/emersion/go-imap/v2` (`DialTLS` / `DialStartTLS`) with 20-minute RFC 2177 IDLE refresh and exponential backoff (`2s..60s`).
+- **Real IMAP IDLE**: Uses `github.com/emersion/go-imap/v2` (`DialTLS` / `DialStartTLS`) with 30-second IDLE refresh + `STATUS` check and exponential backoff (`2s..60s`).
+- **Optional SOCKS5 / HTTP CONNECT Proxy**: Set `IMAP_PROXY=socks5h://127.0.0.1:7890` (or `http://...`) plus optional `IMAP_PROXY_HOSTS=gmail.com,googlemail.com` and `IMAP_NO_PROXY=qq.com` to selectively proxy overseas IMAP servers while keeping domestic servers direct (zero extra Go dependencies).
 - **Zero-knowledge wake-up**: Only `{"account_id":"...","mailbox":"INBOX","uid":0,"ts":...}` is sent over UnifiedPush — never email subjects, senders, or bodies.
 
 ## Quick Start

@@ -586,7 +586,9 @@
     <string name="account_save_servers">Save server settings</string>
     <string name="account_provider_google">Google</string>
     <string name="account_provider_google_subtitle">Gmail &amp; Google Workspace</string>
-    <string name="account_provider_google_hint">Sign in securely with Google OAuth, or use a 16-character App Password.</string>
+    <string name="account_provider_google_hint">Use a 16-character Google App Password (Google Account → Security → 2-Step Verification → App passwords). Spaces are removed automatically.</string>
+    <string name="account_google_app_password_label">16-character App Password</string>
+    <string name="account_use_google_oauth_instead">Sign in with Google OAuth instead</string>
     <string name="account_provider_microsoft">Microsoft</string>
     <string name="account_provider_microsoft_subtitle">Outlook, Hotmail &amp; Office 365</string>
     <string name="account_provider_microsoft_hint">Sign in securely with Microsoft OAuth in Chrome Custom Tabs.</string>

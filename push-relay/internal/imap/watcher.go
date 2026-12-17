@@ -90,11 +90,13 @@ type AccountWatcher interface {
 }
 
 // IDLEWatcher implements AccountWatcher using github.com/emersion/go-imap/v2 with
-// strict greeting synchronization, hard command watchdogs, and automatic NOOP+STATUS fallback.
+// strict greeting synchronization, hard command watchdogs, optional SOCKS5/HTTP proxy,
+// and automatic NOOP+STATUS fallback.
 type IDLEWatcher struct {
 	IdleRefresh  time.Duration
 	PollInterval time.Duration
 	DebugWriter  io.Writer
+	Proxy        ProxyConfig
 }
 
 // Watch connects to the IMAP server, waits for the greeting, logs in, checks post-auth
@@ -240,27 +242,41 @@ func (w IDLEWatcher) runSession(
 	}
 
 	var (
-		client *imapclient.Client
-		conn   net.Conn
-		err    error
+		client    *imapclient.Client
+		conn      net.Conn
+		usedProxy bool
+		err       error
 	)
 
 	switch strings.ToLower(strings.TrimSpace(spec.TLSMode)) {
 	case "starttls":
-		client, err = imapclient.DialStartTLS(addr, options)
-		if err != nil {
-			return false, fmt.Errorf("dial starttls %s: %w", addr, err)
+		if w.Proxy.ShouldProxy(spec.Host) {
+			conn, usedProxy, err = w.Proxy.DialContext(ctx, addr)
+			if err != nil {
+				return false, fmt.Errorf("dial starttls proxy %s: %w", addr, err)
+			}
+			client, err = imapclient.NewStartTLS(conn, options)
+			if err != nil {
+				_ = conn.Close()
+				return false, fmt.Errorf("starttls handshake %s: %w", addr, err)
+			}
+		} else {
+			client, err = imapclient.DialStartTLS(addr, options)
+			if err != nil {
+				return false, fmt.Errorf("dial starttls %s: %w", addr, err)
+			}
 		}
 	case "none":
-		conn, err = dialIPv4Preferred(ctx, addr)
+		conn, usedProxy, err = w.Proxy.DialContext(ctx, addr)
 		if err != nil {
 			return false, fmt.Errorf("dial tcp %s: %w", addr, err)
 		}
 		client = imapclient.New(conn, options)
 	default:
-		rawConn, dialErr := dialIPv4Preferred(ctx, addr)
-		if dialErr != nil {
-			return false, fmt.Errorf("dial tls %s: %w", addr, dialErr)
+		var rawConn net.Conn
+		rawConn, usedProxy, err = w.Proxy.DialContext(ctx, addr)
+		if err != nil {
+			return false, fmt.Errorf("dial tls %s: %w", addr, err)
 		}
 		tlsConn := tls.Client(rawConn, tlsCfg)
 		hsCtx, hsCancel := context.WithTimeout(ctx, dialTimeout)
@@ -286,7 +302,11 @@ func (w IDLEWatcher) runSession(
 	if conn != nil {
 		remoteStr = conn.RemoteAddr().String()
 	}
-	log.Printf("imap watcher [%s/%s]: dialed (%s)", spec.AccountID, spec.Host, remoteStr)
+	if usedProxy {
+		log.Printf("imap watcher [%s/%s]: dialed via proxy (%s)", spec.AccountID, spec.Host, remoteStr)
+	} else {
+		log.Printf("imap watcher [%s/%s]: dialed (%s)", spec.AccountID, spec.Host, remoteStr)
+	}
 
 	// CRITICAL: Always wait for the server's initial * OK greeting before sending LOGIN.
 	// Servers like QQ Mail (XMIMAP4Server) silently discard pipelined bytes received

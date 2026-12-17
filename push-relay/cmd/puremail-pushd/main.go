@@ -438,10 +438,24 @@ func main() {
 		log.Println("STATE_ENCRYPTION_KEY not set; running in-memory only")
 	}
 
+	proxyCfg, err := imap.ProxyConfigFromEnv()
+	if err != nil {
+		log.Fatalf("init IMAP proxy config: %v", err)
+	}
+	if proxyCfg.Enabled() {
+		log.Printf("IMAP outbound proxy enabled (hosts=%v, no_proxy=%v)", proxyCfg.ProxyHosts, proxyCfg.NoProxy)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	relaySrv := newRelayServer(ctx, tokens, encStore, imap.NewManager(nil), relay.NewUnifiedPushProvider())
+	relaySrv := newRelayServer(
+		ctx,
+		tokens,
+		encStore,
+		imap.NewManager(imap.IDLEWatcher{Proxy: proxyCfg}),
+		relay.NewUnifiedPushProvider(),
+	)
 	if err := relaySrv.loadAndResume(); err != nil {
 		log.Fatalf("load persisted state: %v", err)
 	}

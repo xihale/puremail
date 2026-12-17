@@ -127,4 +127,37 @@ class AddAccountViewModelTest {
         assertNotNull(vm.uiState.value.addedAccount)
         assertEquals(1, repo.accounts.value.size)
     }
+
+    @Test
+    fun `Google provider defaults to 16-char App Password mode and strips spaces`() = runTest {
+        val secrets = InMemorySecretStore()
+        val repo = MailRepository(
+            FakeMailCoreGateway(seedSampleData = false),
+            secrets,
+            InMemorySettingsRepository(),
+            UndoManager(backgroundScope),
+            backgroundScope,
+        )
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = AddAccountViewModel(repo, initialProvider = EmailProvider.GOOGLE)
+        val initial = vm.uiState.value
+        assertTrue(initial.showManualServerFields)
+        assertEquals("imap.gmail.com", initial.imapHost)
+        assertEquals("993", initial.imapPort)
+        assertEquals("smtp.gmail.com", initial.smtpHost)
+        assertEquals("465", initial.smtpPort)
+
+        vm.updateEmail("user@gmail.com")
+        vm.updateDisplayName("Gmail User")
+        vm.updatePassword("abcd efgh ijkl mnop")
+        vm.connectManual()
+        advanceUntilIdle()
+
+        val added = vm.uiState.value.addedAccount
+        assertNotNull(added)
+        assertEquals("user@gmail.com", added!!.email)
+        assertEquals("abcdefghijklmnop", secrets.getAccountSecret(added.id))
+    }
 }
