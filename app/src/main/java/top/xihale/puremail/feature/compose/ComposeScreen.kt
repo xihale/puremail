@@ -202,6 +202,18 @@ fun ComposeScreen(
         ComposeMode.DRAFT -> stringResource(R.string.compose_title_draft)
     }
 
+    val activeFormats = remember(state.bodyValue) {
+        ComposeRichText.activeFormats(state.bodyValue)
+    }
+    val linkColor = MaterialTheme.colorScheme.primary
+    val markerColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+    val markdownTransformation = remember(linkColor, markerColor) {
+        ComposeMarkdownVisualTransformation(
+            linkColor = linkColor,
+            markerColor = markerColor,
+        )
+    }
+
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
@@ -283,13 +295,14 @@ fun ComposeScreen(
         },
         bottomBar = {
             ComposeAccessoryBar(
+                activeFormats = activeFormats,
                 canUndo = state.canUndoBody,
                 enabled = !state.isSending,
                 onAttach = { documentPickerLauncher.launch(arrayOf("*/*")) },
-                onBold = { viewModel.applyBodySnippet(context.getString(R.string.compose_snippet_bold)) },
-                onItalic = { viewModel.applyBodySnippet(context.getString(R.string.compose_snippet_italic)) },
-                onBulletList = { viewModel.applyBodySnippet("\n- ") },
-                onLink = { viewModel.applyBodySnippet(context.getString(R.string.compose_snippet_link)) },
+                onBold = { viewModel.applyFormat(ComposeFormatAction.BOLD) },
+                onItalic = { viewModel.applyFormat(ComposeFormatAction.ITALIC) },
+                onBulletList = { viewModel.applyFormat(ComposeFormatAction.BULLET_LIST) },
+                onLink = { viewModel.applyFormat(ComposeFormatAction.LINK) },
                 onUndo = viewModel::undoBody,
             )
         },
@@ -593,8 +606,9 @@ fun ComposeScreen(
             Spacer(modifier = Modifier.height(12.dp))
 
             BasicTextField(
-                value = state.body,
-                onValueChange = viewModel::updateBody,
+                value = state.bodyValue,
+                onValueChange = viewModel::updateBodyValue,
+                visualTransformation = markdownTransformation,
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
                     fontSize = 16.sp,
                     lineHeight = 25.sp,
@@ -606,7 +620,7 @@ fun ComposeScreen(
                     .defaultMinSize(minHeight = 300.dp),
                 decorationBox = { innerTextField ->
                     Box(modifier = Modifier.fillMaxWidth()) {
-                        if (state.body.isEmpty()) {
+                        if (state.bodyValue.text.isEmpty()) {
                             Text(
                                 text = stringResource(R.string.compose_body_placeholder),
                                 style = MaterialTheme.typography.bodyLarge.copy(
@@ -955,6 +969,7 @@ private fun ComposeAttachmentChip(
  */
 @Composable
 private fun ComposeAccessoryBar(
+    activeFormats: ActiveFormatState,
     canUndo: Boolean,
     enabled: Boolean,
     onAttach: () -> Unit,
@@ -1002,23 +1017,32 @@ private fun ComposeAccessoryBar(
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                IconButton(onClick = onBold, modifier = Modifier.size(38.dp)) {
+                FormatToggleButton(
+                    active = activeFormats.isBold,
+                    onClick = onBold,
+                ) {
                     Icon(
                         Icons.Rounded.FormatBold,
                         contentDescription = stringResource(R.string.compose_format_bold),
                         modifier = Modifier.size(20.dp),
                     )
                 }
-                IconButton(onClick = onItalic, modifier = Modifier.size(38.dp)) {
+                FormatToggleButton(
+                    active = activeFormats.isItalic,
+                    onClick = onItalic,
+                ) {
                     Icon(
                         Icons.Rounded.FormatItalic,
                         contentDescription = stringResource(R.string.compose_format_italic),
                         modifier = Modifier.size(20.dp),
                     )
                 }
-                IconButton(onClick = onBulletList, modifier = Modifier.size(38.dp)) {
+                FormatToggleButton(
+                    active = activeFormats.isBulletList,
+                    onClick = onBulletList,
+                ) {
                     Icon(
                         Icons.AutoMirrored.Rounded.FormatListBulleted,
                         contentDescription = stringResource(R.string.compose_format_bullet_list),
@@ -1040,6 +1064,25 @@ private fun ComposeAccessoryBar(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun FormatToggleButton(
+    active: Boolean,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.size(38.dp),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            content()
         }
     }
 }

@@ -1,6 +1,8 @@
 package top.xihale.puremail.feature.compose
 
 import androidx.annotation.StringRes
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -68,6 +70,7 @@ data class ComposeUiState(
     val suggestions: List<Address> = emptyList(),
     val subject: String = "",
     val body: String = "",
+    val bodyValue: TextFieldValue = TextFieldValue(""),
     val signature: String = "",
     val includeSentFromFooter: Boolean = false,
     val quotedText: String? = null,
@@ -100,7 +103,7 @@ class ComposeViewModel(
     )
     val uiState: StateFlow<ComposeUiState> = _uiState.asStateFlow()
 
-    private val bodyHistory = ArrayDeque<String>()
+    private val bodyHistory = ArrayDeque<TextFieldValue>()
     private var suggestionJob: Job? = null
 
     init {
@@ -210,6 +213,7 @@ class ComposeViewModel(
                     showCcBcc = ccList.isNotEmpty() || bccList.isNotEmpty(),
                     subject = subject,
                     body = body,
+                    bodyValue = TextFieldValue(text = body, selection = TextRange(body.length)),
                     signature = signature,
                     includeSentFromFooter = settings.sentFromFooter,
                     quotedText = quotedText,
@@ -388,12 +392,17 @@ class ComposeViewModel(
     }
 
     fun updateBody(value: String) {
-        val prev = _uiState.value.body
-        if (prev != value) {
+        updateBodyValue(TextFieldValue(text = value, selection = TextRange(value.length)))
+    }
+
+    fun updateBodyValue(value: TextFieldValue) {
+        val prev = _uiState.value.bodyValue
+        if (prev.text != value.text) {
             pushBodyHistory(prev)
             _uiState.update {
                 it.copy(
-                    body = value,
+                    body = value.text,
+                    bodyValue = value,
                     canUndoBody = bodyHistory.isNotEmpty(),
                     hasUnsavedChanges = true,
                     error = null,
@@ -401,16 +410,39 @@ class ComposeViewModel(
                     errorArg = null,
                 )
             }
+        } else if (prev.selection != value.selection || prev.composition != value.composition) {
+            _uiState.update { it.copy(bodyValue = value) }
+        }
+    }
+
+    fun applyFormat(action: ComposeFormatAction) {
+        val current = _uiState.value.bodyValue
+        val formatted = ComposeRichText.applyFormat(current, action)
+        if (formatted.text != current.text) {
+            pushBodyHistory(current)
+        }
+        _uiState.update {
+            it.copy(
+                body = formatted.text,
+                bodyValue = formatted,
+                canUndoBody = bodyHistory.isNotEmpty(),
+                hasUnsavedChanges = it.hasUnsavedChanges || formatted.text != current.text,
+                error = null,
+                errorResId = null,
+                errorArg = null,
+            )
         }
     }
 
     fun applyBodySnippet(snippet: String) {
-        val current = _uiState.value.body
+        val current = _uiState.value.bodyValue
         pushBodyHistory(current)
-        val separator = if (current.isEmpty() || current.endsWith("\n") || current.endsWith(" ")) "" else " "
+        val separator = if (current.text.isEmpty() || current.text.endsWith("\n") || current.text.endsWith(" ")) "" else " "
+        val updatedText = current.text + separator + snippet
         _uiState.update {
             it.copy(
-                body = current + separator + snippet,
+                body = updatedText,
+                bodyValue = TextFieldValue(text = updatedText, selection = TextRange(updatedText.length)),
                 canUndoBody = bodyHistory.isNotEmpty(),
                 hasUnsavedChanges = true,
             )
@@ -421,15 +453,16 @@ class ComposeViewModel(
         val previous = bodyHistory.removeLastOrNull() ?: return
         _uiState.update {
             it.copy(
-                body = previous,
+                body = previous.text,
+                bodyValue = previous,
                 canUndoBody = bodyHistory.isNotEmpty(),
             )
         }
     }
 
-    private fun pushBodyHistory(text: String) {
-        if (bodyHistory.size >= 25) bodyHistory.removeFirst()
-        bodyHistory.addLast(text)
+    private fun pushBodyHistory(snapshot: TextFieldValue) {
+        if (bodyHistory.size >= 40) bodyHistory.removeFirst()
+        bodyHistory.addLast(snapshot)
     }
 
     fun addAttachments(newAttachments: List<OutgoingAttachment>) {
@@ -558,8 +591,14 @@ class ComposeViewModel(
     }
 
     private fun buildDraft(state: ComposeUiState, accountId: String): Draft {
+        val isRich = ComposeRichText.hasRichFormatting(state.body)
+        val plainCore = if (isRich) {
+            ComposeRichText.toPlainText(state.body.trimEnd())
+        } else {
+            state.body.trimEnd()
+        }
         val fullBody = buildString {
-            append(state.body.trimEnd())
+            append(plainCore)
             if (state.signature.isNotBlank()) {
                 if (isNotEmpty()) append("\n\n")
                 append("-- \n")
@@ -574,6 +613,16 @@ class ComposeViewModel(
                 append(state.quotedText)
             }
         }
+        val htmlBody = if (isRich) {
+            ComposeRichText.toHtml(
+                bodyMarkdown = state.body,
+                signature = state.signature,
+                includeSentFromFooter = state.includeSentFromFooter,
+                quotedText = state.quotedText,
+            )
+        } else {
+            null
+        }
 
         return Draft(
             accountId = accountId,
@@ -582,6 +631,7 @@ class ComposeViewModel(
             bcc = state.bcc,
             subject = state.subject.trim(),
             bodyText = fullBody,
+            bodyHtml = htmlBody,
             inReplyToEmailId = state.inReplyToEmailId,
             draftEmailId = state.draftEmailId,
             attachments = state.attachments,
