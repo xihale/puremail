@@ -1,14 +1,35 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use mail_model::{
-    Category, EmailSummary, Result, ThreadFilter, ThreadPage, ThreadScope, ThreadSummary,
+    Category, EmailSummary, Result, ThreadAttachmentPreview, ThreadFilter, ThreadPage, ThreadScope,
+    ThreadSummary,
 };
 use rusqlite::{ToSql, Transaction, params, params_from_iter};
+use serde::Deserialize;
 
 use crate::categories::THREAD_CATEGORY;
 use crate::{EMAIL_COLUMNS, StorageResult, Store, email_from_row};
 
 const NO_MAILBOX: i64 = -1;
+const MAX_THREAD_ATTACHMENT_PREVIEWS: usize = 10;
+
+#[derive(Deserialize)]
+struct StoredAttachmentMeta {
+    #[serde(default)]
+    filename: String,
+    #[serde(default)]
+    mime_type: String,
+}
+
+fn is_ignored_signature_mime(mime_type: &str) -> bool {
+    matches!(
+        mime_type.trim().to_ascii_lowercase().as_str(),
+        "application/pgp-signature"
+            | "application/pkcs7-signature"
+            | "application/x-pkcs7-signature"
+            | "application/pgp-encrypted"
+    )
+}
 const REMINDERS: &str = "reminder r JOIN email x ON x.id = r.email_id
      JOIN email_mailbox rm ON rm.email_id = r.email_id
      WHERE x.thread_id = ?1 AND rm.mailbox_id = em.mailbox_id";
@@ -178,7 +199,7 @@ impl Store {
             ))
             .storage()?;
         let mut last_position = None;
-        let threads: Vec<ThreadSummary> = statement
+        let mut threads: Vec<ThreadSummary> = statement
             .query_map(params_from_iter(values.iter()), |row| {
                 let row_id: i64 = row.get(0)?;
                 let last_received_at: i64 = row.get(7)?;
@@ -192,6 +213,7 @@ impl Store {
                     unread_count: row.get(4)?,
                     is_flagged: row.get(5)?,
                     has_attachment: row.get(6)?,
+                    attachments: Vec::new(),
                     last_received_at,
                     category: Category::from_code(row.get(8)?),
                     remind_at: row.get(9)?,
@@ -202,6 +224,76 @@ impl Store {
             .storage()?
             .collect::<rusqlite::Result<_>>()
             .storage()?;
+
+        let attachment_thread_ids: Vec<i64> = threads
+            .iter()
+            .filter(|thread| thread.has_attachment)
+            .map(|thread| thread.thread_id)
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .collect();
+        if !attachment_thread_ids.is_empty() {
+            let placeholders = (1..=attachment_thread_ids.len())
+                .map(|index| format!("?{index}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let mut attach_stmt = connection
+                .prepare(&format!(
+                    "SELECT e.thread_id, eb.attachments_json
+                     FROM email e
+                     JOIN email_body eb ON eb.email_id = e.id
+                     WHERE e.thread_id IN ({placeholders})
+                       AND e.has_attachment = 1
+                     ORDER BY e.received_at DESC, e.id DESC"
+                ))
+                .storage()?;
+            let mut by_thread: HashMap<i64, Vec<ThreadAttachmentPreview>> = HashMap::new();
+            let mut seen_by_thread: HashMap<i64, HashSet<(String, String)>> = HashMap::new();
+            let rows = attach_stmt
+                .query_map(params_from_iter(attachment_thread_ids.iter()), |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                })
+                .storage()?;
+            for row in rows {
+                let (thread_id, json) = row.storage()?;
+                let list = by_thread.entry(thread_id).or_default();
+                if list.len() >= MAX_THREAD_ATTACHMENT_PREVIEWS {
+                    continue;
+                }
+                let seen = seen_by_thread.entry(thread_id).or_default();
+                if let Ok(parsed) = serde_json::from_str::<Vec<StoredAttachmentMeta>>(&json) {
+                    for item in parsed {
+                        if list.len() >= MAX_THREAD_ATTACHMENT_PREVIEWS {
+                            break;
+                        }
+                        if is_ignored_signature_mime(&item.mime_type) {
+                            continue;
+                        }
+                        let filename = item.filename.trim().to_owned();
+                        let mime_type = item.mime_type.trim().to_owned();
+                        if filename.is_empty() && mime_type.is_empty() {
+                            continue;
+                        }
+                        let dedup_key = (
+                            filename.to_ascii_lowercase(),
+                            mime_type.to_ascii_lowercase(),
+                        );
+                        if seen.insert(dedup_key) {
+                            list.push(ThreadAttachmentPreview {
+                                filename,
+                                mime_type,
+                            });
+                        }
+                    }
+                }
+            }
+            for thread in &mut threads {
+                if let Some(previews) = by_thread.get(&thread.thread_id) {
+                    thread.attachments = previews.clone();
+                }
+            }
+        }
+
         let next_cursor = (threads.len() as u32 == limit)
             .then_some(last_position)
             .flatten()

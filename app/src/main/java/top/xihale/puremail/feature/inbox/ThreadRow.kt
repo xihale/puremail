@@ -13,6 +13,8 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -33,6 +36,14 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.MarkEmailRead
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.FolderZip
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -68,6 +79,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.text.HtmlCompat
 import top.xihale.puremail.R
+import top.xihale.puremail.core.ThreadAttachmentPreview
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.TimeFormatPreference
@@ -160,7 +172,11 @@ fun ThreadRow(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(
+    ExperimentalFoundationApi::class,
+    ExperimentalMaterial3ExpressiveApi::class,
+    ExperimentalLayoutApi::class,
+)
 @Composable
 private fun ThreadRowContent(
     thread: ThreadSummary,
@@ -408,11 +424,11 @@ private fun ThreadRowContent(
                             )
                         }
 
-                        if (extractedCode != null || thread.hasAttachment) {
-                            Row(
-                                modifier = Modifier.padding(top = 4.dp),
+                        if (extractedCode != null || thread.hasAttachment || thread.attachments.isNotEmpty()) {
+                            FlowRow(
+                                modifier = Modifier.padding(top = 5.dp),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
                                 if (extractedCode != null) {
                                     VerificationCodeChip(
@@ -420,7 +436,16 @@ private fun ThreadRowContent(
                                         hapticsEnabled = hapticsEnabled,
                                     )
                                 }
-                                if (thread.hasAttachment) {
+                                if (thread.attachments.isNotEmpty()) {
+                                    val visibleAttachments = thread.attachments.take(MAX_VISIBLE_ATTACHMENT_CHIPS)
+                                    val overflowCount = thread.attachments.size - visibleAttachments.size
+                                    visibleAttachments.forEach { attachment ->
+                                        AttachmentPreviewChip(attachment = attachment)
+                                    }
+                                    if (overflowCount > 0) {
+                                        AttachmentOverflowPill(count = overflowCount)
+                                    }
+                                } else if (thread.hasAttachment) {
                                     AttachmentBadgePill()
                                 }
                             }
@@ -635,6 +660,157 @@ private fun VerificationCodeChip(
                 ),
             )
         }
+    }
+}
+
+private const val MAX_VISIBLE_ATTACHMENT_CHIPS = 2
+
+internal data class AttachmentChipDisplay(
+    val title: String,
+    val typeTag: String?,
+)
+
+internal fun formatAttachmentChipDisplay(
+    filename: String,
+    mimeType: String,
+    fallbackTitle: String,
+): AttachmentChipDisplay {
+    val cleanName = filename.trim()
+    val dotIdx = cleanName.lastIndexOf('.')
+    val extFromName = if (dotIdx > 0 && dotIdx < cleanName.lastIndex) {
+        cleanName.substring(dotIdx + 1).trim().uppercase()
+    } else {
+        null
+    }
+    val subtype = mimeType.substringAfter('/', "").substringBefore(';').trim().uppercase()
+    val typeTag = when {
+        extFromName != null && extFromName.length in 1..6 && extFromName.all { it.isLetterOrDigit() } -> extFromName
+        subtype.isNotBlank() && subtype != "OCTET-STREAM" && subtype != "PLAIN" -> {
+            when (subtype) {
+                "VND.OPENXMLFORMATS-OFFICEDOCUMENT.WORDPROCESSINGML.DOCUMENT", "MSWORD" -> "DOC"
+                "VND.OPENXMLFORMATS-OFFICEDOCUMENT.SPREADSHEETML.SHEET", "VND.MS-EXCEL" -> "XLS"
+                "VND.OPENXMLFORMATS-OFFICEDOCUMENT.PRESENTATIONML.PRESENTATION", "VND.MS-POWERPOINT" -> "PPT"
+                "X-ZIP-COMPRESSED" -> "ZIP"
+                "SVG+XML" -> "SVG"
+                else -> subtype.take(6)
+            }
+        }
+        subtype == "PLAIN" -> "TXT"
+        else -> null
+    }
+    val baseTitle = when {
+        cleanName.isBlank() -> fallbackTitle
+        extFromName != null && extFromName == typeTag -> cleanName.substring(0, dotIdx).ifBlank { cleanName }
+        else -> cleanName
+    }
+    return AttachmentChipDisplay(title = baseTitle, typeTag = typeTag)
+}
+
+private fun attachmentIconFor(filename: String, mimeType: String): ImageVector {
+    val mime = mimeType.trim().lowercase()
+    val ext = filename.substringAfterLast('.', "").trim().lowercase()
+    return when {
+        mime.startsWith("image/") || ext in setOf("png", "jpg", "jpeg", "webp", "gif", "heic", "bmp", "svg") ->
+            Icons.Rounded.Image
+        mime == "application/pdf" || ext == "pdf" ->
+            Icons.Rounded.PictureAsPdf
+        mime.contains("zip") || mime.contains("tar") || mime.contains("gzip") ||
+            mime.contains("compressed") || ext in setOf("zip", "tar", "gz", "tgz", "7z", "rar", "xz") ->
+            Icons.Rounded.FolderZip
+        mime.startsWith("audio/") || ext in setOf("mp3", "wav", "ogg", "flac", "m4a", "aac") ->
+            Icons.Rounded.AudioFile
+        mime.startsWith("video/") || ext in setOf("mp4", "mkv", "mov", "webm", "avi") ->
+            Icons.Rounded.VideoFile
+        ext in setOf("dat", "lic", "pem", "key", "json", "xml", "yaml", "yml", "toml", "kt", "rs", "py", "js", "ts", "sh", "c", "cpp", "h") ->
+            Icons.Rounded.Code
+        mime.startsWith("text/") || ext in setOf("txt", "md", "doc", "docx", "rtf", "csv", "xls", "xlsx", "ppt", "pptx") ->
+            Icons.Rounded.Description
+        else -> Icons.Rounded.InsertDriveFile
+    }
+}
+
+@Composable
+private fun AttachmentPreviewChip(
+    attachment: ThreadAttachmentPreview,
+    modifier: Modifier = Modifier,
+) {
+    val fallbackTitle = stringResource(R.string.inbox_attachment_badge)
+    val display = remember(attachment.filename, attachment.mimeType, fallbackTitle) {
+        formatAttachmentChipDisplay(
+            filename = attachment.filename,
+            mimeType = attachment.mimeType,
+            fallbackTitle = fallbackTitle,
+        )
+    }
+    val icon = remember(attachment.filename, attachment.mimeType) {
+        attachmentIconFor(attachment.filename, attachment.mimeType)
+    }
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = display.title,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.Medium,
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 148.dp),
+            )
+            if (display.typeTag != null) {
+                Surface(
+                    shape = RoundedCornerShape(4.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+                ) {
+                    Text(
+                        text = display.typeTag,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = 0.4.sp,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AttachmentOverflowPill(
+    count: Int,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier,
+    ) {
+        Text(
+            text = "+$count",
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontFeatureSettings = "tnum",
+            ),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+        )
     }
 }
 

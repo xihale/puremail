@@ -464,6 +464,12 @@ private fun FfiThreadSummary.toDomain(): ThreadSummary = ThreadSummary(
     unreadCount = unreadCount.toInt(),
     isFlagged = isFlagged,
     hasAttachment = hasAttachment,
+    attachments = attachments.map { preview ->
+        ThreadAttachmentPreview(
+            filename = preview.filename,
+            mimeType = preview.mimeType,
+        )
+    },
     lastReceivedAt = lastReceivedAt,
     category = category.toDomain(),
     remindAt = remindAt,

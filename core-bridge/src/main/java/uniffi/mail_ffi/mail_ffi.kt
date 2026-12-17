@@ -4082,6 +4082,44 @@ public object FfiConverterTypeSignInRequest: FfiConverterRustBuffer<SignInReques
 
 
 
+data class ThreadAttachmentPreview (
+    var `filename`: kotlin.String
+    , 
+    var `mimeType`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeThreadAttachmentPreview: FfiConverterRustBuffer<ThreadAttachmentPreview> {
+    override fun read(buf: ByteBuffer): ThreadAttachmentPreview {
+        return ThreadAttachmentPreview(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ThreadAttachmentPreview) = (
+            FfiConverterString.allocationSize(value.`filename`) +
+            FfiConverterString.allocationSize(value.`mimeType`)
+    )
+
+    override fun write(value: ThreadAttachmentPreview, buf: ByteBuffer) {
+            FfiConverterString.write(value.`filename`, buf)
+            FfiConverterString.write(value.`mimeType`, buf)
+    }
+}
+
+
+
 data class ThreadFilter (
     var `unread`: kotlin.Boolean
     , 
@@ -4245,6 +4283,8 @@ data class ThreadSummary (
     , 
     var `hasAttachment`: kotlin.Boolean
     , 
+    var `attachments`: List<ThreadAttachmentPreview>
+    , 
     var `lastReceivedAt`: kotlin.Double
     , 
     var `category`: Category
@@ -4277,6 +4317,7 @@ public object FfiConverterTypeThreadSummary: FfiConverterRustBuffer<ThreadSummar
             FfiConverterUInt.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterSequenceTypeThreadAttachmentPreview.read(buf),
             FfiConverterDouble.read(buf),
             FfiConverterTypeCategory.read(buf),
             FfiConverterOptionalDouble.read(buf),
@@ -4294,6 +4335,7 @@ public object FfiConverterTypeThreadSummary: FfiConverterRustBuffer<ThreadSummar
             FfiConverterUInt.allocationSize(value.`unreadCount`) +
             FfiConverterBoolean.allocationSize(value.`isFlagged`) +
             FfiConverterBoolean.allocationSize(value.`hasAttachment`) +
+            FfiConverterSequenceTypeThreadAttachmentPreview.allocationSize(value.`attachments`) +
             FfiConverterDouble.allocationSize(value.`lastReceivedAt`) +
             FfiConverterTypeCategory.allocationSize(value.`category`) +
             FfiConverterOptionalDouble.allocationSize(value.`remindAt`) +
@@ -4310,6 +4352,7 @@ public object FfiConverterTypeThreadSummary: FfiConverterRustBuffer<ThreadSummar
             FfiConverterUInt.write(value.`unreadCount`, buf)
             FfiConverterBoolean.write(value.`isFlagged`, buf)
             FfiConverterBoolean.write(value.`hasAttachment`, buf)
+            FfiConverterSequenceTypeThreadAttachmentPreview.write(value.`attachments`, buf)
             FfiConverterDouble.write(value.`lastReceivedAt`, buf)
             FfiConverterTypeCategory.write(value.`category`, buf)
             FfiConverterOptionalDouble.write(value.`remindAt`, buf)
@@ -5814,6 +5857,34 @@ public object FfiConverterSequenceTypeSearchHit: FfiConverterRustBuffer<List<Sea
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeSearchHit.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeThreadAttachmentPreview: FfiConverterRustBuffer<List<ThreadAttachmentPreview>> {
+    override fun read(buf: ByteBuffer): List<ThreadAttachmentPreview> {
+        val len = buf.getInt()
+        return List<ThreadAttachmentPreview>(len) {
+            FfiConverterTypeThreadAttachmentPreview.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ThreadAttachmentPreview>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeThreadAttachmentPreview.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ThreadAttachmentPreview>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeThreadAttachmentPreview.write(it, buf)
         }
     }
 }

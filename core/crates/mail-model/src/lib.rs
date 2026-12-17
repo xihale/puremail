@@ -275,6 +275,12 @@ pub struct EmailSummary {
     pub original_sender: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadAttachmentPreview {
+    pub filename: String,
+    pub mime_type: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct ThreadSummary {
     pub thread_id: i64,
@@ -285,6 +291,7 @@ pub struct ThreadSummary {
     pub unread_count: u32,
     pub is_flagged: bool,
     pub has_attachment: bool,
+    pub attachments: Vec<ThreadAttachmentPreview>,
     pub last_received_at: i64,
     pub category: Category,
     pub remind_at: Option<i64>,

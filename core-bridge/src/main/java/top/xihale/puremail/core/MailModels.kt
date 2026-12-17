@@ -120,6 +120,11 @@ enum class Category {
     PROMOTIONS,
 }
 
+data class ThreadAttachmentPreview(
+    val filename: String,
+    val mimeType: String,
+)
+
 data class ThreadSummary(
     val key: String,
     val threadId: String,
@@ -130,6 +135,7 @@ data class ThreadSummary(
     val unreadCount: Int,
     val isFlagged: Boolean,
     val hasAttachment: Boolean,
+    val attachments: List<ThreadAttachmentPreview> = emptyList(),
     val lastReceivedAt: Double,
     val category: Category,
     val remindAt: Double? = null,

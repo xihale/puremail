@@ -200,6 +200,12 @@ impl From<Category> for mail_model::Category {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
+pub struct ThreadAttachmentPreview {
+    pub filename: String,
+    pub mime_type: String,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct ThreadSummary {
     pub key: String,
     pub thread_id: String,
@@ -210,6 +216,7 @@ pub struct ThreadSummary {
     pub unread_count: u32,
     pub is_flagged: bool,
     pub has_attachment: bool,
+    pub attachments: Vec<ThreadAttachmentPreview>,
     pub last_received_at: f64,
     pub category: Category,
     pub remind_at: Option<f64>,
@@ -634,6 +641,14 @@ impl From<mail_model::ThreadSummary> for ThreadSummary {
             unread_count: thread.unread_count,
             is_flagged: thread.is_flagged,
             has_attachment: thread.has_attachment,
+            attachments: thread
+                .attachments
+                .into_iter()
+                .map(|attachment| ThreadAttachmentPreview {
+                    filename: attachment.filename,
+                    mime_type: attachment.mime_type,
+                })
+                .collect(),
             last_received_at: thread.last_received_at as f64,
             category: thread.category.into(),
             remind_at: thread.remind_at.map(|at| at as f64),
