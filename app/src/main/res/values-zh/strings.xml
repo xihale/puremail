@@ -242,6 +242,7 @@
     <string name="inbox_swipe_remind">稍后提醒</string>
     <string name="inbox_verification_code">验证码</string>
     <string name="inbox_cd_copied_code">已复制验证码</string>
+    <string name="inbox_attachment_badge">附件</string>
     <string name="inbox_cd_copy_code">复制验证码</string>
 
     <!-- Mailboxes Drawer -->

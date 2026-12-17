@@ -388,14 +388,6 @@ private fun ThreadRowContent(
                                     modifier = Modifier.size(16.dp),
                                 )
                             }
-                            if (thread.hasAttachment) {
-                                Icon(
-                                    imageVector = Icons.Outlined.AttachFile,
-                                    contentDescription = stringResource(R.string.inbox_cd_has_attachment),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
                         }
 
                         if (preview.isNotBlank()) {
@@ -416,12 +408,22 @@ private fun ThreadRowContent(
                             )
                         }
 
-                        if (extractedCode != null) {
-                            VerificationCodeChip(
-                                code = extractedCode.code,
-                                hapticsEnabled = hapticsEnabled,
+                        if (extractedCode != null || thread.hasAttachment) {
+                            Row(
                                 modifier = Modifier.padding(top = 4.dp),
-                            )
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (extractedCode != null) {
+                                    VerificationCodeChip(
+                                        code = extractedCode.code,
+                                        hapticsEnabled = hapticsEnabled,
+                                    )
+                                }
+                                if (thread.hasAttachment) {
+                                    AttachmentBadgePill()
+                                }
+                            }
                         }
                     }
 
@@ -630,6 +632,36 @@ private fun VerificationCodeChip(
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
                     letterSpacing = 1.sp,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AttachmentBadgePill(
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        modifier = modifier,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.AttachFile,
+                contentDescription = stringResource(R.string.inbox_cd_has_attachment),
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = stringResource(R.string.inbox_attachment_badge),
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.SemiBold,
                 ),
             )
         }

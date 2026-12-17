@@ -196,7 +196,7 @@ fun HtmlBodyWebView(
                         )
                         setBackgroundColor(webViewBgColorArgb)
                         isVerticalScrollBarEnabled = false
-                        isHorizontalScrollBarEnabled = false
+                        isHorizontalScrollBarEnabled = true
                         isNestedScrollingEnabled = false
                         onContentHeightChanged = { heightCssPx ->
                             currentOnContentHeightChanged(heightCssPx)
@@ -371,6 +371,8 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
     private var isDestroyed: Boolean = false
     private var loadGeneration: Long = 0L
     private var lastReportedContentHeight: Int = 0
+    private var downX: Float = 0f
+    private var downY: Float = 0f
     private val delayedRunnables = mutableListOf<Runnable>()
 
     init {
@@ -384,6 +386,27 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent?): Boolean {
+        if (event != null) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.x - downX
+                    val dy = event.y - downY
+                    if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
+                        val scrollDir = if (dx > 0f) -1 else 1
+                        if (canScrollHorizontally(scrollDir) || canScrollHorizontally(-scrollDir)) {
+                            parent?.requestDisallowInterceptTouchEvent(true)
+                        }
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                }
+            }
+        }
         val handled = super.onTouchEvent(event)
         // Re-measure shortly after tap release so `<details class="om-quote">`
         // expand/collapse updates height without ever firing during LazyColumn scroll.
@@ -530,7 +553,8 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
     }
   }
 
-  // 2. Clamp excessive desktop horizontal padding/margins on mobile viewports.
+  // 2. Clamp excessive desktop horizontal padding/margins on mobile viewports,
+  //    while preserving `auto` / symmetric horizontal centering margins.
   var containers = root.querySelectorAll('table, td, th, div, section, article, center');
   for (var k = 0; k < containers.length; k++) {
     var el = containers[k];
@@ -544,17 +568,43 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
     if (pr > $MAX_MOBILE_HORIZONTAL_PADDING_PX) {
       el.style.setProperty('padding-right', '${CLAMPED_HORIZONTAL_PADDING_PX}px', 'important');
     }
+    var inlineMl = (el.style && el.style.marginLeft) || '';
+    var inlineMr = (el.style && el.style.marginRight) || '';
+    var isAutoCentered = inlineMl === 'auto' || inlineMr === 'auto';
     var ml = parseFloat(cs.marginLeft) || 0;
     var mr = parseFloat(cs.marginRight) || 0;
-    if (ml > 24) {
-      el.style.setProperty('margin-left', '0px', 'important');
-    }
-    if (mr > 24) {
-      el.style.setProperty('margin-right', '0px', 'important');
+    var isSymmetricCenter = ml > 24 && mr > 24 && Math.abs(ml - mr) <= 2;
+    if (!isAutoCentered && !isSymmetricCenter) {
+      if (ml > 24) {
+        el.style.setProperty('margin-left', '0px', 'important');
+      }
+      if (mr > 24) {
+        el.style.setProperty('margin-right', '0px', 'important');
+      }
     }
   }
 
-  // 3. Measure intrinsic height of #puremail-body-root + body vertical padding (viewport-independent).
+  // 3. Tag ONLY genuine CTA button links with `.om-cta-btn` (non-transparent background
+  //    AND real button padding) so inline links with `padding:0` or `background:transparent`
+  //    never turn into pill blobs.
+  var links = root.querySelectorAll('a');
+  for (var m = 0; m < links.length; m++) {
+    var a = links[m];
+    var acs = window.getComputedStyle(a);
+    if (!acs) continue;
+    var bg = acs.backgroundColor || '';
+    var isTransparent = !bg || bg === 'transparent' || /rgba\([^)]*,\s*0(?:\.0+)?\s*\)/.test(bg);
+    var apt = parseFloat(acs.paddingTop) || 0;
+    var apb = parseFloat(acs.paddingBottom) || 0;
+    var apl = parseFloat(acs.paddingLeft) || 0;
+    var apr = parseFloat(acs.paddingRight) || 0;
+    var hasButtonPadding = (apt >= 6 || apb >= 6) && (apl >= 10 || apr >= 10);
+    if (!isTransparent && hasButtonPadding) {
+      a.classList.add('om-cta-btn');
+    }
+  }
+
+  // 4. Measure intrinsic height of #puremail-body-root + body vertical padding (viewport-independent).
   var bodyCs = window.getComputedStyle(document.body);
   var padY = (parseFloat(bodyCs.paddingTop) || 0) + (parseFloat(bodyCs.paddingBottom) || 0);
   var rectHeight = root.getBoundingClientRect().height || 0;
@@ -735,14 +785,14 @@ internal fun buildStyledHtmlDocument(
             overflow-wrap: anywhere;
             word-break: break-word;
           }
-          a[style*="background"], a[style*="padding"] {
+          a.om-cta-btn {
             display: inline-block;
             background-color: ${palette.primaryContainerHex} !important;
             color: ${palette.onPrimaryContainerHex} !important;
             border-radius: 10px !important;
             text-decoration: none !important;
           }
-          a[style*="background"] *, a[style*="padding"] * {
+          a.om-cta-btn * {
             color: ${palette.onPrimaryContainerHex} !important;
           }
           blockquote {
@@ -798,7 +848,8 @@ internal fun buildStyledHtmlDocument(
           max-width: 100% !important;
           height: auto !important;
           min-height: 0 !important;
-          overflow-x: hidden !important;
+          overflow-x: auto !important;
+          -webkit-overflow-scrolling: touch;
           margin: 0 !important;
           padding: 0 !important;
           background-color: $baseBgHex;
@@ -808,7 +859,8 @@ internal fun buildStyledHtmlDocument(
           max-width: 100% !important;
           height: auto !important;
           min-height: 0 !important;
-          overflow-x: hidden !important;
+          overflow-x: auto !important;
+          -webkit-overflow-scrolling: touch;
           margin: 0 !important;
           padding: ${if (forceLightMode) "14px 16px" else "12px 0"} !important;
           background-color: $baseBgHex;
@@ -823,10 +875,10 @@ internal fun buildStyledHtmlDocument(
         #puremail-body-root {
           display: flow-root !important;
           width: 100% !important;
-          max-width: 100% !important;
           height: auto !important;
           min-height: 0 !important;
-          overflow-x: hidden !important;
+          overflow-x: auto !important;
+          -webkit-overflow-scrolling: touch;
         }
         div, section, article, header, footer, main, aside, nav, center, table, tbody, thead, tfoot, tr, td, th {
           min-width: 0 !important;

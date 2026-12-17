@@ -154,6 +154,24 @@ class HtmlBodyWebViewTest {
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("setProperty('display', 'none', 'important')"))
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("setProperty('padding-left'"))
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("setProperty('padding-right'"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("isAutoCentered"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("om-cta-btn"))
+    }
+
+    @Test
+    fun buildStyledHtmlDocument_enablesHorizontalScrollAndAvoidsBluntInlineLinkPillSelector() {
+        val doc = buildStyledHtmlDocument(
+            bodyHtml = """<p><a href="https://gitguardian.com" style="padding:0;background:transparent">GitGuardian</a></p>""",
+            allowRemoteImages = false,
+            forceLightMode = false,
+            palette = darkPalette,
+        )
+
+        assertTrue(doc.contains("a.om-cta-btn"))
+        assertFalse(doc.contains("""a[style*="padding"]"""))
+        assertFalse(doc.contains("""a[style*="background"]"""))
+        assertTrue(doc.contains("overflow-x: auto !important;"))
+        assertFalse(doc.contains("overflow-x: hidden !important;"))
     }
 
     @Test

@@ -9,6 +9,11 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -54,11 +60,17 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import coil3.compose.AsyncImage
@@ -257,153 +269,266 @@ fun AttachmentPreviewScreen(
 
                 else -> {
                     val path = savedFilePath!!
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(OpenMailboxSpacing.lg),
-                        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.lg),
-                    ) {
+                    if (imagePreviewPath != null) {
+                        // Free edge-to-edge zoomable image canvas (no outer box/card)
+                        var scale by remember(imagePreviewPath) { mutableStateOf(1f) }
+                        var offset by remember(imagePreviewPath) { mutableStateOf(Offset.Zero) }
+                        var containerSize by remember { mutableStateOf(IntSize.Zero) }
+                        var showOverlayActions by remember(imagePreviewPath) { mutableStateOf(true) }
+
                         Box(
                             modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            contentAlignment = Alignment.Center,
+                                .fillMaxSize()
+                                .clipToBounds()
+                                .onSizeChanged { containerSize = it }
+                                .pointerInput(imagePreviewPath) {
+                                    detectTapGestures(
+                                        onTap = { showOverlayActions = !showOverlayActions },
+                                        onDoubleTap = { tapOffset ->
+                                            if (scale > 1.05f) {
+                                                scale = 1f
+                                                offset = Offset.Zero
+                                            } else {
+                                                val targetScale = 2.5f
+                                                val centerX = containerSize.width / 2f
+                                                val centerY = containerSize.height / 2f
+                                                val rawX = (centerX - tapOffset.x) * (targetScale - 1f)
+                                                val rawY = (centerY - tapOffset.y) * (targetScale - 1f)
+                                                val maxX = (containerSize.width * (targetScale - 1f)) / 2f
+                                                val maxY = (containerSize.height * (targetScale - 1f)) / 2f
+                                                scale = targetScale
+                                                offset = Offset(
+                                                    x = rawX.coerceIn(-maxX, maxX),
+                                                    y = rawY.coerceIn(-maxY, maxY),
+                                                )
+                                            }
+                                        },
+                                    )
+                                }
+                                .pointerInput(imagePreviewPath) {
+                                    detectTransformGestures { _, pan, zoom, _ ->
+                                        val newScale = (scale * zoom).coerceIn(1f, 5f)
+                                        if (newScale <= 1.01f) {
+                                            scale = 1f
+                                            offset = Offset.Zero
+                                        } else {
+                                            val maxX = (containerSize.width * (newScale - 1f)) / 2f
+                                            val maxY = (containerSize.height * (newScale - 1f)) / 2f
+                                            scale = newScale
+                                            offset = Offset(
+                                                x = (offset.x + pan.x).coerceIn(-maxX, maxX),
+                                                y = (offset.y + pan.y).coerceIn(-maxY, maxY),
+                                            )
+                                        }
+                                    }
+                                },
                         ) {
-                            when {
-                                imagePreviewPath != null -> {
-                                    Surface(
-                                        shape = StationeryTileShape,
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        border = thingsPaperBorder(),
-                                        shadowElevation = thingsPaperShadowElevation(),
-                                        modifier = Modifier.fillMaxSize(),
-                                    ) {
-                                        AsyncImage(
-                                            model = File(imagePreviewPath!!),
-                                            contentDescription = filename,
-                                            contentScale = ContentScale.Fit,
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .padding(OpenMailboxSpacing.sm),
-                                        )
-                                    }
-                                }
+                            AsyncImage(
+                                model = File(imagePreviewPath!!),
+                                contentDescription = filename,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        scaleX = scale
+                                        scaleY = scale
+                                        translationX = offset.x
+                                        translationY = offset.y
+                                    },
+                            )
 
-                                textPreview != null -> {
-                                    Surface(
-                                        shape = StationeryTileShape,
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        border = thingsPaperBorder(),
-                                        shadowElevation = thingsPaperShadowElevation(),
-                                        modifier = Modifier.fillMaxSize(),
-                                    ) {
-                                        SelectionContainer(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .verticalScroll(rememberScrollState())
-                                                .padding(OpenMailboxSpacing.lg),
-                                        ) {
-                                            Text(
-                                                text = textPreview!!,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                            )
+                            AnimatedVisibility(
+                                visible = showOverlayActions,
+                                enter = fadeIn(),
+                                exit = fadeOut(),
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth(),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .navigationBarsPadding()
+                                        .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
+                                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+                                ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val ok = shareAttachmentFile(context, path, mimeType, filename)
+                                        if (!ok) {
+                                            coroutineScope.launch {
+                                                snackbarHostState.showSnackbar(context.getString(R.string.attach_error_share_failed))
+                                            }
                                         }
-                                    }
+                                    },
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(52.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Share,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.size(8.dp))
+                                    Text(stringResource(R.string.attach_share))
                                 }
-
-                                else -> {
-                                    Surface(
-                                        shape = StationeryTileShape,
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        border = thingsPaperBorder(),
-                                        shadowElevation = thingsPaperShadowElevation(),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(OpenMailboxSpacing.xl),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
-                                            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Description,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(48.dp),
-                                            )
-                                            Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
-                                            Text(
-                                                text = filename.ifBlank { stringResource(R.string.attach_default_name) },
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                            )
-                                            val binaryFileLabel = stringResource(R.string.attach_binary_file)
-                                            Text(
-                                                text = buildString {
-                                                    append(mimeType.ifBlank { binaryFileLabel })
-                                                    if (sizeBytes > 0.0) {
-                                                        append(" · ")
-                                                        append(formatFileSize(sizeBytes))
-                                                    }
-                                                },
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
+                                Button(
+                                    onClick = {
+                                        val ok = openAttachmentExternally(context, path, mimeType)
+                                        if (!ok) {
+                                            coroutineScope.launch {
+                                                snackbarHostState.showSnackbar(context.getString(R.string.attach_error_no_app))
+                                            }
                                         }
-                                    }
+                                    },
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(52.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.size(8.dp))
+                                    Text(stringResource(R.string.attach_open_with))
                                 }
+                            }
                             }
                         }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(OpenMailboxSpacing.lg),
+                            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.lg),
                         ) {
-                            OutlinedButton(
-                                onClick = {
-                                    val ok = shareAttachmentFile(context, path, mimeType, filename)
-                                    if (!ok) {
-                                        coroutineScope.launch {
-                                            snackbarHostState.showSnackbar(context.getString(R.string.attach_error_share_failed))
-                                        }
-                                    }
-                                },
-                                shape = CircleShape,
+                            Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(52.dp),
+                                    .fillMaxWidth(),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Share,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(modifier = Modifier.size(8.dp))
-                                Text(stringResource(R.string.attach_share))
+                                when {
+                                    textPreview != null -> {
+                                        Surface(
+                                            shape = StationeryTileShape,
+                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                            border = thingsPaperBorder(),
+                                            shadowElevation = thingsPaperShadowElevation(),
+                                            modifier = Modifier.fillMaxSize(),
+                                        ) {
+                                            SelectionContainer(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .verticalScroll(rememberScrollState())
+                                                    .padding(OpenMailboxSpacing.lg),
+                                            ) {
+                                                Text(
+                                                    text = textPreview!!,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    else -> {
+                                        Surface(
+                                            shape = StationeryTileShape,
+                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                            border = thingsPaperBorder(),
+                                            shadowElevation = thingsPaperShadowElevation(),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(OpenMailboxSpacing.xl),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Description,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(48.dp),
+                                                )
+                                                Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
+                                                Text(
+                                                    text = filename.ifBlank { stringResource(R.string.attach_default_name) },
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                )
+                                                val binaryFileLabel = stringResource(R.string.attach_binary_file)
+                                                Text(
+                                                    text = buildString {
+                                                        append(mimeType.ifBlank { binaryFileLabel })
+                                                        if (sizeBytes > 0.0) {
+                                                            append(" · ")
+                                                            append(formatFileSize(sizeBytes))
+                                                        }
+                                                    },
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
-                            Button(
-                                onClick = {
-                                    val ok = openAttachmentExternally(context, path, mimeType)
-                                    if (!ok) {
-                                        coroutineScope.launch {
-                                            snackbarHostState.showSnackbar(context.getString(R.string.attach_error_no_app))
-                                        }
-                                    }
-                                },
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(52.dp),
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
                             ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(modifier = Modifier.size(8.dp))
-                                Text(stringResource(R.string.attach_open_with))
+                                OutlinedButton(
+                                    onClick = {
+                                        val ok = shareAttachmentFile(context, path, mimeType, filename)
+                                        if (!ok) {
+                                            coroutineScope.launch {
+                                                snackbarHostState.showSnackbar(context.getString(R.string.attach_error_share_failed))
+                                            }
+                                        }
+                                    },
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(52.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Share,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.size(8.dp))
+                                    Text(stringResource(R.string.attach_share))
+                                }
+                                Button(
+                                    onClick = {
+                                        val ok = openAttachmentExternally(context, path, mimeType)
+                                        if (!ok) {
+                                            coroutineScope.launch {
+                                                snackbarHostState.showSnackbar(context.getString(R.string.attach_error_no_app))
+                                            }
+                                        }
+                                    },
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(52.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Spacer(modifier = Modifier.size(8.dp))
+                                    Text(stringResource(R.string.attach_open_with))
+                                }
                             }
                         }
                     }
