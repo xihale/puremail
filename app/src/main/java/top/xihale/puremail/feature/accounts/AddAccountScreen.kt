@@ -36,6 +36,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.AutoFixHigh
@@ -46,7 +47,6 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Forum
-import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Mail
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Speed
@@ -369,11 +369,6 @@ private fun ProviderSelectionStep(
                 presetProviders.forEach { provider ->
                     MinimalProviderCard(
                         provider = provider,
-                        chipText = if (provider == EmailProvider.GOOGLE) {
-                            stringResource(R.string.account_provider_google_badge)
-                        } else {
-                            null
-                        },
                         onClick = { onChooseProvider(provider) },
                     )
                 }
@@ -435,7 +430,6 @@ private fun ProviderSelectionStep(
 @Composable
 private fun MinimalProviderCard(
     provider: EmailProvider,
-    chipText: String?,
     onClick: () -> Unit,
 ) {
     Surface(
@@ -480,20 +474,6 @@ private fun MinimalProviderCard(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            if (chipText != null) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f),
-                ) {
-                    Text(
-                        text = chipText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
-                }
-                Spacer(modifier = Modifier.width(6.dp))
-            }
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
@@ -526,11 +506,7 @@ private fun GuidedCredentialsStep(
         else stringResource(loc.resId, *loc.args.toTypedArray())
     } ?: state.connectionTestMessage
 
-    val passwordLabelRes = when (state.provider) {
-        EmailProvider.GOOGLE -> R.string.account_google_app_password_label
-        EmailProvider.QQ_MAIL, EmailProvider.NETEASE_163 -> R.string.account_auth_code_label
-        else -> R.string.account_password_label
-    }
+    val passwordLabelRes = R.string.account_auth_type_password
 
     Column(
         modifier = Modifier
@@ -770,9 +746,9 @@ private fun GuidedCredentialsStep(
                                     if (state.provider.credentialHintRes != null) {
                                         IconButton(onClick = onOpenGuide) {
                                             Icon(
-                                                imageVector = Icons.Rounded.HelpOutline,
+                                                imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
                                                 contentDescription = stringResource(R.string.account_guide_title),
-                                                tint = MaterialTheme.colorScheme.primary,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
                                     }
@@ -784,33 +760,6 @@ private fun GuidedCredentialsStep(
                             ),
                             modifier = Modifier.fillMaxWidth(),
                         )
-
-                        if (state.provider.credentialHintRes != null) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (state.provider == EmailProvider.GOOGLE) {
-                                    Text(
-                                        text = stringResource(R.string.account_google_app_password_helper),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                } else {
-                                    Spacer(modifier = Modifier.width(1.dp))
-                                }
-                                Text(
-                                    text = stringResource(R.string.account_guide_title),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .clickable(onClick = onOpenGuide)
-                                        .padding(horizontal = 6.dp, vertical = 2.dp),
-                                )
-                            }
-                        }
                     }
                 }
             }
