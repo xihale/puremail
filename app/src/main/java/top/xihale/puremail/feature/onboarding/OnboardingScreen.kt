@@ -18,18 +18,18 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.AlternateEmail
-import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Mail
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Restore
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.WorkOutline
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.SyncLock
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -39,9 +39,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,8 +51,11 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.PureMailLogo
 
 /**
- * Minimalist Material 3 Expressive welcome & provider selection screen
- * matching `stitch_design_spec.md` §5.6.
+ * Material Design 3 Expressive layered Welcome / Onboarding screen.
+ *
+ * Uses distinct tonal elevation layers (`surface` -> `surfaceContainerLow` hero & action deck ->
+ * `surfaceContainerLowest` elevated cards & `surfaceContainerHigh` privacy strip) rather than a
+ * flat single-layer list, leading cleanly into the 2-step guided Add Account wizard.
  */
 @Composable
 fun OnboardingScreen(
@@ -71,72 +74,190 @@ fun OnboardingScreen(
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.xl),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.lg),
         ) {
-            Spacer(modifier = Modifier.height(OpenMailboxSpacing.lg))
-
-            // Unified MD3 PureMail brand emblem
-            PureMailLogo(
-                size = 76.dp,
-                contentDescription = stringResource(R.string.onboarding_brand_name),
-            )
-
-            Spacer(modifier = Modifier.height(OpenMailboxSpacing.xl))
-
-            Text(
-                text = stringResource(R.string.onboarding_welcome_title),
-                style = MaterialTheme.typography.displaySmall,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-            )
-
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
 
-            Text(
-                text = stringResource(R.string.onboarding_welcome_subtitle),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-
-            Spacer(modifier = Modifier.height(OpenMailboxSpacing.xl))
-
-            Column(
+            // Layer 1: Elevated Expressive Hero Tonal Card (28.dp radius)
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                tonalElevation = 2.dp,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                ),
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
             ) {
-                EmailProvider.entries.forEach { provider ->
-                    ProviderCard(
-                        provider = provider,
-                        highlighted = provider == EmailProvider.CUSTOM,
-                        onClick = { onSelectProvider(provider) },
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = OpenMailboxSpacing.xl, vertical = OpenMailboxSpacing.xxl),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    PureMailLogo(
+                        size = 84.dp,
+                        contentDescription = stringResource(R.string.onboarding_brand_name),
+                    )
+
+                    Spacer(modifier = Modifier.height(OpenMailboxSpacing.xl))
+
+                    Text(
+                        text = stringResource(R.string.onboarding_welcome_title),
+                        style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center,
+                    )
+
+                    Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
+
+                    Text(
+                        text = stringResource(R.string.onboarding_welcome_subtitle),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(OpenMailboxSpacing.lg))
-
-            FilledTonalButton(
-                onClick = onImportBackup,
-                shape = CircleShape,
+            // Layer 2: Tonal Privacy & Architecture Highlight Strip
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Restore,
-                    contentDescription = null,
-                    modifier = Modifier.size(18.dp),
-                )
-                Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                Text(text = stringResource(R.string.onboarding_import_backup))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    PrivacyHighlightRow(
+                        icon = Icons.Rounded.PhoneAndroid,
+                        text = stringResource(R.string.onboarding_feature_local),
+                    )
+                    PrivacyHighlightRow(
+                        icon = Icons.Rounded.SyncLock,
+                        text = stringResource(R.string.onboarding_feature_direct),
+                    )
+                    PrivacyHighlightRow(
+                        icon = Icons.Rounded.Security,
+                        text = stringResource(R.string.onboarding_feature_backup),
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.height(OpenMailboxSpacing.xl))
+            Spacer(modifier = Modifier.weight(1f, fill = true))
+
+            // Layer 3: Elevated Bottom Action Deck (28.dp radius)
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                tonalElevation = 1.dp,
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(OpenMailboxSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+                ) {
+                    Button(
+                        onClick = { onSelectProvider(EmailProvider.GOOGLE) },
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(56.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.onboarding_add_account_cta),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+
+                    // Elevated Restore Backup Tonal Card
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        tonalElevation = 1.dp,
+                        border = BorderStroke(
+                            width = 1.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .clickable(onClick = onImportBackup),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = OpenMailboxSpacing.md, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.secondaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Restore,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(OpenMailboxSpacing.md))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.onboarding_import_backup),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = stringResource(R.string.onboarding_import_backup_subtitle),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(horizontal = OpenMailboxSpacing.lg),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = OpenMailboxSpacing.md, vertical = OpenMailboxSpacing.xs),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Lock,
@@ -152,111 +273,29 @@ fun OnboardingScreen(
                     textAlign = TextAlign.Center,
                 )
             }
-
-            Spacer(modifier = Modifier.height(OpenMailboxSpacing.md))
         }
     }
 }
 
 @Composable
-private fun ProviderCard(
-    provider: EmailProvider,
-    highlighted: Boolean,
-    onClick: () -> Unit,
+private fun PrivacyHighlightRow(
+    icon: ImageVector,
+    text: String,
 ) {
-    val containerColor = if (highlighted) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerLowest
-    }
-    val border = if (highlighted) {
-        BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f))
-    } else {
-        null
-    }
-
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = containerColor,
-        border = border,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
-            .clickable(onClick = onClick),
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = OpenMailboxSpacing.lg, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(providerBadgeContainerColor(provider)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = providerIcon(provider),
-                    contentDescription = null,
-                    tint = providerBadgeContentColor(provider),
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-
-            Spacer(modifier = Modifier.width(OpenMailboxSpacing.lg))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = provider.displayName,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = provider.subtitle,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp),
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
     }
-}
-
-private fun providerIcon(provider: EmailProvider): ImageVector = when (provider) {
-    EmailProvider.GOOGLE -> Icons.Rounded.Mail
-    EmailProvider.MICROSOFT -> Icons.Rounded.WorkOutline
-    EmailProvider.FASTMAIL -> Icons.Rounded.Speed
-    EmailProvider.ICLOUD -> Icons.Rounded.Cloud
-    EmailProvider.CUSTOM -> Icons.Rounded.Dns
-}
-
-@Composable
-private fun providerBadgeContainerColor(provider: EmailProvider): Color = when (provider) {
-    EmailProvider.GOOGLE -> MaterialTheme.colorScheme.errorContainer
-    EmailProvider.MICROSOFT -> MaterialTheme.colorScheme.primaryContainer
-    EmailProvider.FASTMAIL -> MaterialTheme.colorScheme.tertiaryContainer
-    EmailProvider.ICLOUD -> MaterialTheme.colorScheme.secondaryContainer
-    EmailProvider.CUSTOM -> MaterialTheme.colorScheme.primary
-}
-
-@Composable
-private fun providerBadgeContentColor(provider: EmailProvider): Color = when (provider) {
-    EmailProvider.GOOGLE -> MaterialTheme.colorScheme.onErrorContainer
-    EmailProvider.MICROSOFT -> MaterialTheme.colorScheme.onPrimaryContainer
-    EmailProvider.FASTMAIL -> MaterialTheme.colorScheme.onTertiaryContainer
-    EmailProvider.ICLOUD -> MaterialTheme.colorScheme.onSecondaryContainer
-    EmailProvider.CUSTOM -> MaterialTheme.colorScheme.onPrimary
 }

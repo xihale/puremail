@@ -190,8 +190,13 @@
     <!-- Onboarding -->
     <string name="onboarding_brand_name">PureMail</string>
     <string name="onboarding_welcome_title">Welcome to PureMail</string>
-    <string name="onboarding_welcome_subtitle">Direct IMAP &amp; SMTP email. Zero middle servers.</string>
-    <string name="onboarding_import_backup">Import backup (.ombak)</string>
+    <string name="onboarding_welcome_subtitle">Private, local-first email with zero tracking.</string>
+    <string name="onboarding_import_backup">Restore from .ombak Backup</string>
+    <string name="onboarding_import_backup_subtitle">Import accounts &amp; settings from an encrypted backup</string>
+    <string name="onboarding_add_account_cta">Add Email Account</string>
+    <string name="onboarding_feature_local">100% On-Device Storage</string>
+    <string name="onboarding_feature_direct">Direct IMAP &amp; SMTP</string>
+    <string name="onboarding_feature_backup">Encrypted .ombak Backups</string>
     <string name="onboarding_privacy_footer">Credentials stay encrypted on your device · AGPL-3.0</string>
 
     <!-- ==================== Inbox, Drawer, Filters, Reminders & Thread ==================== -->
@@ -587,8 +592,28 @@
     <string name="account_provider_google">Google</string>
     <string name="account_provider_google_subtitle">Gmail &amp; Google Workspace</string>
     <string name="account_provider_google_hint">Use a 16-character Google App Password (Google Account → Security → 2-Step Verification → App passwords). Spaces are removed automatically.</string>
+    <string name="account_provider_google_badge">16-char App Password</string>
     <string name="account_google_app_password_label">16-character App Password</string>
+    <string name="account_google_app_password_helper">Spaces are stripped automatically (xxxx xxxx xxxx xxxx)</string>
+    <string name="account_google_guide_title">How to get a 16-char App Password</string>
+    <string name="account_google_guide_step1">1. Open Google Account → Security</string>
+    <string name="account_google_guide_step2">2. Enable 2-Step Verification</string>
+    <string name="account_google_guide_step3">3. Open App passwords and generate one for PureMail</string>
     <string name="account_use_google_oauth_instead">Sign in with Google OAuth instead</string>
+    <string name="account_provider_qq">QQ Mail</string>
+    <string name="account_provider_qq_subtitle">@qq.com · IMAP Authorization Code</string>
+    <string name="account_provider_qq_hint">Enable IMAP/SMTP in QQ Mail Web Settings → Account and use the 16-character authorization code as your password.</string>
+    <string name="account_provider_netease163">163 Mail</string>
+    <string name="account_provider_netease163_subtitle">@163.com · IMAP Authorization Code</string>
+    <string name="account_provider_netease163_hint">Enable IMAP/SMTP in 163 Mail Web Settings and enter your client authorization code.</string>
+    <string name="account_step_indicator">Step %1$d of 2</string>
+    <string name="account_step1_title">Choose your email provider</string>
+    <string name="account_step1_subtitle">We prefill secure IMAP &amp; SMTP settings automatically.</string>
+    <string name="account_provider_change">Change</string>
+    <string name="account_guide_title">Setup guide</string>
+    <string name="account_advanced_server_title">Advanced Server Settings (IMAP / SMTP)</string>
+    <string name="account_advanced_server_summary">%1$s:%2$s %3$s · %4$s:%5$s %6$s</string>
+    <string name="account_advanced_server_unconfigured">Tap to configure IMAP &amp; SMTP hosts</string>
     <string name="account_provider_microsoft">Microsoft</string>
     <string name="account_provider_microsoft_subtitle">Outlook, Hotmail &amp; Office 365</string>
     <string name="account_provider_microsoft_hint">Sign in securely with Microsoft OAuth in Chrome Custom Tabs.</string>
