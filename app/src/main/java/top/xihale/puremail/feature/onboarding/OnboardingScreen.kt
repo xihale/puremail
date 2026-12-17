@@ -1,11 +1,6 @@
 package top.xihale.puremail.feature.onboarding
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,25 +12,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -43,7 +32,9 @@ import androidx.compose.ui.unit.sp
 import top.xihale.puremail.R
 import top.xihale.puremail.feature.accounts.EmailProvider
 import top.xihale.puremail.theme.OpenMailboxSpacing
-import top.xihale.puremail.ui.components.PureMailLogo
+import top.xihale.puremail.ui.components.EditorialHairline
+import top.xihale.puremail.ui.components.PureMailSealBadge
+import top.xihale.puremail.ui.components.StationeryDeckShape
 
 /**
  * Editorial Stationery (极简信纸美学) Welcome screen in Material Design 3 Expressive.
@@ -101,10 +92,7 @@ fun OnboardingScreen(
                         color = MaterialTheme.colorScheme.onSurface,
                     )
 
-                    HorizontalDivider(
-                        thickness = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                    )
+                    EditorialHairline()
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))
@@ -112,7 +100,7 @@ fun OnboardingScreen(
 
             // Flush bottom stationery deck
             Surface(
-                shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+                shape = StationeryDeckShape,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                 modifier = Modifier.fillMaxWidth(),
             ) {
@@ -166,54 +154,6 @@ fun OnboardingScreen(
                     }
                 }
             }
-        }
-    }
-}
-
-/**
- * Subtle MD3 Expressive postage-seal squircle frame around [PureMailLogo] with gentle spring entrance.
- */
-@Composable
-private fun PureMailSealBadge(
-    modifier: Modifier = Modifier,
-) {
-    val scale = remember { Animatable(0.86f) }
-    val alpha = remember { Animatable(0f) }
-
-    LaunchedEffect(Unit) {
-        alpha.animateTo(1f, animationSpec = spring(stiffness = Spring.StiffnessLow))
-    }
-    LaunchedEffect(Unit) {
-        scale.animateTo(
-            targetValue = 1f,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessMediumLow,
-            ),
-        )
-    }
-
-    Surface(
-        shape = RoundedCornerShape(26.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(
-            width = 1.dp,
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-        ),
-        modifier = modifier
-            .size(84.dp)
-            .graphicsLayer {
-                scaleX = scale.value
-                scaleY = scale.value
-                this.alpha = alpha.value
-            },
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            PureMailLogo(
-                size = 64.dp,
-                border = null,
-                contentDescription = stringResource(R.string.onboarding_brand_name),
-            )
         }
     }
 }

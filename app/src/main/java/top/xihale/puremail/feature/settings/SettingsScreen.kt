@@ -43,6 +43,7 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
+import top.xihale.puremail.ui.components.editorialTitleStyle
 
 /**
  * Settings Hub screen with collapsing `LargeTopAppBar` and M3 Expressive grouped segmented
@@ -102,7 +103,7 @@ fun SettingsScreen(
                 title = {
                     Text(
                         text = stringResource(R.string.settings_title),
-                        style = MaterialTheme.typography.headlineMedium,
+                        style = editorialTitleStyle(),
                     )
                 },
                 navigationIcon = {

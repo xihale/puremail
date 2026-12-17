@@ -1,5 +1,7 @@
 package top.xihale.puremail.ui.components
 
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import top.xihale.puremail.theme.OpenMailboxSpacing
@@ -53,13 +56,14 @@ fun SectionHeader(
 
 /**
  * M3 Expressive segmented card group (20.dp outer / 4.dp inner radii, 2.dp vertical gap)
- * used across Settings and Account Detail screens per `stitch_design_spec.md` §4.2 & §5.7.
+ * on `surfaceContainerLow` with crisp editorial hairline border per `DESIGN.md` §4 & §7.
  */
 @Composable
 fun SectionCard(
     itemCount: Int,
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLowest,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    border: BorderStroke? = editorialHairlineBorder(subtle = true),
     itemContent: @Composable (index: Int) -> Unit,
 ) {
     Column(
@@ -72,6 +76,7 @@ fun SectionCard(
             Surface(
                 shape = segmentedItemShape(index, itemCount),
                 color = containerColor,
+                border = border,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 itemContent(index)
@@ -81,8 +86,9 @@ fun SectionCard(
 }
 
 /**
- * Standard row inside a [SectionCard] with a 40.dp tonal icon circle, title, optional subtitle,
- * optional badge text, and trailing content (defaults to a chevron when [onClick] is provided).
+ * Standard row inside a [SectionCard] with a 40.dp tonal squircle icon badge (vector [icon] or
+ * bespoke monochrome drawable [iconRes]), title, optional subtitle, optional badge text, and
+ * trailing content (defaults to a chevron when [onClick] is provided).
  */
 @Composable
 fun SectionItem(
@@ -90,6 +96,7 @@ fun SectionItem(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     icon: ImageVector? = null,
+    @DrawableRes iconRes: Int? = null,
     iconContainerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
     iconTint: Color = MaterialTheme.colorScheme.onSecondaryContainer,
     badgeText: String? = null,
@@ -108,20 +115,29 @@ fun SectionItem(
         modifier = rowModifier,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) {
+        if (icon != null || iconRes != null) {
             Box(
                 modifier = Modifier
                     .size(40.dp)
-                    .clip(CircleShape)
+                    .clip(StationeryIconBadgeShape)
                     .background(iconContainerColor),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(20.dp),
-                )
+                if (iconRes != null) {
+                    Icon(
+                        painter = painterResource(iconRes),
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(20.dp),
+                    )
+                } else if (icon != null) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
             Spacer(modifier = Modifier.width(OpenMailboxSpacing.lg))
         }

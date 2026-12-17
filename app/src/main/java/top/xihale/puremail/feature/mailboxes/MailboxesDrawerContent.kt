@@ -57,6 +57,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Mailbox
@@ -65,8 +66,12 @@ import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
+import top.xihale.puremail.ui.components.EditorialHairline
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
+import top.xihale.puremail.ui.components.ProviderEmblemBadge
 import top.xihale.puremail.ui.components.PureMailLogo
+import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.providerIconResForHostOrEmail
 
 /**
  * Material 3 Expressive Navigation Drawer listing Unified Inbox, collapsible
@@ -158,9 +163,8 @@ fun MailboxesDrawerContent(
 
                 item(key = "divider_top", contentType = "divider") {
                     Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
-                    HorizontalDivider(
+                    EditorialHairline(
                         modifier = Modifier.padding(horizontal = OpenMailboxSpacing.lg),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
                     )
                     Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
                 }
@@ -236,9 +240,8 @@ fun MailboxesDrawerContent(
                 }
             }
 
-            HorizontalDivider(
+            EditorialHairline(
                 modifier = Modifier.padding(horizontal = OpenMailboxSpacing.lg),
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
             )
 
             Column(
@@ -315,7 +318,10 @@ private fun DrawerHeader(
             PureMailLogo(size = 30.dp)
             Text(
                 text = stringResource(R.string.drawer_app_name),
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.5).sp,
+                ),
                 color = MaterialTheme.colorScheme.onSurface,
             )
         }
@@ -413,6 +419,9 @@ private fun AccountSectionHeader(
     onToggle: () -> Unit,
 ) {
     val dotColor = remember(account.color) { accountColorFromArgb(account.color) }
+    val providerIcon = remember(account.imap.host, account.email) {
+        providerIconResForHostOrEmail(account.imap.host, account.email)
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -423,12 +432,24 @@ private fun AccountSectionHeader(
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(10.dp)
-                .clip(CircleShape)
-                .background(dotColor),
-        )
+        Box(contentAlignment = Alignment.BottomEnd) {
+            ProviderEmblemBadge(
+                iconRes = providerIcon,
+                size = 34.dp,
+                iconSize = 17.dp,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+            )
+            Box(
+                modifier = Modifier
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(1.5.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+            )
+        }
         Spacer(modifier = Modifier.width(OpenMailboxSpacing.md))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -465,7 +486,7 @@ private fun ReconnectAccountBanner(
 ) {
     Surface(
         onClick = onClick,
-        shape = MaterialTheme.shapes.small,
+        shape = StationeryInputShape,
         color = MaterialTheme.colorScheme.errorContainer,
         modifier = modifier.fillMaxWidth(),
     ) {

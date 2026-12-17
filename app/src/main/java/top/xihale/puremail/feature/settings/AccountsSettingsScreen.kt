@@ -72,9 +72,11 @@ import top.xihale.puremail.theme.accountColorFromArgb
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.ConfirmDialog
 import top.xihale.puremail.ui.components.EmptyState
+import top.xihale.puremail.ui.components.ProviderEmblemBadge
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
+import top.xihale.puremail.ui.components.providerIconResForHostOrEmail
 
 /**
  * Accounts list settings screen showing all connected accounts, default badge,
@@ -154,12 +156,24 @@ fun AccountsSettingsScreen(
                             .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        AccountAvatar(
-                            name = account.displayName,
-                            email = account.email,
-                            size = 40.dp,
-                            accountDotColor = accountColorFromArgb(account.color),
-                        )
+                        Box(contentAlignment = Alignment.BottomEnd) {
+                            ProviderEmblemBadge(
+                                iconRes = providerIconResForHostOrEmail(account.imap.host, account.email),
+                                size = 42.dp,
+                                iconSize = 21.dp,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                contentColor = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(11.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                    .padding(2.dp)
+                                    .clip(CircleShape)
+                                    .background(accountColorFromArgb(account.color)),
+                            )
+                        }
                         Spacer(modifier = Modifier.width(OpenMailboxSpacing.lg))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(

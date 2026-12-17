@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -59,11 +60,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -81,6 +84,8 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
+import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.stationeryTextFieldColors
 
 /**
  * Settings screen for configuring a user's self-hosted PureMail Push Relay (`puremail-pushd`).
@@ -178,7 +183,10 @@ fun PushRelaySettingsScreen(
                 title = {
                     Text(
                         text = stringResource(R.string.settings_push_relay_title),
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.5).sp,
+                        ),
                     )
                 },
                 navigationIcon = {
@@ -208,7 +216,7 @@ fun PushRelaySettingsScreen(
 
             // Self-hosted notice banner
             Surface(
-                shape = MaterialTheme.shapes.large,
+                shape = StationeryInputShape,
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -235,7 +243,7 @@ fun PushRelaySettingsScreen(
 
             // Explicit credential-sync privacy note
             Surface(
-                shape = MaterialTheme.shapes.large,
+                shape = StationeryInputShape,
                 color = MaterialTheme.colorScheme.tertiaryContainer,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -292,6 +300,8 @@ fun PushRelaySettingsScreen(
                             label = { Text(stringResource(R.string.settings_push_relay_url_label)) },
                             placeholder = { Text(stringResource(R.string.settings_push_relay_url_placeholder)) },
                             singleLine = true,
+                            shape = StationeryInputShape,
+                            colors = stationeryTextFieldColors(),
                             isError = isUrlInvalid,
                             supportingText = if (isUrlInvalid) {
                                 { Text(stringResource(R.string.settings_push_relay_url_invalid)) }
@@ -314,6 +324,8 @@ fun PushRelaySettingsScreen(
                             label = { Text(stringResource(R.string.settings_push_relay_token_label)) },
                             placeholder = { Text(stringResource(R.string.settings_push_relay_token_placeholder)) },
                             singleLine = true,
+                            shape = StationeryInputShape,
+                            colors = stationeryTextFieldColors(),
                             visualTransformation = if (showToken) {
                                 VisualTransformation.None
                             } else {
@@ -346,7 +358,7 @@ fun PushRelaySettingsScreen(
 
                         testStatus?.let { (ok, message) ->
                             Surface(
-                                shape = MaterialTheme.shapes.medium,
+                                shape = StationeryInputShape,
                                 color = if (ok) {
                                     MaterialTheme.colorScheme.primaryContainer
                                 } else {
@@ -506,6 +518,7 @@ fun PushRelaySettingsScreen(
             ) {
                 FilledTonalButton(
                     enabled = !isBusy && serverUrl.isNotBlank(),
+                    shape = CircleShape,
                     onClick = {
                         isTesting = true
                         testStatus = null
@@ -527,7 +540,9 @@ fun PushRelaySettingsScreen(
                             }
                         }
                     },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp),
                 ) {
                     if (isTesting) {
                         CircularProgressIndicator(
@@ -543,6 +558,7 @@ fun PushRelaySettingsScreen(
 
                 Button(
                     enabled = !isBusy && !isUrlInvalid,
+                    shape = CircleShape,
                     onClick = {
                         scope.launch {
                             val normalizedUrl = PushRelayClient.validateServerUrl(serverUrl) ?: serverUrl.trim()
@@ -582,7 +598,9 @@ fun PushRelaySettingsScreen(
                             }
                         }
                     },
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(52.dp),
                 ) {
                     Text(stringResource(R.string.settings_push_relay_save_button))
                 }

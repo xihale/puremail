@@ -33,8 +33,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import top.xihale.puremail.BuildConfig
@@ -42,7 +44,7 @@ import top.xihale.puremail.R
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.theme.OpenMailboxSpacing
-import top.xihale.puremail.ui.components.PureMailLogo
+import top.xihale.puremail.ui.components.PureMailSealBadge
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
@@ -188,16 +190,19 @@ fun AboutSettingsScreen(
         ) {
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.lg))
 
-            PureMailLogo(
-                size = 68.dp,
-                contentDescription = stringResource(R.string.settings_about_logo_cd),
+            PureMailSealBadge(
+                badgeSize = 80.dp,
+                logoSize = 60.dp,
             )
 
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.md))
 
             Text(
                 text = stringResource(R.string.settings_about_app_name),
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.5).sp,
+                ),
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(

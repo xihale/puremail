@@ -68,6 +68,8 @@ import top.xihale.puremail.feature.inbox.formatFileSize
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
+import top.xihale.puremail.ui.components.StationeryTileShape
+import top.xihale.puremail.ui.components.editorialHairlineBorder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -269,8 +271,9 @@ fun AttachmentPreviewScreen(
                             when {
                                 imagePreviewPath != null -> {
                                     Surface(
-                                        shape = MaterialTheme.shapes.large,
+                                        shape = StationeryTileShape,
                                         color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        border = editorialHairlineBorder(),
                                         modifier = Modifier.fillMaxSize(),
                                     ) {
                                         AsyncImage(
@@ -286,8 +289,9 @@ fun AttachmentPreviewScreen(
 
                                 textPreview != null -> {
                                     Surface(
-                                        shape = MaterialTheme.shapes.large,
+                                        shape = StationeryTileShape,
                                         color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        border = editorialHairlineBorder(),
                                         modifier = Modifier.fillMaxSize(),
                                     ) {
                                         SelectionContainer(
@@ -307,8 +311,9 @@ fun AttachmentPreviewScreen(
 
                                 else -> {
                                     Surface(
-                                        shape = MaterialTheme.shapes.large,
+                                        shape = StationeryTileShape,
                                         color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                        border = editorialHairlineBorder(),
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
                                         Column(
@@ -362,7 +367,9 @@ fun AttachmentPreviewScreen(
                                     }
                                 },
                                 shape = CircleShape,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(52.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.Share,
@@ -382,7 +389,9 @@ fun AttachmentPreviewScreen(
                                     }
                                 },
                                 shape = CircleShape,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(52.dp),
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Outlined.OpenInNew,

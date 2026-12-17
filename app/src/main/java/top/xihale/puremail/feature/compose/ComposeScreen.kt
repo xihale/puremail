@@ -83,10 +83,12 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import top.xihale.puremail.R
@@ -98,8 +100,10 @@ import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
 import top.xihale.puremail.ui.components.ConfirmDialog
+import top.xihale.puremail.ui.components.EditorialHairline
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
+import top.xihale.puremail.ui.components.StationeryInputShape
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -217,7 +221,10 @@ fun ComposeScreen(
                 title = {
                     Text(
                         text = topTitle,
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.5).sp,
+                        ),
                     )
                 },
                 actions = {
@@ -315,7 +322,7 @@ fun ComposeScreen(
                     fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
             ) {
                 Surface(
-                    shape = MaterialTheme.shapes.small,
+                    shape = StationeryInputShape,
                     color = MaterialTheme.colorScheme.errorContainer,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -416,7 +423,7 @@ fun ComposeScreen(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            EditorialHairline()
 
             // To field
             RecipientChipRow(
@@ -454,7 +461,7 @@ fun ComposeScreen(
                     fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
             ) {
                 Column {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    EditorialHairline()
                     RecipientChipRow(
                         label = stringResource(R.string.compose_field_cc),
                         recipients = state.cc,
@@ -463,7 +470,7 @@ fun ComposeScreen(
                         onCommit = { viewModel.commitRecipientInput(RecipientField.CC) },
                         onRemove = { viewModel.removeRecipient(RecipientField.CC, it) },
                     )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                    EditorialHairline()
                     RecipientChipRow(
                         label = stringResource(R.string.compose_field_bcc),
                         recipients = state.bcc,
@@ -524,7 +531,7 @@ fun ComposeScreen(
                 }
             }
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            EditorialHairline()
 
             // Subject input
             BasicTextField(
@@ -554,7 +561,7 @@ fun ComposeScreen(
                 },
             )
 
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+            EditorialHairline()
 
             // Body editor
             BasicTextField(

@@ -1,0 +1,212 @@
+package top.xihale.puremail.ui.components
+
+import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.TextFieldColors
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import top.xihale.puremail.R
+import top.xihale.puremail.feature.accounts.EmailProvider
+
+/**
+ * Shared Editorial Stationery (极简信纸美学) design primitives aligned with `DESIGN.md`.
+ */
+val StationeryDeckShape: Shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
+val StationeryFeaturedTileShape: Shape = RoundedCornerShape(28.dp)
+val StationeryTileShape: Shape = RoundedCornerShape(22.dp)
+val StationeryInputShape: Shape = RoundedCornerShape(18.dp)
+val StationeryIconBadgeShape: Shape = RoundedCornerShape(14.dp)
+
+@Composable
+fun editorialHairlineColor(subtle: Boolean = false): Color =
+    MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (subtle) 0.25f else 0.35f)
+
+@Composable
+fun editorialHairlineBorder(subtle: Boolean = false): BorderStroke =
+    BorderStroke(width = 1.dp, color = editorialHairlineColor(subtle = subtle))
+
+@Composable
+fun EditorialHairline(
+    modifier: Modifier = Modifier,
+    subtle: Boolean = false,
+) {
+    HorizontalDivider(
+        modifier = modifier,
+        thickness = 1.dp,
+        color = editorialHairlineColor(subtle = subtle),
+    )
+}
+
+@Composable
+fun editorialTitleStyle(): TextStyle = MaterialTheme.typography.headlineMedium.copy(
+    fontWeight = FontWeight.SemiBold,
+    letterSpacing = (-0.5).sp,
+)
+
+@Composable
+fun editorialLargeTitleStyle(): TextStyle = MaterialTheme.typography.headlineLarge.copy(
+    fontWeight = FontWeight.SemiBold,
+    letterSpacing = (-0.5).sp,
+)
+
+@Composable
+fun editorialMicroLabelStyle(): TextStyle = MaterialTheme.typography.labelSmall.copy(
+    letterSpacing = 2.sp,
+    fontFeatureSettings = "tnum",
+    fontWeight = FontWeight.Medium,
+)
+
+@Composable
+fun stationeryTextFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.colors(
+    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+    focusedBorderColor = MaterialTheme.colorScheme.primary,
+)
+
+/**
+ * Subtle editorial postage-seal badge framing [PureMailLogo] with optional spring entrance.
+ * Used on Onboarding, Biometric Lock, and About screens per `DESIGN.md` §5.
+ */
+@Composable
+fun PureMailSealBadge(
+    modifier: Modifier = Modifier,
+    badgeSize: Dp = 84.dp,
+    logoSize: Dp = 64.dp,
+    animate: Boolean = true,
+) {
+    val scale = remember { Animatable(if (animate) 0.86f else 1f) }
+    val alpha = remember { Animatable(if (animate) 0f else 1f) }
+
+    if (animate) {
+        LaunchedEffect(Unit) {
+            alpha.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(stiffness = Spring.StiffnessLow),
+            )
+        }
+        LaunchedEffect(Unit) {
+            scale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            )
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(26.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+        ),
+        modifier = modifier
+            .size(badgeSize)
+            .graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+                this.alpha = alpha.value
+            },
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
+            PureMailLogo(size = logoSize, border = null)
+        }
+    }
+}
+
+@DrawableRes
+fun EmailProvider.iconRes(): Int = when (this) {
+    EmailProvider.GOOGLE -> R.drawable.ic_provider_google
+    EmailProvider.QQ_MAIL -> R.drawable.ic_provider_qq
+    EmailProvider.NETEASE_163 -> R.drawable.ic_provider_163
+    EmailProvider.MICROSOFT -> R.drawable.ic_provider_microsoft
+    EmailProvider.FASTMAIL -> R.drawable.ic_provider_fastmail
+    EmailProvider.ICLOUD -> R.drawable.ic_provider_icloud
+    EmailProvider.CUSTOM -> R.drawable.ic_provider_custom_imap
+}
+
+/**
+ * Maps an account's IMAP host or email address to its bespoke monochrome provider vector drawable.
+ */
+@DrawableRes
+fun providerIconResForHostOrEmail(host: String?, email: String?): Int {
+    val h = host.orEmpty().lowercase()
+    val e = email.orEmpty().lowercase()
+    return when {
+        h.contains("gmail") || h.contains("google") || e.endsWith("@gmail.com") || e.endsWith("@googlemail.com") ->
+            R.drawable.ic_provider_google
+        h.contains("qq.com") || e.endsWith("@qq.com") || e.endsWith("@foxmail.com") ->
+            R.drawable.ic_provider_qq
+        h.contains("163.com") || h.contains("126.com") || h.contains("yeah.net") ||
+            e.endsWith("@163.com") || e.endsWith("@126.com") || e.endsWith("@yeah.net") ->
+            R.drawable.ic_provider_163
+        h.contains("outlook") || h.contains("office365") || h.contains("live.com") || h.contains("hotmail") ||
+            e.endsWith("@outlook.com") || e.endsWith("@hotmail.com") || e.endsWith("@live.com") ->
+            R.drawable.ic_provider_microsoft
+        h.contains("fastmail") || e.endsWith("@fastmail.com") || e.endsWith("@fastmail.fm") ->
+            R.drawable.ic_provider_fastmail
+        h.contains("icloud") || h.contains("me.com") || h.contains("mail.me.com") ||
+            e.endsWith("@icloud.com") || e.endsWith("@me.com") || e.endsWith("@mac.com") ->
+            R.drawable.ic_provider_icloud
+        else -> R.drawable.ic_provider_custom_imap
+    }
+}
+
+@Composable
+fun ProviderEmblemBadge(
+    @DrawableRes iconRes: Int,
+    modifier: Modifier = Modifier,
+    size: Dp = 40.dp,
+    iconSize: Dp = 20.dp,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    shape: Shape = StationeryIconBadgeShape,
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .background(containerColor),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            painter = painterResource(iconRes),
+            contentDescription = null,
+            tint = contentColor,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}

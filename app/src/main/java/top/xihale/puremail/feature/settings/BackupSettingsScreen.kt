@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -66,11 +67,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Authentication
@@ -91,6 +94,8 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
+import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -236,7 +241,10 @@ fun BackupSettingsScreen(
                         } else {
                             stringResource(R.string.settings_backup_title)
                         },
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.5).sp,
+                        ),
                     )
                 },
                 navigationIcon = {
@@ -297,7 +305,7 @@ fun BackupSettingsScreen(
                         verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
                     ) {
                         Surface(
-                            shape = MaterialTheme.shapes.medium,
+                            shape = StationeryInputShape,
                             color = MaterialTheme.colorScheme.tertiaryContainer,
                             modifier = Modifier.fillMaxWidth(),
                         ) {
@@ -326,6 +334,8 @@ fun BackupSettingsScreen(
                             label = { Text(stringResource(R.string.backup_passphrase_label)) },
                             singleLine = true,
                             enabled = !isExporting,
+                            shape = StationeryInputShape,
+                            colors = stationeryTextFieldColors(),
                             visualTransformation = if (showExportPassphrase) {
                                 VisualTransformation.None
                             } else {
@@ -362,6 +372,8 @@ fun BackupSettingsScreen(
                             label = { Text(stringResource(R.string.backup_confirm_passphrase_label)) },
                             singleLine = true,
                             enabled = !isExporting,
+                            shape = StationeryInputShape,
+                            colors = stationeryTextFieldColors(),
                             isError = confirmPassphrase.isNotEmpty() && exportPassphrase != confirmPassphrase,
                             supportingText = if (confirmPassphrase.isNotEmpty() && exportPassphrase != confirmPassphrase) {
                                 { Text(stringResource(R.string.backup_passphrase_mismatch)) }
@@ -390,7 +402,10 @@ fun BackupSettingsScreen(
                                 createDocumentLauncher.launch("puremail-backup-$dateTag.ombak")
                             },
                             enabled = canExport,
-                            modifier = Modifier.fillMaxWidth(),
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp),
                         ) {
                             if (isExporting) {
                                 CircularProgressIndicator(

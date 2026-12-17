@@ -101,21 +101,12 @@ import top.xihale.puremail.core.Security
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
+import top.xihale.puremail.ui.components.iconRes
+import top.xihale.puremail.ui.components.stationeryTextFieldColors
 
 private enum class AddAccountStep {
     PROVIDER_SELECTION,
     CREDENTIALS,
-}
-
-@DrawableRes
-private fun EmailProvider.iconRes(): Int = when (this) {
-    EmailProvider.GOOGLE -> R.drawable.ic_provider_google
-    EmailProvider.QQ_MAIL -> R.drawable.ic_provider_qq
-    EmailProvider.NETEASE_163 -> R.drawable.ic_provider_163
-    EmailProvider.MICROSOFT -> R.drawable.ic_provider_microsoft
-    EmailProvider.FASTMAIL -> R.drawable.ic_provider_fastmail
-    EmailProvider.ICLOUD -> R.drawable.ic_provider_icloud
-    EmailProvider.CUSTOM -> R.drawable.ic_provider_custom_imap
 }
 
 /**

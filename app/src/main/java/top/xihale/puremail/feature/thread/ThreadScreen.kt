@@ -125,9 +125,11 @@ import top.xihale.puremail.feature.inbox.primarySenderLabel
 import top.xihale.puremail.feature.remind.RemindSheet
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
+import top.xihale.puremail.ui.components.EditorialHairline
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
+import top.xihale.puremail.ui.components.editorialHairlineBorder
 import top.xihale.puremail.ui.components.displayLabel
 import top.xihale.puremail.util.ExtractedVerificationCode
 import top.xihale.puremail.util.VerificationCodeExtractor
@@ -482,9 +484,10 @@ private fun ThreadSubjectHeader(
             Text(
                 text = subject,
                 style = MaterialTheme.typography.headlineSmall.copy(
-                    fontSize = 21.sp,
+                    fontSize = 22.sp,
                     fontWeight = FontWeight.SemiBold,
-                    lineHeight = 27.sp,
+                    letterSpacing = (-0.5).sp,
+                    lineHeight = 28.sp,
                 ),
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
@@ -515,8 +518,9 @@ private fun ThreadSubjectHeader(
         ) {
             Surface(
                 onClick = onOpenCategory,
-                shape = RoundedCornerShape(8.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = editorialHairlineBorder(),
                 modifier = Modifier.height(28.dp),
             ) {
                 Row(
@@ -548,8 +552,9 @@ private fun ThreadSubjectHeader(
                 }
                 Surface(
                     onClick = onOpenRemind,
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = editorialHairlineBorder(),
                     modifier = Modifier.height(28.dp),
                 ) {
                     Row(
@@ -572,6 +577,10 @@ private fun ThreadSubjectHeader(
                 }
             }
         }
+        EditorialHairline(
+            modifier = Modifier.padding(top = OpenMailboxSpacing.xs),
+            subtle = true,
+        )
     }
 }
 

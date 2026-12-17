@@ -27,12 +27,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import top.xihale.puremail.R
 import top.xihale.puremail.theme.OpenMailboxSpacing
-import top.xihale.puremail.ui.components.PureMailLogo
+import top.xihale.puremail.ui.components.PureMailSealBadge
 
 /**
  * Minimalist Material 3 Expressive lock screen overlay rendered over the app
@@ -83,9 +85,9 @@ fun AppLockOverlay(
                     modifier = Modifier.size(92.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    PureMailLogo(
-                        size = 84.dp,
-                        contentDescription = stringResource(R.string.settings_about_logo_cd),
+                    PureMailSealBadge(
+                        badgeSize = 84.dp,
+                        logoSize = 62.dp,
                     )
                     Surface(
                         shape = CircleShape,
@@ -109,7 +111,10 @@ fun AppLockOverlay(
 
                 Text(
                     text = stringResource(R.string.security_locked_headline),
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.5).sp,
+                    ),
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
                 )
@@ -138,6 +143,7 @@ fun AppLockOverlay(
                 Button(
                     onClick = triggerPrompt,
                     shape = CircleShape,
+                    modifier = Modifier.height(52.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Fingerprint,

@@ -109,10 +109,12 @@ import top.xihale.puremail.feature.remind.RemindSheet
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
 import top.xihale.puremail.ui.components.AccountAvatar
+import top.xihale.puremail.ui.components.EditorialHairline
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
 import top.xihale.puremail.ui.components.displayLabel
+import top.xihale.puremail.ui.components.editorialHairlineBorder
 import kotlinx.coroutines.launch
 
 /**
@@ -294,7 +296,7 @@ fun MailboxScreen(
                     ExtendedFloatingActionButton(
                         onClick = { onOpenCompose(activeAccount?.id) },
                         expanded = fabExpanded,
-                        shape = MaterialTheme.shapes.medium,
+                        shape = RoundedCornerShape(20.dp),
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         icon = {
@@ -432,10 +434,9 @@ fun MailboxScreen(
                                                 },
                                             )
                                             if (index < uiState.threads.lastIndex) {
-                                                HorizontalDivider(
+                                                EditorialHairline(
                                                     modifier = Modifier.padding(start = 72.dp, end = 16.dp),
-                                                    thickness = 0.5.dp,
-                                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
+                                                    subtle = true,
                                                 )
                                             }
                                         }
@@ -584,7 +585,8 @@ private fun DockedMailboxSearchBar(
         Surface(
             onClick = onOpenSearch,
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = editorialHairlineBorder(),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(56.dp),
