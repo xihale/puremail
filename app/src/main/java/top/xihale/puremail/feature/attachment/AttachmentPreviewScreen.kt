@@ -68,6 +68,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
@@ -106,6 +107,7 @@ fun AttachmentPreviewScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
@@ -131,7 +133,7 @@ fun AttachmentPreviewScreen(
                     index = attachmentIndex,
                     directory = destDir.absolutePath,
                 )
-                else -> error(context.getString(R.string.attach_error_missing_source))
+                else -> error(resources.getString(R.string.attach_error_missing_source))
             }
             val file = File(path)
             val resolvedImage = if (mimeType.startsWith("image/", ignoreCase = true)) {
@@ -157,7 +159,7 @@ fun AttachmentPreviewScreen(
             textPreview = txt
             isLoading = false
         }.onFailure { err ->
-            errorMessage = err.message ?: context.getString(R.string.attach_error_download_failed)
+            errorMessage = err.message ?: resources.getString(R.string.attach_error_download_failed)
             isLoading = false
         }
     }
@@ -211,8 +213,8 @@ fun AttachmentPreviewScreen(
                                     }
                                     saved.onSuccess { (displayName, uri) ->
                                         val result = snackbarHostState.showSnackbar(
-                                            message = context.getString(R.string.attach_saved_to_downloads, displayName),
-                                            actionLabel = context.getString(R.string.attach_open),
+                                            message = resources.getString(R.string.attach_saved_to_downloads, displayName),
+                                            actionLabel = resources.getString(R.string.attach_open),
                                             duration = SnackbarDuration.Short,
                                         )
                                         if (result == SnackbarResult.ActionPerformed) {
@@ -220,7 +222,7 @@ fun AttachmentPreviewScreen(
                                         }
                                     }.onFailure { err ->
                                         snackbarHostState.showSnackbar(
-                                            err.message ?: context.getString(R.string.attach_error_save_failed),
+                                            err.message ?: resources.getString(R.string.attach_error_save_failed),
                                         )
                                     }
                                 }
@@ -233,7 +235,7 @@ fun AttachmentPreviewScreen(
                                 val ok = shareAttachmentFile(context, path, mimeType, filename)
                                 if (!ok) {
                                     coroutineScope.launch {
-                                        snackbarHostState.showSnackbar(context.getString(R.string.attach_error_share_failed))
+                                        snackbarHostState.showSnackbar(resources.getString(R.string.attach_error_share_failed))
                                     }
                                 }
                             },
@@ -357,7 +359,7 @@ fun AttachmentPreviewScreen(
                                         val ok = shareAttachmentFile(context, path, mimeType, filename)
                                         if (!ok) {
                                             coroutineScope.launch {
-                                                snackbarHostState.showSnackbar(context.getString(R.string.attach_error_share_failed))
+                                                snackbarHostState.showSnackbar(resources.getString(R.string.attach_error_share_failed))
                                             }
                                         }
                                     },
@@ -379,7 +381,7 @@ fun AttachmentPreviewScreen(
                                         val ok = openAttachmentExternally(context, path, mimeType)
                                         if (!ok) {
                                             coroutineScope.launch {
-                                                snackbarHostState.showSnackbar(context.getString(R.string.attach_error_no_app))
+                                                snackbarHostState.showSnackbar(resources.getString(R.string.attach_error_no_app))
                                             }
                                         }
                                     },
@@ -490,7 +492,7 @@ fun AttachmentPreviewScreen(
                                         val ok = shareAttachmentFile(context, path, mimeType, filename)
                                         if (!ok) {
                                             coroutineScope.launch {
-                                                snackbarHostState.showSnackbar(context.getString(R.string.attach_error_share_failed))
+                                                snackbarHostState.showSnackbar(resources.getString(R.string.attach_error_share_failed))
                                             }
                                         }
                                     },
@@ -512,7 +514,7 @@ fun AttachmentPreviewScreen(
                                         val ok = openAttachmentExternally(context, path, mimeType)
                                         if (!ok) {
                                             coroutineScope.launch {
-                                                snackbarHostState.showSnackbar(context.getString(R.string.attach_error_no_app))
+                                                snackbarHostState.showSnackbar(resources.getString(R.string.attach_error_no_app))
                                             }
                                         }
                                     },

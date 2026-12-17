@@ -232,4 +232,13 @@ class ComposeRichTextTest {
         assertEquals("- item\n", exited.text)
         assertEquals(TextRange(7), exited.selection)
     }
+
+    @Test
+    fun composeUiState_shouldConfirmDiscardTracksUnsavedEditsAndPendingRecipientInput() {
+        assertFalse(ComposeUiState().shouldConfirmDiscard)
+        assertTrue(ComposeUiState(hasUnsavedChanges = true).shouldConfirmDiscard)
+        assertTrue(ComposeUiState(toInput = "alice@example.com").shouldConfirmDiscard)
+        assertTrue(ComposeUiState(ccInput = "bob").shouldConfirmDiscard)
+        assertTrue(ComposeUiState(bccInput = "carol").shouldConfirmDiscard)
+    }
 }

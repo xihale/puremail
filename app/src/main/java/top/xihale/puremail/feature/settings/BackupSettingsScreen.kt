@@ -66,6 +66,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -119,6 +120,7 @@ fun BackupSettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val accounts by mailRepository.accounts.collectAsStateWithLifecycle()
@@ -158,16 +160,16 @@ fun BackupSettingsScreen(
                 runCatching {
                     context.contentResolver.openOutputStream(uri)?.use { out ->
                         backupManager.exportBackup(out, passphraseSnapshot, includeCredentials)
-                    } ?: error(context.getString(R.string.backup_error_open_dest))
+                    } ?: error(resources.getString(R.string.backup_error_open_dest))
                 }
             }
             isExporting = false
             outcome.onSuccess {
                 exportPassphrase = ""
                 confirmPassphrase = ""
-                snackbarHostState.showSnackbar(context.getString(R.string.backup_export_success))
+                snackbarHostState.showSnackbar(resources.getString(R.string.backup_export_success))
             }.onFailure { err ->
-                snackbarHostState.showSnackbar(err.message ?: context.getString(R.string.backup_export_failed))
+                snackbarHostState.showSnackbar(err.message ?: resources.getString(R.string.backup_export_failed))
             }
         }
     }
@@ -196,17 +198,17 @@ fun BackupSettingsScreen(
                 is BackupFileValidationResult.InvalidExtension -> {
                     pendingImportUri = null
                     showImportPassphraseDialog = false
-                    snackbarHostState.showSnackbar(context.getString(R.string.backup_error_invalid_extension))
+                    snackbarHostState.showSnackbar(resources.getString(R.string.backup_error_invalid_extension))
                 }
                 BackupFileValidationResult.InvalidMagicHeader -> {
                     pendingImportUri = null
                     showImportPassphraseDialog = false
-                    snackbarHostState.showSnackbar(context.getString(R.string.backup_error_invalid_magic))
+                    snackbarHostState.showSnackbar(resources.getString(R.string.backup_error_invalid_magic))
                 }
                 BackupFileValidationResult.Unreadable -> {
                     pendingImportUri = null
                     showImportPassphraseDialog = false
-                    snackbarHostState.showSnackbar(context.getString(R.string.backup_error_unreadable))
+                    snackbarHostState.showSnackbar(resources.getString(R.string.backup_error_unreadable))
                 }
             }
         }
@@ -469,7 +471,7 @@ fun BackupSettingsScreen(
                                     }.onFailure { err ->
                                         scope.launch {
                                             snackbarHostState.showSnackbar(
-                                                err.message ?: context.getString(
+                                                err.message ?: resources.getString(
                                                     R.string.backup_oauth_start_failed,
                                                     hint.email,
                                                 ),
@@ -568,7 +570,7 @@ fun BackupSettingsScreen(
                                 runCatching {
                                     context.contentResolver.openInputStream(uri)?.use { input ->
                                         backupManager.previewBackup(input, pass)
-                                    } ?: error(context.getString(R.string.backup_error_open_selected))
+                                    } ?: error(resources.getString(R.string.backup_error_open_selected))
                                 }
                             }
                             isDecrypting = false
@@ -577,9 +579,9 @@ fun BackupSettingsScreen(
                                 previewState = preview
                             }.onFailure { err ->
                                 importPassphraseError = when (err) {
-                                    is BackupCryptoException.InvalidPassphrase -> context.getString(R.string.backup_error_invalid_passphrase)
+                                    is BackupCryptoException.InvalidPassphrase -> resources.getString(R.string.backup_error_invalid_passphrase)
                                     is BackupCryptoException.CorruptFile -> err.message
-                                    else -> err.message ?: context.getString(R.string.backup_error_decrypt_failed)
+                                    else -> err.message ?: resources.getString(R.string.backup_error_decrypt_failed)
                                 }
                             }
                         }
@@ -719,7 +721,7 @@ fun BackupSettingsScreen(
                                 runCatching {
                                     context.contentResolver.openInputStream(uri)?.use { input ->
                                         backupManager.importBackup(input, pass, selectedPolicy)
-                                    } ?: error(context.getString(R.string.backup_error_open_file))
+                                    } ?: error(resources.getString(R.string.backup_error_open_file))
                                 }
                             }
                             isImporting = false
@@ -731,10 +733,10 @@ fun BackupSettingsScreen(
                                 if (hasRestoredAccounts && res.oauthHints.isEmpty() && onRestoreCompletedWithAccounts != null) {
                                     onRestoreCompletedWithAccounts()
                                 } else {
-                                    snackbarHostState.showSnackbar(context.getString(R.string.backup_restore_complete))
+                                    snackbarHostState.showSnackbar(resources.getString(R.string.backup_restore_complete))
                                 }
                             }.onFailure { err ->
-                                snackbarHostState.showSnackbar(err.message ?: context.getString(R.string.backup_restore_failed))
+                                snackbarHostState.showSnackbar(err.message ?: resources.getString(R.string.backup_restore_failed))
                             }
                         }
                     },

@@ -87,7 +87,17 @@ data class ComposeUiState(
     val sentSuccess: Boolean = false,
     val draftSaved: Boolean = false,
     val hasUnsavedChanges: Boolean = false,
-)
+) {
+    /**
+     * Returns true whenever the user has entered or modified any draft content that would be
+     * lost by leaving Compose without saving.
+     */
+    val shouldConfirmDiscard: Boolean
+        get() = hasUnsavedChanges ||
+            toInput.isNotBlank() ||
+            ccInput.isNotBlank() ||
+            bccInput.isNotBlank()
+}
 
 class ComposeViewModel(
     private val mailRepository: MailRepository,

@@ -47,6 +47,13 @@
     @androidx.compose.runtime.Composable <methods>;
 }
 
+# --- Strip debug/verbose/info Android logs in release builds ---
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}
+
 # --- Room & WorkManager (reflection-instantiated RoomDatabase *_Impl classes & ListenableWorker) ---
 -keep class * extends androidx.room.RoomDatabase {
     public <init>();

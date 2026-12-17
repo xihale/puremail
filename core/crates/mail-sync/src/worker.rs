@@ -885,10 +885,9 @@ impl Worker {
                                 {
                                     if let Err(create_err) =
                                         connection.create_mailbox(&target).await
+                                        && !is_already_exists_error(&create_err)
                                     {
-                                        if !is_already_exists_error(&create_err) {
-                                            return Err(create_err);
-                                        }
+                                        return Err(create_err);
                                     }
                                     connection.move_messages(&uids, &target).await?;
                                     Ok(true)

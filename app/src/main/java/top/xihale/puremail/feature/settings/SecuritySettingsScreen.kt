@@ -43,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -82,6 +83,7 @@ fun SecuritySettingsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val settings = state.settings
     val context = LocalContext.current
+    val resources = LocalResources.current
     val activity = remember(context) { context.findFragmentActivity() }
     val appLockManager = remember(context) {
         (context.applicationContext as? PureMailApp)?.container?.appLockManager ?: AppLockManager()
@@ -170,8 +172,8 @@ fun SecuritySettingsScreen(
                                     } else if (activity != null && canAuthenticate) {
                                         BiometricAuthenticator.authenticate(
                                             activity = activity,
-                                            title = context.getString(R.string.security_enable_lock_prompt_title),
-                                            subtitle = context.getString(R.string.security_enable_lock_prompt_subtitle),
+                                            title = resources.getString(R.string.security_enable_lock_prompt_title),
+                                            subtitle = resources.getString(R.string.security_enable_lock_prompt_subtitle),
                                             onSuccess = {
                                                 appLockManager.unlock()
                                                 viewModel.setAppLockEnabled(true)
@@ -185,7 +187,7 @@ fun SecuritySettingsScreen(
                                     } else {
                                         scope.launch {
                                             snackbarHostState.showSnackbar(
-                                                context.getString(R.string.security_no_biometric_snackbar),
+                                                resources.getString(R.string.security_no_biometric_snackbar),
                                             )
                                         }
                                     }

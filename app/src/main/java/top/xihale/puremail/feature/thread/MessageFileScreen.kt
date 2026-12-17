@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,6 +69,7 @@ fun MessageFileScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     var message by remember(filePath) { mutableStateOf<SavedMessage?>(null) }
     var isLoading by remember(filePath) { mutableStateOf(true) }
     var error by remember(filePath) { mutableStateOf<String?>(null) }
@@ -82,7 +84,7 @@ fun MessageFileScreen(
                 isLoading = false
             }
             .onFailure { err ->
-                error = err.message ?: context.getString(R.string.thread_error_read_eml)
+                error = err.message ?: resources.getString(R.string.thread_error_read_eml)
                 isLoading = false
             }
     }

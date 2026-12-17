@@ -59,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -101,6 +102,7 @@ fun PushRelaySettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val settings by settingsRepository.settings.collectAsStateWithLifecycle()
@@ -131,13 +133,13 @@ fun PushRelaySettingsScreen(
 
     fun formatFailure(result: PushRelayResult.Failure): String = when (result.reason) {
         PushRelayResult.FailureReason.INVALID_URL ->
-            context.getString(R.string.settings_push_relay_status_invalid_url)
+            resources.getString(R.string.settings_push_relay_status_invalid_url)
         PushRelayResult.FailureReason.UNAUTHORIZED ->
-            context.getString(R.string.settings_push_relay_status_unauthorized, result.statusCode)
+            resources.getString(R.string.settings_push_relay_status_unauthorized, result.statusCode)
         PushRelayResult.FailureReason.HTTP_ERROR ->
-            context.getString(R.string.settings_push_relay_status_http_error, result.statusCode)
+            resources.getString(R.string.settings_push_relay_status_http_error, result.statusCode)
         PushRelayResult.FailureReason.NETWORK_ERROR ->
-            context.getString(R.string.settings_push_relay_status_network_error, result.detail)
+            resources.getString(R.string.settings_push_relay_status_network_error, result.detail)
     }
 
     suspend fun refreshHealth(url: String, tok: String) {
@@ -155,13 +157,13 @@ fun PushRelaySettingsScreen(
             PushRelayClient.buildAccountPayloads(currentAccounts, secretStore)
         }
         if (payloads.isEmpty()) {
-            return true to context.getString(R.string.settings_push_relay_sync_no_accounts)
+            return true to resources.getString(R.string.settings_push_relay_sync_no_accounts)
         }
         val res = relayClient.syncAccounts(url, tok, payloads)
         return when (res) {
             is PushRelayResult.Success -> {
                 refreshHealth(url, tok)
-                true to context.getString(R.string.settings_push_relay_sync_success, payloads.size)
+                true to resources.getString(R.string.settings_push_relay_sync_success, payloads.size)
             }
             is PushRelayResult.Failure -> false to formatFailure(res)
         }
@@ -483,7 +485,7 @@ fun PushRelaySettingsScreen(
                                             if (pkg != null) {
                                                 scope.launch {
                                                     snackbarHostState.showSnackbar(
-                                                        context.getString(
+                                                        resources.getString(
                                                             R.string.settings_push_relay_register_sent,
                                                             pkg,
                                                         ),
@@ -528,7 +530,7 @@ fun PushRelaySettingsScreen(
                             when (result) {
                                 is PushRelayResult.Success -> {
                                     healthInfo = PushRelayClient.parseHealthInfo(result.body)
-                                    testStatus = true to context.getString(
+                                    testStatus = true to resources.getString(
                                         R.string.settings_push_relay_status_ok,
                                         result.statusCode,
                                     )
@@ -593,7 +595,7 @@ fun PushRelaySettingsScreen(
                                 snackbarHostState.showSnackbar(syncOutcome.second)
                             } else {
                                 snackbarHostState.showSnackbar(
-                                    context.getString(R.string.settings_push_relay_saved),
+                                    resources.getString(R.string.settings_push_relay_saved),
                                 )
                             }
                         }
@@ -651,7 +653,7 @@ fun PushRelaySettingsScreen(
                             when (res) {
                                 is PushRelayResult.Success -> {
                                     refreshHealth(serverUrl, bearerToken)
-                                    val msg = context.getString(R.string.settings_push_relay_clear_success)
+                                    val msg = resources.getString(R.string.settings_push_relay_clear_success)
                                     testStatus = true to msg
                                     snackbarHostState.showSnackbar(msg)
                                 }

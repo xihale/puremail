@@ -172,15 +172,17 @@ fun ComposeScreen(
     }
 
     val handleClose: () -> Unit = {
-        if (state.hasUnsavedChanges) {
+        if (state.shouldConfirmDiscard) {
             showDiscardDialog = true
         } else {
             onNavigateBack()
         }
     }
 
-    BackHandler(enabled = state.hasUnsavedChanges) {
-        showDiscardDialog = true
+    // Keep BackHandler unconditionally enabled while ComposeScreen is active so Android 14/15
+    // Predictive Back / OnBackInvokedDispatcher always routes system Back through handleClose().
+    BackHandler(enabled = !showDiscardDialog && !showLinkDialog) {
+        handleClose()
     }
 
     if (showLinkDialog) {

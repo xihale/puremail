@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -37,15 +38,23 @@ type syncAccountsRequest struct {
 	Accounts []store.AccountRecord `json:"accounts"`
 }
 
-type relayServer struct {
-	tokens   map[string]string // token -> userID
-	store    *store.EncryptedStore
-	watchers *imap.Manager
-	provider relay.PushProvider
-	rootCtx  context.Context
+const (
+	maxDevicesPerUser     = 20
+	maxAccountsPerUser    = 20
+	defaultWakeupDebounce = 2 * time.Second
+)
 
-	mu    sync.RWMutex
-	users map[string]store.UserState
+type relayServer struct {
+	tokens         map[string]string // token -> userID
+	store          *store.EncryptedStore
+	watchers       *imap.Manager
+	provider       relay.PushProvider
+	rootCtx        context.Context
+	wakeupDebounce time.Duration
+
+	mu         sync.RWMutex
+	users      map[string]store.UserState
+	lastWakeup map[string]time.Time
 }
 
 func parseAuthTokens(authTokensEnv, legacyAuthTokenEnv string) map[string]string {
@@ -84,12 +93,14 @@ func newRelayServer(
 		provider = relay.NewUnifiedPushProvider()
 	}
 	return &relayServer{
-		tokens:   tokens,
-		store:    encStore,
-		watchers: watchers,
-		provider: provider,
-		rootCtx:  rootCtx,
-		users:    make(map[string]store.UserState),
+		tokens:         tokens,
+		store:          encStore,
+		watchers:       watchers,
+		provider:       provider,
+		rootCtx:        rootCtx,
+		wakeupDebounce: defaultWakeupDebounce,
+		users:          make(map[string]store.UserState),
+		lastWakeup:     make(map[string]time.Time),
 	}
 }
 
@@ -183,8 +194,8 @@ func (s *relayServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	endpoint := strings.TrimSpace(req.Endpoint)
-	if endpoint == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "endpoint is required"})
+	if !validateEndpointURL(endpoint) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "endpoint must be a valid https:// URL"})
 		return
 	}
 	mode := strings.TrimSpace(req.Mode)
@@ -200,6 +211,11 @@ func (s *relayServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	u := s.ensureUserLocked(userID)
+	if _, exists := u.Devices[endpoint]; !exists && len(u.Devices) >= maxDevicesPerUser {
+		s.mu.Unlock()
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "maximum registered devices reached"})
+		return
+	}
 	u.Devices[endpoint] = rec
 	s.users[userID] = u
 	snapshot := s.cloneStateLocked()
@@ -258,6 +274,10 @@ func (s *relayServer) handleSyncAccounts(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	if len(req.Accounts) > maxAccountsPerUser {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "too many accounts"})
+		return
+	}
 	cleaned := make([]store.AccountRecord, 0, len(req.Accounts))
 	for _, acc := range req.Accounts {
 		acc.ID = strings.TrimSpace(acc.ID)
@@ -350,12 +370,21 @@ func (s *relayServer) syncWatchersForUser(userID string, accounts []store.Accoun
 }
 
 func (s *relayServer) dispatchWakeup(ctx context.Context, userID string, payload relay.WakeupPayload) error {
-	s.mu.RLock()
+	debounceKey := userID + ":" + payload.AccountID
+	now := time.Now()
+	s.mu.Lock()
+	if s.wakeupDebounce > 0 {
+		if prev, ok := s.lastWakeup[debounceKey]; ok && now.Sub(prev) < s.wakeupDebounce {
+			s.mu.Unlock()
+			return nil
+		}
+		s.lastWakeup[debounceKey] = now
+	}
 	devices := make([]store.DeviceRecord, 0, len(s.users[userID].Devices))
 	for _, d := range s.users[userID].Devices {
 		devices = append(devices, d)
 	}
-	s.mu.RUnlock()
+	s.mu.Unlock()
 
 	if len(devices) == 0 {
 		log.Printf("wakeup [%s/%s]: no registered devices", userID, payload.AccountID)
@@ -364,16 +393,40 @@ func (s *relayServer) dispatchWakeup(ctx context.Context, userID string, payload
 
 	var firstErr error
 	for _, dev := range devices {
+		redacted := redactEndpointURL(dev.Endpoint)
 		if err := s.provider.Send(ctx, dev.Endpoint, payload); err != nil {
-			log.Printf("wakeup [%s/%s] -> %s failed: %v", userID, payload.AccountID, dev.Endpoint, err)
+			log.Printf("wakeup [%s/%s] -> %s failed: %v", userID, payload.AccountID, redacted, err)
 			if firstErr == nil {
 				firstErr = err
 			}
 		} else {
-			log.Printf("wakeup [%s/%s] -> %s delivered", userID, payload.AccountID, dev.Endpoint)
+			log.Printf("wakeup [%s/%s] -> %s delivered", userID, payload.AccountID, redacted)
 		}
 	}
 	return firstErr
+}
+
+func validateEndpointURL(raw string) bool {
+	if raw == "" || strings.ContainsAny(raw, " \t\r\n") {
+		return false
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(u.Scheme, "https") && u.Host != ""
+}
+
+func redactEndpointURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "<redacted>"
+	}
+	trimmedPath := strings.TrimPrefix(u.Path, "/")
+	if len(trimmedPath) <= 4 {
+		return u.Scheme + "://" + u.Host + "/…"
+	}
+	return u.Scheme + "://" + u.Host + "/" + trimmedPath[:2] + "…" + trimmedPath[len(trimmedPath)-2:]
 }
 
 func (s *relayServer) ensureUserLocked(userID string) store.UserState {
@@ -409,6 +462,8 @@ func (s *relayServer) persist(st store.PersistentState) error {
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(v)
 }

@@ -65,7 +65,7 @@ class SyncWorker(
                 container.mailRepository.surfaceDueReminders()
                 Result.success()
             }.getOrElse { err ->
-                Log.w(TAG, "work=${id} failed, scheduling retry: ${err.message}")
+                Log.w(TAG, "work=${id} failed (${err::class.simpleName}), scheduling retry")
                 Result.retry()
             }
         }

@@ -97,6 +97,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -165,6 +166,7 @@ fun ThreadScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
+    val resources = LocalResources.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     var overflowExpanded by remember { mutableStateOf(false) }
@@ -185,7 +187,7 @@ fun ThreadScreen(
                 }
                 is ThreadEvent.ShowMessageRes -> {
                     val text = if (event.categoryArg != null) {
-                        val categoryLabel = context.getString(
+                        val categoryLabel = resources.getString(
                             when (event.categoryArg) {
                                 Category.PRIMARY -> R.string.thread_category_primary
                                 Category.TRANSACTIONS -> R.string.thread_category_transactions
@@ -193,9 +195,9 @@ fun ThreadScreen(
                                 Category.PROMOTIONS -> R.string.thread_category_promotions
                             },
                         )
-                        context.getString(event.resId, categoryLabel)
+                        resources.getString(event.resId, categoryLabel)
                     } else {
-                        context.getString(event.resId)
+                        resources.getString(event.resId)
                     }
                     snackbarHostState.showSnackbar(text)
                 }
@@ -215,12 +217,12 @@ fun ThreadScreen(
                         context.startActivity(
                             Intent.createChooser(
                                 shareIntent,
-                                context.getString(R.string.thread_share_source_title),
+                                resources.getString(R.string.thread_share_source_title),
                             ),
                         )
                     }.onFailure {
                         snackbarHostState.showSnackbar(
-                            context.getString(R.string.thread_saved_source_to, event.path),
+                            resources.getString(R.string.thread_saved_source_to, event.path),
                         )
                     }
                 }
@@ -245,14 +247,14 @@ fun ThreadScreen(
                 actions = {
                     IconButton(
                         onClick = {
-                            viewModel.archive(context.getString(R.string.inbox_undo_archived))
+                            viewModel.archive(resources.getString(R.string.inbox_undo_archived))
                         },
                     ) {
                         Icon(Icons.Outlined.Archive, contentDescription = stringResource(R.string.thread_cd_archive))
                     }
                     IconButton(
                         onClick = {
-                            viewModel.delete(context.getString(R.string.inbox_undo_moved_to_trash))
+                            viewModel.delete(resources.getString(R.string.inbox_undo_moved_to_trash))
                         },
                     ) {
                         Icon(Icons.Outlined.DeleteOutline, contentDescription = stringResource(R.string.thread_cd_delete))
@@ -1079,6 +1081,7 @@ private fun VerificationCodeBannerCard(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val resources = LocalResources.current
     val haptics = LocalHapticFeedback.current
     var copied by remember(extracted.code) { mutableStateOf(false) }
 
@@ -1125,7 +1128,7 @@ private fun VerificationCodeBannerCard(
         onClick = {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
             val clip = ClipData.newPlainText(
-                context.getString(R.string.thread_verification_code),
+                resources.getString(R.string.thread_verification_code),
                 extracted.code,
             )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

@@ -91,6 +91,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -152,6 +153,7 @@ fun MailboxScreen(
     val showCategories by viewModel.showCategories.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
+    val resources = LocalResources.current
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -187,7 +189,7 @@ fun MailboxScreen(
     LaunchedEffect(activeUndo?.id) {
         val entry = activeUndo ?: return@LaunchedEffect
         val actionLabel = if (entry.actionLabel == "Undo") {
-            context.getString(R.string.inbox_undo)
+            resources.getString(R.string.inbox_undo)
         } else {
             entry.actionLabel
         }
@@ -205,7 +207,7 @@ fun MailboxScreen(
     // Error snackbar
     LaunchedEffect(uiState.errorMessage, uiState.errorMessageRes) {
         val msg = uiState.errorMessage
-            ?: uiState.errorMessageRes?.let { context.getString(it) }
+            ?: uiState.errorMessageRes?.let { resources.getString(it) }
             ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(message = msg, duration = SnackbarDuration.Short)
         viewModel.clearError()
@@ -435,8 +437,8 @@ fun MailboxScreen(
                                                     viewModel.performSwipeAction(
                                                         thread = thread,
                                                         action = action,
-                                                        archiveUndoMessage = context.getString(R.string.inbox_undo_archived),
-                                                        deleteUndoMessage = context.getString(R.string.inbox_undo_moved_to_trash),
+                                                        archiveUndoMessage = resources.getString(R.string.inbox_undo_archived),
+                                                        deleteUndoMessage = resources.getString(R.string.inbox_undo_moved_to_trash),
                                                     )
                                                 },
                                             )
@@ -487,9 +489,9 @@ fun MailboxScreen(
                             onClick = {
                                 viewModel.batchArchive { count ->
                                     if (count == 1) {
-                                        context.getString(R.string.inbox_undo_archived)
+                                        resources.getString(R.string.inbox_undo_archived)
                                     } else {
-                                        context.getString(R.string.inbox_undo_archived_count, count)
+                                        resources.getString(R.string.inbox_undo_archived_count, count)
                                     }
                                 }
                             },
@@ -500,9 +502,9 @@ fun MailboxScreen(
                             onClick = {
                                 viewModel.batchDelete { count ->
                                     if (count == 1) {
-                                        context.getString(R.string.inbox_undo_moved_to_trash)
+                                        resources.getString(R.string.inbox_undo_moved_to_trash)
                                     } else {
-                                        context.getString(R.string.inbox_undo_moved_to_trash_count, count)
+                                        resources.getString(R.string.inbox_undo_moved_to_trash_count, count)
                                     }
                                 }
                             },

@@ -55,12 +55,12 @@ fn assign_parent_ids(mailboxes: &mut [Mailbox]) {
             let parent_depth = m.depth.checked_sub(1)?;
             let name = m.remote_name.as_str();
             for (idx, ch) in name.char_indices().rev() {
-                if !ch.is_ascii_alphanumeric() && idx + ch.len_utf8() < name.len() {
-                    if let Some(&parent_id) =
+                if !ch.is_ascii_alphanumeric()
+                    && idx + ch.len_utf8() < name.len()
+                    && let Some(&parent_id) =
                         lookup.get(&(m.account_id.as_str(), parent_depth, &name[..idx]))
-                    {
-                        return Some(parent_id);
-                    }
+                {
+                    return Some(parent_id);
                 }
             }
             None
