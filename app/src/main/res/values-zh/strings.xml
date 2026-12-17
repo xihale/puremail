@@ -191,6 +191,7 @@
     <string name="onboarding_brand_name">PureMail</string>
     <string name="onboarding_welcome_title">PureMail</string>
     <string name="onboarding_welcome_subtitle">纯粹、轻快的原生邮箱</string>
+    <string name="onboarding_editorial_headline">纯粹、私密的\n原生邮箱</string>
     <string name="onboarding_import_backup">从备份恢复</string>
     <string name="onboarding_import_backup_subtitle">导入已加密备份中的账号与偏好设置</string>
     <string name="onboarding_add_account_cta">添加邮箱</string>
@@ -607,10 +608,17 @@
     <string name="account_provider_netease163_subtitle">@163.com · 授权码登录</string>
     <string name="account_provider_netease163_hint">请在网易邮箱网页版开启 IMAP/SMTP 服务，并填写客户端授权密码。</string>
     <string name="account_step_indicator">%1$d / 2</string>
-    <string name="account_step1_title">选择服务商</string>
+    <string name="account_step_editorial">0%1$d / 02</string>
+    <string name="account_step1_title">选择邮箱</string>
     <string name="account_step1_subtitle">我们将自动预填安全的 IMAP / SMTP 服务器配置。</string>
     <string name="account_provider_change">更换</string>
+    <string name="account_provider_netease163_short">163 网易</string>
+    <string name="account_provider_icloud_short">iCloud</string>
     <string name="account_guide_title">如何获取？</string>
+    <string name="account_guide_open_google">前往 Google 生成应用密码</string>
+    <string name="account_guide_open_icloud">前往 Apple ID 管理页面</string>
+    <string name="account_guide_open_fastmail">前往 Fastmail 安全设置</string>
+    <string name="account_guide_open_qq">前往 QQ 邮箱网页版</string>
     <string name="account_auth_code_label">授权码</string>
     <string name="account_advanced_server_title">高级设置</string>
     <string name="account_advanced_server_summary">%1$s:%2$s %3$s · %4$s:%5$s %6$s</string>

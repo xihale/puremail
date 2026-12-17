@@ -191,6 +191,7 @@
     <string name="onboarding_brand_name">PureMail</string>
     <string name="onboarding_welcome_title">PureMail</string>
     <string name="onboarding_welcome_subtitle">Pure, fast native mail</string>
+    <string name="onboarding_editorial_headline">Pure, private\nnative mail</string>
     <string name="onboarding_import_backup">Restore Backup</string>
     <string name="onboarding_import_backup_subtitle">Import accounts &amp; settings from an encrypted backup</string>
     <string name="onboarding_add_account_cta">Add Email</string>
@@ -607,10 +608,17 @@
     <string name="account_provider_netease163_subtitle">@163.com · IMAP Authorization Code</string>
     <string name="account_provider_netease163_hint">Enable IMAP/SMTP in 163 Mail Web Settings and enter your client authorization code.</string>
     <string name="account_step_indicator">%1$d / 2</string>
-    <string name="account_step1_title">Select Provider</string>
+    <string name="account_step_editorial">0%1$d / 02</string>
+    <string name="account_step1_title">Choose Mail</string>
     <string name="account_step1_subtitle">We prefill secure IMAP &amp; SMTP settings automatically.</string>
     <string name="account_provider_change">Change</string>
+    <string name="account_provider_netease163_short">163 Mail</string>
+    <string name="account_provider_icloud_short">iCloud</string>
     <string name="account_guide_title">How to get?</string>
+    <string name="account_guide_open_google">Open Google App Passwords</string>
+    <string name="account_guide_open_icloud">Open Apple Account</string>
+    <string name="account_guide_open_fastmail">Open Fastmail Security</string>
+    <string name="account_guide_open_qq">Open QQ Mail</string>
     <string name="account_auth_code_label">Authorization Code</string>
     <string name="account_advanced_server_title">Advanced</string>
     <string name="account_advanced_server_summary">%1$s:%2$s %3$s · %4$s:%5$s %6$s</string>
