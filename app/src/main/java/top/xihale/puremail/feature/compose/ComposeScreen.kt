@@ -51,6 +51,7 @@ import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FormatBold
 import androidx.compose.material.icons.rounded.FormatItalic
 import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -60,9 +61,11 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -107,6 +110,7 @@ import top.xihale.puremail.ui.components.ProviderEmblemBadge
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.providerIconResForHostOrEmail
+import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import java.io.File
@@ -143,6 +147,9 @@ fun ComposeScreen(
     val scope = rememberCoroutineScope()
 
     var showDiscardDialog by remember { mutableStateOf(false) }
+    var showLinkDialog by remember { mutableStateOf(false) }
+    var linkDraftLabel by remember { mutableStateOf("") }
+    var linkDraftUrl by remember { mutableStateOf("https://") }
     var showFromMenu by remember { mutableStateOf(false) }
     var showQuoted by remember { mutableStateOf(false) }
 
@@ -174,6 +181,57 @@ fun ComposeScreen(
 
     BackHandler(enabled = state.hasUnsavedChanges) {
         showDiscardDialog = true
+    }
+
+    if (showLinkDialog) {
+        AlertDialog(
+            onDismissRequest = { showLinkDialog = false },
+            title = { Text(stringResource(R.string.compose_link_dialog_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = linkDraftLabel,
+                        onValueChange = { linkDraftLabel = it },
+                        label = { Text(stringResource(R.string.compose_link_text_label)) },
+                        singleLine = true,
+                        shape = StationeryInputShape,
+                        colors = stationeryTextFieldColors(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = linkDraftUrl,
+                        onValueChange = { linkDraftUrl = it },
+                        label = { Text(stringResource(R.string.compose_link_url_label)) },
+                        singleLine = true,
+                        shape = StationeryInputShape,
+                        colors = stationeryTextFieldColors(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            imeAction = ImeAction.Done,
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.insertLink(linkDraftLabel, linkDraftUrl)
+                        showLinkDialog = false
+                    },
+                    enabled = linkDraftUrl.trim().length > "https://".length ||
+                        (linkDraftUrl.isNotBlank() && !linkDraftUrl.trim().equals("https://", ignoreCase = true)),
+                    shape = CircleShape,
+                ) {
+                    Text(stringResource(R.string.compose_link_insert))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showLinkDialog = false }) {
+                    Text(stringResource(R.string.compose_close))
+                }
+            },
+        )
     }
 
     if (showDiscardDialog) {
@@ -302,7 +360,21 @@ fun ComposeScreen(
                 onBold = { viewModel.applyFormat(ComposeFormatAction.BOLD) },
                 onItalic = { viewModel.applyFormat(ComposeFormatAction.ITALIC) },
                 onBulletList = { viewModel.applyFormat(ComposeFormatAction.BULLET_LIST) },
-                onLink = { viewModel.applyFormat(ComposeFormatAction.LINK) },
+                onLink = {
+                    val bv = state.bodyValue
+                    val sel = bv.text.substring(
+                        bv.selection.min.coerceIn(0, bv.text.length),
+                        bv.selection.max.coerceIn(0, bv.text.length),
+                    )
+                    if (sel.startsWith("http://", ignoreCase = true) || sel.startsWith("https://", ignoreCase = true)) {
+                        linkDraftLabel = ""
+                        linkDraftUrl = sel
+                    } else {
+                        linkDraftLabel = sel
+                        linkDraftUrl = "https://"
+                    }
+                    showLinkDialog = true
+                },
                 onUndo = viewModel::undoBody,
             )
         },

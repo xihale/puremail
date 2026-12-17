@@ -138,6 +138,10 @@
     <string name="compose_format_italic">斜体</string>
     <string name="compose_format_bullet_list">无序列表</string>
     <string name="compose_format_insert_link">插入链接</string>
+    <string name="compose_link_dialog_title">插入链接</string>
+    <string name="compose_link_text_label">显示文字</string>
+    <string name="compose_link_url_label">链接地址</string>
+    <string name="compose_link_insert">插入</string>
     <string name="compose_format_undo">撤销</string>
     <string name="compose_error_invalid_email">无效的邮箱地址：%1$s</string>
     <string name="compose_error_no_account_send">请先添加邮箱账号后再发送。</string>

@@ -11,6 +11,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TransformedText
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextGeometricTransform
 
 enum class ComposeFormatAction {
     BOLD,
@@ -26,12 +27,15 @@ data class ActiveFormatState(
 )
 
 /**
- * Pure Kotlin rich-text formatter, WYSIWYG [VisualTransformation], and HTML/plain-text serializer
- * for the Compose email editor.
+ * Pure Kotlin rich-text formatter, WYSIWYG [VisualTransformation] (with CJK-compatible synthetic
+ * italic slant via [TextGeometricTransform]), and HTML/plain-text serializer for Compose.
  */
 object ComposeRichText {
 
-    private val BOLD_REGEX = Regex("""\*\*([^\n*]+?)\*\*""")
+    internal const val CJK_ITALIC_SKEW_X = -0.22f
+
+    private val BOLD_ITALIC_REGEX = Regex("""\*\*\*([^\n*]+?)\*\*\*""")
+    private val BOLD_REGEX = Regex("""(?<!\*)\*\*([^\n*]+?)\*\*(?!\*)""")
     private val ITALIC_REGEX = Regex("""(?<!\*)\*([^\n*]+?)\*(?!\*)""")
     private val LINK_REGEX = Regex("""\[([^\]]+)\]\((https?://[^\s)]+)\)""")
 
@@ -42,8 +46,9 @@ object ComposeRichText {
             .let { if (it < 0 || cursor == 0) 0 else it + 1 }
         val isBullet = text.startsWith("- ", startIndex = lineStart)
 
-        val isBold = isInsideDelimiter(text, cursor, "**")
-        val isItalic = !isBold && isInsideSingleAsterisk(text, cursor)
+        val isBoldItalic = isInsideBoldItalic(text, cursor)
+        val isBold = isBoldItalic || isInsideBold(text, cursor)
+        val isItalic = isBoldItalic || isInsideSingleAsterisk(text, cursor)
         return ActiveFormatState(
             isBold = isBold,
             isItalic = isItalic,
@@ -58,7 +63,29 @@ object ComposeRichText {
         ComposeFormatAction.LINK -> insertLink(value)
     }
 
+    fun insertLinkWithDetails(
+        value: TextFieldValue,
+        label: String,
+        url: String,
+    ): TextFieldValue {
+        val cleanUrl = url.trim().let { raw ->
+            if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
+                raw
+            } else {
+                "https://$raw"
+            }
+        }
+        val cleanLabel = label.trim().ifBlank { cleanUrl }
+        val text = value.text
+        val start = value.selection.min.coerceIn(0, text.length)
+        val end = value.selection.max.coerceIn(0, text.length)
+        val inserted = "[$cleanLabel]($cleanUrl)"
+        val updated = text.replaceRange(start, end, inserted)
+        return TextFieldValue(updated, TextRange(start + inserted.length))
+    }
+
     fun hasRichFormatting(text: String): Boolean {
+        if (BOLD_ITALIC_REGEX.containsMatchIn(text)) return true
         if (BOLD_REGEX.containsMatchIn(text)) return true
         if (ITALIC_REGEX.containsMatchIn(text)) return true
         if (LINK_REGEX.containsMatchIn(text)) return true
@@ -66,8 +93,8 @@ object ComposeRichText {
     }
 
     /**
-     * Converts the markdown-backed compose body into clean plain text (stripping `**`/`*` markers
-     * and expanding `[label](url)` to `label (url)`).
+     * Converts the markdown-backed compose body into clean plain text (stripping `*`/`**`/`***`
+     * markers and expanding `[label](url)` to `label (url)`).
      */
     fun toPlainText(markdown: String): String {
         var out = LINK_REGEX.replace(markdown) { m ->
@@ -75,6 +102,7 @@ object ComposeRichText {
             val url = m.groupValues[2]
             if (label == url) url else "$label ($url)"
         }
+        out = BOLD_ITALIC_REGEX.replace(out) { it.groupValues[1] }
         out = BOLD_REGEX.replace(out) { it.groupValues[1] }
         out = ITALIC_REGEX.replace(out) { it.groupValues[1] }
         return out
@@ -163,6 +191,7 @@ object ComposeRichText {
             val url = m.groupValues[2]
             """<a href="$url">$label</a>"""
         }
+        out = BOLD_ITALIC_REGEX.replace(out) { m -> "<strong><em>${m.groupValues[1]}</em></strong>" }
         out = BOLD_REGEX.replace(out) { m -> "<strong>${m.groupValues[1]}</strong>" }
         out = ITALIC_REGEX.replace(out) { m -> "<em>${m.groupValues[1]}</em>" }
         return out
@@ -188,14 +217,18 @@ object ComposeRichText {
         val dLen = delim.length
 
         if (start == end) {
-            // Collapsed cursor: if sitting inside empty delimiter pair (e.g. **|**), remove it.
             val beforeOk = start >= dLen && text.substring(start - dLen, start) == delim
             val afterOk = start + dLen <= text.length && text.substring(start, start + dLen) == delim
-            if (beforeOk && afterOk) {
+            val isExactEmptyPair = if (delim == "*") {
+                // Distinguish empty *|* (or ***|***) from empty **|**
+                beforeOk && afterOk && countLeadingStars(text, start) % 2 == 1 && countTrailingStars(text, start) % 2 == 1
+            } else {
+                beforeOk && afterOk && countLeadingStars(text, start) >= 2 && countTrailingStars(text, start) >= 2
+            }
+            if (isExactEmptyPair) {
                 val updated = text.removeRange(start - dLen, start + dLen)
                 return TextFieldValue(updated, TextRange(start - dLen))
             }
-            // Insert delimiter pair at exact cursor and place cursor inside!
             val updated = buildString(text.length + dLen * 2) {
                 append(text, 0, start)
                 append(delim)
@@ -206,12 +239,13 @@ object ComposeRichText {
         }
 
         val selected = text.substring(start, end)
-        // Case 1: surrounding text already has the delimiter right outside the selection
-        val hasOuter = start >= dLen &&
-            end + dLen <= text.length &&
-            text.substring(start - dLen, start) == delim &&
-            text.substring(end, end + dLen) == delim &&
-            (delim != "*" || !isDoubleAsteriskAt(text, start - 1))
+        val leadingStars = countLeadingStars(text, start)
+        val trailingStars = countTrailingStars(text, end)
+        val hasOuter = if (delim == "*") {
+            leadingStars % 2 == 1 && trailingStars % 2 == 1
+        } else {
+            leadingStars >= 2 && trailingStars >= 2
+        }
         if (hasOuter) {
             val updated = buildString(text.length - dLen * 2) {
                 append(text, 0, start - dLen)
@@ -221,7 +255,6 @@ object ComposeRichText {
             return TextFieldValue(updated, TextRange(start - dLen, end - dLen))
         }
 
-        // Case 2: selection itself starts and ends with the delimiter
         if (selected.length >= dLen * 2 && selected.startsWith(delim) && selected.endsWith(delim)) {
             val inner = selected.substring(dLen, selected.length - dLen)
             val updated = buildString(text.length - dLen * 2) {
@@ -232,7 +265,6 @@ object ComposeRichText {
             return TextFieldValue(updated, TextRange(start, start + inner.length))
         }
 
-        // Case 3: wrap selected text
         val updated = buildString(text.length + dLen * 2) {
             append(text, 0, start)
             append(delim)
@@ -302,32 +334,46 @@ object ComposeRichText {
         }
     }
 
-    private fun isDoubleAsteriskAt(text: String, index: Int): Boolean {
-        if (index < 0 || index >= text.length) return false
-        val prevIsStar = index > 0 && text[index - 1] == '*'
-        val nextIsStar = index + 1 < text.length && text[index + 1] == '*'
-        return text[index] == '*' && (prevIsStar || nextIsStar)
+    private fun countLeadingStars(text: String, pos: Int): Int {
+        var count = 0
+        var i = pos - 1
+        while (i >= 0 && text[i] == '*') {
+            count++
+            i--
+        }
+        return count
     }
 
-    private fun isInsideDelimiter(text: String, cursor: Int, delim: String): Boolean {
-        val dLen = delim.length
-        if (cursor >= dLen && cursor + dLen <= text.length &&
-            text.substring(cursor - dLen, cursor) == delim &&
-            text.substring(cursor, cursor + dLen) == delim
-        ) {
+    private fun countTrailingStars(text: String, pos: Int): Int {
+        var count = 0
+        var i = pos
+        while (i < text.length && text[i] == '*') {
+            count++
+            i++
+        }
+        return count
+    }
+
+    private fun isInsideBoldItalic(text: String, cursor: Int): Boolean {
+        if (countLeadingStars(text, cursor) >= 3 && countTrailingStars(text, cursor) >= 3) {
+            return true
+        }
+        return BOLD_ITALIC_REGEX.findAll(text).any { match ->
+            cursor >= match.range.first + 3 && cursor <= match.range.last + 1 - 3
+        }
+    }
+
+    private fun isInsideBold(text: String, cursor: Int): Boolean {
+        if (countLeadingStars(text, cursor) >= 2 && countTrailingStars(text, cursor) >= 2) {
             return true
         }
         return BOLD_REGEX.findAll(text).any { match ->
-            cursor >= match.range.first + dLen && cursor <= match.range.last + 1 - dLen
+            cursor >= match.range.first + 2 && cursor <= match.range.last + 1 - 2
         }
     }
 
     private fun isInsideSingleAsterisk(text: String, cursor: Int): Boolean {
-        if (cursor >= 1 && cursor + 1 <= text.length &&
-            text[cursor - 1] == '*' && text[cursor] == '*' &&
-            !(cursor >= 2 && text[cursor - 2] == '*') &&
-            !(cursor + 1 < text.length && text[cursor + 1] == '*')
-        ) {
+        if (countLeadingStars(text, cursor) % 2 == 1 && countTrailingStars(text, cursor) % 2 == 1) {
             return true
         }
         return ITALIC_REGEX.findAll(text).any { match ->
@@ -337,13 +383,28 @@ object ComposeRichText {
 }
 
 /**
- * WYSIWYG [VisualTransformation] that hides matched `**bold**` and `*italic*` delimiters while
- * rendering actual **bold**, *italic*, and colored links with an exact bidirectional [OffsetMapping].
+ * WYSIWYG [VisualTransformation] that:
+ * - Hides matched `***bold+italic***`, `**bold**`, and `*italic*` delimiters
+ * - Applies **bold** (`FontWeight.Bold`) and CJK-compatible *italic*
+ *   (`FontStyle.Italic` + `TextGeometricTransform(skewX = -0.22f)`) so both Chinese and Latin slant visibly
+ * - Renders `- ` at line start as a clean colored bullet `• ` (1:1 offset mapping)
+ * - Highlights `[label](url)` with primary underlined label and muted URL syntax
  */
 class ComposeMarkdownVisualTransformation(
     private val linkColor: Color,
     private val markerColor: Color,
 ) : VisualTransformation {
+
+    private val italicStyle = SpanStyle(
+        fontStyle = FontStyle.Italic,
+        textGeometricTransform = TextGeometricTransform(skewX = ComposeRichText.CJK_ITALIC_SKEW_X),
+    )
+
+    private val boldItalicStyle = SpanStyle(
+        fontWeight = FontWeight.Bold,
+        fontStyle = FontStyle.Italic,
+        textGeometricTransform = TextGeometricTransform(skewX = ComposeRichText.CJK_ITALIC_SKEW_X),
+    )
 
     override fun filter(text: AnnotatedString): TransformedText {
         val raw = text.text
@@ -351,23 +412,29 @@ class ComposeMarkdownVisualTransformation(
             return TransformedText(text, OffsetMapping.Identity)
         }
 
-        data class StyledSpan(val start: Int, val end: Int, val style: SpanStyle, val hideStart: Int, val hideEnd: Int)
-
-        val boldMatches = Regex("""\*\*([^\n*]+?)\*\*""").findAll(raw).toList()
+        val boldItalicMatches = Regex("""\*\*\*([^\n*]+?)\*\*\*""").findAll(raw).toList()
+        val boldMatches = Regex("""(?<!\*)\*\*([^\n*]+?)\*\*(?!\*)""").findAll(raw).toList()
         val italicMatches = Regex("""(?<!\*)\*([^\n*]+?)\*(?!\*)""").findAll(raw).toList()
         val linkMatches = Regex("""\[([^\]]+)\]\((https?://[^\s)]+)\)""").findAll(raw).toList()
 
         val hidden = BooleanArray(raw.length)
         val spans = mutableListOf<Triple<Int, Int, SpanStyle>>()
 
+        for (m in boldItalicMatches) {
+            val s = m.range.first
+            val e = m.range.last + 1
+            hidden[s] = true; hidden[s + 1] = true; hidden[s + 2] = true
+            hidden[e - 3] = true; hidden[e - 2] = true; hidden[e - 1] = true
+            spans.add(Triple(s + 3, e - 3, boldItalicStyle))
+        }
         for (m in boldMatches) {
             val s = m.range.first
             val e = m.range.last + 1
-            hidden[s] = true
-            hidden[s + 1] = true
-            hidden[e - 2] = true
-            hidden[e - 1] = true
-            spans.add(Triple(s + 2, e - 2, SpanStyle(fontWeight = FontWeight.Bold)))
+            if (!hidden[s] && !hidden[e - 1]) {
+                hidden[s] = true; hidden[s + 1] = true
+                hidden[e - 2] = true; hidden[e - 1] = true
+                spans.add(Triple(s + 2, e - 2, SpanStyle(fontWeight = FontWeight.Bold)))
+            }
         }
         for (m in italicMatches) {
             val s = m.range.first
@@ -375,25 +442,45 @@ class ComposeMarkdownVisualTransformation(
             if (!hidden[s] && !hidden[e - 1]) {
                 hidden[s] = true
                 hidden[e - 1] = true
-                spans.add(Triple(s + 1, e - 1, SpanStyle(fontStyle = FontStyle.Italic)))
+                spans.add(Triple(s + 1, e - 1, italicStyle))
             }
         }
         for (m in linkMatches) {
             val s = m.range.first
             val e = m.range.last + 1
-            spans.add(
-                Triple(
-                    s,
-                    e,
-                    SpanStyle(
-                        color = linkColor,
-                        textDecoration = TextDecoration.Underline,
+            val labelGroup = m.groups[1]
+            if (labelGroup != null) {
+                val ls = labelGroup.range.first
+                val le = labelGroup.range.last + 1
+                spans.add(Triple(s, ls, SpanStyle(color = markerColor)))
+                spans.add(
+                    Triple(
+                        ls,
+                        le,
+                        SpanStyle(
+                            color = linkColor,
+                            textDecoration = TextDecoration.Underline,
+                        ),
                     ),
-                ),
-            )
+                )
+                spans.add(Triple(le, e, SpanStyle(color = markerColor)))
+            }
         }
 
-        // Build transformed string + exact offset maps
+        // Detect `- ` bullets at line starts (1:1 replacement with `• `)
+        val bulletIndices = mutableSetOf<Int>()
+        var linePos = 0
+        while (linePos < raw.length) {
+            if (raw.startsWith("- ", startIndex = linePos)) {
+                bulletIndices.add(linePos)
+                spans.add(Triple(linePos, linePos + 1, SpanStyle(color = linkColor, fontWeight = FontWeight.Bold)))
+            }
+            val nextNl = raw.indexOf('\n', linePos)
+            if (nextNl < 0) break
+            linePos = nextNl + 1
+        }
+
+        // Build transformed string + exact bidirectional offset maps
         val origToTrans = IntArray(raw.length + 1)
         val transToOrigList = ArrayList<Int>(raw.length + 1)
         val out = StringBuilder(raw.length)
@@ -402,7 +489,7 @@ class ComposeMarkdownVisualTransformation(
             origToTrans[i] = tIdx
             if (!hidden[i]) {
                 transToOrigList.add(i)
-                out.append(raw[i])
+                out.append(if (i in bulletIndices) '•' else raw[i])
                 tIdx++
             }
         }
@@ -418,7 +505,7 @@ class ComposeMarkdownVisualTransformation(
             }
         }
 
-        // Subtly dim any remaining unmatched `*` markers so editing feels clean
+        // Dim any remaining unmatched `*` markers so empty `**` / `*` pairs stay unobtrusive
         var idx = 0
         while (idx < raw.length) {
             if (!hidden[idx] && raw[idx] == '*') {

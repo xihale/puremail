@@ -138,6 +138,10 @@
     <string name="compose_format_italic">Italic</string>
     <string name="compose_format_bullet_list">Bullet list</string>
     <string name="compose_format_insert_link">Insert link</string>
+    <string name="compose_link_dialog_title">Insert link</string>
+    <string name="compose_link_text_label">Text</string>
+    <string name="compose_link_url_label">URL</string>
+    <string name="compose_link_insert">Insert</string>
     <string name="compose_format_undo">Undo</string>
     <string name="compose_error_invalid_email">Invalid email address: %1$s</string>
     <string name="compose_error_no_account_send">Add an email account before sending.</string>

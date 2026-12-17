@@ -120,4 +120,68 @@ class ComposeRichTextTest {
         assertTrue(plain.contains("Docs (https://example.com)"))
         assertFalse(plain.contains("**team**"))
     }
+
+    @Test
+    fun cjkItalicAndBoldItalic_applySyntheticSkewTransformAndVisualBullets() {
+        val transformation = ComposeMarkdownVisualTransformation(
+            linkColor = Color.Blue,
+            markerColor = Color.Gray,
+        )
+        val raw = "*中文斜体* 和 ***粗斜体***\n- 第一条"
+        val result = transformation.filter(AnnotatedString(raw))
+
+        assertEquals("中文斜体 和 粗斜体\n• 第一条", result.text.text)
+        assertTrue(
+            result.text.spanStyles.any {
+                it.item.fontStyle == FontStyle.Italic &&
+                    it.item.textGeometricTransform?.skewX == ComposeRichText.CJK_ITALIC_SKEW_X &&
+                    it.start == 0 && it.end == 4
+            },
+        )
+        assertTrue(
+            result.text.spanStyles.any {
+                it.item.fontWeight == FontWeight.Bold &&
+                    it.item.fontStyle == FontStyle.Italic &&
+                    it.item.textGeometricTransform?.skewX == ComposeRichText.CJK_ITALIC_SKEW_X &&
+                    it.start == 7 && it.end == 10
+            },
+        )
+        for (i in 0..raw.length) {
+            val t = result.offsetMapping.originalToTransformed(i)
+            assertTrue("origToTrans($i)=$t out of bounds", t in 0..result.text.length)
+        }
+        for (j in 0..result.text.length) {
+            val o = result.offsetMapping.transformedToOriginal(j)
+            assertTrue("transToOrig($j)=$o out of bounds", o in 0..raw.length)
+        }
+
+        val html = ComposeRichText.toHtml(raw)
+        assertTrue(html.contains("<em>中文斜体</em>"))
+        assertTrue(html.contains("<strong><em>粗斜体</em></strong>"))
+        assertTrue(html.contains("<li>第一条</li>"))
+    }
+
+    @Test
+    fun sequentialTypingAfterItalicAndBoldToggle_andInsertLinkWithDetails() {
+        val empty = TextFieldValue("", TextRange(0))
+        val afterItalic = ComposeRichText.applyFormat(empty, ComposeFormatAction.ITALIC)
+        assertEquals("**", afterItalic.text)
+        assertEquals(TextRange(1), afterItalic.selection)
+        assertTrue(ComposeRichText.activeFormats(afterItalic).isItalic)
+        assertFalse(ComposeRichText.activeFormats(afterItalic).isBold)
+
+        val afterBoldToo = ComposeRichText.applyFormat(afterItalic, ComposeFormatAction.BOLD)
+        assertEquals("******", afterBoldToo.text)
+        assertEquals(TextRange(3), afterBoldToo.selection)
+        assertTrue(ComposeRichText.activeFormats(afterBoldToo).isBold)
+        assertTrue(ComposeRichText.activeFormats(afterBoldToo).isItalic)
+
+        val linked = ComposeRichText.insertLinkWithDetails(
+            value = TextFieldValue("Check out ", TextRange(10)),
+            label = "PureMail",
+            url = "puremail.app",
+        )
+        assertEquals("Check out [PureMail](https://puremail.app)", linked.text)
+        assertEquals(TextRange(linked.text.length), linked.selection)
+    }
 }

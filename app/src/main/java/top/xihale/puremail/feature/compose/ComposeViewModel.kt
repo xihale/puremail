@@ -434,6 +434,24 @@ class ComposeViewModel(
         }
     }
 
+    fun insertLink(label: String, url: String) {
+        if (url.isBlank()) return
+        val current = _uiState.value.bodyValue
+        pushBodyHistory(current)
+        val formatted = ComposeRichText.insertLinkWithDetails(current, label, url)
+        _uiState.update {
+            it.copy(
+                body = formatted.text,
+                bodyValue = formatted,
+                canUndoBody = bodyHistory.isNotEmpty(),
+                hasUnsavedChanges = true,
+                error = null,
+                errorResId = null,
+                errorArg = null,
+            )
+        }
+    }
+
     fun applyBodySnippet(snippet: String) {
         val current = _uiState.value.bodyValue
         pushBodyHistory(current)
