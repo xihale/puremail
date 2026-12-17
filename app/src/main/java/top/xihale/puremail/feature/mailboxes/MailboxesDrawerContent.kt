@@ -162,11 +162,7 @@ fun MailboxesDrawerContent(
                 }
 
                 item(key = "divider_top", contentType = "divider") {
-                    Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
-                    EditorialHairline(
-                        modifier = Modifier.padding(horizontal = OpenMailboxSpacing.lg),
-                    )
-                    Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
+                    Spacer(modifier = Modifier.height(16.dp))
                 }
 
                 accounts.forEach { account ->
@@ -240,9 +236,7 @@ fun MailboxesDrawerContent(
                 }
             }
 
-            EditorialHairline(
-                modifier = Modifier.padding(horizontal = OpenMailboxSpacing.lg),
-            )
+            Spacer(modifier = Modifier.height(12.dp))
 
             Column(
                 modifier = Modifier.padding(vertical = OpenMailboxSpacing.sm),

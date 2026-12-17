@@ -104,9 +104,9 @@ import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.StationeryFeaturedTileShape
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryTileShape
-import top.xihale.puremail.ui.components.editorialHairlineBorder
 import top.xihale.puremail.ui.components.iconRes
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
+import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 
 private enum class AddAccountStep {
@@ -390,7 +390,7 @@ private fun EditorialBentoProviderStep(
         Surface(
             shape = StationeryTileShape,
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = editorialHairlineBorder(),
+            border = thingsPaperBorder(),
             shadowElevation = thingsPaperShadowElevation(),
             modifier = Modifier
                 .fillMaxWidth()
@@ -452,7 +452,7 @@ private fun FeaturedBentoTile(
     Surface(
         shape = StationeryFeaturedTileShape,
         color = containerColor,
-        border = editorialHairlineBorder(subtle = true),
+        border = thingsPaperBorder(),
         shadowElevation = thingsPaperShadowElevation(),
         modifier = modifier
             .height(124.dp)
@@ -513,7 +513,7 @@ private fun CompactBentoTile(
     Surface(
         shape = StationeryTileShape,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = editorialHairlineBorder(),
+        border = thingsPaperBorder(),
         shadowElevation = thingsPaperShadowElevation(),
         modifier = modifier
             .height(76.dp)

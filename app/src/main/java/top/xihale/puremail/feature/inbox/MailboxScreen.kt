@@ -111,12 +111,11 @@ import top.xihale.puremail.feature.remind.RemindSheet
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
 import top.xihale.puremail.ui.components.AccountAvatar
-import top.xihale.puremail.ui.components.EditorialHairline
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
 import top.xihale.puremail.ui.components.displayLabel
-import top.xihale.puremail.ui.components.editorialHairlineBorder
+import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import kotlinx.coroutines.launch
 
@@ -398,6 +397,7 @@ fun MailboxScreen(
                                         top = OpenMailboxSpacing.xs,
                                         bottom = 96.dp,
                                     ),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
                                     modifier = Modifier.fillMaxSize(),
                                 ) {
                                     itemsIndexed(
@@ -440,12 +440,6 @@ fun MailboxScreen(
                                                     )
                                                 },
                                             )
-                                            if (index < uiState.threads.lastIndex) {
-                                                EditorialHairline(
-                                                    modifier = Modifier.padding(start = 72.dp, end = 16.dp),
-                                                    subtle = true,
-                                                )
-                                            }
                                         }
                                     }
 
@@ -593,7 +587,7 @@ private fun DockedMailboxSearchBar(
             onClick = onOpenSearch,
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = editorialHairlineBorder(),
+            border = thingsPaperBorder(),
             shadowElevation = thingsPaperShadowElevation(),
             modifier = Modifier
                 .fillMaxWidth()

@@ -69,7 +69,8 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
 import top.xihale.puremail.ui.components.StationeryTileShape
-import top.xihale.puremail.ui.components.editorialHairlineBorder
+import top.xihale.puremail.ui.components.thingsPaperBorder
+import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -273,7 +274,8 @@ fun AttachmentPreviewScreen(
                                     Surface(
                                         shape = StationeryTileShape,
                                         color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        border = editorialHairlineBorder(),
+                                        border = thingsPaperBorder(),
+                                        shadowElevation = thingsPaperShadowElevation(),
                                         modifier = Modifier.fillMaxSize(),
                                     ) {
                                         AsyncImage(
@@ -291,7 +293,8 @@ fun AttachmentPreviewScreen(
                                     Surface(
                                         shape = StationeryTileShape,
                                         color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        border = editorialHairlineBorder(),
+                                        border = thingsPaperBorder(),
+                                        shadowElevation = thingsPaperShadowElevation(),
                                         modifier = Modifier.fillMaxSize(),
                                     ) {
                                         SelectionContainer(
@@ -313,7 +316,8 @@ fun AttachmentPreviewScreen(
                                     Surface(
                                         shape = StationeryTileShape,
                                         color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                        border = editorialHairlineBorder(),
+                                        border = thingsPaperBorder(),
+                                        shadowElevation = thingsPaperShadowElevation(),
                                         modifier = Modifier.fillMaxWidth(),
                                     ) {
                                         Column(

@@ -321,13 +321,6 @@ fun SearchScreen(
                                         onOpenThread(hit.email.threadId, hit.mailboxId)
                                     },
                                 )
-                                if (index < uiState.results.lastIndex) {
-                                    HorizontalDivider(
-                                        modifier = Modifier.padding(start = 72.dp, end = 16.dp),
-                                        thickness = 0.5.dp,
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f),
-                                    )
-                                }
                             }
                         }
                     }

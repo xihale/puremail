@@ -63,7 +63,7 @@ fun SectionCard(
     itemCount: Int,
     modifier: Modifier = Modifier,
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
-    border: BorderStroke? = editorialHairlineBorder(subtle = true),
+    border: BorderStroke? = thingsPaperBorder(),
     itemContent: @Composable (index: Int) -> Unit,
 ) {
     Column(

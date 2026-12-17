@@ -18,6 +18,8 @@ PureMail adopts a **Things 3–inspired tactile paper-on-tray aesthetic** built 
 4. **Generous Breathing Room**: Separate sections with `20.dp–24.dp` rhythm and crisp `1.dp` hairlines rather than heavy borders or nested cards.
 
 ### Explicit Anti-Patterns (Do Not Introduce)
+- **No `<hr>` / row-by-row horizontal dividers**: Never place `HorizontalDivider` / `EditorialHairline` rules between Inbox rows, Search results, Drawer sections, Thread headers, or Onboarding blocks. Separate content with **generous whitespace and paper-on-tray surface contrast** instead (only whisper-quiet `0.5.dp` `alpha = 0.08f–0.10f` separators inside dense Compose header fields when strictly needed).
+- **No heavy card outlines**: In Light mode, `#FFFFFF` paper + `1.5.dp` soft shadow on `#F5F6F8` tray requires **no border (`null`)**. In Dark mode, card edges use a whisper-quiet `0.5.dp` border (`onSurface` at `alpha = 0.10f` max).
 - **No double-boxed cards**: Never nest an elevated card inside another card of the same visual weight.
 - **No hardcoded rainbow brand colors**: All 7 provider marks (`ic_provider_*.xml`) are monochrome vectors tinted dynamically via `MaterialTheme.colorScheme`.
 - **No raw text monograms**: Never use plain text letters (`"G"`, `"Q"`, `"163"`, `"M"`, `"iC"`) as provider badges.
@@ -67,7 +69,7 @@ Aligned with `theme/Shape.kt` and `ui/components/EditorialStationery.kt`:
 
 ### Soft Tactile Paper Elevation
 - **Tray (Level 0)**: Flat `surface` (`#F5F6F8` / `#1B1F25`).
-- **Paper Card (Level 1)**: `surfaceContainerLow` (`#FFFFFF` / `#242932`) + `1.dp` `outlineVariant` hairline + subtle `1.5.dp` `shadowElevation` in Light mode (`0.dp` in Dark mode where the `#313844` hairline defines crisp depth).
+- **Paper Card (Level 1)**: `surfaceContainerLow` (`#FFFFFF` / `#242932`) with `1.5.dp` `shadowElevation` and **no border** in Light mode (`thingsPaperBorder() == null`); `0.dp` shadow and whisper-quiet `0.5.dp` `onSurface.copy(alpha = 0.10f)` border in Dark mode.
 - **Magic Plus (`+`) FAB (Level 2)**: `CircleShape` (`56.dp`), Inbox Blue (`primary` / `onPrimary`), crisp elevated shadow.
 
 ### Corner Radius Ladder

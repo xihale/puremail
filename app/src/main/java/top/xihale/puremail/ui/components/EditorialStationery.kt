@@ -51,6 +51,22 @@ val StationeryIconBadgeShape: Shape = RoundedCornerShape(12.dp)
 fun thingsPaperShadowElevation(): Dp =
     if (MaterialTheme.colorScheme.surface.luminance() >= 0.5f) 1.5.dp else 0.dp
 
+/**
+ * Things 3 paper-on-tray edge definition:
+ * - Light mode: no border (`null`); crisp `#FFFFFF` paper + `1.5.dp` shadow on `#F5F6F8` tray is sufficient.
+ * - Dark mode: whisper-quiet `0.5.dp` border (`alpha = 0.10f`) separating `#242932` cards from `#1B1F25` tray.
+ */
+@Composable
+fun thingsPaperBorder(): BorderStroke? =
+    if (MaterialTheme.colorScheme.surface.luminance() >= 0.5f) {
+        null
+    } else {
+        BorderStroke(
+            width = 0.5.dp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+        )
+    }
+
 @Composable
 fun thingsTodayYellowColor(): Color =
     if (MaterialTheme.colorScheme.surface.luminance() >= 0.5f) {
@@ -61,11 +77,11 @@ fun thingsTodayYellowColor(): Color =
 
 @Composable
 fun editorialHairlineColor(subtle: Boolean = false): Color =
-    MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (subtle) 0.55f else 0.85f)
+    MaterialTheme.colorScheme.onSurface.copy(alpha = if (subtle) 0.06f else 0.10f)
 
 @Composable
 fun editorialHairlineBorder(subtle: Boolean = false): BorderStroke =
-    BorderStroke(width = 1.dp, color = editorialHairlineColor(subtle = subtle))
+    BorderStroke(width = 0.5.dp, color = editorialHairlineColor(subtle = subtle))
 
 @Composable
 fun EditorialHairline(
@@ -74,7 +90,7 @@ fun EditorialHairline(
 ) {
     HorizontalDivider(
         modifier = modifier,
-        thickness = 1.dp,
+        thickness = 0.5.dp,
         color = editorialHairlineColor(subtle = subtle),
     )
 }
@@ -141,7 +157,7 @@ fun PureMailSealBadge(
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = editorialHairlineBorder(),
+        border = thingsPaperBorder(),
         shadowElevation = thingsPaperShadowElevation(),
         modifier = modifier
             .size(badgeSize)

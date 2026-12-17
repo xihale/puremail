@@ -92,8 +92,6 @@ fun OnboardingScreen(
                         ),
                         color = MaterialTheme.colorScheme.onSurface,
                     )
-
-                    EditorialHairline()
                 }
 
                 Spacer(modifier = Modifier.height(8.dp))

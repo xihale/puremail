@@ -125,11 +125,11 @@ import top.xihale.puremail.feature.inbox.primarySenderLabel
 import top.xihale.puremail.feature.remind.RemindSheet
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
-import top.xihale.puremail.ui.components.EditorialHairline
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
-import top.xihale.puremail.ui.components.editorialHairlineBorder
+import top.xihale.puremail.ui.components.thingsPaperBorder
+import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.components.thingsTodayYellowColor
 import top.xihale.puremail.ui.components.displayLabel
 import top.xihale.puremail.util.ExtractedVerificationCode
@@ -521,7 +521,8 @@ private fun ThreadSubjectHeader(
                 onClick = onOpenCategory,
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = editorialHairlineBorder(),
+                border = thingsPaperBorder(),
+                shadowElevation = thingsPaperShadowElevation(),
                 modifier = Modifier.height(28.dp),
             ) {
                 Row(
@@ -555,7 +556,8 @@ private fun ThreadSubjectHeader(
                     onClick = onOpenRemind,
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = editorialHairlineBorder(),
+                    border = thingsPaperBorder(),
+                    shadowElevation = thingsPaperShadowElevation(),
                     modifier = Modifier.height(28.dp),
                 ) {
                     Row(
@@ -578,10 +580,6 @@ private fun ThreadSubjectHeader(
                 }
             }
         }
-        EditorialHairline(
-            modifier = Modifier.padding(top = OpenMailboxSpacing.xs),
-            subtle = true,
-        )
     }
 }
 
@@ -956,10 +954,7 @@ private fun MessageCard(
                 )
             }
 
-            HorizontalDivider(
-                thickness = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-            )
+            Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
 
             // Message body (full-bleed editorial width)
             when {
