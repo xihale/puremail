@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -82,6 +83,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -103,6 +105,17 @@ import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 private enum class AddAccountStep {
     PROVIDER_SELECTION,
     CREDENTIALS,
+}
+
+@DrawableRes
+private fun EmailProvider.iconRes(): Int = when (this) {
+    EmailProvider.GOOGLE -> R.drawable.ic_provider_google
+    EmailProvider.QQ_MAIL -> R.drawable.ic_provider_qq
+    EmailProvider.NETEASE_163 -> R.drawable.ic_provider_163
+    EmailProvider.MICROSOFT -> R.drawable.ic_provider_microsoft
+    EmailProvider.FASTMAIL -> R.drawable.ic_provider_fastmail
+    EmailProvider.ICLOUD -> R.drawable.ic_provider_icloud
+    EmailProvider.CUSTOM -> R.drawable.ic_provider_custom_imap
 }
 
 /**
@@ -323,7 +336,7 @@ private fun EditorialBentoProviderStep(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             FeaturedBentoTile(
-                monogram = "G",
+                iconRes = EmailProvider.GOOGLE.iconRes(),
                 label = stringResource(EmailProvider.GOOGLE.displayNameRes),
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                 contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
@@ -331,7 +344,7 @@ private fun EditorialBentoProviderStep(
                 modifier = Modifier.weight(1f),
             )
             FeaturedBentoTile(
-                monogram = "Q",
+                iconRes = EmailProvider.QQ_MAIL.iconRes(),
                 label = stringResource(EmailProvider.QQ_MAIL.displayNameRes),
                 containerColor = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -346,13 +359,13 @@ private fun EditorialBentoProviderStep(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             CompactBentoTile(
-                monogram = "163",
+                iconRes = EmailProvider.NETEASE_163.iconRes(),
                 label = stringResource(R.string.account_provider_netease163_short),
                 onClick = { onChooseProvider(EmailProvider.NETEASE_163) },
                 modifier = Modifier.weight(1f),
             )
             CompactBentoTile(
-                monogram = "M",
+                iconRes = EmailProvider.MICROSOFT.iconRes(),
                 label = stringResource(EmailProvider.MICROSOFT.displayNameRes),
                 onClick = { onChooseProvider(EmailProvider.MICROSOFT) },
                 modifier = Modifier.weight(1f),
@@ -364,13 +377,13 @@ private fun EditorialBentoProviderStep(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             CompactBentoTile(
-                monogram = "F",
+                iconRes = EmailProvider.FASTMAIL.iconRes(),
                 label = stringResource(EmailProvider.FASTMAIL.displayNameRes),
                 onClick = { onChooseProvider(EmailProvider.FASTMAIL) },
                 modifier = Modifier.weight(1f),
             )
             CompactBentoTile(
-                monogram = "iC",
+                iconRes = EmailProvider.ICLOUD.iconRes(),
                 label = stringResource(R.string.account_provider_icloud_short),
                 onClick = { onChooseProvider(EmailProvider.ICLOUD) },
                 modifier = Modifier.weight(1f),
@@ -390,15 +403,34 @@ private fun EditorialBentoProviderStep(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    text = stringResource(EmailProvider.CUSTOM.displayNameRes),
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.surface),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = painterResource(EmailProvider.CUSTOM.iconRes()),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    Text(
+                        text = stringResource(EmailProvider.CUSTOM.displayNameRes),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                     contentDescription = null,
@@ -412,7 +444,7 @@ private fun EditorialBentoProviderStep(
 
 @Composable
 private fun FeaturedBentoTile(
-    monogram: String,
+    @DrawableRes iconRes: Int,
     label: String,
     containerColor: Color,
     contentColor: Color,
@@ -440,15 +472,16 @@ private fun FeaturedBentoTile(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(44.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.surface),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = monogram,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = contentColor,
+                    Icon(
+                        painter = painterResource(iconRes),
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(24.dp),
                     )
                 }
                 Icon(
@@ -472,7 +505,7 @@ private fun FeaturedBentoTile(
 
 @Composable
 private fun CompactBentoTile(
-    monogram: String,
+    @DrawableRes iconRes: Int,
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -492,21 +525,22 @@ private fun CompactBentoTile(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(14.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = monogram,
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                    color = MaterialTheme.colorScheme.onSurface,
+                Icon(
+                    painter = painterResource(iconRes),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp),
                 )
             }
             Text(
@@ -557,19 +591,35 @@ private fun EditorialCredentialsStep(
             .padding(horizontal = 24.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // Baseline-aligned large provider title + quiet Change button
+        // Editorial provider emblem + large provider title + quiet Change button
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(state.provider.iconRes()),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
             Text(
                 text = providerDisplayName,
-                style = MaterialTheme.typography.headlineLarge.copy(
+                style = MaterialTheme.typography.headlineMedium.copy(
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = (-0.5).sp,
                 ),
                 color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             TextButton(onClick = onChangeProvider) {
