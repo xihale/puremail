@@ -55,16 +55,27 @@ private const val MAX_MOBILE_HORIZONTAL_PADDING_PX = 20
 private const val CLAMPED_HORIZONTAL_PADDING_PX = 12
 
 /**
- * Sandboxed HTML email renderer using Android [WebView] with JavaScript disabled,
+ * Rendering mode for HTML email bodies.
+ *
+ * - [CLEAN]: Unified Editorial Reader that harmonizes typography, flattens layout tables,
+ *   prunes empty remote-image voids, unifies CTAs, and collapses boilerplate footers.
+ * - [ORIGINAL]: Lossless original HTML rendered on crisp `#FFFFFF` paper.
+ */
+enum class HtmlRenderMode {
+    CLEAN,
+    ORIGINAL,
+}
+
+/**
+ * Sandboxed HTML email renderer using Android [WebView] with CSP `script-src 'none'`,
  * file/content access disabled, and remote network loads blocked unless
  * [allowRemoteImages] is explicitly enabled by the user.
  *
- * By default (`!forceLightMode`), harmonizes the email document with the active
- * Material 3 [MaterialTheme.colorScheme] via injected CSS on all API levels
- * (disabling Chromium algorithmic darkening so dark/light email traps such as
- * `<meta name="color-scheme" content="light dark">` never invert or black out).
- * When [forceLightMode] is enabled, renders the original email styling on a
- * clean white paper surface so users can inspect original newsletter artwork.
+ * By default ([HtmlRenderMode.CLEAN]), normalizes the email document into a calm,
+ * minimalist editorial reading flow matching the active Material 3
+ * [MaterialTheme.colorScheme] (disabling Chromium algorithmic darkening so dark/light
+ * email traps never invert or black out). When [HtmlRenderMode.ORIGINAL] is selected,
+ * renders the original email styling on a crisp white paper surface.
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -72,7 +83,7 @@ fun HtmlBodyWebView(
     html: String?,
     plainText: String,
     allowRemoteImages: Boolean,
-    forceLightMode: Boolean = false,
+    renderMode: HtmlRenderMode = HtmlRenderMode.CLEAN,
     modifier: Modifier = Modifier,
 ) {
     if (html.isNullOrBlank()) {
@@ -98,6 +109,7 @@ fun HtmlBodyWebView(
     val surfaceColor = colorScheme.surface
     val isDarkTheme = surfaceColor.luminance() < 0.5f
 
+    val isOriginalMode = renderMode == HtmlRenderMode.ORIGINAL
     val themePalette = remember(
         isDarkTheme,
         colorScheme.surface,
@@ -105,6 +117,7 @@ fun HtmlBodyWebView(
         colorScheme.onSurface,
         colorScheme.onSurfaceVariant,
         colorScheme.primary,
+        colorScheme.onPrimary,
         colorScheme.primaryContainer,
         colorScheme.onPrimaryContainer,
         colorScheme.outlineVariant,
@@ -116,21 +129,22 @@ fun HtmlBodyWebView(
             onSurfaceHex = colorToCssHex(colorScheme.onSurface.toArgb()),
             onSurfaceVariantHex = colorToCssHex(colorScheme.onSurfaceVariant.toArgb()),
             primaryHex = colorToCssHex(colorScheme.primary.toArgb()),
+            onPrimaryHex = colorToCssHex(colorScheme.onPrimary.toArgb()),
             primaryContainerHex = colorToCssHex(colorScheme.primaryContainer.toArgb()),
             onPrimaryContainerHex = colorToCssHex(colorScheme.onPrimaryContainer.toArgb()),
             outlineVariantHex = colorToCssHex(colorScheme.outlineVariant.toArgb()),
         )
     }
 
-    val containerBgColor = if (forceLightMode) Color.White else surfaceColor
-    val webViewBgColorArgb = if (forceLightMode) AndroidColor.WHITE else surfaceColor.toArgb()
+    val containerBgColor = if (isOriginalMode) Color.White else surfaceColor
+    val webViewBgColorArgb = if (isOriginalMode) AndroidColor.WHITE else surfaceColor.toArgb()
 
     var pendingSuspiciousLink by remember { mutableStateOf<Pair<String?, String>?>(null) }
 
     val renderKey = remember(
         html,
         allowRemoteImages,
-        forceLightMode,
+        renderMode,
         themePalette,
     ) {
         HtmlRenderKey(
@@ -138,7 +152,7 @@ fun HtmlBodyWebView(
             htmlLength = html.length,
             htmlHash = html.hashCode(),
             allowRemoteImages = allowRemoteImages,
-            forceLightMode = forceLightMode,
+            renderMode = renderMode,
             palette = themePalette,
         )
     }
@@ -170,11 +184,11 @@ fun HtmlBodyWebView(
         },
     )
 
-    val wrappedHtml = remember(html, allowRemoteImages, forceLightMode, themePalette) {
+    val wrappedHtml = remember(html, allowRemoteImages, renderMode, themePalette) {
         buildStyledHtmlDocument(
             bodyHtml = html,
             allowRemoteImages = allowRemoteImages,
-            forceLightMode = forceLightMode,
+            renderMode = renderMode,
             palette = themePalette,
         )
     }
@@ -335,7 +349,7 @@ fun HtmlBodyWebView(
         }
     }
 
-    if (forceLightMode) {
+    if (isOriginalMode) {
         Surface(
             shape = MaterialTheme.shapes.medium,
             color = Color.White,
@@ -686,85 +700,389 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
 
   if (!root.dataset.omNormalized) {
     root.dataset.omNormalized = '1';
+    var mode = root.getAttribute('data-om-mode') || 'clean';
+    var allowRemote = root.getAttribute('data-om-remote-images') === '1';
 
-    // 1. Neutralize pure spacer <td>/<th> cells in multi-cell rows (e.g. 3-column centering tables).
-    var cells = root.querySelectorAll('td, th');
-    for (var i = 0; i < cells.length; i++) {
-      var cell = cells[i];
-      var row = cell.parentElement;
-      var siblingCount = row ? row.children.length : 1;
-      if (siblingCount > 1) {
-        var text = (cell.textContent || '').replace(/[\s\u00a0\u200b\ufeff]/g, '');
-        var hasRealImg = false;
-        var imgs = cell.querySelectorAll('img');
-        for (var j = 0; j < imgs.length; j++) {
-          var img = imgs[j];
-          var w = img.naturalWidth || img.width || parseInt(img.getAttribute('width') || '0', 10) || 0;
-          var h = img.naturalHeight || img.height || parseInt(img.getAttribute('height') || '0', 10) || 0;
-          if (w > 4 && h > 4) { hasRealImg = true; break; }
-        }
-        if (text.length === 0 && !hasRealImg) {
-          cell.style.setProperty('display', 'none', 'important');
+    if (mode === 'clean') {
+      var cleanText = function(s) {
+        return (s || '').replace(/[\s\u00a0\u200b-\u200f\u034f\u00ad\ufeff]+/g, ' ').trim();
+      };
+      var compactTextLen = function(s) {
+        return (s || '').replace(/[\s\u00a0\u200b-\u200f\u034f\u00ad\ufeff]/g, '').length;
+      };
+      var isNonNeutralBg = function(val) {
+        if (!val) return false;
+        var v = String(val).trim().toLowerCase();
+        if (!v || v === 'transparent' || v === 'none' || v === 'inherit' || v === 'initial' || v === 'unset') return false;
+        if (v === '#fff' || v === '#ffffff' || v === 'white' || v === 'rgb(255, 255, 255)' || v === 'rgb(255,255,255)') return false;
+        if (/rgba\([^)]*,\s*0(?:\.0+)?\s*\)/.test(v)) return false;
+        return true;
+      };
+      var isRemoteSrc = function(src) {
+        return /^(?:https?:)?\/\//i.test((src || '').trim());
+      };
+      var isVisibleImg = function(img) {
+        if (!img) return false;
+        var src = img.getAttribute('src') || '';
+        if (!allowRemote && isRemoteSrc(src)) return false;
+        var cs = window.getComputedStyle(img);
+        if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0)) return false;
+        var w = img.naturalWidth || img.width || parseInt(img.getAttribute('width') || '0', 10) || 0;
+        var h = img.naturalHeight || img.height || parseInt(img.getAttribute('height') || '0', 10) || 0;
+        if ((w > 0 && w <= 2) || (h > 0 && h <= 2)) return false;
+        return true;
+      };
+
+      // 1. Strip hidden preheaders, zero-height spacers, and 1x1 tracking pixels;
+      //    classify small inline icons (<= 28px).
+      var allEls = root.querySelectorAll('*');
+      for (var p = 0; p < allEls.length; p++) {
+        var pe = allEls[p];
+        var tag = pe.tagName;
+        if (tag === 'STYLE' || tag === 'SCRIPT' || tag === 'META' || tag === 'LINK') continue;
+        if (tag === 'IMG') {
+          var iw = pe.naturalWidth || pe.width || parseInt(pe.getAttribute('width') || '0', 10) || 0;
+          var ih = pe.naturalHeight || pe.height || parseInt(pe.getAttribute('height') || '0', 10) || 0;
+          if ((iw > 0 && iw <= 2) || (ih > 0 && ih <= 2)) {
+            pe.style.setProperty('display', 'none', 'important');
+          } else if (iw > 2 && iw <= 28 && ih > 2 && ih <= 28) {
+            pe.classList.add('om-inline-icon');
+          }
           continue;
         }
-        if (cell.hasAttribute('width') || (cell.style && cell.style.width)) {
-          cell.style.setProperty('width', 'auto', 'important');
+        var rawStyle = (pe.getAttribute('style') || '').toLowerCase();
+        var pcs = window.getComputedStyle(pe);
+        if (!pcs) continue;
+        var pfs = parseFloat(pcs.fontSize);
+        var pmh = parseFloat(pcs.maxHeight);
+        var pw = parseFloat(pcs.width);
+        var ph = parseFloat(pcs.height);
+        var isHiddenPreheader =
+          pcs.display === 'none' ||
+          rawStyle.indexOf('mso-hide:all') !== -1 ||
+          rawStyle.indexOf('mso-hide: all') !== -1 ||
+          parseFloat(pcs.opacity) === 0 ||
+          (!isNaN(pfs) && pfs < 1.5 && tag !== 'BR' && tag !== 'HR') ||
+          (!isNaN(pmh) && pmh <= 1 && pcs.overflow === 'hidden') ||
+          (!isNaN(pw) && pw <= 1 && !isNaN(ph) && ph <= 1 && pcs.overflow === 'hidden');
+        if (isHiddenPreheader) {
+          pe.style.setProperty('display', 'none', 'important');
+        }
+      }
+
+      // 2. Bulletproof CTA harmonization: detect styled <a> buttons AND single-link
+      //    styled <td>/<div> button wrappers (e.g. GitHub green CTA) before flattening.
+      var links = root.querySelectorAll('a[href]');
+      for (var m = 0; m < links.length; m++) {
+        var a = links[m];
+        var aText = cleanText(a.textContent);
+        if (!aText || aText.length > 64) continue;
+        var acs = window.getComputedStyle(a);
+        if (!acs || acs.display === 'none') continue;
+        var aInlineBg = (a.style && (a.style.backgroundColor || a.style.background)) || '';
+        var aBg = isNonNeutralBg(aInlineBg) ? aInlineBg : (acs.backgroundColor || '');
+        var apt = parseFloat(acs.paddingTop) || 0;
+        var apb = parseFloat(acs.paddingBottom) || 0;
+        var apl = parseFloat(acs.paddingLeft) || 0;
+        var apr = parseFloat(acs.paddingRight) || 0;
+        var abr = parseFloat(acs.borderRadius) || 0;
+        var hasBtnPadding = (apt >= 6 || apb >= 6) && (apl >= 10 || apr >= 10);
+        if (isNonNeutralBg(aBg) && (hasBtnPadding || abr >= 3)) {
+          a.classList.add('om-cta-btn');
+        }
+      }
+      var ctaWrappers = root.querySelectorAll('td, div');
+      for (var w = 0; w < ctaWrappers.length; w++) {
+        var wrap = ctaWrappers[w];
+        var wrapLinks = wrap.querySelectorAll('a[href]');
+        if (wrapLinks.length !== 1) continue;
+        var innerA = wrapLinks[0];
+        if (innerA.classList.contains('om-cta-btn')) continue;
+        var innerText = cleanText(innerA.textContent);
+        var wrapText = cleanText(wrap.textContent);
+        if (!innerText || innerText.length > 64 || wrapText !== innerText) continue;
+        var bgAttr = wrap.getAttribute('bgcolor') || '';
+        var inlineBg = (wrap.style && (wrap.style.backgroundColor || wrap.style.background)) || '';
+        var hasStyledBg = isNonNeutralBg(bgAttr) || isNonNeutralBg(inlineBg);
+        if (!hasStyledBg) continue;
+        var wStyle = wrap.style;
+        var hasWrapPadding = (parseFloat(wStyle.paddingTop) || 0) >= 6 ||
+          (parseFloat(wStyle.paddingBottom) || 0) >= 6 ||
+          (parseFloat(wStyle.paddingLeft) || 0) >= 10 ||
+          (parseFloat(wStyle.paddingRight) || 0) >= 10 ||
+          (parseFloat(wStyle.borderRadius) || 0) >= 3 ||
+          bgAttr.length > 0;
+        if (hasWrapPadding) {
+          innerA.classList.add('om-cta-btn');
+          wrap.classList.add('om-cta-wrap');
+        }
+      }
+
+      // 3. Classify tables into layout tables (flattened to full-width block flow)
+      //    vs compact data tables (hairline horizontal rules + empty-column pruning).
+      var getDirectRows = function(table) {
+        var out = [];
+        for (var c = 0; c < table.children.length; c++) {
+          var ch = table.children[c];
+          if (ch.tagName === 'TR') {
+            out.push(ch);
+          } else if (ch.tagName === 'TBODY' || ch.tagName === 'THEAD' || ch.tagName === 'TFOOT') {
+            for (var r = 0; r < ch.children.length; r++) {
+              if (ch.children[r].tagName === 'TR') out.push(ch.children[r]);
+            }
+          }
+        }
+        return out;
+      };
+      var tables = root.querySelectorAll('table');
+      for (var t = 0; t < tables.length; t++) {
+        var tbl = tables[t];
+        var role = (tbl.getAttribute('role') || '').toLowerCase();
+        var hasNestedTable = tbl.querySelector('table') !== null;
+        var rows = getDirectRows(tbl);
+        var maxCols = 0;
+        var hasTh = false;
+        var hasBlockHeavyCell = false;
+        var nonEmptyCellCount = 0;
+        var totalCellChars = 0;
+        for (var rIdx = 0; rIdx < rows.length; rIdx++) {
+          var row = rows[rIdx];
+          var colCount = 0;
+          for (var cIdx = 0; cIdx < row.children.length; cIdx++) {
+            var cell = row.children[cIdx];
+            if (cell.tagName !== 'TD' && cell.tagName !== 'TH') continue;
+            colCount++;
+            if (cell.tagName === 'TH') hasTh = true;
+            if (cell.querySelector('div, p, h1, h2, h3, ul, ol, blockquote, hr')) {
+              hasBlockHeavyCell = true;
+            }
+            var cLen = compactTextLen(cell.textContent);
+            if (cLen > 160) hasBlockHeavyCell = true;
+            if (cLen > 0) {
+              nonEmptyCellCount++;
+              totalCellChars += cLen;
+            }
+          }
+          if (colCount > maxCols) maxCols = colCount;
+        }
+        var avgCellLen = nonEmptyCellCount > 0 ? (totalCellChars / nonEmptyCellCount) : 0;
+        var isCompactData = !hasNestedTable &&
+          role !== 'presentation' &&
+          role !== 'none' &&
+          !hasBlockHeavyCell &&
+          avgCellLen <= 80 &&
+          maxCols >= 2 &&
+          maxCols <= 4 &&
+          (hasTh || rows.length >= 2);
+        if (isCompactData) {
+          tbl.classList.add('om-data-table');
+          // Auto-hide completely empty columns (e.g. GitHub CI empty status icon column).
+          for (var col = 0; col < maxCols; col++) {
+            var colHasContent = false;
+            for (var rr = 0; rr < rows.length; rr++) {
+              var cCell = rows[rr].children[col];
+              if (!cCell) continue;
+              if (compactTextLen(cCell.textContent) > 0) {
+                colHasContent = true;
+                break;
+              }
+              var cImgs = cCell.querySelectorAll('img');
+              for (var ci = 0; ci < cImgs.length; ci++) {
+                if (isVisibleImg(cImgs[ci])) { colHasContent = true; break; }
+              }
+              if (colHasContent) break;
+            }
+            if (!colHasContent) {
+              for (var rr2 = 0; rr2 < rows.length; rr2++) {
+                var emptyCell = rows[rr2].children[col];
+                if (emptyCell) emptyCell.style.setProperty('display', 'none', 'important');
+              }
+            }
+          }
+        } else {
+          tbl.classList.add('om-layout-table');
+        }
+      }
+
+      // 4. Unified typography hierarchy & alignment normalization.
+      var typoEls = root.querySelectorAll('h1, h2, h3, h4, h5, h6, p, div, span, td, th, li, font, center, a');
+      for (var u = 0; u < typoEls.length; u++) {
+        var te = typoEls[u];
+        if (te.closest('pre, code, summary, .om-cta-btn')) continue;
+        var tcs = window.getComputedStyle(te);
+        if (!tcs || tcs.display === 'none') continue;
+        var hasExplicitSize = (te.style && te.style.fontSize) ||
+          te.tagName === 'FONT' ||
+          /^H[1-6]${'$'}/.test(te.tagName);
+        if (hasExplicitSize) {
+          var fs = parseFloat(tcs.fontSize);
+          if (!isNaN(fs) && fs >= 1.5) {
+            if (fs >= 22 || te.tagName === 'H1') {
+              te.style.setProperty('font-size', '20px', 'important');
+              te.style.setProperty('font-weight', '600', 'important');
+              te.style.setProperty('line-height', '1.32', 'important');
+              te.style.setProperty('letter-spacing', '-0.015em', 'important');
+            } else if (fs >= 18 || te.tagName === 'H2') {
+              te.style.setProperty('font-size', '17.5px', 'important');
+              te.style.setProperty('font-weight', '600', 'important');
+              te.style.setProperty('line-height', '1.36', 'important');
+            } else if (fs >= 16 || te.tagName === 'H3') {
+              te.style.setProperty('font-size', '16px', 'important');
+              te.style.setProperty('font-weight', '600', 'important');
+              te.style.setProperty('line-height', '1.4', 'important');
+            } else if (fs <= 12.5) {
+              te.style.setProperty('font-size', '13px', 'important');
+              te.style.setProperty('line-height', '1.5', 'important');
+              if (te.tagName !== 'A') {
+                te.style.setProperty('color', 'var(--om-on-surface-variant)', 'important');
+              }
+            } else {
+              te.style.setProperty('font-size', '15.5px', 'important');
+              te.style.setProperty('line-height', '1.62', 'important');
+            }
+          }
+        }
+        // Left-align centered long paragraphs (> 60 chars) for calm reading rhythm.
+        if (te.tagName === 'P' || te.tagName === 'DIV' || te.tagName === 'TD' || te.tagName === 'LI' || te.tagName === 'CENTER') {
+          var alignAttr = (te.getAttribute('align') || '').toLowerCase();
+          if ((tcs.textAlign === 'center' || alignAttr === 'center' || te.tagName === 'CENTER') &&
+              !te.classList.contains('om-cta-wrap') &&
+              cleanText(te.textContent).length > 60) {
+            te.style.setProperty('text-align', 'left', 'important');
+          }
+        }
+      }
+
+      // 5. Clamp excessive desktop padding/margins and strip harsh outer card borders.
+      var containers = root.querySelectorAll('div, section, article, center, p');
+      for (var k = 0; k < containers.length; k++) {
+        var el = containers[k];
+        if (el.closest('blockquote, pre, code, details, .om-data-table')) continue;
+        var cs = window.getComputedStyle(el);
+        if (!cs || cs.display === 'none') continue;
+        var pl = parseFloat(cs.paddingLeft) || 0;
+        var pr = parseFloat(cs.paddingRight) || 0;
+        if (pl > $MAX_MOBILE_HORIZONTAL_PADDING_PX) {
+          el.style.setProperty('padding-left', '${CLAMPED_HORIZONTAL_PADDING_PX}px', 'important');
+        }
+        if (pr > $MAX_MOBILE_HORIZONTAL_PADDING_PX) {
+          el.style.setProperty('padding-right', '${CLAMPED_HORIZONTAL_PADDING_PX}px', 'important');
+        }
+        var pt = parseFloat(cs.paddingTop) || 0;
+        var pb = parseFloat(cs.paddingBottom) || 0;
+        if (pt > 24) el.style.setProperty('padding-top', '12px', 'important');
+        if (pb > 24) el.style.setProperty('padding-bottom', '12px', 'important');
+        var inlineMl = (el.style && el.style.marginLeft) || '';
+        var inlineMr = (el.style && el.style.marginRight) || '';
+        var isAutoCentered = inlineMl === 'auto' || inlineMr === 'auto';
+        var ml = parseFloat(cs.marginLeft) || 0;
+        var mr = parseFloat(cs.marginRight) || 0;
+        var isSymmetricCenter = ml > 24 && mr > 24 && Math.abs(ml - mr) <= 2;
+        if (!isAutoCentered && !isSymmetricCenter) {
+          if (ml > 24) el.style.setProperty('margin-left', '0px', 'important');
+          if (mr > 24) el.style.setProperty('margin-right', '0px', 'important');
+        }
+        var mt = parseFloat(cs.marginTop) || 0;
+        var mb = parseFloat(cs.marginBottom) || 0;
+        if (mt > 24) el.style.setProperty('margin-top', '12px', 'important');
+        if (mb > 24) el.style.setProperty('margin-bottom', '12px', 'important');
+        if (el.tagName === 'DIV' || el.tagName === 'SECTION' || el.tagName === 'CENTER') {
+          el.style.setProperty('border', 'none', 'important');
+        }
+      }
+
+      // 6. Recursive bottom-up empty-void pruning after remote-image blocking & <br> collapsing.
+      var prunable = root.querySelectorAll('td, th, tr, thead, tbody, tfoot, table, div, p, center, a, section, span');
+      for (var b = prunable.length - 1; b >= 0; b--) {
+        var node = prunable[b];
+        if (node.closest('pre, code, summary, .om-data-table')) continue;
+        var ncs = window.getComputedStyle(node);
+        if (ncs && ncs.display === 'none') continue;
+        if (compactTextLen(node.textContent) > 0) continue;
+        var hasVisibleMedia = false;
+        var nImgs = node.querySelectorAll('img');
+        for (var ni = 0; ni < nImgs.length; ni++) {
+          if (isVisibleImg(nImgs[ni])) { hasVisibleMedia = true; break; }
+        }
+        if (!hasVisibleMedia && node.querySelector('hr, svg, video, canvas, input, button, details')) {
+          hasVisibleMedia = true;
+        }
+        if (!hasVisibleMedia) {
+          node.style.setProperty('display', 'none', 'important');
+          node.style.setProperty('height', '0', 'important');
+          node.style.setProperty('margin', '0', 'important');
+          node.style.setProperty('padding', '0', 'important');
+        }
+      }
+
+      var brs = root.querySelectorAll('br');
+      for (var bi = 0; bi < brs.length; bi++) {
+        var br = brs[bi];
+        if (br.closest('pre, code')) continue;
+        var prev = br.previousSibling;
+        while (prev && ((prev.nodeType === 3 && compactTextLen(prev.nodeValue) === 0) ||
+            (prev.nodeType === 1 && window.getComputedStyle(prev).display === 'none'))) {
+          prev = prev.previousSibling;
+        }
+        if (!prev || (prev.nodeType === 1 && prev.tagName === 'BR')) {
+          br.style.setProperty('display', 'none', 'important');
+        }
+      }
+
+      // 7. Auto-collapse trailing unsubscribe/legal/social boilerplate footers.
+      var footerRe = /(unsubscribe|manage\s+(?:your\s+)?(?:email\s+)?preferences|email\s+preferences|notification\s+settings|opt[\s-]?out|view\s+(?:this\s+email\s+)?in\s+(?:your\s+)?browser|privacy\s+policy|terms\s+of\s+(?:service|use)|all\s+rights\s+reserved|©|copyright\s+\d{4}|you\s+are\s+receiving\s+this|sent\s+to\s+\S+@\S+|退订|取消订阅|管理邮件偏好|通知设置|版权所有|隐私政策)/i;
+      var getVisibleChildren = function(container) {
+        var list = [];
+        for (var vc = 0; vc < container.children.length; vc++) {
+          var child = container.children[vc];
+          if (child.tagName === 'STYLE' || child.tagName === 'SCRIPT' || child.tagName === 'BR') continue;
+          var vcs = window.getComputedStyle(child);
+          if (vcs && vcs.display !== 'none') list.push(child);
+        }
+        return list;
+      };
+      var hostContainer = root;
+      for (var depth = 0; depth < 6; depth++) {
+        var vChildren = getVisibleChildren(hostContainer);
+        if (vChildren.length === 1 &&
+            vChildren[0].tagName !== 'DETAILS' &&
+            !vChildren[0].classList.contains('om-data-table')) {
+          hostContainer = vChildren[0];
+        } else {
+          break;
+        }
+      }
+      var topBlocks = getVisibleChildren(hostContainer);
+      if (topBlocks.length >= 2) {
+        var trailingFooters = [];
+        for (var fi = topBlocks.length - 1; fi >= 1 && trailingFooters.length < 3; fi--) {
+          var blk = topBlocks[fi];
+          if (blk.tagName === 'DETAILS' || blk.querySelector('h1, h2, details.om-quote, details.om-footer-collapse')) {
+            break;
+          }
+          var bText = cleanText(blk.textContent);
+          if (bText.length >= 15 && bText.length <= 900 && footerRe.test(bText)) {
+            trailingFooters.unshift(blk);
+          } else {
+            break;
+          }
+        }
+        if (trailingFooters.length > 0 && trailingFooters.length < topBlocks.length) {
+          var footerDetails = document.createElement('details');
+          footerDetails.className = 'om-footer-collapse';
+          var footerSummary = document.createElement('summary');
+          footerSummary.className = 'om-footer-btn';
+          footerSummary.textContent = '···';
+          footerDetails.appendChild(footerSummary);
+          hostContainer.insertBefore(footerDetails, trailingFooters[0]);
+          for (var tf = 0; tf < trailingFooters.length; tf++) {
+            footerDetails.appendChild(trailingFooters[tf]);
+          }
         }
       }
     }
 
-    // 2. Clamp excessive desktop horizontal padding/margins on mobile viewports,
-    //    while preserving `auto` / symmetric horizontal centering margins.
-    var containers = root.querySelectorAll('table, td, th, div, section, article, center');
-    for (var k = 0; k < containers.length; k++) {
-      var el = containers[k];
-      var cs = window.getComputedStyle(el);
-      if (!cs) continue;
-      var pl = parseFloat(cs.paddingLeft) || 0;
-      var pr = parseFloat(cs.paddingRight) || 0;
-      if (pl > $MAX_MOBILE_HORIZONTAL_PADDING_PX) {
-        el.style.setProperty('padding-left', '${CLAMPED_HORIZONTAL_PADDING_PX}px', 'important');
-      }
-      if (pr > $MAX_MOBILE_HORIZONTAL_PADDING_PX) {
-        el.style.setProperty('padding-right', '${CLAMPED_HORIZONTAL_PADDING_PX}px', 'important');
-      }
-      var inlineMl = (el.style && el.style.marginLeft) || '';
-      var inlineMr = (el.style && el.style.marginRight) || '';
-      var isAutoCentered = inlineMl === 'auto' || inlineMr === 'auto';
-      var ml = parseFloat(cs.marginLeft) || 0;
-      var mr = parseFloat(cs.marginRight) || 0;
-      var isSymmetricCenter = ml > 24 && mr > 24 && Math.abs(ml - mr) <= 2;
-      if (!isAutoCentered && !isSymmetricCenter) {
-        if (ml > 24) {
-          el.style.setProperty('margin-left', '0px', 'important');
-        }
-        if (mr > 24) {
-          el.style.setProperty('margin-right', '0px', 'important');
-        }
-      }
-    }
-
-    // 3. Tag ONLY genuine CTA button links with `.om-cta-btn` (non-transparent background
-    //    AND real button padding) so inline links with `padding:0` or `background:transparent`
-    //    never turn into pill blobs.
-    var links = root.querySelectorAll('a');
-    for (var m = 0; m < links.length; m++) {
-      var a = links[m];
-      var acs = window.getComputedStyle(a);
-      if (!acs) continue;
-      var bg = acs.backgroundColor || '';
-      var isTransparent = !bg || bg === 'transparent' || /rgba\([^)]*,\s*0(?:\.0+)?\s*\)/.test(bg);
-      var apt = parseFloat(acs.paddingTop) || 0;
-      var apb = parseFloat(acs.paddingBottom) || 0;
-      var apl = parseFloat(acs.paddingLeft) || 0;
-      var apr = parseFloat(acs.paddingRight) || 0;
-      var hasButtonPadding = (apt >= 6 || apb >= 6) && (apl >= 10 || apr >= 10);
-      if (!isTransparent && hasButtonPadding) {
-        a.classList.add('om-cta-btn');
-      }
-    }
-
-    // 4. Record clicked anchor textContent in capture phase (host-only under script-src 'none')
+    // 8. Record clicked anchor textContent in capture phase (host-only under script-src 'none')
     //    so shouldOverrideUrlLoading can run displayText <-> href phishing checks safely.
     root.addEventListener('click', function(ev) {
       var el = ev.target;
@@ -782,7 +1100,7 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
     }, true);
   }
 
-  // 5. Measure intrinsic height of #puremail-body-root + body vertical padding (viewport-independent).
+  // 9. Measure intrinsic height of #puremail-body-root + body vertical padding (viewport-independent).
   var bodyCs = window.getComputedStyle(document.body);
   var padY = (parseFloat(bodyCs.paddingTop) || 0) + (parseFloat(bodyCs.paddingBottom) || 0);
   var rectHeight = root.getBoundingClientRect().height || 0;
@@ -798,6 +1116,7 @@ internal data class HtmlThemePalette(
     val onSurfaceHex: String,
     val onSurfaceVariantHex: String,
     val primaryHex: String,
+    val onPrimaryHex: String,
     val primaryContainerHex: String,
     val onPrimaryContainerHex: String,
     val outlineVariantHex: String,
@@ -809,7 +1128,7 @@ private data class HtmlRenderKey(
     val htmlLength: Int,
     val htmlHash: Int,
     val allowRemoteImages: Boolean,
-    val forceLightMode: Boolean,
+    val renderMode: HtmlRenderMode,
     val palette: HtmlThemePalette,
 )
 
@@ -824,6 +1143,22 @@ private val META_COLOR_SCHEME_REGEX = Regex(
 internal fun stripColorSchemeMeta(html: String): String =
     META_COLOR_SCHEME_REGEX.replace(html, "")
 
+private val ZERO_WIDTH_SPACER_FLOOD_REGEX = Regex(
+    pattern = """(?:(?:\u200B|\u200C|\u200D|\uFEFF|\u034F|\u00AD|&zwnj;|&zwj;|&#847;|&#x34f;|&#8203;|&#8204;|&#8205;|&#65279;)(?:\s|&nbsp;|&#160;)*){3,}""",
+    options = setOf(RegexOption.IGNORE_CASE),
+)
+
+private val HIDDEN_PREHEADER_BLOCK_REGEX = Regex(
+    pattern = """<(div|span|p)\b[^>]*\bstyle\s*=\s*["'][^"']*(?:display\s*:\s*none|mso-hide\s*:\s*all|max-height\s*:\s*0(?:px)?\b|font-size\s*:\s*0(?:px|pt|em|rem)?\b|opacity\s*:\s*0(?:\.0+)?\b)[^"']*["'][^>]*>[^<]*</\1>""",
+    options = setOf(RegexOption.IGNORE_CASE),
+)
+
+internal fun stripClientPreheadersAndZeroWidth(html: String): String {
+    var result = HIDDEN_PREHEADER_BLOCK_REGEX.replace(html, "")
+    result = ZERO_WIDTH_SPACER_FLOOD_REGEX.replace(result, "")
+    return result
+}
+
 private val GMAIL_QUOTE_DIV_REGEX = Regex(
     pattern = """<div\b[^>]*\bclass\s*=\s*["'][^"']*\bgmail_quote\b[^"']*["'][^>]*>""",
     options = setOf(RegexOption.IGNORE_CASE),
@@ -834,8 +1169,28 @@ private val GMAIL_QUOTE_BLOCKQUOTE_REGEX = Regex(
     options = setOf(RegexOption.IGNORE_CASE),
 )
 
+private val APPLE_MAIL_QUOTE_REGEX = Regex(
+    pattern = """<blockquote\b[^>]*\btype\s*=\s*["']?cite["']?[^>]*>""",
+    options = setOf(RegexOption.IGNORE_CASE),
+)
+
+private val OUTLOOK_QUOTE_REGEX = Regex(
+    pattern = """<div\b[^>]*\bid\s*=\s*["']?(?:divRplyFwdMsg|appendonsend)["']?[^>]*>""",
+    options = setOf(RegexOption.IGNORE_CASE),
+)
+
 private val QQ_ORIGINAL_QUOTE_REGEX = Regex(
     pattern = """(?:<div\b[^>]*>\s*)?-{6,}(?:\s|&nbsp;)*(?:原始邮件|Original(?:\s+Message)?)(?:\s|&nbsp;)*-{6,}""",
+    options = setOf(RegexOption.IGNORE_CASE),
+)
+
+private val EN_ON_WROTE_QUOTE_REGEX = Regex(
+    pattern = """(?:<(?:div|p)\b[^>]*>\s*)?On\s+[^<\n]{8,140}\bwrote\s*:""",
+    options = setOf(RegexOption.IGNORE_CASE),
+)
+
+private val ZH_ON_WROTE_QUOTE_REGEX = Regex(
+    pattern = """(?:<(?:div|p)\b[^>]*>\s*)?在\s*[^<\n]{4,140}写道\s*[：:]""",
     options = setOf(RegexOption.IGNORE_CASE),
 )
 
@@ -862,7 +1217,11 @@ internal fun collapseQuotedReplies(bodyHtml: String): String {
     val candidateIndex = listOf(
         GMAIL_QUOTE_DIV_REGEX,
         GMAIL_QUOTE_BLOCKQUOTE_REGEX,
+        APPLE_MAIL_QUOTE_REGEX,
+        OUTLOOK_QUOTE_REGEX,
         QQ_ORIGINAL_QUOTE_REGEX,
+        EN_ON_WROTE_QUOTE_REGEX,
+        ZH_ON_WROTE_QUOTE_REGEX,
     ).mapNotNull { regex ->
         regex.find(bodyHtml)?.range?.first
     }.filter { idx ->
@@ -889,11 +1248,16 @@ internal fun collapseQuotedReplies(bodyHtml: String): String {
 internal fun buildStyledHtmlDocument(
     bodyHtml: String,
     allowRemoteImages: Boolean,
-    forceLightMode: Boolean,
+    renderMode: HtmlRenderMode,
     palette: HtmlThemePalette,
 ): String {
+    val isCleanMode = renderMode == HtmlRenderMode.CLEAN
     val csp = HtmlSafetyPolicy.buildCspHeader(allowRemoteImages)
-    val sanitizedBodyHtml = stripColorSchemeMeta(collapseQuotedReplies(bodyHtml))
+    val sanitizedBodyHtml = if (isCleanMode) {
+        stripColorSchemeMeta(collapseQuotedReplies(stripClientPreheadersAndZeroWidth(bodyHtml)))
+    } else {
+        stripColorSchemeMeta(bodyHtml)
+    }
     val hideBlockedRemoteImagesCss = if (!allowRemoteImages) {
         """
         img[src^="http://" i], img[src^="https://" i], img[src^="//"] {
@@ -904,7 +1268,7 @@ internal fun buildStyledHtmlDocument(
         ""
     }
 
-    val colorSchemeMeta = if (forceLightMode) {
+    val colorSchemeMeta = if (!isCleanMode) {
         "light"
     } else if (palette.isDark) {
         "dark"
@@ -912,12 +1276,23 @@ internal fun buildStyledHtmlDocument(
         "light"
     }
 
-    val baseBgHex = if (forceLightMode) "#ffffff" else palette.surfaceHex
-    val baseFgHex = if (forceLightMode) "#1c1b1f" else palette.onSurfaceHex
+    val baseBgHex = if (!isCleanMode) "#ffffff" else palette.surfaceHex
+    val baseFgHex = if (!isCleanMode) "#1c1b1f" else palette.onSurfaceHex
 
-    val harmonizedOverrideBlock = if (!forceLightMode) {
+    val harmonizedOverrideBlock = if (isCleanMode) {
         """
         <style id="om-md3-theme">
+          :root {
+            --om-surface: ${palette.surfaceHex};
+            --om-surface-container-low: ${palette.surfaceContainerLowHex};
+            --om-on-surface: ${palette.onSurfaceHex};
+            --om-on-surface-variant: ${palette.onSurfaceVariantHex};
+            --om-primary: ${palette.primaryHex};
+            --om-on-primary: ${palette.onPrimaryHex};
+            --om-primary-container: ${palette.primaryContainerHex};
+            --om-on-primary-container: ${palette.onPrimaryContainerHex};
+            --om-outline-variant: ${palette.outlineVariantHex};
+          }
           html {
             margin: 0 !important;
             padding: 0 !important;
@@ -939,6 +1314,8 @@ internal fun buildStyledHtmlDocument(
             box-sizing: border-box !important;
             background-color: ${palette.surfaceHex} !important;
             color: ${palette.onSurfaceHex} !important;
+            font-size: 15.5px;
+            line-height: 1.62;
           }
           #puremail-body-root {
             display: flow-root !important;
@@ -947,6 +1324,18 @@ internal fun buildStyledHtmlDocument(
             height: auto !important;
             min-height: 0 !important;
           }
+          #puremail-body-root,
+          #puremail-body-root * {
+            font-family: -apple-system, 'Roboto', system-ui, sans-serif !important;
+          }
+          #puremail-body-root pre,
+          #puremail-body-root code,
+          #puremail-body-root pre *,
+          #puremail-body-root code *,
+          #puremail-body-root kbd,
+          #puremail-body-root samp {
+            font-family: ui-monospace, 'Roboto Mono', SFMono-Regular, Menlo, Consolas, monospace !important;
+          }
           table, thead, tbody, tfoot, tr, td, th,
           div, section, article, header, footer, main, center,
           span, p, font, h1, h2, h3, h4, h5, h6, li, ul, ol {
@@ -954,6 +1343,81 @@ internal fun buildStyledHtmlDocument(
             background-image: none !important;
             color: inherit !important;
             border-color: ${palette.outlineVariantHex} !important;
+            box-shadow: none !important;
+          }
+          h1 {
+            font-size: 20px !important;
+            font-weight: 600 !important;
+            line-height: 1.32 !important;
+            letter-spacing: -0.015em !important;
+            margin: 16px 0 8px 0 !important;
+          }
+          h2 {
+            font-size: 17.5px !important;
+            font-weight: 600 !important;
+            line-height: 1.36 !important;
+            letter-spacing: -0.01em !important;
+            margin: 14px 0 6px 0 !important;
+          }
+          h3, h4, h5, h6 {
+            font-size: 16px !important;
+            font-weight: 600 !important;
+            line-height: 1.4 !important;
+            margin: 12px 0 6px 0 !important;
+          }
+          p {
+            margin: 0 0 12px 0;
+          }
+          table.om-layout-table,
+          table.om-layout-table > thead,
+          table.om-layout-table > tbody,
+          table.om-layout-table > tfoot,
+          table.om-layout-table > tr,
+          table.om-layout-table > thead > tr,
+          table.om-layout-table > tbody > tr,
+          table.om-layout-table > tfoot > tr,
+          table.om-layout-table > tr > td,
+          table.om-layout-table > thead > tr > td,
+          table.om-layout-table > tbody > tr > td,
+          table.om-layout-table > tfoot > tr > td,
+          table.om-layout-table > tr > th,
+          table.om-layout-table > thead > tr > th,
+          table.om-layout-table > tbody > tr > th,
+          table.om-layout-table > tfoot > tr > th {
+            display: block !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            padding: 0 !important;
+            margin: 0 !important;
+            border: none !important;
+          }
+          table.om-data-table {
+            display: table !important;
+            width: 100% !important;
+            border-collapse: collapse !important;
+            margin: 12px 0 !important;
+            font-variant-numeric: tabular-nums !important;
+            border: none !important;
+          }
+          table.om-data-table th,
+          table.om-data-table td {
+            padding: 8px 10px !important;
+            border-top: none !important;
+            border-left: none !important;
+            border-right: none !important;
+            border-bottom: 0.5px solid ${palette.outlineVariantHex} !important;
+            text-align: left !important;
+            vertical-align: top !important;
+          }
+          table.om-data-table th,
+          table.om-data-table thead td {
+            background-color: ${palette.surfaceContainerLowHex} !important;
+            color: ${palette.onSurfaceVariantHex} !important;
+            font-weight: 600 !important;
+            font-size: 13px !important;
+          }
+          table.om-data-table tr:last-child td {
+            border-bottom: none !important;
           }
           a {
             color: ${palette.primaryHex} !important;
@@ -964,43 +1428,127 @@ internal fun buildStyledHtmlDocument(
             word-break: break-word;
           }
           a.om-cta-btn {
-            display: inline-block;
-            background-color: ${palette.primaryContainerHex} !important;
-            color: ${palette.onPrimaryContainerHex} !important;
-            border-radius: 10px !important;
+            display: inline-block !important;
+            background-color: ${palette.primaryHex} !important;
+            color: ${palette.onPrimaryHex} !important;
+            border: none !important;
+            border-radius: 12px !important;
+            padding: 10px 20px !important;
+            font-size: 14.5px !important;
+            font-weight: 600 !important;
+            line-height: 1.3 !important;
             text-decoration: none !important;
+            margin: 6px 0 !important;
           }
           a.om-cta-btn * {
-            color: ${palette.onPrimaryContainerHex} !important;
+            color: ${palette.onPrimaryHex} !important;
+            font-weight: 600 !important;
+            text-decoration: none !important;
+          }
+          .om-cta-wrap {
+            padding: 6px 0 !important;
+            border: none !important;
+            background: transparent !important;
+          }
+          details:not(.om-quote):not(.om-footer-collapse) {
+            margin: 10px 0 !important;
+            padding: 10px 14px !important;
+            background-color: ${palette.surfaceContainerLowHex} !important;
+            border: 0.5px solid ${palette.outlineVariantHex} !important;
+            border-radius: 12px !important;
+          }
+          details:not(.om-quote):not(.om-footer-collapse) > summary {
+            font-weight: 600 !important;
+            font-size: 14.5px !important;
+            line-height: 1.4 !important;
+            color: ${palette.onSurfaceHex} !important;
+            cursor: pointer !important;
+            list-style: none !important;
+            display: flex !important;
+            align-items: center !important;
+            gap: 8px !important;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+          }
+          details:not(.om-quote):not(.om-footer-collapse) > summary::-webkit-details-marker {
+            display: none;
+          }
+          details:not(.om-quote):not(.om-footer-collapse) > summary::before {
+            content: "▸";
+            display: inline-block;
+            font-size: 12px;
+            color: ${palette.onSurfaceVariantHex};
+            transition: transform 0.15s ease;
+          }
+          details:not(.om-quote):not(.om-footer-collapse)[open] > summary::before {
+            transform: rotate(90deg);
+          }
+          details:not(.om-quote):not(.om-footer-collapse)[open] > summary {
+            margin-bottom: 8px !important;
           }
           blockquote {
-            margin: 10px 0;
-            padding: 8px 12px;
+            margin: 12px 0 !important;
+            padding: 10px 14px !important;
             background-color: ${palette.surfaceContainerLowHex} !important;
-            border-left: 3px solid ${palette.outlineVariantHex} !important;
-            border-radius: 0 8px 8px 0;
+            border-left: 3px solid ${palette.primaryHex} !important;
+            border-radius: 0 10px 10px 0 !important;
             color: ${palette.onSurfaceVariantHex} !important;
+            opacity: 1 !important;
           }
-          pre, code {
+          pre {
+            margin: 10px 0 !important;
+            padding: 12px 14px !important;
             background-color: ${palette.surfaceContainerLowHex} !important;
             color: ${palette.onSurfaceHex} !important;
+            border-radius: 10px !important;
+            border: 0.5px solid ${palette.outlineVariantHex} !important;
+            font-size: 13px !important;
+            line-height: 1.5 !important;
+            overflow-x: auto !important;
+            white-space: pre !important;
+            word-break: normal !important;
+          }
+          code {
+            background-color: ${palette.surfaceContainerLowHex} !important;
+            color: ${palette.onSurfaceHex} !important;
+            font-size: 13px !important;
+            border-radius: 6px !important;
+            padding: 2px 5px !important;
           }
           pre code {
             background-color: transparent !important;
+            padding: 0 !important;
+            border-radius: 0 !important;
+            white-space: pre !important;
           }
           hr {
             border: none;
-            border-top: 1px solid ${palette.outlineVariantHex} !important;
+            border-top: 0.5px solid ${palette.outlineVariantHex} !important;
+            margin: 14px 0 !important;
           }
-          summary.om-quote-btn {
+          summary.om-quote-btn,
+          summary.om-footer-btn {
             background-color: ${palette.surfaceContainerLowHex} !important;
             color: ${palette.onSurfaceVariantHex} !important;
-            border: 1px solid ${palette.outlineVariantHex} !important;
+            border: 0.5px solid ${palette.outlineVariantHex} !important;
+          }
+          details.om-footer-collapse {
+            margin-top: 16px !important;
+          }
+          details.om-footer-collapse[open] {
+            color: ${palette.onSurfaceVariantHex} !important;
+            font-size: 13px !important;
           }
           img {
             max-width: 100% !important;
             height: auto !important;
-            border-radius: 6px;
+            border-radius: 10px !important;
+          }
+          img.om-inline-icon {
+            display: inline-block !important;
+            vertical-align: middle !important;
+            border-radius: 4px !important;
+            margin: 0 3px !important;
           }
           $hideBlockedRemoteImagesCss
         </style>
@@ -1008,6 +1556,9 @@ internal fun buildStyledHtmlDocument(
     } else {
         ""
     }
+
+    val modeAttr = if (isCleanMode) "clean" else "original"
+    val remoteImagesAttr = if (allowRemoteImages) "1" else "0"
 
     return """
     <!DOCTYPE html>
@@ -1040,12 +1591,12 @@ internal fun buildStyledHtmlDocument(
           overflow-x: auto !important;
           -webkit-overflow-scrolling: touch;
           margin: 0 !important;
-          padding: ${if (forceLightMode) "14px 16px" else "12px 0"} !important;
+          padding: ${if (!isCleanMode) "14px 16px" else "12px 0"} !important;
           background-color: $baseBgHex;
           color: $baseFgHex;
           font-family: -apple-system, 'Roboto', system-ui, sans-serif;
           font-size: 15.5px;
-          line-height: 1.6;
+          line-height: 1.62;
           overflow-wrap: break-word;
           word-break: normal;
           box-sizing: border-box !important;
@@ -1142,10 +1693,12 @@ internal fun buildStyledHtmlDocument(
           border-left: 3px solid #5F9EE8;
           opacity: 0.84;
         }
-        details.om-quote {
+        details.om-quote,
+        details.om-footer-collapse {
           margin-top: 12px;
         }
-        summary.om-quote-btn {
+        summary.om-quote-btn,
+        summary.om-footer-btn {
           display: inline-flex;
           align-items: center;
           padding: 2px 10px;
@@ -1160,16 +1713,18 @@ internal fun buildStyledHtmlDocument(
           user-select: none;
           -webkit-tap-highlight-color: transparent;
         }
-        summary.om-quote-btn::-webkit-details-marker {
+        summary.om-quote-btn::-webkit-details-marker,
+        summary.om-footer-btn::-webkit-details-marker {
           display: none;
         }
-        details.om-quote[open] > summary.om-quote-btn {
+        details.om-quote[open] > summary.om-quote-btn,
+        details.om-footer-collapse[open] > summary.om-footer-btn {
           margin-bottom: 8px;
         }
         $hideBlockedRemoteImagesCss
       </style>
     </head>
-    <body><div id="puremail-body-root">$sanitizedBodyHtml</div>
+    <body><div id="puremail-body-root" data-om-mode="$modeAttr" data-om-remote-images="$remoteImagesAttr">$sanitizedBodyHtml</div>
     $harmonizedOverrideBlock
     </body>
     </html>

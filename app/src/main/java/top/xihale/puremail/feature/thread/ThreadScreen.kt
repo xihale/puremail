@@ -32,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.automirrored.outlined.Forward
 import androidx.compose.material.icons.automirrored.outlined.Label
@@ -42,17 +43,16 @@ import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.HideImage
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.MarkEmailUnread
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.Unsubscribe
+import androidx.compose.material.icons.outlined.Web
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.AssistChip
@@ -93,7 +93,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -343,7 +342,7 @@ fun ThreadScreen(
                             start = 0.dp,
                             end = 0.dp,
                             top = OpenMailboxSpacing.xs,
-                            bottom = 112.dp,
+                            bottom = 124.dp,
                         ),
                         verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                         modifier = Modifier.fillMaxSize(),
@@ -625,7 +624,7 @@ private fun MessageCard(
     }
     var showRecipients by remember { mutableStateOf(false) }
     var showPlainTextFallback by remember(email.id) { mutableStateOf(false) }
-    var forceLightMode by remember(email.id) { mutableStateOf(false) }
+    var renderMode by remember(email.id) { mutableStateOf(HtmlRenderMode.CLEAN) }
     var messageMenuExpanded by remember { mutableStateOf(false) }
 
     val html = body?.html
@@ -633,10 +632,9 @@ private fun MessageCard(
         html.isNullOrBlank() || HtmlComplexityClassifier.canRenderNatively(html)
     }
     val isWebViewEmail = !html.isNullOrBlank() && !canRenderNatively
-    val isDarkTheme = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val hasPlainTextOption = isWebViewEmail && !body?.text.isNullOrBlank()
-    val hasLightModeOption = isWebViewEmail && isDarkTheme
-    val hasViewMenuOptions = hasPlainTextOption || hasLightModeOption
+    val hasRenderModeOption = isWebViewEmail
+    val hasViewMenuOptions = hasPlainTextOption || hasRenderModeOption
 
     if (!isExpanded) {
         Surface(
@@ -756,32 +754,38 @@ private fun MessageCard(
                             expanded = messageMenuExpanded,
                             onDismissRequest = { messageMenuExpanded = false },
                         ) {
-                            if (hasLightModeOption) {
+                            if (hasRenderModeOption) {
+                                val switchToClean = renderMode == HtmlRenderMode.ORIGINAL
                                 DropdownMenuItem(
                                     text = {
                                         Text(
                                             stringResource(
-                                                if (forceLightMode) {
-                                                    R.string.thread_view_dark_email
+                                                if (switchToClean) {
+                                                    R.string.thread_view_clean_reader
                                                 } else {
-                                                    R.string.thread_view_light_email
+                                                    R.string.thread_view_original_html
                                                 },
                                             ),
                                         )
                                     },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = if (forceLightMode) {
-                                                Icons.Outlined.DarkMode
+                                            imageVector = if (switchToClean) {
+                                                Icons.AutoMirrored.Outlined.Article
                                             } else {
-                                                Icons.Outlined.LightMode
+                                                Icons.Outlined.Web
                                             },
                                             contentDescription = null,
                                         )
                                     },
                                     onClick = {
                                         messageMenuExpanded = false
-                                        forceLightMode = !forceLightMode
+                                        showPlainTextFallback = false
+                                        renderMode = if (switchToClean) {
+                                            HtmlRenderMode.CLEAN
+                                        } else {
+                                            HtmlRenderMode.ORIGINAL
+                                        }
                                     },
                                 )
                             }
@@ -1001,7 +1005,7 @@ private fun MessageCard(
                                 html = html,
                                 plainText = body.text,
                                 allowRemoteImages = allowRemoteImages,
-                                forceLightMode = forceLightMode,
+                                renderMode = renderMode,
                             )
                         }
                     } else {

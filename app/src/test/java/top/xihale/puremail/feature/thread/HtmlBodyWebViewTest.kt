@@ -11,26 +11,28 @@ class HtmlBodyWebViewTest {
 
     private val darkPalette = HtmlThemePalette(
         isDark = true,
-        surfaceHex = "#141218",
-        surfaceContainerLowHex = "#1D1B20",
-        onSurfaceHex = "#E6E0E9",
-        onSurfaceVariantHex = "#CAC4D0",
-        primaryHex = "#D0BCFF",
-        primaryContainerHex = "#4F378B",
-        onPrimaryContainerHex = "#EADDFF",
-        outlineVariantHex = "#49454F",
+        surfaceHex = "#242932",
+        surfaceContainerLowHex = "#2C323D",
+        onSurfaceHex = "#F2F4F8",
+        onSurfaceVariantHex = "#9AA3B2",
+        primaryHex = "#4C96FF",
+        onPrimaryHex = "#002B66",
+        primaryContainerHex = "#1E3252",
+        onPrimaryContainerHex = "#BFD9FF",
+        outlineVariantHex = "#313844",
     )
 
     private val lightPalette = HtmlThemePalette(
         isDark = false,
-        surfaceHex = "#FEF7FF",
-        surfaceContainerLowHex = "#F7F2FA",
-        onSurfaceHex = "#1D1B20",
-        onSurfaceVariantHex = "#49454F",
-        primaryHex = "#6750A4",
-        primaryContainerHex = "#EADDFF",
-        onPrimaryContainerHex = "#21005D",
-        outlineVariantHex = "#CAC4D0",
+        surfaceHex = "#FFFFFF",
+        surfaceContainerLowHex = "#F5F6F8",
+        onSurfaceHex = "#1C2129",
+        onSurfaceVariantHex = "#667085",
+        primaryHex = "#2D7FF9",
+        onPrimaryHex = "#FFFFFF",
+        primaryContainerHex = "#E8F1FF",
+        onPrimaryContainerHex = "#0B3D91",
+        outlineVariantHex = "#E4E7EC",
     )
 
     @Test
@@ -59,9 +61,46 @@ class HtmlBodyWebViewTest {
     }
 
     @Test
-    fun buildStyledHtmlDocument_harmonizedDark_injectsMd3PaletteAndStripsBodyColorScheme() {
+    fun stripClientPreheadersAndZeroWidth_removesHiddenPreheadersAndSpacerFloods() {
+        val input = """
+            <div style="display:none;max-height:0;overflow:hidden">Hidden preheader text</div>
+            <span style="font-size:0px;opacity:0">Zero size preview</span>
+            <p>Hello&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;world</p>
+        """.trimIndent()
+
+        val cleaned = stripClientPreheadersAndZeroWidth(input)
+        assertFalse(cleaned.contains("Hidden preheader text"))
+        assertFalse(cleaned.contains("Zero size preview"))
+        assertFalse(cleaned.contains("&zwnj;"))
+        assertTrue(cleaned.contains("<p>Helloworld</p>"))
+    }
+
+    @Test
+    fun collapseQuotedReplies_handlesGmailAppleOutlookAndLocalizedOnWrote() {
+        val appleMail = """<p>Sounds good!</p><blockquote type="cite"><p>Previous message</p></blockquote>"""
+        val appleCollapsed = collapseQuotedReplies(appleMail)
+        assertTrue(appleCollapsed.contains("""<details class="om-quote">"""))
+        assertTrue(appleCollapsed.indexOf("Sounds good!") < appleCollapsed.indexOf("""<details class="om-quote">"""))
+
+        val outlook = """<p>Confirmed.</p><div id="divRplyFwdMsg"><p>From: Alice</p></div>"""
+        assertTrue(collapseQuotedReplies(outlook).contains("""<details class="om-quote">"""))
+
+        val enWrote = """<p>Thanks!</p><div>On Mon, Dec 18, 2026 at 10:00 AM Alice wrote:</div><blockquote>Hi</blockquote>"""
+        assertTrue(collapseQuotedReplies(enWrote).contains("""<details class="om-quote">"""))
+
+        val zhWrote = """<p>收到，谢谢！</p><div>在 2026年12月18日，Alice 写道：</div><blockquote>你好</blockquote>"""
+        assertTrue(collapseQuotedReplies(zhWrote).contains("""<details class="om-quote">"""))
+
+        // Never collapse when there is no visible content before the quote marker
+        val quoteOnly = """<blockquote type="cite"><p>Only quoted content</p></blockquote>"""
+        assertFalse(collapseQuotedReplies(quoteOnly).contains("""<details class="om-quote">"""))
+    }
+
+    @Test
+    fun buildStyledHtmlDocument_cleanDark_injectsMd3PaletteCspAndCleanReaderRules() {
         val paypalBody = """
             <meta name="color-scheme" content="light dark">
+            <div style="display:none">Secret preheader</div>
             <style>body { background: #ffffff !important; color: #000000 !important; }</style>
             <table bgcolor="#ffffff"><tr><td><p>Code: <b>987654</b></p></td></tr></table>
         """.trimIndent()
@@ -69,57 +108,68 @@ class HtmlBodyWebViewTest {
         val doc = buildStyledHtmlDocument(
             bodyHtml = paypalBody,
             allowRemoteImages = false,
-            forceLightMode = false,
+            renderMode = HtmlRenderMode.CLEAN,
             palette = darkPalette,
         )
 
+        assertTrue(doc.contains("script-src 'none'"))
+        assertTrue(doc.contains("""data-om-mode="clean""""))
+        assertTrue(doc.contains("""data-om-remote-images="0""""))
         assertTrue(doc.contains("""<meta name="color-scheme" content="dark" />"""))
         assertFalse(doc.contains("""content="light dark""""))
+        assertFalse(doc.contains("Secret preheader"))
         assertTrue(doc.contains("""<style id="om-md3-theme">"""))
-        assertTrue(doc.contains("margin: 0 !important;"))
-        assertTrue(doc.contains("padding: 12px 0 !important;"))
-        assertTrue(doc.contains("width: 100% !important;"))
-        assertTrue(doc.contains("max-width: 100% !important;"))
-        assertTrue(doc.contains("box-sizing: border-box !important;"))
-        assertTrue(doc.contains("background-color: #141218 !important;"))
-        assertTrue(doc.contains("color: #E6E0E9 !important;"))
+        assertTrue(doc.contains("background-color: #242932 !important;"))
+        assertTrue(doc.contains("color: #F2F4F8 !important;"))
         assertTrue(doc.contains("background-color: transparent !important;"))
         assertTrue(doc.contains("background-image: none !important;"))
         assertTrue(doc.contains("color: inherit !important;"))
-        assertTrue(doc.contains("border-color: #49454F !important;"))
-        assertTrue(doc.contains("color: #D0BCFF !important;"))
-        assertTrue(doc.contains("background-color: #4F378B !important;"))
-        assertTrue(doc.contains("color: #EADDFF !important;"))
-        assertTrue(doc.contains("background-color: #1D1B20 !important;"))
-        // Harmonized override style must appear AFTER the email body so it wins the cascade.
+        assertTrue(doc.contains("border-color: #313844 !important;"))
+        assertTrue(doc.contains("color: #4C96FF !important;"))
+        assertTrue(doc.contains("background-color: #4C96FF !important;"))
+        assertTrue(doc.contains("color: #002B66 !important;"))
+        assertTrue(doc.contains("border-radius: 12px !important;"))
+        assertTrue(doc.contains("padding: 10px 20px !important;"))
+        assertTrue(doc.contains("table.om-layout-table"))
+        assertTrue(doc.contains("table.om-data-table"))
+        assertTrue(doc.contains("font-variant-numeric: tabular-nums !important;"))
+        assertTrue(doc.contains("details:not(.om-quote):not(.om-footer-collapse)"))
+        assertTrue(doc.contains("details.om-footer-collapse"))
+        // Clean Reader override style must appear AFTER the email body so it wins the cascade.
         assertTrue(doc.indexOf("""<style id="om-md3-theme">""") > doc.indexOf("Code: <b>987654</b>"))
     }
 
     @Test
-    fun buildStyledHtmlDocument_harmonizedLight_usesLightColorSchemeAndMd3Palette() {
+    fun buildStyledHtmlDocument_cleanLight_usesLightColorSchemeAndMd3Palette() {
         val doc = buildStyledHtmlDocument(
             bodyHtml = "<p>Hello light theme</p>",
             allowRemoteImages = true,
-            forceLightMode = false,
+            renderMode = HtmlRenderMode.CLEAN,
             palette = lightPalette,
         )
 
+        assertTrue(doc.contains("script-src 'none'"))
+        assertTrue(doc.contains("""data-om-mode="clean""""))
+        assertTrue(doc.contains("""data-om-remote-images="1""""))
         assertTrue(doc.contains("""<meta name="color-scheme" content="light" />"""))
         assertTrue(doc.contains("""<style id="om-md3-theme">"""))
-        assertTrue(doc.contains("background-color: #FEF7FF !important;"))
-        assertTrue(doc.contains("color: #1D1B20 !important;"))
+        assertTrue(doc.contains("background-color: #FFFFFF !important;"))
+        assertTrue(doc.contains("color: #1C2129 !important;"))
+        assertTrue(doc.contains("background-color: #2D7FF9 !important;"))
         assertFalse(doc.contains("""img[src^="http://" i]"""))
     }
 
     @Test
-    fun buildStyledHtmlDocument_forceLightMode_preservesOriginalStylingWithoutWrapperOverride() {
+    fun buildStyledHtmlDocument_originalMode_preservesOriginalStylingAndCspOnWhitePaper() {
         val doc = buildStyledHtmlDocument(
             bodyHtml = """<div style="background:#ffeeaa"><p>Newsletter</p></div>""",
             allowRemoteImages = false,
-            forceLightMode = true,
+            renderMode = HtmlRenderMode.ORIGINAL,
             palette = darkPalette,
         )
 
+        assertTrue(doc.contains("script-src 'none'"))
+        assertTrue(doc.contains("""data-om-mode="original""""))
         assertTrue(doc.contains("""<meta name="color-scheme" content="light" />"""))
         assertTrue(doc.contains("margin: 0 !important;"))
         assertTrue(doc.contains("padding: 14px 16px !important;"))
@@ -127,6 +177,7 @@ class HtmlBodyWebViewTest {
         assertTrue(doc.contains("color: #1c1b1f;"))
         assertFalse(doc.contains("""<style id="om-md3-theme">"""))
         assertTrue(doc.contains("""img[src^="http://" i]"""))
+        assertTrue(doc.contains("""<div style="background:#ffeeaa"><p>Newsletter</p></div>"""))
     }
 
     @Test
@@ -134,11 +185,11 @@ class HtmlBodyWebViewTest {
         val doc = buildStyledHtmlDocument(
             bodyHtml = """<table height="100%"><tr><td><pre>License key block</pre></td></tr></table>""",
             allowRemoteImages = false,
-            forceLightMode = false,
+            renderMode = HtmlRenderMode.CLEAN,
             palette = darkPalette,
         )
 
-        assertTrue(doc.contains("""<body><div id="puremail-body-root">"""))
+        assertTrue(doc.contains("""<body><div id="puremail-body-root" data-om-mode="clean" data-om-remote-images="0">"""))
         assertTrue(doc.contains("display: flow-root !important;"))
         assertTrue(doc.contains("height: auto !important;"))
         assertTrue(doc.contains("min-height: 0 !important;"))
@@ -150,14 +201,20 @@ class HtmlBodyWebViewTest {
     }
 
     @Test
-    fun layoutNormalizeAndMeasureJs_targetsRootBoundingRectAndClampsSpacersAndPadding() {
+    fun layoutNormalizeAndMeasureJs_containsCleanReaderPassesAndHeightMeasurement() {
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("getElementById('puremail-body-root')"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("getAttribute('data-om-mode')"))
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("getBoundingClientRect().height"))
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("setProperty('display', 'none', 'important')"))
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("setProperty('padding-left'"))
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("setProperty('padding-right'"))
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("isAutoCentered"))
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("om-cta-btn"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("om-cta-wrap"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("om-layout-table"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("om-data-table"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("om-inline-icon"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("om-footer-collapse"))
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("root.dataset.omNormalized"))
     }
 
@@ -166,7 +223,7 @@ class HtmlBodyWebViewTest {
         val doc = buildStyledHtmlDocument(
             bodyHtml = """<p><a href="https://gitguardian.com" style="padding:0;background:transparent">GitGuardian</a></p>""",
             allowRemoteImages = false,
-            forceLightMode = false,
+            renderMode = HtmlRenderMode.CLEAN,
             palette = darkPalette,
         )
 
