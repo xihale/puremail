@@ -73,6 +73,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.TopAppBar
@@ -200,9 +201,17 @@ fun MailboxScreen(
         }
     }
 
-    LaunchedEffect(shouldLoadMore, uiState.nextCursor) {
-        if (shouldLoadMore && uiState.nextCursor != null) {
-            viewModel.loadMore()
+    LaunchedEffect(
+        shouldLoadMore,
+        uiState.nextCursor,
+        uiState.isLoadingMore,
+        uiState.isLoadingOlderFromServer,
+        uiState.hasReachedServerEnd,
+    ) {
+        if (shouldLoadMore && !uiState.isLoadingMore && !uiState.isLoadingOlderFromServer) {
+            if (uiState.nextCursor != null || !uiState.hasReachedServerEnd) {
+                viewModel.loadMore()
+            }
         }
     }
 
@@ -508,15 +517,43 @@ fun MailboxScreen(
                                         )
                                     }
 
-                                    if (uiState.isLoadingMore) {
+                                    if (uiState.isLoadingMore || uiState.isLoadingOlderFromServer) {
                                         item(key = "loading_more", contentType = "loading_more") {
-                                            Box(
+                                            Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .padding(OpenMailboxSpacing.lg),
+                                                horizontalArrangement = Arrangement.spacedBy(
+                                                    OpenMailboxSpacing.sm,
+                                                    Alignment.CenterHorizontally,
+                                                ),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                ExpressiveLoadingIndicator(size = 24.dp)
+                                                if (uiState.isLoadingOlderFromServer) {
+                                                    Text(
+                                                        text = stringResource(R.string.inbox_loading_older),
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    } else if (uiState.hasReachedServerEnd && uiState.threads.isNotEmpty()) {
+                                        item(key = "load_older_manual", contentType = "load_older_manual") {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(vertical = OpenMailboxSpacing.sm),
                                                 contentAlignment = Alignment.Center,
                                             ) {
-                                                ExpressiveLoadingIndicator(size = 32.dp)
+                                                TextButton(onClick = viewModel::loadOlderExplicitly) {
+                                                    Text(
+                                                        text = stringResource(R.string.inbox_load_older_action),
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
                                             }
                                         }
                                     }

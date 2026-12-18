@@ -40,6 +40,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onEach
@@ -47,6 +48,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 @Immutable
 data class MailboxUiState(
@@ -57,6 +59,8 @@ data class MailboxUiState(
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
     val isLoadingMore: Boolean = false,
+    val isLoadingOlderFromServer: Boolean = false,
+    val hasReachedServerEnd: Boolean = false,
     val errorMessage: String? = null,
     @StringRes val errorMessageRes: Int? = null,
     val selectedThreadKeys: Set<String> = emptySet(),
@@ -112,6 +116,7 @@ class MailboxViewModel(
     private var loadMoreJob: Job? = null
     private var refreshJob: Job? = null
     private var scopeGeneration: Long = 0L
+    private var consecutiveEmptyOlderFetches: Int = 0
     private val softReloadRequests = MutableSharedFlow<Unit>(
         extraBufferCapacity = 1,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -176,6 +181,7 @@ class MailboxViewModel(
     fun selectScope(scope: ThreadScope) {
         if (_uiState.value.scope == scope) return
         scopeGeneration += 1L
+        consecutiveEmptyOlderFetches = 0
         loadMoreJob?.cancel()
         loadMoreJob = null
         refreshJob?.cancel()
@@ -185,6 +191,8 @@ class MailboxViewModel(
                 scope = scope,
                 nextCursor = null,
                 isLoadingMore = false,
+                isLoadingOlderFromServer = false,
+                hasReachedServerEnd = false,
                 isRefreshing = false,
                 selectedThreadKeys = emptySet(),
                 errorMessage = null,
@@ -202,6 +210,7 @@ class MailboxViewModel(
     fun selectCategory(category: Category) {
         if (_uiState.value.selectedCategory == category) return
         scopeGeneration += 1L
+        consecutiveEmptyOlderFetches = 0
         loadMoreJob?.cancel()
         loadMoreJob = null
         refreshJob?.cancel()
@@ -211,6 +220,8 @@ class MailboxViewModel(
                 selectedCategory = category,
                 nextCursor = null,
                 isLoadingMore = false,
+                isLoadingOlderFromServer = false,
+                hasReachedServerEnd = false,
                 isRefreshing = false,
                 selectedThreadKeys = emptySet(),
             )
@@ -221,9 +232,17 @@ class MailboxViewModel(
     fun refresh() {
         val expectedGeneration = scopeGeneration
         val targetScope = _uiState.value.scope
+        consecutiveEmptyOlderFetches = 0
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
-            _uiState.update { it.copy(isRefreshing = true, errorMessage = null, errorMessageRes = null) }
+            _uiState.update {
+                it.copy(
+                    isRefreshing = true,
+                    hasReachedServerEnd = false,
+                    errorMessage = null,
+                    errorMessageRes = null,
+                )
+            }
             try {
                 val accountId = when (targetScope) {
                     is ThreadScope.Unified -> null
@@ -242,10 +261,22 @@ class MailboxViewModel(
         }
     }
 
+    fun loadOlderExplicitly() {
+        consecutiveEmptyOlderFetches = 0
+        _uiState.update { it.copy(hasReachedServerEnd = false) }
+        loadMore()
+    }
+
     fun loadMore() {
         val current = _uiState.value
-        val cursor = current.nextCursor ?: return
-        if (current.isLoadingMore || current.isLoading) return
+        if (current.isLoadingMore || current.isLoadingOlderFromServer || current.isLoading) return
+        val cursor = current.nextCursor
+        if (cursor == null) {
+            if (!current.hasReachedServerEnd) {
+                loadOlderFromServer()
+            }
+            return
+        }
         val expectedGeneration = scopeGeneration
         val targetScope = current.scope
         val targetCategory = current.selectedCategory
@@ -296,6 +327,105 @@ class MailboxViewModel(
         }
     }
 
+    private fun loadOlderFromServer() {
+        val current = _uiState.value
+        if (current.isLoading || current.isLoadingMore || current.isLoadingOlderFromServer) return
+        val targetScope = current.scope
+        val targetMailboxes = when (targetScope) {
+            is ThreadScope.Mailbox -> mailboxes.value.filter { it.id == targetScope.mailboxId }
+            is ThreadScope.Unified -> mailboxes.value.filter { it.role == MailboxRole.INBOX }
+        }
+        val targetMailboxIds = when (targetScope) {
+            is ThreadScope.Mailbox -> listOf(targetScope.mailboxId)
+            is ThreadScope.Unified -> targetMailboxes.map { it.id }
+        }
+        if (targetMailboxIds.isEmpty()) {
+            _uiState.update { it.copy(hasReachedServerEnd = true) }
+            return
+        }
+        if (targetMailboxes.isNotEmpty() && targetMailboxes.all { it.totalCount == 0 }) {
+            _uiState.update { it.copy(hasReachedServerEnd = true) }
+            return
+        }
+
+        val expectedGeneration = scopeGeneration
+        val targetAccountIds = targetMailboxes.mapTo(HashSet()) { it.accountId }
+        val beforeCount = current.threads.size
+        loadMoreJob?.cancel()
+        loadMoreJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingMore = true, isLoadingOlderFromServer = true) }
+            try {
+                val dispatchResult = runCatching {
+                    coroutineScope {
+                        targetMailboxIds.map { mailboxId ->
+                            async(ioDispatcher) { mailRepository.loadOlder(mailboxId) }
+                        }.awaitAll()
+                    }
+                }
+                if (scopeGeneration != expectedGeneration) return@launch
+                if (dispatchResult.isFailure) {
+                    _uiState.update { state ->
+                        if (scopeGeneration != expectedGeneration) return@update state
+                        state.copy(
+                            isLoadingMore = false,
+                            isLoadingOlderFromServer = false,
+                            hasReachedServerEnd = true,
+                            errorMessage = dispatchResult.exceptionOrNull()?.message,
+                        )
+                    }
+                    return@launch
+                }
+
+                // Wait briefly for the Rust sync worker to enter Syncing (or emit mailboxChanges),
+                // then wait for it to finish syncing the older time window.
+                if (targetAccountIds.isNotEmpty()) {
+                    val enteredSyncing = withTimeoutOrNull(OLDER_SYNC_START_TIMEOUT_MS) {
+                        syncStates.first { states ->
+                            targetAccountIds.any { id -> states[id] is SyncStatus.Syncing }
+                        }
+                        true
+                    } ?: false
+                    if (enteredSyncing && scopeGeneration == expectedGeneration) {
+                        withTimeoutOrNull(OLDER_SYNC_FINISH_TIMEOUT_MS) {
+                            syncStates.first { states ->
+                                targetAccountIds.none { id -> states[id] is SyncStatus.Syncing }
+                            }
+                        }
+                    }
+                }
+                if (scopeGeneration != expectedGeneration) return@launch
+
+                loadThreadsSuspend(
+                    showLoading = false,
+                    expectedGeneration = expectedGeneration,
+                    minLimit = beforeCount + DEFAULT_PAGE_SIZE,
+                )
+                if (scopeGeneration != expectedGeneration) return@launch
+
+                val afterState = _uiState.value
+                val grew = afterState.threads.size > beforeCount || afterState.nextCursor != null
+                if (grew) {
+                    consecutiveEmptyOlderFetches = 0
+                    _uiState.update { it.copy(hasReachedServerEnd = false) }
+                } else {
+                    consecutiveEmptyOlderFetches += 1
+                    if (consecutiveEmptyOlderFetches >= MAX_EMPTY_OLDER_WINDOWS) {
+                        _uiState.update { it.copy(hasReachedServerEnd = true) }
+                    }
+                }
+            } finally {
+                if (scopeGeneration == expectedGeneration) {
+                    _uiState.update {
+                        it.copy(
+                            isLoadingMore = false,
+                            isLoadingOlderFromServer = false,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
     fun loadThreads(showLoading: Boolean = false) {
         val expectedGeneration = scopeGeneration
         loadMoreJob?.cancel()
@@ -309,6 +439,7 @@ class MailboxViewModel(
     private suspend fun loadThreadsSuspend(
         showLoading: Boolean,
         expectedGeneration: Long = scopeGeneration,
+        minLimit: Int = DEFAULT_PAGE_SIZE,
     ) {
         if (showLoading) {
             _uiState.update { it.copy(isLoading = true, errorMessage = null, errorMessageRes = null) }
@@ -318,6 +449,11 @@ class MailboxViewModel(
         val targetCategory = state.selectedCategory
         val filter = currentThreadFilter()
         val category = activeCategoryOrNull()
+        val effectiveLimit = if (showLoading) {
+            DEFAULT_PAGE_SIZE
+        } else {
+            maxOf(DEFAULT_PAGE_SIZE, state.threads.size, minLimit).coerceAtMost(MAX_SOFT_RELOAD_LIMIT)
+        }
         try {
             val result = runCatching {
                 val page = withContext(ioDispatcher) {
@@ -326,6 +462,7 @@ class MailboxViewModel(
                         filter = filter,
                         category = category,
                         cursor = null,
+                        limit = effectiveLimit,
                     )
                 }
                 val unreadCats = if (category != null) {
@@ -802,5 +939,10 @@ class MailboxViewModel(
 
     private companion object {
         const val RELOAD_DEBOUNCE_MS = 80L
+        const val DEFAULT_PAGE_SIZE = 50
+        const val MAX_SOFT_RELOAD_LIMIT = 500
+        const val MAX_EMPTY_OLDER_WINDOWS = 2
+        const val OLDER_SYNC_START_TIMEOUT_MS = 600L
+        const val OLDER_SYNC_FINISH_TIMEOUT_MS = 15_000L
     }
 }
