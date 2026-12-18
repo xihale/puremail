@@ -2,7 +2,6 @@ package top.xihale.puremail.ui.components
 
 import android.util.LruCache
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -28,9 +27,8 @@ import top.xihale.puremail.theme.avatarColorFor
 import java.security.MessageDigest
 
 /**
- * Circular contact/account avatar with deterministic seed-hashed fallback hue,
- * optional Gravatar image loading (when [showContactPicture] is true), and an optional
- * bottom-end account color indicator dot for Unified Inbox multi-account rows.
+ * Circular contact/account avatar with deterministic seed-hashed fallback hue
+ * and optional Gravatar image loading (when [showContactPicture] is true).
  */
 @Composable
 fun AccountAvatar(
@@ -78,22 +76,6 @@ fun AccountAvatar(
                         .clip(CircleShape),
                 )
             }
-        }
-
-        if (accountDotColor != null) {
-            val dotSize = (size.value * 0.25f).coerceIn(8f, 12f).dp
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .size(dotSize)
-                    .clip(CircleShape)
-                    .background(accountDotColor)
-                    .border(
-                        width = 1.5.dp,
-                        color = MaterialTheme.colorScheme.surface,
-                        shape = CircleShape,
-                    ),
-            )
         }
     }
 }
