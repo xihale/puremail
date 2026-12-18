@@ -332,10 +332,16 @@ fn embed_inline_images(
         let (mime_type, bytes) = match readable_png(&decoded) {
             Some(png) if png.len() <= INLINE_IMAGE_LIMIT => ("image/png".to_owned(), png),
             Some(_) => continue,
-            None => (
-                format!("image/{}", content_type.subtype().unwrap_or("png")),
-                decoded.into_owned(),
-            ),
+            None => {
+                let Some(subtype) = content_type.subtype() else {
+                    continue;
+                };
+                let candidate = format!("image/{}", subtype.to_ascii_lowercase());
+                if !sanitize::is_safe_raster_mime(&candidate) {
+                    continue;
+                }
+                (candidate, decoded.into_owned())
+            }
         };
         let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
         let data_uri = format!("data:{mime_type};base64,{encoded}");

@@ -72,8 +72,9 @@ static SANITIZER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
                 }
             }
             "src" => {
-                if has_data_scheme(value)
-                    && !(element == "img" && is_safe_raster_data_url(value))
+                if (has_data_scheme(value)
+                    && !(element == "img" && is_safe_raster_data_url(value)))
+                    || (has_cid_scheme(value) && element != "img")
                 {
                     None
                 } else {
@@ -82,7 +83,7 @@ static SANITIZER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
             }
             "href" | "srcset" | "poster" | "action" | "formaction" | "cite" | "data"
             | "longdesc" | "usemap" => {
-                if has_data_scheme(value) {
+                if has_data_scheme(value) || has_cid_scheme(value) {
                     None
                 } else {
                     Some(Cow::Borrowed(value))
@@ -135,65 +136,68 @@ impl AsciiPrefix {
     }
 }
 
+const MAX_CSS_DEPTH: usize = 64;
+
+pub(crate) const SAFE_RASTER_MIMES: &[&str] = &[
+    "image/png",
+    "image/jpeg",
+    "image/jpg",
+    "image/gif",
+    "image/webp",
+    "image/bmp",
+    "image/avif",
+];
+
+pub(crate) fn is_safe_raster_mime(mime: &str) -> bool {
+    SAFE_RASTER_MIMES
+        .iter()
+        .any(|allowed| mime.eq_ignore_ascii_case(allowed))
+}
+
 fn has_data_scheme(url: &str) -> bool {
     AsciiPrefix::from_url(url, 8).as_str().starts_with("data:")
 }
 
+fn has_cid_scheme(url: &str) -> bool {
+    AsciiPrefix::from_url(url, 8).as_str().starts_with("cid:")
+}
+
+fn is_allowed_cid_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    trimmed.len() > 4
+        && trimmed.as_bytes()[..4].eq_ignore_ascii_case(b"cid:")
+        && !trimmed.chars().any(char::is_control)
+}
+
 fn is_safe_raster_data_url(url: &str) -> bool {
-    let prefix = AsciiPrefix::from_url(url, 32);
-    let Some(rest) = prefix.as_str().strip_prefix("data:") else {
+    let trimmed = url.trim();
+    if trimmed.len() < 5 || !trimmed.as_bytes()[..5].eq_ignore_ascii_case(b"data:") {
         return false;
-    };
-    const SAFE_RASTER_MIMES: &[&str] = &[
-        "image/png",
-        "image/jpeg",
-        "image/jpg",
-        "image/gif",
-        "image/webp",
-        "image/bmp",
-        "image/avif",
-    ];
+    }
+    let rest = &trimmed[5..];
     SAFE_RASTER_MIMES.iter().any(|mime| {
-        rest.strip_prefix(mime)
-            .is_some_and(|after| after.starts_with(';') || after.starts_with(','))
+        rest.len() > mime.len()
+            && rest.as_bytes()[..mime.len()].eq_ignore_ascii_case(mime.as_bytes())
+            && matches!(rest.as_bytes()[mime.len()], b';' | b',')
     })
 }
 
+fn is_allowed_inline_url(url: &str) -> bool {
+    is_allowed_cid_url(url) || is_safe_raster_data_url(url)
+}
+
 fn is_dangerous_background(value: &str) -> bool {
-    let lower: String = value
-        .chars()
-        .filter(|c| !c.is_control())
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
-    let trimmed = lower.trim();
-    if trimmed.starts_with("data:") {
-        return !is_safe_raster_data_url(value);
-    }
-    trimmed.starts_with("//")
-        || trimmed.contains("http://")
-        || trimmed.contains("https://")
-        || trimmed.contains("javascript:")
-        || trimmed.contains("vbscript:")
+    !is_allowed_inline_url(value)
 }
 
 fn is_dangerous_css_url(url: &str) -> bool {
-    let prefix = AsciiPrefix::from_url(url, 32);
-    let normalized = prefix.as_str();
+    !is_allowed_inline_url(url)
+}
 
-    if normalized.starts_with("http:")
-        || normalized.starts_with("https:")
-        || normalized.starts_with("//")
-        || normalized.starts_with("javascript:")
-        || normalized.starts_with("vbscript:")
-    {
-        return true;
-    }
-
-    if normalized.starts_with("data:") {
-        return !is_safe_raster_data_url(url);
-    }
-
-    false
+fn is_allowed_position_value(value: &str) -> bool {
+    value.eq_ignore_ascii_case("static")
+        || value.eq_ignore_ascii_case("relative")
+        || value.eq_ignore_ascii_case("absolute")
 }
 
 fn is_dangerous_scheme_string(value: &str) -> bool {
@@ -211,11 +215,11 @@ fn strip_comments_via_cssparser(input: &str) -> Cow<'_, str> {
     }
     let mut parser = Parser::new(input);
     let mut out = String::with_capacity(input.len());
-    copy_without_comments(&mut parser, &mut out);
+    copy_without_comments(&mut parser, &mut out, 0);
     Cow::Owned(out)
 }
 
-fn copy_without_comments(parser: &mut Parser<'_>, out: &mut String) {
+fn copy_without_comments(parser: &mut Parser<'_>, out: &mut String, depth: usize) {
     loop {
         let start = parser.position();
         let token = match parser.next_including_whitespace_and_comments() {
@@ -228,6 +232,10 @@ fn copy_without_comments(parser: &mut Parser<'_>, out: &mut String) {
             | Token::ParenthesisBlock
             | Token::SquareBracketBlock
             | Token::CurlyBracketBlock => {
+                if depth >= MAX_CSS_DEPTH {
+                    let _ = parser.parse_nested_block(|_| Ok::<_, ParseError<()>>(()));
+                    continue;
+                }
                 out.push_str(parser.slice_from(start));
                 let closing = match token {
                     Token::Function(_) | Token::ParenthesisBlock => ')',
@@ -236,7 +244,7 @@ fn copy_without_comments(parser: &mut Parser<'_>, out: &mut String) {
                     _ => unreachable!(),
                 };
                 let _ = parser.parse_nested_block(|nested| {
-                    copy_without_comments(nested, out);
+                    copy_without_comments(nested, out, depth + 1);
                     Ok::<_, ParseError<()>>(())
                 });
                 out.push(closing);
@@ -266,7 +274,7 @@ pub(crate) fn sanitize_css(input: &str) -> String {
     let decommented = strip_comments_via_cssparser(input);
     let mut parser = Parser::new(&decommented);
     let mut out = String::with_capacity(decommented.len());
-    sanitize_css_tokens(&mut parser, &mut out);
+    sanitize_css_tokens(&mut parser, &mut out, 0);
     // Escape `<` so unescaped CSS sequences (e.g. `\3c /style\3e`) cannot close `<style>` in HTML.
     if out.contains('<') {
         out = out.replace('<', "\\3c ");
@@ -274,7 +282,7 @@ pub(crate) fn sanitize_css(input: &str) -> String {
     out
 }
 
-fn sanitize_css_tokens(parser: &mut Parser<'_>, out: &mut String) {
+fn sanitize_css_tokens(parser: &mut Parser<'_>, out: &mut String, depth: usize) {
     while let Ok(tok) = parser.next_including_whitespace_and_comments() {
         let token = tok.clone();
 
@@ -304,14 +312,46 @@ fn sanitize_css_tokens(parser: &mut Parser<'_>, out: &mut String) {
                 let _ = token.to_css(out);
             }
 
-            // 3. Rewrite `position: fixed` -> `position: static`.
+            // 3. Allowlist `position` values (`static`/`relative`/`absolute`), rewriting others to `static`.
             Token::Ident(ref name) if name.eq_ignore_ascii_case("position") => {
                 let saved = parser.state();
-                if matches!(parser.next(), Ok(Token::Colon))
-                    && matches!(parser.next(), Ok(Token::Ident(val)) if val.eq_ignore_ascii_case("fixed"))
-                {
-                    out.push_str("position: static");
-                    continue;
+                if matches!(parser.next(), Ok(Token::Colon)) {
+                    let mut tokens: Vec<Token<'_>> = Vec::new();
+                    let mut is_selector = false;
+                    let mut ended_with_semicolon = false;
+                    loop {
+                        match parser.next() {
+                            Ok(Token::Semicolon) => {
+                                ended_with_semicolon = true;
+                                break;
+                            }
+                            Ok(Token::CurlyBracketBlock) => {
+                                is_selector = true;
+                                break;
+                            }
+                            Ok(tok) => {
+                                tokens.push(tok.clone());
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    if !is_selector {
+                        let is_allowed = match tokens.as_slice() {
+                            [Token::Ident(val)] => is_allowed_position_value(val),
+                            [Token::Ident(val), Token::Delim('!'), Token::Ident(imp)] => {
+                                is_allowed_position_value(val)
+                                    && imp.eq_ignore_ascii_case("important")
+                            }
+                            _ => false,
+                        };
+                        if !is_allowed {
+                            out.push_str("position: static");
+                            if ended_with_semicolon {
+                                out.push(';');
+                            }
+                            continue;
+                        }
+                    }
                 }
                 parser.reset(&saved);
                 let _ = token.to_css(out);
@@ -371,10 +411,20 @@ fn sanitize_css_tokens(parser: &mut Parser<'_>, out: &mut String) {
                     || name.eq_ignore_ascii_case("image")
                     || name.eq_ignore_ascii_case("src") =>
             {
+                if depth >= MAX_CSS_DEPTH {
+                    let _ = parser.parse_nested_block(|_| Ok::<_, ParseError<()>>(()));
+                    out.push_str("none");
+                    continue;
+                }
                 let mut nested_out = String::new();
                 let mut has_dangerous_url = false;
                 let _ = parser.parse_nested_block(|nested| {
-                    sanitize_url_function_tokens(nested, &mut nested_out, &mut has_dangerous_url);
+                    sanitize_url_function_tokens(
+                        nested,
+                        &mut nested_out,
+                        &mut has_dangerous_url,
+                        depth + 1,
+                    );
                     Ok::<_, ParseError<()>>(())
                 });
                 if has_dangerous_url {
@@ -416,6 +466,10 @@ fn sanitize_css_tokens(parser: &mut Parser<'_>, out: &mut String) {
             | Token::ParenthesisBlock
             | Token::SquareBracketBlock
             | Token::CurlyBracketBlock => {
+                if depth >= MAX_CSS_DEPTH {
+                    let _ = parser.parse_nested_block(|_| Ok::<_, ParseError<()>>(()));
+                    continue;
+                }
                 let _ = token.to_css(out);
                 let closing = match token {
                     Token::Function(_) | Token::ParenthesisBlock => ')',
@@ -424,7 +478,7 @@ fn sanitize_css_tokens(parser: &mut Parser<'_>, out: &mut String) {
                     _ => unreachable!(),
                 };
                 let _ = parser.parse_nested_block(|nested| {
-                    sanitize_css_tokens(nested, out);
+                    sanitize_css_tokens(nested, out, depth + 1);
                     Ok::<_, ParseError<()>>(())
                 });
                 out.push(closing);
@@ -441,7 +495,12 @@ fn sanitize_url_function_tokens(
     parser: &mut Parser<'_>,
     out: &mut String,
     has_dangerous_url: &mut bool,
+    depth: usize,
 ) {
+    if depth >= MAX_CSS_DEPTH {
+        *has_dangerous_url = true;
+        return;
+    }
     while let Ok(tok) = parser.next_including_whitespace_and_comments() {
         let token = tok.clone();
         match token {
@@ -488,10 +547,23 @@ fn sanitize_url_function_tokens(
                     _ => *has_dangerous_url = true,
                 }
             }
+            Token::Function(ref name)
+                if name.eq_ignore_ascii_case("var")
+                    || name.eq_ignore_ascii_case("env")
+                    || name.eq_ignore_ascii_case("attr") =>
+            {
+                let _ = parser.parse_nested_block(|_| Ok::<_, ParseError<()>>(()));
+                *has_dangerous_url = true;
+            }
             Token::Function(ref name) if name.eq_ignore_ascii_case("type") => {
+                if depth >= MAX_CSS_DEPTH {
+                    let _ = parser.parse_nested_block(|_| Ok::<_, ParseError<()>>(()));
+                    *has_dangerous_url = true;
+                    continue;
+                }
                 let _ = token.to_css(out);
                 let _ = parser.parse_nested_block(|nested| {
-                    sanitize_css_tokens(nested, out);
+                    sanitize_css_tokens(nested, out, depth + 1);
                     Ok::<_, ParseError<()>>(())
                 });
                 out.push(')');
@@ -500,6 +572,11 @@ fn sanitize_url_function_tokens(
             | Token::ParenthesisBlock
             | Token::SquareBracketBlock
             | Token::CurlyBracketBlock => {
+                if depth >= MAX_CSS_DEPTH {
+                    let _ = parser.parse_nested_block(|_| Ok::<_, ParseError<()>>(()));
+                    *has_dangerous_url = true;
+                    continue;
+                }
                 let _ = token.to_css(out);
                 let closing = match token {
                     Token::Function(_) | Token::ParenthesisBlock => ')',
@@ -508,7 +585,7 @@ fn sanitize_url_function_tokens(
                     _ => unreachable!(),
                 };
                 let _ = parser.parse_nested_block(|nested| {
-                    sanitize_url_function_tokens(nested, out, has_dangerous_url);
+                    sanitize_url_function_tokens(nested, out, has_dangerous_url, depth + 1);
                     Ok::<_, ParseError<()>>(())
                 });
                 out.push(closing);
@@ -1069,5 +1146,180 @@ mod tests {
         assert!(!html.contains("data:text/html"), "data:text/html leaked in: {html}");
         assert!(!html.contains("svg+xml"), "data:image/svg+xml leaked in: {html}");
         assert!(html.contains("data:image/png;base64,AAAA"));
+    }
+
+    #[test]
+    fn deeply_nested_css_does_not_overflow_stack() {
+        let depth = 500;
+        let nested_parens = format!(
+            "/* comment */ a {{ width: calc({}1px{}); color: red; }}",
+            "(".repeat(depth),
+            ")".repeat(depth),
+        );
+        let css = sanitize_css(&nested_parens);
+        assert!(css.contains("color: red"), "expected sibling declaration preserved in: {css}");
+
+        let nested_braces = format!(
+            "/* c */ {}a {{ color: blue; }}{}",
+            "@media all {".repeat(depth),
+            "}".repeat(depth),
+        );
+        let _ = sanitize_css(&nested_braces);
+
+        let nested_brackets = format!(
+            "/* c */ a{} {{ color: green; }}",
+            "[x=".repeat(depth) + &"]".repeat(depth),
+        );
+        let _ = sanitize_css(&nested_brackets);
+
+        let nested_image_set = format!(
+            "a {{ background-image: image-set({}\"data:image/png;base64,AAAA\"{} 1x); }}",
+            "(".repeat(depth),
+            ")".repeat(depth),
+        );
+        let img_css = sanitize_css(&nested_image_set);
+        assert!(
+            img_css.contains("none"),
+            "deeply nested image-set should be neutralized: {img_css}"
+        );
+    }
+
+    #[test]
+    fn css_urls_and_background_enforce_strict_allowlist() {
+        let css = sanitize_css(
+            r#".a { background: url("\\host\share\a.png"); }
+               .b { background: url("file:///etc/passwd"); }
+               .c { background: url("content://com.example/secret"); }
+               .d { background: url("ftp://evil.example/a.png"); }
+               .e { background: url("http:host/a.png"); }
+               .f { background: url("https:\host/a.png"); }
+               .g { background: url("/relative/path.png"); }
+               .h { background: url("relative.png"); }
+               .ok1 { background: url("cid:logo@example.com"); }
+               .ok2 { background: url("data:image/png;base64,AAAA"); }"#,
+        );
+        for blocked in [
+            "host",
+            "file:",
+            "content:",
+            "ftp:",
+            "http:",
+            "https:",
+            "relative",
+        ] {
+            assert!(!css.contains(blocked), "blocked URL `{blocked}` leaked in CSS: {css}");
+        }
+        assert!(css.contains("cid:logo@example.com"), "cid URL dropped in CSS: {css}");
+        assert!(
+            css.contains("data:image/png;base64,AAAA"),
+            "safe raster data URL dropped in CSS: {css}"
+        );
+
+        let body = render_html(
+            r#"<table background="\\host\share\a.png">
+                 <tr background="file:///etc/passwd">
+                   <td background="content://com.example/x">1</td>
+                   <td background="ftp://evil.example/x.png">2</td>
+                   <td background="http:host/x.png">3</td>
+                   <td background="https:\host/x.png">4</td>
+                   <td background="/relative/bg.png">5</td>
+                   <td background="cid:bg@example.com">6</td>
+                   <td background="data:image/png;base64,BBBB">7</td>
+                 </tr>
+               </table>"#,
+        );
+        let html = body.html.unwrap();
+        for blocked in [
+            "host",
+            "file:",
+            "content:",
+            "ftp:",
+            "http:",
+            "https:",
+            "relative",
+        ] {
+            assert!(!html.contains(blocked), "blocked background `{blocked}` leaked in HTML: {html}");
+        }
+        assert!(html.contains("cid:bg@example.com"), "cid background dropped in HTML: {html}");
+        assert!(
+            html.contains("data:image/png;base64,BBBB"),
+            "safe raster data background dropped in HTML: {html}"
+        );
+    }
+
+    #[test]
+    fn css_var_env_attr_in_url_functions_and_position_allowlist() {
+        let css = sanitize_css(
+            r#".a { --u: "https://evil.example/x.png"; background-image: image-set(var(--u) 1x); }
+               .b { background-image: -webkit-image-set(env(--u) 1x); }
+               .c { background-image: image(attr(data-bg)); }
+               .d { background-image: src(var(--u)); }
+               .e { background-image: url(var(--u)); }
+               .p1 { position: var(--p); color: #111; }
+               .p2 { position: sticky !important; color: #222; }
+               .p3 { position: relative; }
+               .p4 { position: absolute !important; }
+               .p5 { position: static; }
+               .position:hover { color: #333; }"#,
+        );
+        assert!(!css.contains("image-set("), "image-set(var(...)) leaked: {css}");
+        assert!(!css.contains("-webkit-image-set("), "-webkit-image-set(env(...)) leaked: {css}");
+        assert!(!css.contains("image("), "image(attr(...)) leaked: {css}");
+        assert!(!css.contains("src("), "src(var(...)) leaked: {css}");
+        assert!(!css.contains("url(var"), "url(var(...)) leaked: {css}");
+        assert!(!css.contains("var(--p)"), "position: var(--p) leaked: {css}");
+        assert!(!css.contains("sticky"), "position: sticky leaked: {css}");
+        assert!(css.contains("position: static"), "rewritten position: static missing: {css}");
+        assert!(css.contains("position: relative"), "position: relative dropped: {css}");
+        assert!(css.contains("position: absolute !important"), "position: absolute dropped: {css}");
+        assert!(css.contains("color: #111"), "sibling after position: var() dropped: {css}");
+        assert!(css.contains("color: #222"), "sibling after position: sticky dropped: {css}");
+        assert!(css.contains(".position:hover"), "selector .position:hover corrupted: {css}");
+    }
+
+    #[test]
+    fn cid_is_restricted_to_img_src_and_background_and_svg_cid_is_not_embedded() {
+        let body = render_html(
+            r#"<a href="cid:logo@example.com">Link</a>
+               <img src="cid:logo@example.com" width="10" height="10">
+               <table background="cid:bg@example.com"><tr><td>Cell</td></tr></table>"#,
+        );
+        let html = body.html.unwrap();
+        assert!(
+            !html.contains("href=\"cid:"),
+            "cid: should be stripped from <a href>: {html}"
+        );
+        assert!(
+            html.contains("src=\"cid:logo@example.com\""),
+            "cid: should remain allowed on <img src>: {html}"
+        );
+        assert!(
+            html.contains("background=\"cid:bg@example.com\""),
+            "cid: should remain allowed on background: {html}"
+        );
+
+        let svg_raw = concat!(
+            "From: a@example.com\r\n",
+            "MIME-Version: 1.0\r\n",
+            "Content-Type: multipart/related; boundary=\"b1\"\r\n",
+            "\r\n",
+            "--b1\r\n",
+            "Content-Type: text/html; charset=utf-8\r\n",
+            "\r\n",
+            "<p><img src=\"cid:evil@example.com\"></p>\r\n",
+            "--b1\r\n",
+            "Content-Type: image/svg+xml\r\n",
+            "Content-Transfer-Encoding: base64\r\n",
+            "Content-ID: <evil@example.com>\r\n",
+            "\r\n",
+            "PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+PC9zdmc+\r\n",
+            "--b1--\r\n"
+        );
+        let svg_body = render(svg_raw.as_bytes()).unwrap();
+        let svg_html = svg_body.html.unwrap();
+        assert!(
+            !svg_html.contains("data:image/svg+xml"),
+            "image/svg+xml cid part must not be expanded to data URI: {svg_html}"
+        );
     }
 }
