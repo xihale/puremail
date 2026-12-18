@@ -93,6 +93,25 @@ struct PendingAccount {
     servers: Option<ServerConfig>,
 }
 
+impl Drop for Engine {
+    fn drop(&mut self) {
+        if let Some(ticker) = self
+            .ticker
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+        {
+            ticker.abort();
+        }
+        for handle in self.accounts().values_mut() {
+            handle.worker.abort();
+            if let Some(idle) = handle.idle.take() {
+                idle.abort();
+            }
+        }
+    }
+}
+
 impl Engine {
     pub fn open(data_directory: &Path, runtime: Handle) -> Result<Arc<Engine>> {
         std::fs::create_dir_all(data_directory)
@@ -894,6 +913,7 @@ impl Engine {
                 raw: built.raw,
                 envelope_from: built.envelope_from,
                 recipients: built.recipients,
+                state: operations::SendState::Queued,
             },
         )?;
         if let Some(email_id) = draft.in_reply_to_email_id {

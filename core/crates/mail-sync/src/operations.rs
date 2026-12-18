@@ -13,6 +13,8 @@ pub struct Source {
     pub email_id: i64,
     pub mailbox_id: i64,
     pub uid: Option<u32>,
+    #[serde(default)]
+    pub uidvalidity: Option<u32>,
 }
 
 impl From<MessageLocation> for Source {
@@ -21,8 +23,18 @@ impl From<MessageLocation> for Source {
             email_id: location.email_id,
             mailbox_id: location.mailbox_id,
             uid: location.uid,
+            uidvalidity: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SendState {
+    #[default]
+    Queued,
+    Sending,
+    SmtpSent,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +56,8 @@ pub enum Operation {
         raw: String,
         envelope_from: String,
         recipients: Vec<String>,
+        #[serde(default)]
+        state: SendState,
     },
     AppendSent {
         raw: String,
@@ -127,7 +141,22 @@ pub fn enqueue_relocation(
     target_mailbox_id: Option<i64>,
     not_before: i64,
 ) -> Result<()> {
-    let mut sources: Vec<Source> = sources.into_iter().map(Source::from).collect();
+    let mut validities: HashMap<i64, Option<u32>> = HashMap::new();
+    let mut sources: Vec<Source> = sources
+        .into_iter()
+        .map(|location| {
+            let mut source = Source::from(location);
+            if source.uid.is_some() {
+                source.uidvalidity = *validities.entry(source.mailbox_id).or_insert_with(|| {
+                    store
+                        .mailbox_sync_state(source.mailbox_id)
+                        .ok()
+                        .and_then(|state| state.uidvalidity)
+                });
+            }
+            source
+        })
+        .collect();
     let unresolved: HashMap<i64, i64> = sources
         .iter()
         .filter(|source| source.uid.is_none())
@@ -192,7 +221,12 @@ pub fn enqueue_relocation(
     Ok(())
 }
 
-pub fn held_uids(store: &Store, account_id: &str, mailbox_id: i64) -> Result<HashSet<u32>> {
+pub fn held_uids(
+    store: &Store,
+    account_id: &str,
+    mailbox_id: i64,
+    uidvalidity: Option<u32>,
+) -> Result<HashSet<u32>> {
     let mut held = HashSet::new();
     for kind in ["move", "delete"] {
         for waiting in store.waiting_operations(account_id, kind)? {
@@ -202,13 +236,86 @@ pub fn held_uids(store: &Store, account_id: &str, mailbox_id: i64) -> Result<Has
                 held.extend(
                     sources
                         .iter()
-                        .filter(|source| source.mailbox_id == mailbox_id)
+                        .filter(|source| {
+                            source.mailbox_id == mailbox_id && source.uidvalidity == uidvalidity
+                        })
                         .filter_map(|source| source.uid),
                 );
             }
         }
     }
     Ok(held)
+}
+
+pub fn invalidate_mailbox_uids(
+    store: &Store,
+    account_id: &str,
+    mailbox_id: i64,
+    new_uidvalidity: Option<u32>,
+) -> Result<()> {
+    let is_stale = |source: &Source| {
+        source.mailbox_id == mailbox_id
+            && source.uid.is_some()
+            && (new_uidvalidity.is_none() || source.uidvalidity != new_uidvalidity)
+    };
+    let mut rewrites = Vec::new();
+    for kind in ["move", "delete"] {
+        for waiting in store.waiting_operations(account_id, kind)? {
+            let Ok(operation) = serde_json::from_str::<Operation>(&waiting.payload) else {
+                continue;
+            };
+            match operation {
+                Operation::Move {
+                    sources,
+                    target_mailbox_id,
+                } => {
+                    let original_len = sources.len();
+                    let kept: Vec<Source> = sources
+                        .into_iter()
+                        .filter(|source| !is_stale(source))
+                        .collect();
+                    if kept.len() == original_len {
+                        continue;
+                    }
+                    rewrites.push(if kept.is_empty() {
+                        OperationRewrite::Remove { id: waiting.id }
+                    } else {
+                        OperationRewrite::Replace {
+                            id: waiting.id,
+                            payload: serialize(&Operation::Move {
+                                sources: kept,
+                                target_mailbox_id,
+                            }),
+                        }
+                    });
+                }
+                Operation::Delete { sources } => {
+                    let original_len = sources.len();
+                    let kept: Vec<Source> = sources
+                        .into_iter()
+                        .filter(|source| !is_stale(source))
+                        .collect();
+                    if kept.len() == original_len {
+                        continue;
+                    }
+                    rewrites.push(if kept.is_empty() {
+                        OperationRewrite::Remove { id: waiting.id }
+                    } else {
+                        OperationRewrite::Replace {
+                            id: waiting.id,
+                            payload: serialize(&Operation::Delete { sources: kept }),
+                        }
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+    store.rewrite_operations(&rewrites)
+}
+
+pub fn update_payload(store: &Store, id: i64, operation: &Operation) -> Result<()> {
+    store.update_operation_payload(id, &serialize(operation))
 }
 
 pub fn enqueue(store: &Store, account_id: &str, operation: &Operation) -> Result<()> {

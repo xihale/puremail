@@ -16,16 +16,21 @@ fn waiting(store: &Store, kind: &str) -> Vec<Operation> {
 fn uids_that_waiting_moves_and_deletes_took_out_are_held() {
     let store = store();
     store.insert_account(&account("alice")).unwrap();
-    let source = |mailbox_id, uid| Source {
+    let source = |mailbox_id, uid, uidvalidity| Source {
         email_id: 1,
         mailbox_id,
         uid,
+        uidvalidity,
     };
     enqueue(
         &store,
         "alice",
         &Operation::Move {
-            sources: vec![source(1, Some(7)), source(2, Some(8)), source(1, None)],
+            sources: vec![
+                source(1, Some(7), Some(100)),
+                source(2, Some(8), Some(100)),
+                source(1, None, None),
+            ],
             target_mailbox_id: 3,
         },
     )
@@ -34,14 +39,18 @@ fn uids_that_waiting_moves_and_deletes_took_out_are_held() {
         &store,
         "alice",
         &Operation::Delete {
-            sources: vec![source(1, Some(9))],
+            sources: vec![source(1, Some(9), Some(100)), source(1, Some(10), Some(99))],
         },
     )
     .unwrap();
 
     assert_eq!(
-        held_uids(&store, "alice", 1).unwrap(),
+        held_uids(&store, "alice", 1, Some(100)).unwrap(),
         std::collections::HashSet::from([7, 9])
+    );
+    assert_eq!(
+        held_uids(&store, "alice", 1, Some(200)).unwrap(),
+        std::collections::HashSet::new()
     );
 }
 
@@ -125,7 +134,8 @@ fn moving_a_message_twice_sends_one_operation_from_its_server_location() {
             sources: vec![Source {
                 email_id,
                 mailbox_id: inbox,
-                uid: Some(7)
+                uid: Some(7),
+                uidvalidity: None,
             }],
             target_mailbox_id: trash
         }]
@@ -206,7 +216,8 @@ fn a_message_moved_again_after_the_server_took_the_first_move_is_still_moved() {
             sources: vec![Source {
                 email_id,
                 mailbox_id: archive,
-                uid: None
+                uid: None,
+                uidvalidity: None,
             }],
             target_mailbox_id: trash
         }]
@@ -241,4 +252,62 @@ fn backoff_grows_to_fifteen_minutes() {
     assert_eq!(backoff_ms(0), 1_000);
     assert_eq!(backoff_ms(3), 8_000);
     assert_eq!(backoff_ms(30), 900_000);
+}
+
+#[test]
+fn uidvalidity_reset_invalidates_old_generation_uid_operations() {
+    let store = store();
+    store.insert_account(&account("alice")).unwrap();
+    enqueue(
+        &store,
+        "alice",
+        &Operation::Move {
+            sources: vec![
+                Source {
+                    email_id: 1,
+                    mailbox_id: 10,
+                    uid: Some(5),
+                    uidvalidity: Some(100),
+                },
+                Source {
+                    email_id: 2,
+                    mailbox_id: 20,
+                    uid: Some(6),
+                    uidvalidity: Some(50),
+                },
+            ],
+            target_mailbox_id: 30,
+        },
+    )
+    .unwrap();
+    enqueue(
+        &store,
+        "alice",
+        &Operation::Delete {
+            sources: vec![Source {
+                email_id: 3,
+                mailbox_id: 10,
+                uid: Some(7),
+                uidvalidity: Some(100),
+            }],
+        },
+    )
+    .unwrap();
+
+    invalidate_mailbox_uids(&store, "alice", 10, Some(200)).unwrap();
+
+    assert_eq!(
+        waiting(&store, "move"),
+        vec![Operation::Move {
+            sources: vec![Source {
+                email_id: 2,
+                mailbox_id: 20,
+                uid: Some(6),
+                uidvalidity: Some(50),
+            }],
+            target_mailbox_id: 30,
+        }]
+    );
+    assert!(waiting(&store, "delete").is_empty());
+    assert!(held_uids(&store, "alice", 10, Some(200)).unwrap().is_empty());
 }

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, LazyLock, Mutex, Weak};
 use std::time::Duration;
 
 use mail_sync::Engine;
@@ -747,13 +747,83 @@ fn keywords(values: Vec<Keyword>) -> Vec<mail_model::Keyword> {
     values.into_iter().map(Into::into).collect()
 }
 
-static OPEN_CORES: LazyLock<Mutex<HashMap<String, Arc<MailCore>>>> =
+static OPEN_CORES: LazyLock<Mutex<HashMap<PathBuf, Weak<MailCore>>>> =
     LazyLock::new(Default::default);
+
+fn canonical_core_key(path: &Path) -> PathBuf {
+    if let Ok(canonical) = std::fs::canonicalize(path) {
+        return canonical;
+    }
+    let normalized = normalize_lexically(path);
+    let mut tail = Vec::new();
+    let mut current = normalized.as_path();
+    while let Some(name) = current.file_name() {
+        tail.push(name.to_os_string());
+        let Some(parent) = current.parent() else {
+            break;
+        };
+        if parent.as_os_str().is_empty() {
+            if let Ok(cwd) = std::env::current_dir().and_then(std::fs::canonicalize) {
+                let mut resolved = cwd;
+                for part in tail.into_iter().rev() {
+                    resolved.push(part);
+                }
+                return resolved;
+            }
+            break;
+        }
+        if let Ok(canonical_parent) = std::fs::canonicalize(parent) {
+            let mut resolved = canonical_parent;
+            for part in tail.into_iter().rev() {
+                resolved.push(part);
+            }
+            return resolved;
+        }
+        current = parent;
+    }
+    normalized
+}
+
+fn normalize_lexically(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push(component.as_os_str());
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    if out.as_os_str().is_empty() {
+        PathBuf::from(".")
+    } else {
+        out
+    }
+}
 
 #[derive(uniffi::Object)]
 pub struct MailCore {
+    key: PathBuf,
     engine: Arc<Engine>,
-    runtime: tokio::runtime::Runtime,
+    runtime: Option<tokio::runtime::Runtime>,
+}
+
+impl Drop for MailCore {
+    fn drop(&mut self) {
+        if let Ok(mut open_cores) = OPEN_CORES.lock()
+            && open_cores
+                .get(&self.key)
+                .is_some_and(|entry| entry.strong_count() == 0)
+        {
+            open_cores.remove(&self.key);
+        }
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_background();
+        }
+    }
 }
 
 impl MailCore {
@@ -763,6 +833,8 @@ impl MailCore {
     ) -> CoreResult<T> {
         let engine = self.engine.clone();
         self.runtime
+            .as_ref()
+            .expect("runtime alive while MailCore is alive")
             .spawn_blocking(move || work(&engine))
             .await
             .map_err(|error| CoreError::Storage {
@@ -779,6 +851,8 @@ impl MailCore {
         F: Future<Output = mail_model::Result<T>> + Send + 'static,
     {
         self.runtime
+            .as_ref()
+            .expect("runtime alive while MailCore is alive")
             .spawn(work(self.engine.clone()))
             .await
             .map_err(|error| CoreError::Network {
@@ -792,11 +866,13 @@ impl MailCore {
 impl MailCore {
     #[uniffi::constructor]
     pub fn open(data_directory: String) -> CoreResult<Arc<MailCore>> {
+        let key = canonical_core_key(Path::new(&data_directory));
         let mut open_cores = OPEN_CORES
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(core) = open_cores.get(&data_directory) {
-            return Ok(core.clone());
+        open_cores.retain(|_, entry| entry.strong_count() > 0);
+        if let Some(core) = open_cores.get(&key).and_then(Weak::upgrade) {
+            return Ok(core);
         }
         let worker_threads = std::thread::available_parallelism()
             .map(|n| n.get().clamp(2, 4))
@@ -811,9 +887,13 @@ impl MailCore {
             .map_err(|error| CoreError::Storage {
                 detail: error.to_string(),
             })?;
-        let engine = Engine::open(&PathBuf::from(&data_directory), runtime.handle().clone())?;
-        let core = Arc::new(MailCore { engine, runtime });
-        open_cores.insert(data_directory, core.clone());
+        let engine = Engine::open(&key, runtime.handle().clone())?;
+        let core = Arc::new(MailCore {
+            key: key.clone(),
+            engine,
+            runtime: Some(runtime),
+        });
+        open_cores.insert(key, Arc::downgrade(&core));
         Ok(core)
     }
 
@@ -1292,5 +1372,66 @@ impl From<mail_model::NewMessage> for NewMessage {
             email: message.email.into(),
             category: message.category.into(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_cores_canonicalizes_paths_and_evicts_on_drop() {
+        let base = std::env::temp_dir().join(format!(
+            "mail-ffi-open-cores-{}-{}",
+            std::process::id(),
+            mail_model::now_millis()
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+
+        let non_existent = base.join("profile-a");
+        let with_dot = base.join(".").join("profile-a");
+        let with_slash = format!("{}/", non_existent.display());
+
+        // Non-existent path and its lexical variants resolve to the same canonical key.
+        assert_eq!(canonical_core_key(&non_existent), canonical_core_key(&with_dot));
+        assert_eq!(
+            canonical_core_key(&non_existent),
+            canonical_core_key(Path::new(&with_slash))
+        );
+
+        let core1 = MailCore::open(non_existent.to_string_lossy().into_owned()).unwrap();
+        let core2 = MailCore::open(with_slash).unwrap();
+        let core3 = MailCore::open(with_dot.to_string_lossy().into_owned()).unwrap();
+        assert!(Arc::ptr_eq(&core1, &core2));
+        assert!(Arc::ptr_eq(&core1, &core3));
+
+        #[cfg(unix)]
+        {
+            let link = base.join("profile-link");
+            std::os::unix::fs::symlink(&non_existent, &link).unwrap();
+            let core4 = MailCore::open(link.to_string_lossy().into_owned()).unwrap();
+            assert!(Arc::ptr_eq(&core1, &core4));
+            drop(core4);
+        }
+
+        let key = core1.key.clone();
+        drop(core1);
+        drop(core2);
+        drop(core3);
+
+        {
+            let open_cores = OPEN_CORES.lock().unwrap();
+            assert!(
+                !open_cores.contains_key(&key),
+                "OPEN_CORES should evict entry after last Arc<MailCore> is dropped"
+            );
+        }
+
+        // Re-opening after drop works cleanly.
+        let reopened = MailCore::open(non_existent.to_string_lossy().into_owned()).unwrap();
+        assert_eq!(reopened.key, key);
+        drop(reopened);
+
+        std::fs::remove_dir_all(&base).ok();
     }
 }

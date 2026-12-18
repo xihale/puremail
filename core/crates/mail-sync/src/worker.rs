@@ -283,18 +283,6 @@ impl Worker {
         credentials::credential(&self.account, &self.secret, &self.tokens, &self.events).await
     }
 
-    async fn smtp_credential(&self) -> Result<Credential> {
-        let smtp_secret = self
-            .smtp_secret
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone();
-        match smtp_secret {
-            Some(secret) => Ok(Credential::Password(secret)),
-            None => self.credential().await,
-        }
-    }
-
     fn has_secret(&self) -> bool {
         self.secret
             .read()
@@ -541,8 +529,12 @@ impl Worker {
         let same_validity =
             state.uidvalidity.is_some() && state.uidvalidity == selected.uid_validity;
         if state.uidvalidity.is_some() && !same_validity {
-            self.store
-                .remove_uids(mailbox.id, &self.store.local_uids(mailbox.id)?)?;
+            reset_mailbox_uidvalidity(
+                &self.store,
+                &self.account.id,
+                mailbox.id,
+                selected.uid_validity,
+            )?;
         }
         let local_uids: HashSet<u32> = self.store.local_uids(mailbox.id)?.into_iter().collect();
         if local_uids.is_empty() && selected.messages > 0 {
@@ -568,7 +560,12 @@ impl Worker {
             .collect();
         let removed: Vec<u32> = local_uids.difference(&server_uids).copied().collect();
         self.store.remove_uids(mailbox.id, &removed)?;
-        let held = operations::held_uids(&self.store, &self.account.id, mailbox.id)?;
+        let held = operations::held_uids(
+            &self.store,
+            &self.account.id,
+            mailbox.id,
+            selected.uid_validity,
+        )?;
         let mut new_uids: Vec<u32> = server_uids
             .difference(&local_uids)
             .filter(|uid| !held.contains(uid))
@@ -733,15 +730,19 @@ impl Worker {
             let Some(payload) = self.store.begin_operation(pending.id)? else {
                 continue;
             };
-            let Ok(operation) = serde_json::from_str::<Operation>(&payload) else {
+            let Ok(mut operation) = serde_json::from_str::<Operation>(&payload) else {
                 self.store
                     .fail_operation(pending.id, "unreadable operation")?;
                 continue;
             };
             let reused = self.connection.is_some();
-            let mut result = self.execute(&operation, &mut changed_mailboxes).await;
+            let mut result = self
+                .execute(pending.id, &mut operation, &mut changed_mailboxes)
+                .await;
             if reused && self.connection.is_none() && matches!(result, Err(Error::Network(_))) {
-                result = self.execute(&operation, &mut changed_mailboxes).await;
+                result = self
+                    .execute(pending.id, &mut operation, &mut changed_mailboxes)
+                    .await;
             }
             match result {
                 Ok(()) => {
@@ -840,7 +841,8 @@ impl Worker {
 
     async fn execute(
         &mut self,
-        operation: &Operation,
+        op_id: i64,
+        operation: &mut Operation,
         changed_mailboxes: &mut HashSet<i64>,
     ) -> Result<()> {
         match operation {
@@ -881,12 +883,20 @@ impl Worker {
                     .map(|state| state.uidvalidity.is_none() && state.synced_at.is_none())
                     .unwrap_or(false);
                 let sources = self.locate_on_server(sources).await?;
-                for (mailbox_id, uids) in group_by_mailbox(&sources) {
+                for (mailbox_id, mailbox_sources) in group_sources_by_mailbox(&sources) {
                     let remote_name = self.store.mailbox(mailbox_id)?.remote_name;
-                    let created = self
-                        .with_imap(Some(&remote_name), async |connection| {
-                            match connection.move_messages(&uids, &target).await {
-                                Ok(()) => Ok(false),
+                    let (created, current_validity, had_stale) = self
+                        .with_imap(None, async |connection| {
+                            let selected = connection.select(&remote_name).await?;
+                            let (uids, had_stale) = valid_uids_for_generation(
+                                &mailbox_sources,
+                                selected.uid_validity,
+                            );
+                            if uids.is_empty() {
+                                return Ok((false, selected.uid_validity, had_stale));
+                            }
+                            let created = match connection.move_messages(&uids, &target).await {
+                                Ok(()) => false,
                                 Err(Error::Server(message))
                                     if target_never_synced
                                         || is_missing_mailbox_error(&message) =>
@@ -898,12 +908,21 @@ impl Worker {
                                         return Err(create_err);
                                     }
                                     connection.move_messages(&uids, &target).await?;
-                                    Ok(true)
+                                    true
                                 }
-                                Err(error) => Err(error),
-                            }
+                                Err(error) => return Err(error),
+                            };
+                            Ok((created, selected.uid_validity, had_stale))
                         })
                         .await?;
+                    if had_stale {
+                        reset_mailbox_uidvalidity(
+                            &self.store,
+                            &self.account.id,
+                            mailbox_id,
+                            current_validity,
+                        )?;
+                    }
                     if created {
                         target_never_synced = false;
                     }
@@ -914,56 +933,97 @@ impl Worker {
             }
             Operation::Delete { sources } => {
                 let sources = self.locate_on_server(sources).await?;
-                for (mailbox_id, uids) in group_by_mailbox(&sources) {
+                for (mailbox_id, mailbox_sources) in group_sources_by_mailbox(&sources) {
                     let remote_name = self.store.mailbox(mailbox_id)?.remote_name;
-                    self.with_imap(Some(&remote_name), async |connection| {
-                        connection.delete_messages(&uids).await
-                    })
-                    .await?;
+                    let (current_validity, had_stale) = self
+                        .with_imap(None, async |connection| {
+                            let selected = connection.select(&remote_name).await?;
+                            let (uids, had_stale) = valid_uids_for_generation(
+                                &mailbox_sources,
+                                selected.uid_validity,
+                            );
+                            if !uids.is_empty() {
+                                connection.delete_messages(&uids).await?;
+                            }
+                            Ok((selected.uid_validity, had_stale))
+                        })
+                        .await?;
+                    if had_stale {
+                        reset_mailbox_uidvalidity(
+                            &self.store,
+                            &self.account.id,
+                            mailbox_id,
+                            current_validity,
+                        )?;
+                    }
                     changed_mailboxes.insert(mailbox_id);
                 }
                 Ok(())
             }
-            Operation::Send {
-                raw,
-                envelope_from,
-                recipients,
-            } => {
-                let credential = self.smtp_credential().await?;
-                let sent = proto_smtp::send(
-                    &self.account.smtp,
-                    self.account.outgoing_username(),
-                    &credential,
-                    envelope_from,
-                    recipients,
-                    raw.as_bytes(),
+            Operation::Send { .. } => {
+                let store = self.store.clone();
+                let sent_mailbox = self
+                    .store
+                    .mailbox_by_role(&self.account.id, MailboxRole::Sent)?;
+                let account = self.account.clone();
+                let secret = self.secret.clone();
+                let smtp_secret = self.smtp_secret.clone();
+                let tokens = self.tokens.clone();
+                let events = self.events.clone();
+                let appended = execute_send_with(
+                    &store,
+                    op_id,
+                    operation,
+                    async |envelope_from, recipients, raw_bytes| {
+                        let override_secret = smtp_secret
+                            .read()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .clone();
+                        let credential = match override_secret {
+                            Some(password) => Credential::Password(password),
+                            None => {
+                                credentials::credential(&account, &secret, &tokens, &events).await?
+                            }
+                        };
+                        let sent = proto_smtp::send(
+                            &account.smtp,
+                            account.outgoing_username(),
+                            &credential,
+                            envelope_from,
+                            recipients,
+                            raw_bytes,
+                        )
+                        .await;
+                        match sent {
+                            Ok(()) => Ok(account.is_gmail()),
+                            Err(error) if sends_through_graph(account.authentication, &error) => {
+                                let token =
+                                    credentials::graph_token(&account, &secret, &tokens, &events)
+                                        .await?;
+                                mail_auth::graph::send_mail(
+                                    &token,
+                                    &mail_mime::with_bcc_header(raw_bytes, recipients),
+                                )
+                                .await?;
+                                Ok(true)
+                            }
+                            Err(error) => Err(error),
+                        }
+                    },
+                    async |raw_bytes| {
+                        let Some(sent) = &sent_mailbox else {
+                            return Ok(false);
+                        };
+                        self.with_imap(None, async |connection| {
+                            connection.append(&sent.remote_name, raw_bytes).await
+                        })
+                        .await?;
+                        Ok(true)
+                    },
                 )
-                .await;
-                let filed_by_server = match sent {
-                    Ok(()) => self.account.is_gmail(),
-                    Err(error) if sends_through_graph(self.account.authentication, &error) => {
-                        let token = credentials::graph_token(
-                            &self.account,
-                            &self.secret,
-                            &self.tokens,
-                            &self.events,
-                        )
-                        .await?;
-                        mail_auth::graph::send_mail(
-                            &token,
-                            &mail_mime::with_bcc_header(raw.as_bytes(), recipients),
-                        )
-                        .await?;
-                        true
-                    }
-                    Err(error) => return Err(error),
-                };
-                if !filed_by_server {
-                    operations::enqueue(
-                        &self.store,
-                        &self.account.id,
-                        &Operation::AppendSent { raw: raw.clone() },
-                    )?;
+                .await?;
+                if appended && let Some(sent) = sent_mailbox {
+                    changed_mailboxes.insert(sent.id);
                 }
                 Ok(())
             }
@@ -1043,6 +1103,89 @@ fn group_by_mailbox(sources: &[Source]) -> BTreeMap<i64, Vec<u32>> {
         }
     }
     groups
+}
+
+fn group_sources_by_mailbox(sources: &[Source]) -> BTreeMap<i64, Vec<Source>> {
+    let mut groups: BTreeMap<i64, Vec<Source>> = BTreeMap::new();
+    for source in sources {
+        if source.uid.is_some() {
+            groups.entry(source.mailbox_id).or_default().push(*source);
+        }
+    }
+    groups
+}
+
+fn valid_uids_for_generation(sources: &[Source], current_uidvalidity: Option<u32>) -> (Vec<u32>, bool) {
+    let mut uids = Vec::with_capacity(sources.len());
+    let mut had_stale = false;
+    for source in sources {
+        let Some(uid) = source.uid else {
+            continue;
+        };
+        if source.uidvalidity.is_some() && source.uidvalidity != current_uidvalidity {
+            had_stale = true;
+            continue;
+        }
+        uids.push(uid);
+    }
+    (uids, had_stale)
+}
+
+fn reset_mailbox_uidvalidity(
+    store: &Store,
+    account_id: &str,
+    mailbox_id: i64,
+    new_uidvalidity: Option<u32>,
+) -> Result<()> {
+    store.remove_uids(mailbox_id, &store.local_uids(mailbox_id)?)?;
+    operations::invalidate_mailbox_uids(store, account_id, mailbox_id, new_uidvalidity)
+}
+
+async fn execute_send_with<FSmtp, FAppend>(
+    store: &Store,
+    op_id: i64,
+    operation: &mut Operation,
+    send_smtp: FSmtp,
+    append_sent: FAppend,
+) -> Result<bool>
+where
+    FSmtp: AsyncFnOnce(&str, &[String], &[u8]) -> Result<bool>,
+    FAppend: AsyncFnOnce(&[u8]) -> Result<bool>,
+{
+    let needs_smtp = matches!(
+        operation,
+        Operation::Send { state, .. } if *state != operations::SendState::SmtpSent
+    );
+    if needs_smtp {
+        if let Operation::Send { state, .. } = operation {
+            *state = operations::SendState::Sending;
+        }
+        operations::update_payload(store, op_id, operation)?;
+        let filed_by_server = {
+            let Operation::Send {
+                raw,
+                envelope_from,
+                recipients,
+                ..
+            } = operation
+            else {
+                return Ok(false);
+            };
+            send_smtp(envelope_from, recipients, raw.as_bytes()).await?
+        };
+        if let Operation::Send { state, .. } = operation {
+            *state = operations::SendState::SmtpSent;
+        }
+        operations::update_payload(store, op_id, operation)?;
+        if filed_by_server {
+            store.complete_operation(op_id)?;
+            return Ok(false);
+        }
+    }
+    let Operation::Send { raw, .. } = operation else {
+        return Ok(false);
+    };
+    append_sent(raw.as_bytes()).await
 }
 
 fn sends_through_graph(authentication: Authentication, error: &Error) -> bool {

@@ -170,15 +170,41 @@ impl Store {
 
     pub fn clear_unconfirmed_links(&self, mailbox_id: i64) -> Result<bool> {
         self.write(|transaction| {
-            let email_ids: Vec<i64> = transaction
-                .prepare_cached("DELETE FROM email_mailbox WHERE mailbox_id = ?1 AND uid IS NULL RETURNING email_id")
+            let unconfirmed: Vec<i64> = transaction
+                .prepare_cached(
+                    "SELECT email_id FROM email_mailbox WHERE mailbox_id = ?1 AND uid IS NULL",
+                )
                 .storage()?
                 .query_map([mailbox_id], |row| row.get(0))
                 .storage()?
                 .collect::<rusqlite::Result<_>>()
                 .storage()?;
-            remove_orphans(transaction, &email_ids)?;
-            Ok(!email_ids.is_empty())
+            if unconfirmed.is_empty() {
+                return Ok(false);
+            }
+            let protected = protected_move_email_ids(transaction, mailbox_id)?;
+            let mut deleted = Vec::new();
+            let mut delete = transaction
+                .prepare_cached(
+                    "DELETE FROM email_mailbox
+                     WHERE mailbox_id = ?1 AND email_id = ?2 AND uid IS NULL
+                     RETURNING email_id",
+                )
+                .storage()?;
+            for email_id in unconfirmed {
+                if protected.contains(&email_id) {
+                    continue;
+                }
+                if let Some(id) = delete
+                    .query_row(params![mailbox_id, email_id], |row| row.get(0))
+                    .optional()
+                    .storage()?
+                {
+                    deleted.push(id);
+                }
+            }
+            remove_orphans(transaction, &deleted)?;
+            Ok(!deleted.is_empty())
         })
     }
 
@@ -585,7 +611,6 @@ impl Store {
         if match_expression.is_empty() {
             return Ok(Vec::new());
         }
-        let candidates = if mailbox_ids.is_empty() { limit } else { 5_000 };
         let scope = serde_json::to_string(mailbox_ids).unwrap_or_else(|_| "[]".to_owned());
         let connection = self.read();
         let mut statement = connection
@@ -598,13 +623,23 @@ impl Store {
                       ORDER BY m.role = 'inbox' DESC LIMIT 1) AS hit_mailbox_id
                    FROM email e
                    WHERE e.search_key IN (
-                     SELECT rowid FROM email_fts WHERE email_fts MATCH ?1 ORDER BY rowid DESC LIMIT ?4))
+                     SELECT email_fts.rowid
+                     FROM email_fts
+                     CROSS JOIN email fe ON fe.search_key = email_fts.rowid
+                     WHERE email_fts MATCH ?1
+                       AND EXISTS (
+                         SELECT 1 FROM email_mailbox em
+                         WHERE em.email_id = fe.id
+                           AND (?3 = '[]' OR em.mailbox_id IN (SELECT value FROM json_each(?3)))
+                       )
+                     ORDER BY email_fts.rowid DESC
+                     LIMIT ?2))
                  WHERE hit_mailbox_id IS NOT NULL
                  ORDER BY search_key DESC LIMIT ?2"
             ))
             .storage()?;
         statement
-            .query_map(params![match_expression, limit, scope, candidates], |row| {
+            .query_map(params![match_expression, limit, scope], |row| {
                 Ok(SearchHit {
                     email: email_from_row(row, 0)?,
                     mailbox_id: row.get(16)?,
@@ -614,6 +649,38 @@ impl Store {
             .collect::<rusqlite::Result<_>>()
             .storage()
     }
+}
+
+fn protected_move_email_ids(transaction: &Transaction, mailbox_id: i64) -> Result<HashSet<i64>> {
+    let payloads: Vec<String> = transaction
+        .prepare_cached(
+            "SELECT po.payload
+             FROM pending_op po
+             JOIN mailbox m ON m.account_id = po.account_id
+             WHERE m.id = ?1 AND po.kind = 'move'",
+        )
+        .storage()?
+        .query_map([mailbox_id], |row| row.get(0))
+        .storage()?
+        .collect::<rusqlite::Result<_>>()
+        .storage()?;
+    let mut protected = HashSet::new();
+    for payload in payloads {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&payload) else {
+            continue;
+        };
+        if value.get("target_mailbox_id").and_then(|v| v.as_i64()) != Some(mailbox_id) {
+            continue;
+        }
+        if let Some(sources) = value.get("sources").and_then(|v| v.as_array()) {
+            for source in sources {
+                if let Some(email_id) = source.get("email_id").and_then(|v| v.as_i64()) {
+                    protected.insert(email_id);
+                }
+            }
+        }
+    }
+    Ok(protected)
 }
 
 fn find_by_message_id(

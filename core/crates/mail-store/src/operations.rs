@@ -155,8 +155,53 @@ impl Store {
         })
     }
 
+    pub fn rewrite_operations(&self, rewrites: &[OperationRewrite]) -> Result<()> {
+        if rewrites.is_empty() {
+            return Ok(());
+        }
+        self.write(|transaction| {
+            for rewrite in rewrites {
+                match rewrite {
+                    OperationRewrite::Replace { id, payload } => transaction.execute(
+                        "UPDATE pending_op SET payload = ?2 WHERE id = ?1 AND in_flight = 0",
+                        params![id, payload],
+                    ),
+                    OperationRewrite::Remove { id } => transaction.execute(
+                        "DELETE FROM pending_op WHERE id = ?1 AND in_flight = 0",
+                        [id],
+                    ),
+                }
+                .storage()?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn update_operation_payload(&self, id: i64, payload: &str) -> Result<()> {
+        self.write(|transaction| {
+            transaction
+                .execute(
+                    "UPDATE pending_op SET payload = ?2 WHERE id = ?1",
+                    params![id, payload],
+                )
+                .storage()?;
+            Ok(())
+        })
+    }
+
     pub fn reset_in_flight_operations(&self, account_id: Option<&str>) -> Result<()> {
         self.write(|transaction| {
+            transaction
+                .execute(
+                    "UPDATE pending_op
+                     SET in_flight = 0, failed = 1, last_error = 'send interrupted while in progress'
+                     WHERE in_flight = 1
+                       AND kind = 'send'
+                       AND json_extract(payload, '$.state') = 'sending'
+                       AND (?1 IS NULL OR account_id = ?1)",
+                    [account_id],
+                )
+                .storage()?;
             transaction
                 .execute(
                     "UPDATE pending_op SET in_flight = 0 WHERE in_flight = 1 AND (?1 IS NULL OR account_id = ?1)",

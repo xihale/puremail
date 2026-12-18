@@ -222,3 +222,7 @@ mod early_notified_until_tests;
 #[cfg(test)]
 #[path = "../../../tests/mail_store/correspondent_migration_tests.rs"]
 mod correspondent_migration_tests;
+
+#[cfg(test)]
+#[path = "../../../tests/mail_store/emails_regression_tests.rs"]
+mod emails_regression_tests;
