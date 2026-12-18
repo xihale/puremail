@@ -306,10 +306,7 @@ fn post_form(url: &str, form: &[(&str, String)]) -> Result<(u16, String)> {
         .send_form(form.iter().map(|(name, value)| (*name, value.as_str())))
         .map_err(|error| Error::Network(error.to_string()))?;
     let status = response.status().as_u16();
-    let body = response
-        .body_mut()
-        .read_to_string()
-        .map_err(|error| Error::Network(error.to_string()))?;
+    let body = crate::http::read_body(&mut response, crate::http::MAX_RESPONSE_BYTES)?;
     Ok((status, body))
 }
 
@@ -332,6 +329,8 @@ struct Claims {
     tid: Option<String>,
 }
 
+const MAX_EXPIRES_IN_SECS: i64 = 365 * 24 * 60 * 60;
+
 fn parse_grant(status: u16, body: &str, now: i64) -> Result<Grant> {
     if status == 429 || status >= 500 {
         return Err(Error::Network(format!(
@@ -348,13 +347,24 @@ fn parse_grant(status: u16, body: &str, now: i64) -> Result<Grant> {
             _ => Error::Server(response.error_description.unwrap_or(error)),
         });
     }
+    if !(200..=299).contains(&status) {
+        return Err(Error::Server(format!("sign-in refused ({status})")));
+    }
     let access_token = response
         .access_token
         .ok_or_else(|| Error::Server("no access token".into()))?;
+    let expires_in_secs = response
+        .expires_in
+        .unwrap_or(3600)
+        .clamp(0, MAX_EXPIRES_IN_SECS);
+    let expires_at = expires_in_secs
+        .checked_mul(1000)
+        .and_then(|ms| now.checked_add(ms))
+        .ok_or_else(|| Error::Server("invalid token expiry".into()))?;
     Ok(Grant {
         access_token,
         refresh_token: response.refresh_token,
-        expires_at: now + response.expires_in.unwrap_or(3600) * 1000,
+        expires_at,
         identity: named(
             response.id_token.as_deref().and_then(identity),
             response.username,
@@ -429,3 +439,33 @@ pub fn servers(authentication: Authentication, identity: &Identity) -> ServerCon
 #[cfg(test)]
 #[path = "../../../tests/mail_auth/oauth.rs"]
 mod tests;
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+
+    #[test]
+    fn parse_grant_rejects_non_2xx_even_with_access_token() {
+        let body = r#"{"access_token":"tok","expires_in":3600}"#;
+        for status in [302, 400, 401, 403] {
+            assert!(
+                matches!(parse_grant(status, body, 1_000), Err(Error::Server(_))),
+                "expected Server error for status {status}"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_grant_bounds_expires_in_with_checked_math() {
+        let huge = format!(r#"{{"access_token":"tok","expires_in":{}}}"#, i64::MAX);
+        let grant = parse_grant(200, &huge, 1_000).unwrap();
+        assert_eq!(grant.expires_at, 1_000 + MAX_EXPIRES_IN_SECS * 1000);
+
+        let negative = r#"{"access_token":"tok","expires_in":-60}"#;
+        let grant = parse_grant(200, negative, 5_000).unwrap();
+        assert_eq!(grant.expires_at, 5_000);
+
+        let overflow = parse_grant(200, r#"{"access_token":"tok","expires_in":10}"#, i64::MAX);
+        assert!(matches!(overflow, Err(Error::Server(_))));
+    }
+}

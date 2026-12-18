@@ -52,7 +52,8 @@ pub async fn send_mail(access_token: &str, mime: &[u8]) -> Result<()> {
             .send(&body)
             .map_err(|error| Error::Network(error.to_string()))?;
         let status = response.status().as_u16();
-        let answer = response.body_mut().read_to_string().unwrap_or_default();
+        let answer =
+            crate::http::read_body(&mut response, crate::http::MAX_RESPONSE_BYTES).unwrap_or_default();
         Ok::<_, Error>((status, answer))
     })
     .await

@@ -112,7 +112,8 @@ fn fetch(url: &str) -> Option<String> {
         .timeout_global(Some(HTTP_TIMEOUT))
         .build()
         .into();
-    agent.get(url).call().ok()?.body_mut().read_to_string().ok()
+    let mut response = agent.get(url).call().ok()?;
+    http::read_body(&mut response, http::MAX_RESPONSE_BYTES).ok()
 }
 
 fn parse_autoconfig(

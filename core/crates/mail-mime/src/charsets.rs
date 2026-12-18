@@ -418,6 +418,9 @@ fn relabeled<'t>(text: &'t str, label_for: impl Fn(&str) -> Option<&'t str>) -> 
     let found = (7..bytes.len())
         .filter(|at| bytes[*at] == b'=' && bytes[at - 7..*at].eq_ignore_ascii_case(b"charset"));
     for at in found {
+        if at < copied {
+            continue;
+        }
         let start = at + 1;
         let value = text[start..].trim_start_matches('"');
         let start = text.len() - value.len();
@@ -511,3 +514,21 @@ fn with_charset(headers: &str, label: &str) -> String {
 #[cfg(test)]
 #[path = "../../../tests/mail_mime/charsets.rs"]
 mod tests;
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+
+    #[test]
+    fn relabeled_does_not_panic_on_overlapping_charset_matches() {
+        let result = relabeled("Content-Type: text/plain; charset=charset=foo", |_| {
+            Some("utf-8")
+        });
+        assert_eq!(result, "Content-Type: text/plain; charset=utf-8");
+
+        let parsed = parse(
+            b"From: a@example.com\r\nContent-Type: text/plain; charset=charset=gb2312\r\n\r\nhello",
+        );
+        assert!(parsed.is_some());
+    }
+}

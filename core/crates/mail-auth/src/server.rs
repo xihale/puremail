@@ -189,10 +189,7 @@ async fn send(
 
 fn read(mut response: ureq::http::Response<ureq::Body>) -> Result<(u16, String)> {
     let status = response.status().as_u16();
-    let body = response
-        .body_mut()
-        .read_to_string()
-        .map_err(|error| Error::Network(error.to_string()))?;
+    let body = crate::http::read_body(&mut response, crate::http::MAX_RESPONSE_BYTES)?;
     Ok((status, body))
 }
 

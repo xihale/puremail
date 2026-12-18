@@ -1,5 +1,21 @@
 use std::time::Duration;
 
+use mail_model::{Error, Result};
+
+pub(crate) const MAX_RESPONSE_BYTES: u64 = 512 * 1024;
+
+pub(crate) fn read_body(
+    response: &mut ureq::http::Response<ureq::Body>,
+    limit: u64,
+) -> Result<String> {
+    response
+        .body_mut()
+        .with_config()
+        .limit(limit)
+        .read_to_string()
+        .map_err(|error| Error::Network(error.to_string()))
+}
+
 pub(crate) fn agent(url: &str, timeout: Duration) -> ureq::Agent {
     let builder = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))

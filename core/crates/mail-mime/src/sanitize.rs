@@ -31,6 +31,7 @@ static SANITIZER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
             "figcaption",
             "mark",
         ])
+        .rm_tags(["meta"])
         .rm_clean_content_tags(["style"])
         .add_clean_content_tags(["title"])
         .add_generic_attributes([
@@ -54,7 +55,7 @@ static SANITIZER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
         .add_url_schemes(["cid", "data"])
         .url_relative(ammonia::UrlRelative::Deny)
         .link_rel(Some("noopener noreferrer"))
-        .attribute_filter(|_element, attribute, value| match attribute {
+        .attribute_filter(|element, attribute, value| match attribute {
             "style" => {
                 let sanitized = sanitize_css(value);
                 if sanitized.trim().is_empty() {
@@ -70,6 +71,23 @@ static SANITIZER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
                     Some(Cow::Borrowed(value))
                 }
             }
+            "src" => {
+                if has_data_scheme(value)
+                    && !(element == "img" && is_safe_raster_data_url(value))
+                {
+                    None
+                } else {
+                    Some(Cow::Borrowed(value))
+                }
+            }
+            "href" | "srcset" | "poster" | "action" | "formaction" | "cite" | "data"
+            | "longdesc" | "usemap" => {
+                if has_data_scheme(value) {
+                    None
+                } else {
+                    Some(Cow::Borrowed(value))
+                }
+            }
             _ => Some(Cow::Borrowed(value)),
         });
     builder
@@ -80,6 +98,39 @@ pub(crate) fn sanitize_html(raw_html: &str) -> String {
     post_process_html(&cleaned)
 }
 
+fn normalize_url_prefix(url: &str, max_chars: usize) -> String {
+    url.chars()
+        .skip_while(|c| c.is_ascii_whitespace() || c.is_control())
+        .filter(|c| !c.is_control())
+        .take(max_chars)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
+fn has_data_scheme(url: &str) -> bool {
+    normalize_url_prefix(url, 8).starts_with("data:")
+}
+
+fn is_safe_raster_data_url(url: &str) -> bool {
+    let normalized = normalize_url_prefix(url, 32);
+    let Some(rest) = normalized.strip_prefix("data:") else {
+        return false;
+    };
+    const SAFE_RASTER_MIMES: &[&str] = &[
+        "image/png",
+        "image/jpeg",
+        "image/jpg",
+        "image/gif",
+        "image/webp",
+        "image/bmp",
+        "image/avif",
+    ];
+    SAFE_RASTER_MIMES.iter().any(|mime| {
+        rest.strip_prefix(mime)
+            .is_some_and(|after| after.starts_with(';') || after.starts_with(','))
+    })
+}
+
 fn is_dangerous_background(value: &str) -> bool {
     let lower: String = value
         .chars()
@@ -87,6 +138,9 @@ fn is_dangerous_background(value: &str) -> bool {
         .map(|c| c.to_ascii_lowercase())
         .collect();
     let trimmed = lower.trim();
+    if trimmed.starts_with("data:") {
+        return !is_safe_raster_data_url(value);
+    }
     trimmed.starts_with("//")
         || trimmed.contains("http://")
         || trimmed.contains("https://")
@@ -95,13 +149,7 @@ fn is_dangerous_background(value: &str) -> bool {
 }
 
 fn is_dangerous_css_url(url: &str) -> bool {
-    let normalized: String = url
-        .chars()
-        .skip_while(|c| c.is_ascii_whitespace() || c.is_control())
-        .filter(|c| !c.is_control())
-        .take(32)
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
+    let normalized = normalize_url_prefix(url, 32);
 
     if normalized.starts_with("http:")
         || normalized.starts_with("https:")
@@ -112,15 +160,8 @@ fn is_dangerous_css_url(url: &str) -> bool {
         return true;
     }
 
-    if let Some(rest) = normalized.strip_prefix("data:") {
-        let is_safe_raster = rest.starts_with("image/png")
-            || rest.starts_with("image/jpeg")
-            || rest.starts_with("image/jpg")
-            || rest.starts_with("image/gif")
-            || rest.starts_with("image/webp")
-            || rest.starts_with("image/bmp")
-            || rest.starts_with("image/avif");
-        return !is_safe_raster;
+    if normalized.starts_with("data:") {
+        return !is_safe_raster_data_url(url);
     }
 
     false
@@ -202,6 +243,10 @@ pub(crate) fn sanitize_css(input: &str) -> String {
     let mut parser = Parser::new(&decommented);
     let mut out = String::with_capacity(decommented.len());
     sanitize_css_tokens(&mut parser, &mut out);
+    // Escape `<` so unescaped CSS sequences (e.g. `\3c /style\3e`) cannot close `<style>` in HTML.
+    if out.contains('<') {
+        out = out.replace('<', "\\3c ");
+    }
     out
 }
 
@@ -295,6 +340,28 @@ fn sanitize_css_tokens(parser: &mut Parser<'_>, out: &mut String) {
                 }
             }
 
+            // 6b. Filter URL-bearing CSS functions (`image-set`, `-webkit-image-set`, `image`, `src`).
+            Token::Function(ref name)
+                if name.eq_ignore_ascii_case("image-set")
+                    || name.eq_ignore_ascii_case("-webkit-image-set")
+                    || name.eq_ignore_ascii_case("image")
+                    || name.eq_ignore_ascii_case("src") =>
+            {
+                let mut nested_out = String::new();
+                let mut has_dangerous_url = false;
+                let _ = parser.parse_nested_block(|nested| {
+                    sanitize_url_function_tokens(nested, &mut nested_out, &mut has_dangerous_url);
+                    Ok::<_, ParseError<()>>(())
+                });
+                if has_dangerous_url {
+                    out.push_str("none");
+                } else {
+                    let _ = token.to_css(out);
+                    out.push_str(&nested_out);
+                    out.push(')');
+                }
+            }
+
             // 7. Filter unquoted `url(...)` tokens.
             Token::UnquotedUrl(ref url) => {
                 if is_dangerous_css_url(url) {
@@ -339,6 +406,89 @@ fn sanitize_css_tokens(parser: &mut Parser<'_>, out: &mut String) {
                 out.push(closing);
             }
 
+            _ => {
+                let _ = token.to_css(out);
+            }
+        }
+    }
+}
+
+fn sanitize_url_function_tokens(
+    parser: &mut Parser<'_>,
+    out: &mut String,
+    has_dangerous_url: &mut bool,
+) {
+    while let Ok(tok) = parser.next_including_whitespace_and_comments() {
+        let token = tok.clone();
+        match token {
+            Token::Comment(_) => {}
+            Token::QuotedString(ref s) => {
+                if is_dangerous_css_url(s) {
+                    *has_dangerous_url = true;
+                } else {
+                    let _ = token.to_css(out);
+                }
+            }
+            Token::UnquotedUrl(ref url) => {
+                if is_dangerous_css_url(url) {
+                    *has_dangerous_url = true;
+                } else {
+                    let _ = token.to_css(out);
+                }
+            }
+            Token::BadUrl(_) | Token::BadString(_) => {
+                *has_dangerous_url = true;
+            }
+            Token::Function(ref name) if name.eq_ignore_ascii_case("url") => {
+                let url_res: Result<Option<String>, ParseError<()>> =
+                    parser.parse_nested_block(|nested| {
+                        let mut found: Option<String> = None;
+                        while let Ok(tok) = nested.next() {
+                            match tok {
+                                Token::QuotedString(s) | Token::UnquotedUrl(s)
+                                    if found.is_none() =>
+                                {
+                                    found = Some(s.as_ref().to_owned());
+                                }
+                                _ => return Ok(None),
+                            }
+                        }
+                        Ok(found)
+                    });
+                match url_res {
+                    Ok(Some(url)) if !is_dangerous_css_url(&url) => {
+                        out.push_str("url(");
+                        let _ = Token::QuotedString(url.into()).to_css(out);
+                        out.push(')');
+                    }
+                    _ => *has_dangerous_url = true,
+                }
+            }
+            Token::Function(ref name) if name.eq_ignore_ascii_case("type") => {
+                let _ = token.to_css(out);
+                let _ = parser.parse_nested_block(|nested| {
+                    sanitize_css_tokens(nested, out);
+                    Ok::<_, ParseError<()>>(())
+                });
+                out.push(')');
+            }
+            Token::Function(_)
+            | Token::ParenthesisBlock
+            | Token::SquareBracketBlock
+            | Token::CurlyBracketBlock => {
+                let _ = token.to_css(out);
+                let closing = match token {
+                    Token::Function(_) | Token::ParenthesisBlock => ')',
+                    Token::SquareBracketBlock => ']',
+                    Token::CurlyBracketBlock => '}',
+                    _ => unreachable!(),
+                };
+                let _ = parser.parse_nested_block(|nested| {
+                    sanitize_url_function_tokens(nested, out, has_dangerous_url);
+                    Ok::<_, ParseError<()>>(())
+                });
+                out.push(closing);
+            }
             _ => {
                 let _ = token.to_css(out);
             }
@@ -419,6 +569,9 @@ impl TokenSink for HtmlPostProcessor {
                         state.in_style = true;
                         write_start_tag(&mut state.style_open_tag, &tag);
                         return TokenSinkResult::RawData(states::RawKind::Rawtext);
+                    }
+                    if (&*tag.name).eq_ignore_ascii_case("meta") {
+                        return TokenSinkResult::Continue;
                     }
                     if &*tag.name == "img" && is_remote_tracking_pixel(&tag.attrs) {
                         return TokenSinkResult::Continue;
@@ -815,5 +968,61 @@ mod tests {
         assert!(!html.to_ascii_lowercase().contains("cid:"));
         assert_eq!(html.matches("data:image/").count(), 2);
         assert!(body.attachments.is_empty());
+    }
+
+    #[test]
+    fn css_escape_cannot_break_out_of_style_tag() {
+        let body = render_html(
+            r#"<style>p { content: "\3c /style\3e <script>alert(1)</script>"; }</style><p>Safe</p>"#,
+        );
+        let html = body.html.unwrap();
+        let lower = html.to_ascii_lowercase();
+        assert_eq!(lower.matches("</style>").count(), 1, "unexpected </style> in: {html}");
+        assert!(!lower.contains("<script"), "script tag leaked in: {html}");
+        assert!(html.contains("<p>Safe</p>"));
+    }
+
+    #[test]
+    fn meta_refresh_tags_are_stripped() {
+        let body = render_html(
+            r#"<meta http-equiv="refresh" content="0;url=https://evil.example"><p>Hello</p>"#,
+        );
+        let html = body.html.unwrap();
+        assert!(!html.to_ascii_lowercase().contains("<meta"));
+        assert!(!html.contains("evil.example"));
+        assert!(html.contains("<p>Hello</p>"));
+    }
+
+    #[test]
+    fn css_image_set_and_url_functions_are_blocked() {
+        let body = render_html(
+            r#"<style>
+                .a { background-image: image-set("https://track.example/a.png" 1x, "https://track.example/b.png" 2x); }
+                .b { background-image: -webkit-image-set(url("https://track.example/c.png") 1x); }
+                .c { background-image: image("https://track.example/d.png"); }
+                .d { background-image: image-set("data:image/svg+xml,<svg onload=alert(1)>" 1x); }
+                .safe { background-image: image-set("data:image/png;base64,AAAA" type("image/png") 1x); color: #111; }
+            </style><p>Body</p>"#,
+        );
+        let html = body.html.unwrap();
+        assert!(!html.contains("track.example"), "remote URL leaked in: {html}");
+        assert!(!html.contains("svg+xml"), "svg data URI leaked in: {html}");
+        assert!(html.contains("data:image/png;base64,AAAA"), "safe image-set dropped in: {html}");
+        assert!(html.contains("color: #111"));
+        assert!(!body.has_remote_content);
+    }
+
+    #[test]
+    fn html_data_uris_are_restricted_to_safe_raster_images() {
+        let body = render_html(
+            r#"<a href="data:text/html,<script>alert(1)</script>">Click</a>
+               <img src="data:image/svg+xml,<svg onload=alert(1)>">
+               <table background="data:image/svg+xml,<svg/>"><tr><td>T</td></tr></table>
+               <img src="data:image/png;base64,AAAA" width="10" height="10">"#,
+        );
+        let html = body.html.unwrap();
+        assert!(!html.contains("data:text/html"), "data:text/html leaked in: {html}");
+        assert!(!html.contains("svg+xml"), "data:image/svg+xml leaked in: {html}");
+        assert!(html.contains("data:image/png;base64,AAAA"));
     }
 }

@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -789,6 +790,9 @@ impl ImapConnection {
     }
 
     pub async fn move_messages(&mut self, uids: &[u32], target: &str) -> Result<()> {
+        if uids.is_empty() {
+            return Ok(());
+        }
         let set = uid_set(uids);
         if self.capabilities.move_command {
             return timed(self.session.uid_mv(&set, target)).await;
@@ -798,21 +802,7 @@ impl ImapConnection {
     }
 
     pub async fn delete_messages(&mut self, uids: &[u32]) -> Result<()> {
-        self.store_flags(uids, true, &["\\Deleted"]).await?;
-        let set = uid_set(uids);
-        if self.capabilities.uidplus {
-            timed(async {
-                self.session
-                    .uid_expunge(&set)
-                    .await?
-                    .try_collect::<Vec<_>>()
-                    .await
-            })
-            .await?;
-        } else {
-            timed(async { self.session.expunge().await?.try_collect::<Vec<_>>().await }).await?;
-        }
-        Ok(())
+        delete_messages_on_session(&mut self.session, &self.capabilities, uids).await
     }
 
     pub async fn create_mailbox(&mut self, remote_name: &str) -> Result<()> {
@@ -932,6 +922,41 @@ where
     Ok(uids)
 }
 
+async fn delete_messages_on_session<T>(
+    session: &mut async_imap::Session<T>,
+    capabilities: &Capabilities,
+    uids: &[u32],
+) -> Result<()>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
+{
+    if uids.is_empty() {
+        return Ok(());
+    }
+    let set = uid_set(uids);
+    timed(async {
+        session
+            .uid_store(&set, "+FLAGS.SILENT (\\Deleted)")
+            .await?
+            .try_collect::<Vec<_>>()
+            .await
+    })
+    .await?;
+    // Only expunge targeted UIDs when UIDPLUS is supported; never send a blind
+    // mailbox-wide EXPUNGE that could permanently wipe unrelated \Deleted messages.
+    if capabilities.uidplus {
+        timed(async {
+            session
+                .uid_expunge(&set)
+                .await?
+                .try_collect::<Vec<_>>()
+                .await
+        })
+        .await?;
+    }
+    Ok(())
+}
+
 async fn fetch_summaries_with_preview<T>(
     session: &mut async_imap::Session<T>,
     uids: &[u32],
@@ -954,7 +979,9 @@ where
             uid_set(uids)
         ))
         .await?;
-    let mut summaries = Vec::new();
+    let requested_uids: HashSet<u32> = uids.iter().copied().collect();
+    let mut summary_indices: HashMap<u32, usize> = HashMap::with_capacity(uids.len());
+    let mut summaries = Vec::with_capacity(uids.len());
     loop {
         let response = session
             .read_response()
@@ -962,7 +989,13 @@ where
             .ok_or(ImapError::ConnectionLost)?;
         match response.parsed() {
             Response::Fetch(_, attributes) => {
-                add_to_summaries(&mut summaries, uids, attributes, response.borrow_owner());
+                add_to_summaries(
+                    &mut summaries,
+                    &mut summary_indices,
+                    &requested_uids,
+                    attributes,
+                    response.borrow_owner(),
+                );
             }
             Response::Done {
                 tag: done,
@@ -987,7 +1020,8 @@ where
 
 fn add_to_summaries(
     summaries: &mut Vec<FetchedSummary>,
-    uids: &[u32],
+    summary_indices: &mut HashMap<u32, usize>,
+    requested_uids: &HashSet<u32>,
     attributes: &[async_imap::imap_proto::AttributeValue<'_>],
     raw: &[u8],
 ) {
@@ -999,25 +1033,23 @@ fn add_to_summaries(
     }) else {
         return;
     };
-    if !uids.contains(&uid) {
+    if !requested_uids.contains(&uid) {
         return;
     }
-    let index = match summaries.iter().position(|summary| summary.uid == uid) {
-        Some(index) => index,
-        None => {
-            summaries.push(FetchedSummary {
-                uid,
-                flags: Flags::default(),
-                internal_date: None,
-                size: 0,
-                header: Vec::new(),
-                text: Vec::new(),
-                preview: None,
-                has_attachment: None,
-            });
-            summaries.len() - 1
-        }
-    };
+    let index = *summary_indices.entry(uid).or_insert_with(|| {
+        let index = summaries.len();
+        summaries.push(FetchedSummary {
+            uid,
+            flags: Flags::default(),
+            internal_date: None,
+            size: 0,
+            header: Vec::new(),
+            text: Vec::new(),
+            preview: None,
+            has_attachment: None,
+        });
+        index
+    });
     let summary = &mut summaries[index];
     if let Some(preview) = preview_in(raw) {
         summary.preview = Some(preview);
@@ -1315,3 +1347,124 @@ where
 #[cfg(test)]
 #[path = "../../../tests/proto_imap/lib.rs"]
 mod tests;
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    async fn run_mock_delete(uidplus: bool) -> Vec<String> {
+        let (client_stream, server_stream) = tokio::io::duplex(4096);
+        let server = tokio::spawn(async move {
+            let (read_half, mut write_half) = tokio::io::split(server_stream);
+            let mut reader = BufReader::new(read_half);
+            write_half
+                .write_all(b"* OK ready\r\n")
+                .await
+                .unwrap();
+            let mut commands = Vec::new();
+            let mut line = String::new();
+            loop {
+                line.clear();
+                let n = reader.read_line(&mut line).await.unwrap();
+                if n == 0 {
+                    break;
+                }
+                let trimmed = line.trim().to_owned();
+                let tag = trimmed.split_whitespace().next().unwrap_or("A0").to_owned();
+                commands.push(trimmed);
+                write_half
+                    .write_all(format!("{tag} OK done\r\n").as_bytes())
+                    .await
+                    .unwrap();
+            }
+            commands
+        });
+
+        let client = async_imap::Client::new(client_stream);
+        let mut session = client.login("user", "pass").await.unwrap();
+        let caps = Capabilities {
+            uidplus,
+            ..Capabilities::default()
+        };
+        delete_messages_on_session(&mut session, &caps, &[10, 20])
+            .await
+            .unwrap();
+        drop(session);
+        server.await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn delete_messages_without_uidplus_never_sends_blind_expunge() {
+        let commands = run_mock_delete(false).await;
+        assert!(
+            commands
+                .iter()
+                .any(|cmd| cmd.contains("UID STORE 10,20 +FLAGS.SILENT (\\Deleted)")),
+            "expected UID STORE \\Deleted in {commands:?}"
+        );
+        assert!(
+            !commands
+                .iter()
+                .any(|cmd| cmd.to_ascii_uppercase().contains("EXPUNGE")),
+            "blind EXPUNGE must not be sent without UIDPLUS: {commands:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn delete_messages_with_uidplus_sends_uid_expunge() {
+        let commands = run_mock_delete(true).await;
+        assert!(
+            commands
+                .iter()
+                .any(|cmd| cmd.contains("UID EXPUNGE 10,20")),
+            "expected UID EXPUNGE in {commands:?}"
+        );
+    }
+
+    #[test]
+    fn add_to_summaries_merges_and_filters_using_hash_lookups() {
+        use async_imap::imap_proto::AttributeValue;
+
+        let requested: HashSet<u32> = [1, 2].into_iter().collect();
+        let mut indices = HashMap::new();
+        let mut summaries = Vec::new();
+
+        add_to_summaries(
+            &mut summaries,
+            &mut indices,
+            &requested,
+            &[AttributeValue::Uid(99), AttributeValue::Rfc822Size(500)],
+            b"",
+        );
+        assert!(summaries.is_empty());
+
+        add_to_summaries(
+            &mut summaries,
+            &mut indices,
+            &requested,
+            &[AttributeValue::Uid(2), AttributeValue::Rfc822Size(123)],
+            b"",
+        );
+        add_to_summaries(
+            &mut summaries,
+            &mut indices,
+            &requested,
+            &[AttributeValue::Uid(2), AttributeValue::Rfc822Size(456)],
+            b"",
+        );
+        add_to_summaries(
+            &mut summaries,
+            &mut indices,
+            &requested,
+            &[AttributeValue::Uid(1), AttributeValue::Rfc822Size(789)],
+            b"",
+        );
+
+        assert_eq!(summaries.len(), 2);
+        assert_eq!(summaries[0].uid, 2);
+        assert_eq!(summaries[0].size, 456);
+        assert_eq!(summaries[1].uid, 1);
+        assert_eq!(summaries[1].size, 789);
+    }
+}

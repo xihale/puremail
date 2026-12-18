@@ -168,10 +168,12 @@ pub fn with_bcc_header(raw: &[u8], recipients: &[String]) -> Vec<u8> {
                 .collect()
         })
         .unwrap_or_default();
-    let hidden: Vec<&str> = recipients
+    let hidden: Vec<String> = recipients
         .iter()
-        .filter(|recipient| !visible.contains(&recipient.to_lowercase()))
-        .map(String::as_str)
+        .filter(|recipient| !recipient.chars().any(char::is_control))
+        .filter_map(|recipient| recipient.trim().parse::<lettre::Address>().ok())
+        .map(|address| address.to_string())
+        .filter(|address| !visible.contains(&address.to_lowercase()))
         .collect();
     if hidden.is_empty() {
         return raw.to_vec();
@@ -324,7 +326,8 @@ fn embed_inline_images(
         }
         let decoded = part.decoded();
         let (mime_type, bytes) = match readable_png(&decoded) {
-            Some(png) => ("image/png".to_owned(), png),
+            Some(png) if png.len() <= INLINE_IMAGE_LIMIT => ("image/png".to_owned(), png),
+            Some(_) => continue,
             None => (
                 format!("image/{}", content_type.subtype().unwrap_or("png")),
                 decoded.into_owned(),
@@ -648,3 +651,33 @@ fn mailbox(address: &Address) -> Result<LettreMailbox> {
 #[cfg(test)]
 #[path = "../../../tests/mail_mime/lib.rs"]
 mod tests;
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+
+    #[test]
+    fn with_bcc_header_rejects_crlf_and_control_char_injection() {
+        let raw = b"From: a@example.com\r\nTo: to@example.com\r\nSubject: Hi\r\n\r\nBody";
+        let recipients = vec![
+            "to@example.com".to_owned(),
+            "evil@example.com\r\nX-Injected: yes\r\n\r\nPwned".to_owned(),
+            "bad\naddr@example.com".to_owned(),
+            "null\0@example.com".to_owned(),
+            "not-an-email".to_owned(),
+            "bcc@example.com".to_owned(),
+        ];
+        let result = String::from_utf8(with_bcc_header(raw, &recipients)).unwrap();
+        assert!(result.starts_with("Bcc: bcc@example.com\r\n"));
+        assert!(!result.contains("X-Injected"));
+        assert!(!result.contains("evil@example.com"));
+        assert!(!result.contains("not-an-email"));
+    }
+
+    #[test]
+    fn with_bcc_header_returns_original_when_all_hidden_recipients_invalid() {
+        let raw = b"From: a@example.com\r\nTo: to@example.com\r\n\r\nBody";
+        let recipients = vec!["evil@example.com\r\nSubject: Spoof".to_owned()];
+        assert_eq!(with_bcc_header(raw, &recipients), raw);
+    }
+}
