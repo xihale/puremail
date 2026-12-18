@@ -9,6 +9,7 @@ import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.security.KeyStore
+import java.security.SecureRandom
 import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -45,14 +46,35 @@ interface SecretStore {
     }
 
     fun getPushRelayToken(): String? = get(PUSH_RELAY_TOKEN_KEY)
-    fun putPushRelayToken(token: String) {
-        if (token.isBlank()) delete(PUSH_RELAY_TOKEN_KEY) else put(PUSH_RELAY_TOKEN_KEY, token.trim())
+
+    fun getUnifiedPushInstanceToken(): String? =
+        get(UNIFIED_PUSH_INSTANCE_TOKEN_KEY)?.takeIf { it.isNotBlank() && it != FORBIDDEN_DEFAULT_UP_TOKEN }
+
+    fun getOrCreateUnifiedPushInstanceToken(): String {
+        getUnifiedPushInstanceToken()?.let { return it }
+        val generated = generateRandomInstanceToken()
+        put(UNIFIED_PUSH_INSTANCE_TOKEN_KEY, generated)
+        return generated
     }
-    fun deletePushRelayToken() = delete(PUSH_RELAY_TOKEN_KEY)
 
     companion object {
         const val PUSH_RELAY_TOKEN_KEY = "push_relay_bearer_token"
+        const val UNIFIED_PUSH_INSTANCE_TOKEN_KEY = "unified_push_instance_token"
+        private const val FORBIDDEN_DEFAULT_UP_TOKEN = "puremail-default"
+        private val secureRandom = SecureRandom()
+
         fun smtpKey(accountId: String): String = "$accountId-smtp"
+
+        internal fun generateRandomInstanceToken(): String {
+            val bytes = ByteArray(32)
+            secureRandom.nextBytes(bytes)
+            val hex = StringBuilder(bytes.size * 2)
+            for (b in bytes) {
+                hex.append(Character.forDigit((b.toInt() shr 4) and 0xF, 16))
+                hex.append(Character.forDigit(b.toInt() and 0xF, 16))
+            }
+            return hex.toString()
+        }
     }
 }
 
@@ -95,16 +117,33 @@ class AndroidKeystoreSecretStore(
                     Log.w(TAG, "Master key unavailable when reading secret; not caching as absent")
                     return@synchronized null
                 }
-                val payload = Base64.decode(encoded, Base64.NO_WRAP)
-                if (payload.size <= GCM_IV_LENGTH) {
-                    Log.w(TAG, "Malformed encrypted payload for secret; not caching as absent")
-                    return@synchronized null
+                val aad = buildAad(keyAlias, key)
+                if (encoded.startsWith(AAD_PREFIX)) {
+                    decryptEntry(
+                        encoded = encoded,
+                        secretKey = secretKey,
+                        aad = aad,
+                    ) ?: run {
+                        Log.w(TAG, "Malformed encrypted payload for secret; not caching as absent")
+                        return@synchronized null
+                    }
+                } else {
+                    val legacyPlaintext = decryptLegacyEntry(
+                        encoded = encoded,
+                        secretKey = secretKey,
+                    ) ?: run {
+                        Log.w(TAG, "Malformed legacy encrypted payload for secret; not caching as absent")
+                        return@synchronized null
+                    }
+                    val migrated = encryptEntry(
+                        plaintext = legacyPlaintext,
+                        secretKey = secretKey,
+                        aad = aad,
+                    )
+                    prefs.edit().putString(key, migrated).apply()
+                    Log.i(TAG, "Migrated legacy v1 secret entry to v2 AAD format")
+                    legacyPlaintext
                 }
-                val iv = payload.copyOfRange(0, GCM_IV_LENGTH)
-                val cipherText = payload.copyOfRange(GCM_IV_LENGTH, payload.size)
-                val cipher = Cipher.getInstance(TRANSFORMATION)
-                cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
-                String(cipher.doFinal(cipherText), Charsets.UTF_8)
             } catch (e: Exception) {
                 Log.w(TAG, "Keystore decryption failed; not caching as absent", e)
                 return@synchronized null
@@ -116,14 +155,11 @@ class AndroidKeystoreSecretStore(
 
     override fun put(key: String, value: String) {
         synchronized(ioLock) {
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
-            val iv = cipher.iv
-            val cipherText = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
-            val payload = ByteArray(iv.size + cipherText.size)
-            System.arraycopy(iv, 0, payload, 0, iv.size)
-            System.arraycopy(cipherText, 0, payload, iv.size, cipherText.size)
-            val encoded = Base64.encodeToString(payload, Base64.NO_WRAP)
+            val encoded = encryptEntry(
+                plaintext = value,
+                secretKey = getOrCreateSecretKey(),
+                aad = buildAad(keyAlias, key),
+            )
             prefs.edit().putString(key, encoded).apply()
             cache[key] = value
         }
@@ -186,6 +222,61 @@ class AndroidKeystoreSecretStore(
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val GCM_IV_LENGTH = 12
         private const val GCM_TAG_BITS = 128
+        private const val GCM_TAG_BYTES = GCM_TAG_BITS / 8
+        internal const val AAD_PREFIX = "v2:"
+
+        internal fun buildAad(keyAlias: String, entryKey: String): ByteArray =
+            "$keyAlias:$entryKey".toByteArray(Charsets.UTF_8)
+
+        internal fun encryptEntry(
+            plaintext: String,
+            secretKey: SecretKey,
+            aad: ByteArray,
+            base64Encode: (ByteArray) -> String = { Base64.encodeToString(it, Base64.NO_WRAP) },
+        ): String {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, secretKey)
+            cipher.updateAAD(aad)
+            val iv = cipher.iv
+            val cipherText = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+            val payload = ByteArray(iv.size + cipherText.size)
+            System.arraycopy(iv, 0, payload, 0, iv.size)
+            System.arraycopy(cipherText, 0, payload, iv.size, cipherText.size)
+            return AAD_PREFIX + base64Encode(payload)
+        }
+
+        internal fun decryptEntry(
+            encoded: String,
+            secretKey: SecretKey,
+            aad: ByteArray,
+            base64Decode: (String) -> ByteArray = { Base64.decode(it, Base64.NO_WRAP) },
+        ): String? {
+            if (!encoded.startsWith(AAD_PREFIX)) return null
+            val rawBase64 = encoded.removePrefix(AAD_PREFIX)
+            val payload = base64Decode(rawBase64)
+            if (payload.size < GCM_IV_LENGTH + GCM_TAG_BYTES) return null
+            val iv = payload.copyOfRange(0, GCM_IV_LENGTH)
+            val cipherText = payload.copyOfRange(GCM_IV_LENGTH, payload.size)
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+            cipher.updateAAD(aad)
+            return String(cipher.doFinal(cipherText), Charsets.UTF_8)
+        }
+
+        internal fun decryptLegacyEntry(
+            encoded: String,
+            secretKey: SecretKey,
+            base64Decode: (String) -> ByteArray = { Base64.decode(it, Base64.NO_WRAP) },
+        ): String? {
+            if (encoded.startsWith(AAD_PREFIX)) return null
+            val payload = base64Decode(encoded)
+            if (payload.size < GCM_IV_LENGTH + GCM_TAG_BYTES) return null
+            val iv = payload.copyOfRange(0, GCM_IV_LENGTH)
+            val cipherText = payload.copyOfRange(GCM_IV_LENGTH, payload.size)
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
+            return String(cipher.doFinal(cipherText), Charsets.UTF_8)
+        }
     }
 }
 
