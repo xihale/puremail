@@ -1,8 +1,10 @@
 package top.xihale.puremail.security
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.xihale.puremail.shouldSecureWindow
 
 class AppLockManagerTest {
 
@@ -73,5 +75,56 @@ class AppLockManagerTest {
 
         manager.onAppForegrounded(enabled = false, timeoutSeconds = 0)
         assertFalse(manager.isLocked.value)
+    }
+
+    @Test
+    fun initialStateIsFailClosedBeforeSettingsLoad() {
+        val manager = AppLockManager(clockMs = { 1_000L })
+        assertTrue(manager.isLocked.value)
+    }
+
+    @Test
+    fun disabledStateDoesNotBypassSubsequentColdStartLock() {
+        val manager = AppLockManager(clockMs = { 1_000L })
+
+        manager.onAppForegrounded(enabled = false, timeoutSeconds = 0)
+        assertFalse(manager.isLocked.value)
+
+        // Enabling lock without an explicit unlock() must lock immediately.
+        manager.onAppForegrounded(enabled = true, timeoutSeconds = 300)
+        assertTrue(manager.isLocked.value)
+    }
+
+    @Test
+    fun onLockedCallbackInvokedWhenTransitioningToLocked() {
+        var nowMs = 1_000L
+        var lockEvents = 0
+        val manager = AppLockManager(
+            clockMs = { nowMs },
+            onLocked = { lockEvents += 1 },
+        )
+
+        // Already fail-closed locked -> lockNow() does not duplicate callback.
+        manager.lockNow()
+        assertEquals(0, lockEvents)
+
+        manager.unlock()
+        manager.lockNow()
+        assertEquals(1, lockEvents)
+
+        manager.unlock()
+        manager.onAppBackgrounded()
+        nowMs += 60_000L
+        manager.onAppForegrounded(enabled = true, timeoutSeconds = 60)
+        assertTrue(manager.isLocked.value)
+        assertEquals(2, lockEvents)
+    }
+
+    @Test
+    fun shouldSecureWindowAppliesFlagWhileLoadingOrWhenAppLockEnabled() {
+        assertTrue(shouldSecureWindow(settingsLoaded = false, appLockEnabled = false, hideAppInRecents = false))
+        assertTrue(shouldSecureWindow(settingsLoaded = true, appLockEnabled = true, hideAppInRecents = false))
+        assertTrue(shouldSecureWindow(settingsLoaded = true, appLockEnabled = false, hideAppInRecents = true))
+        assertFalse(shouldSecureWindow(settingsLoaded = true, appLockEnabled = false, hideAppInRecents = false))
     }
 }

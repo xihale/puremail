@@ -2,6 +2,7 @@ package top.xihale.puremail.push
 
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -110,5 +111,23 @@ class PushRelayClientTest {
         assertEquals(993, payloads[0].imapPort)
         assertEquals("tls", payloads[0].imapTls)
         assertEquals("app-pass-123", payloads[0].password)
+    }
+
+    @Test
+    fun `PushRelayAccountPayload toString redacts password`() {
+        val payload = PushRelayAccountPayload(
+            id = "acc-1",
+            email = "me@example.com",
+            imapHost = "imap.example.com",
+            imapPort = 993,
+            imapTls = "tls",
+            username = "me@example.com",
+            password = "super-secret-password-999",
+        )
+
+        val rendered = payload.toString()
+        assertFalse(rendered.contains("super-secret-password-999"))
+        assertTrue(rendered.contains("password=[REDACTED]"))
+        assertTrue(rendered.contains("imap.example.com"))
     }
 }

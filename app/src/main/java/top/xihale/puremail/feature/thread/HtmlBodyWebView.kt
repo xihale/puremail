@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -44,7 +45,10 @@ import java.io.ByteArrayInputStream
 import java.util.Locale
 
 private val MIN_INITIAL_HEIGHT_DP = 96.dp
-private val MIN_MEASURED_HEIGHT_DP = 48.dp
+internal const val MIN_MEASURED_HEIGHT_CSS_PX = 48
+internal const val MAX_MEASURED_HEIGHT_CSS_PX = 20_000
+private val MIN_MEASURED_HEIGHT_DP = MIN_MEASURED_HEIGHT_CSS_PX.dp
+private val MAX_MEASURED_HEIGHT_DP = MAX_MEASURED_HEIGHT_CSS_PX.dp
 private const val READY_FALLBACK_DELAY_MS = 350L
 private const val FADE_IN_DURATION_MS = 120
 private const val MAX_MOBILE_HORIZONTAL_PADDING_PX = 20
@@ -121,7 +125,7 @@ fun HtmlBodyWebView(
     val containerBgColor = if (forceLightMode) Color.White else surfaceColor
     val webViewBgColorArgb = if (forceLightMode) AndroidColor.WHITE else surfaceColor.toArgb()
 
-    var pendingSuspiciousUrl by remember { mutableStateOf<String?>(null) }
+    var pendingSuspiciousLink by remember { mutableStateOf<Pair<String?, String>?>(null) }
 
     val renderKey = remember(
         html,
@@ -159,9 +163,7 @@ fun HtmlBodyWebView(
     val currentOnReady by rememberUpdatedState(newValue = { isReady = true })
     val currentOnContentHeightChanged by rememberUpdatedState(
         newValue = { heightCssPx: Int ->
-            val targetDp = heightCssPx
-                .dp
-                .coerceAtLeast(MIN_MEASURED_HEIGHT_DP)
+            val targetDp = clampMeasuredHeightDp(heightCssPx)
             if (contentHeightDp != targetDp) {
                 contentHeightDp = targetDp
             }
@@ -262,8 +264,17 @@ fun HtmlBodyWebView(
                                 val url = request.url?.toString()
                                 if (shouldHandleExternalNavigation(url = url, hasGesture = request.hasGesture())) {
                                     val targetUrl = url!!
-                                    if (HtmlSafetyPolicy.isSuspiciousLink(displayText = null, href = targetUrl)) {
-                                        pendingSuspiciousUrl = targetUrl
+                                    val autoView = view as? AutoSizingWebView
+                                    if (autoView != null) {
+                                        autoView.resolveClickedLinkDisplayText(targetUrl) { displayText ->
+                                            if (HtmlSafetyPolicy.isSuspiciousLink(displayText = displayText, href = targetUrl)) {
+                                                pendingSuspiciousLink = displayText to targetUrl
+                                            } else {
+                                                openExternalUrl(view.context, targetUrl)
+                                            }
+                                        }
+                                    } else if (HtmlSafetyPolicy.isSuspiciousLink(displayText = null, href = targetUrl)) {
+                                        pendingSuspiciousLink = null to targetUrl
                                     } else {
                                         openExternalUrl(view.context, targetUrl)
                                     }
@@ -342,16 +353,17 @@ fun HtmlBodyWebView(
         )
     }
 
-    val suspiciousUrl = pendingSuspiciousUrl
-    if (suspiciousUrl != null) {
+    val suspiciousLink = pendingSuspiciousLink
+    if (suspiciousLink != null) {
+        val (displayText, suspiciousUrl) = suspiciousLink
         SuspiciousLinkDialog(
-            displayText = null,
+            displayText = displayText,
             targetUrl = suspiciousUrl,
             onConfirm = {
-                pendingSuspiciousUrl = null
+                pendingSuspiciousLink = null
                 openExternalUrl(context, suspiciousUrl)
             },
-            onDismiss = { pendingSuspiciousUrl = null },
+            onDismiss = { pendingSuspiciousLink = null },
         )
     }
 }
@@ -472,6 +484,18 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
         }
     }
 
+    fun resolveClickedLinkDisplayText(targetUrl: String, onResolved: (String?) -> Unit) {
+        if (!isInitialized || isDestroyed) {
+            onResolved(null)
+            return
+        }
+        val expectedGen = loadGeneration
+        evaluateJavascript(buildResolveClickedLinkTextJs(targetUrl)) { rawResult ->
+            if (isDestroyed || expectedGen != loadGeneration) return@evaluateJavascript
+            onResolved(parseJsStringResult(rawResult))
+        }
+    }
+
     fun syncContentHeight() {
         if (!isInitialized || isDestroyed) return
         val expectedGen = loadGeneration
@@ -521,10 +545,138 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
 internal fun shouldHandleExternalNavigation(url: String?, hasGesture: Boolean): Boolean =
     hasGesture && !url.isNullOrBlank() && HtmlSafetyPolicy.isAllowedExternalScheme(url)
 
+internal fun clampMeasuredHeightDp(heightCssPx: Int): Dp =
+    heightCssPx.dp.coerceIn(MIN_MEASURED_HEIGHT_DP, MAX_MEASURED_HEIGHT_DP)
+
 internal fun parseMeasuredCssHeight(rawJsResult: String?): Int {
     if (rawJsResult.isNullOrBlank() || rawJsResult == "null" || rawJsResult == "undefined") return 0
     val cleaned = rawJsResult.trim().trim('"')
-    return cleaned.toDoubleOrNull()?.let { kotlin.math.ceil(it).toInt() }?.coerceAtLeast(0) ?: 0
+    val parsed = cleaned.toDoubleOrNull() ?: return 0
+    if (!parsed.isFinite() || parsed <= 0.0) return 0
+    return kotlin.math.ceil(parsed)
+        .coerceAtMost(MAX_MEASURED_HEIGHT_CSS_PX.toDouble())
+        .toInt()
+}
+
+internal fun quoteJsString(value: String): String = buildString(value.length + 2) {
+    append('"')
+    for (ch in value) {
+        when (ch) {
+            '\\' -> append("\\\\")
+            '"' -> append("\\\"")
+            '\n' -> append("\\n")
+            '\r' -> append("\\r")
+            '\t' -> append("\\t")
+            '\u2028' -> append("\\u2028")
+            '\u2029' -> append("\\u2029")
+            else -> if (ch.code < 0x20) {
+                append(String.format(Locale.US, "\\u%04x", ch.code))
+            } else {
+                append(ch)
+            }
+        }
+    }
+    append('"')
+}
+
+internal fun parseJsStringResult(rawJsResult: String?): String? {
+    if (rawJsResult.isNullOrBlank()) return null
+    val trimmed = rawJsResult.trim()
+    if (trimmed == "null" || trimmed == "undefined") return null
+    val unquoted = if (trimmed.length >= 2 && trimmed.first() == '"' && trimmed.last() == '"') {
+        val sb = StringBuilder(trimmed.length - 2)
+        var i = 1
+        val end = trimmed.length - 1
+        while (i < end) {
+            val c = trimmed[i]
+            if (c == '\\' && i + 1 < end) {
+                when (val next = trimmed[i + 1]) {
+                    '"' -> { sb.append('"'); i += 2 }
+                    '\\' -> { sb.append('\\'); i += 2 }
+                    '/' -> { sb.append('/'); i += 2 }
+                    'b' -> { sb.append('\b'); i += 2 }
+                    'f' -> { sb.append('\u000C'); i += 2 }
+                    'n' -> { sb.append('\n'); i += 2 }
+                    'r' -> { sb.append('\r'); i += 2 }
+                    't' -> { sb.append('\t'); i += 2 }
+                    'u' -> {
+                        if (i + 5 < end) {
+                            val code = trimmed.substring(i + 2, i + 6).toIntOrNull(16)
+                            if (code != null) {
+                                sb.append(code.toChar())
+                                i += 6
+                            } else {
+                                sb.append(next)
+                                i += 2
+                            }
+                        } else {
+                            sb.append(next)
+                            i += 2
+                        }
+                    }
+                    else -> { sb.append(next); i += 2 }
+                }
+            } else {
+                sb.append(c)
+                i += 1
+            }
+        }
+        sb.toString()
+    } else {
+        trimmed
+    }
+    return unquoted.trim().takeIf { it.isNotEmpty() }
+}
+
+internal fun buildResolveClickedLinkTextJs(targetUrl: String): String {
+    val quotedTarget = quoteJsString(targetUrl)
+    return """
+(function() {
+  var target = $quotedTarget;
+  var normalize = function(s) {
+    if (!s) return null;
+    var t = String(s).replace(/\s+/g, ' ').trim();
+    if (!t) return null;
+    return t.length > 512 ? t.slice(0, 512) : t;
+  };
+  var last = window.__omLastClickedLink;
+  window.__omLastClickedLink = null;
+  if (last && last.href === target) {
+    var lastText = normalize(last.text);
+    if (lastText) return lastText;
+  }
+  var active = document.activeElement;
+  while (active && active.nodeType === 1) {
+    if (active.tagName === 'A' && active.href === target) {
+      var activeText = normalize(active.textContent);
+      if (activeText) return activeText;
+      break;
+    }
+    active = active.parentElement;
+  }
+  var root = document.getElementById('puremail-body-root') || document.body;
+  if (root) {
+    var anchors = root.querySelectorAll('a[href]');
+    var matchedText = null;
+    var matchCount = 0;
+    for (var i = 0; i < anchors.length; i++) {
+      if (anchors[i].href === target) {
+        var candidate = normalize(anchors[i].textContent);
+        if (candidate) {
+          if (matchCount === 0) {
+            matchedText = candidate;
+          } else if (matchedText !== candidate) {
+            matchedText = null;
+          }
+          matchCount++;
+        }
+      }
+    }
+    if (matchedText) return matchedText;
+  }
+  return null;
+})();
+    """.trimIndent()
 }
 
 internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
@@ -611,9 +763,26 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
         a.classList.add('om-cta-btn');
       }
     }
+
+    // 4. Record clicked anchor textContent in capture phase (host-only under script-src 'none')
+    //    so shouldOverrideUrlLoading can run displayText <-> href phishing checks safely.
+    root.addEventListener('click', function(ev) {
+      var el = ev.target;
+      while (el && el !== root && el.nodeType === 1) {
+        if (el.tagName === 'A' && el.hasAttribute('href')) {
+          var txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+          window.__omLastClickedLink = {
+            href: el.href || '',
+            text: txt.length > 512 ? txt.slice(0, 512) : txt
+          };
+          break;
+        }
+        el = el.parentElement;
+      }
+    }, true);
   }
 
-  // 4. Measure intrinsic height of #puremail-body-root + body vertical padding (viewport-independent).
+  // 5. Measure intrinsic height of #puremail-body-root + body vertical padding (viewport-independent).
   var bodyCs = window.getComputedStyle(document.body);
   var padY = (parseFloat(bodyCs.paddingTop) || 0) + (parseFloat(bodyCs.paddingBottom) || 0);
   var rectHeight = root.getBoundingClientRect().height || 0;

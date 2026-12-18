@@ -49,8 +49,17 @@ class MainActivity : FragmentActivity() {
     private val container get() = (application as PureMailApp).container
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        installSplashScreen()
+        val splashScreen = installSplashScreen()
+        splashScreen.setKeepOnScreenCondition { !container.settingsRepository.isLoaded.value }
         super.onCreate(savedInstanceState)
+        // Fail-closed window security before first frame until persisted settings confirm otherwise.
+        applyWindowSecurityFlag(
+            shouldSecureWindow(
+                settingsLoaded = container.settingsRepository.isLoaded.value,
+                appLockEnabled = container.settingsRepository.settings.value.appLockEnabled,
+                hideAppInRecents = container.settingsRepository.settings.value.hideAppInRecents,
+            ),
+        )
         enableEdgeToEdge()
 
         // PureMailApp.onCreate() boots mailRepository asynchronously on Dispatchers.IO.
@@ -68,6 +77,7 @@ class MainActivity : FragmentActivity() {
             val windowSettings by windowSettingsFlow.collectAsStateWithLifecycle(
                 initialValue = initialWindowSettings,
             )
+            val settingsLoaded by container.settingsRepository.isLoaded.collectAsStateWithLifecycle()
             val action by pendingAction.collectAsStateWithLifecycle()
             val isLocked by container.appLockManager.isLocked.collectAsStateWithLifecycle()
             val isBooted by container.mailRepository.isBooted.collectAsStateWithLifecycle()
@@ -93,27 +103,23 @@ class MainActivity : FragmentActivity() {
                 onDispose {}
             }
 
-            ReportDrawnWhen { isBooted }
+            ReportDrawnWhen { isBooted && settingsLoaded }
 
-            LaunchedEffect(windowSettings.appLockEnabled) {
-                if (windowSettings.appLockEnabled) {
-                    container.appLockManager.onAppForegrounded(
-                        enabled = true,
-                        timeoutSeconds = windowSettings.appLockTimeoutSeconds,
-                    )
-                } else {
-                    container.appLockManager.unlock()
-                }
+            LaunchedEffect(settingsLoaded, windowSettings.appLockEnabled) {
+                if (!settingsLoaded) return@LaunchedEffect
+                container.appLockManager.onAppForegrounded(
+                    enabled = windowSettings.appLockEnabled,
+                    timeoutSeconds = windowSettings.appLockTimeoutSeconds,
+                )
             }
 
-            val shouldSecureWindow = windowSettings.hideAppInRecents ||
-                (windowSettings.appLockEnabled && isLocked)
-            LaunchedEffect(shouldSecureWindow) {
-                if (shouldSecureWindow) {
-                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                } else {
-                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                }
+            val secureWindow = shouldSecureWindow(
+                settingsLoaded = settingsLoaded,
+                appLockEnabled = windowSettings.appLockEnabled,
+                hideAppInRecents = windowSettings.hideAppInRecents,
+            )
+            LaunchedEffect(secureWindow) {
+                applyWindowSecurityFlag(secureWindow)
             }
 
             PureMailTheme(
@@ -123,13 +129,15 @@ class MainActivity : FragmentActivity() {
                 reduceMotion = windowSettings.reduceMotion,
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
-                    PureMailNavGraph(
-                        mailRepository = container.mailRepository,
-                        settingsRepository = container.settingsRepository,
-                        pendingAction = action,
-                        onActionConsumed = { pendingAction.value = null },
-                    )
-                    if (isLocked && windowSettings.appLockEnabled) {
+                    if (settingsLoaded) {
+                        PureMailNavGraph(
+                            mailRepository = container.mailRepository,
+                            settingsRepository = container.settingsRepository,
+                            pendingAction = action,
+                            onActionConsumed = { pendingAction.value = null },
+                        )
+                    }
+                    if (settingsLoaded && isLocked && windowSettings.appLockEnabled) {
                         AppLockOverlay(
                             activity = this@MainActivity,
                             onUnlocked = { container.appLockManager.unlock() },
@@ -154,11 +162,21 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
+        val settingsLoaded = container.settingsRepository.isLoaded.value
         val settings = container.settingsRepository.settings.value
-        container.appLockManager.onAppForegrounded(
-            enabled = settings.appLockEnabled,
-            timeoutSeconds = settings.appLockTimeoutSeconds,
+        applyWindowSecurityFlag(
+            shouldSecureWindow(
+                settingsLoaded = settingsLoaded,
+                appLockEnabled = settings.appLockEnabled,
+                hideAppInRecents = settings.hideAppInRecents,
+            ),
         )
+        if (settingsLoaded) {
+            container.appLockManager.onAppForegrounded(
+                enabled = settings.appLockEnabled,
+                timeoutSeconds = settings.appLockTimeoutSeconds,
+            )
+        }
         if (container.mailRepository.isBooted.value) {
             container.applicationScope.launch(Dispatchers.IO) {
                 runCatching { container.mailRepository.onForeground() }
@@ -169,12 +187,26 @@ class MainActivity : FragmentActivity() {
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) {
-            container.appLockManager.onAppBackgrounded()
+            val settings = container.settingsRepository.settings.value
+            if (settings.appLockEnabled && settings.appLockTimeoutSeconds <= 0) {
+                container.appLockManager.lockNow()
+            } else {
+                container.appLockManager.onAppBackgrounded()
+            }
+            container.secretStore.clearCache()
         }
         if (container.mailRepository.isBooted.value) {
             container.applicationScope.launch(Dispatchers.IO) {
                 runCatching { container.mailRepository.onBackground() }
             }
+        }
+    }
+
+    private fun applyWindowSecurityFlag(secure: Boolean) {
+        if (secure) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
     }
 
@@ -339,3 +371,9 @@ private data class MainActivityWindowSettings(
             )
     }
 }
+
+internal fun shouldSecureWindow(
+    settingsLoaded: Boolean,
+    appLockEnabled: Boolean,
+    hideAppInRecents: Boolean,
+): Boolean = !settingsLoaded || appLockEnabled || hideAppInRecents

@@ -25,6 +25,12 @@ interface SecretStore {
     fun delete(key: String)
     fun clear()
 
+    /**
+     * Evicts any in-memory plaintext secret cache without deleting persisted secrets.
+     * Implementations backed by encrypted storage transparently re-decrypt on demand.
+     */
+    fun clearCache() {}
+
     suspend fun getAsync(key: String): String? = withContext(Dispatchers.IO) { get(key) }
     suspend fun putAsync(key: String, value: String) = withContext(Dispatchers.IO) { put(key, value) }
     suspend fun deleteAsync(key: String) = withContext(Dispatchers.IO) { delete(key) }
@@ -134,6 +140,14 @@ class AndroidKeystoreSecretStore(
         synchronized(ioLock) {
             prefs.edit().clear().apply()
             cache.clear()
+            cachedKey = null
+        }
+    }
+
+    override fun clearCache() {
+        synchronized(ioLock) {
+            cache.clear()
+            cachedKey = null
         }
     }
 

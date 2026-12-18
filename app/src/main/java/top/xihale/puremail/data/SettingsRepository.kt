@@ -140,6 +140,7 @@ data class UserSettings(
 
 interface SettingsRepository {
     val settings: StateFlow<UserSettings>
+    val isLoaded: StateFlow<Boolean>
 
     suspend fun update(transform: (UserSettings) -> UserSettings)
 
@@ -263,8 +264,15 @@ class DataStoreSettingsRepository(
         encodeDefaults = true
     }
 
+    private val _isLoaded = MutableStateFlow(false)
+    override val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
+
     override val settings: StateFlow<UserSettings> = dataStore.data
-        .map { prefs -> decode(prefs[SETTINGS_JSON_KEY]) }
+        .map { prefs ->
+            decode(prefs[SETTINGS_JSON_KEY]).also {
+                _isLoaded.value = true
+            }
+        }
         .stateIn(
             scope = scope,
             started = SharingStarted.Eagerly,
@@ -296,6 +304,8 @@ class InMemorySettingsRepository(
 ) : SettingsRepository {
     private val _settings = MutableStateFlow(initial)
     override val settings: StateFlow<UserSettings> = _settings.asStateFlow()
+    private val _isLoaded = MutableStateFlow(true)
+    override val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
 
     override suspend fun update(transform: (UserSettings) -> UserSettings) {
         _settings.update(transform)

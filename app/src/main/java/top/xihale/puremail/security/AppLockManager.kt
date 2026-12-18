@@ -10,13 +10,17 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * Manages app-lock state across foreground/background lifecycle transitions.
  *
+ * Initializes fail-closed ([isLocked] = `true`) so cold-start frames cannot reveal
+ * mail content before persisted settings confirm whether app lock is disabled.
+ *
  * Uses an injectable [clockMs] so timeout expiration can be deterministically verified
  * in pure JVM unit tests without Robolectric.
  */
 class AppLockManager(
     private val clockMs: () -> Long = { SystemClock.elapsedRealtime() },
+    private val onLocked: () -> Unit = {},
 ) {
-    private val _isLocked = MutableStateFlow(false)
+    private val _isLocked = MutableStateFlow(true)
     val isLocked: StateFlow<Boolean> = _isLocked.asStateFlow()
 
     private var lastBackgroundedAtMs: Long? = null
@@ -39,9 +43,9 @@ class AppLockManager(
 
         val backgroundedAt = lastBackgroundedAtMs
         if (backgroundedAt == null) {
-            // Cold start with app lock enabled
+            // Cold start or lock newly enabled without an explicit unlock
             if (!hasUnlockedOnce) {
-                _isLocked.value = true
+                lockNow()
             }
             return
         }
@@ -49,9 +53,10 @@ class AppLockManager(
         val elapsedMs = (clockMs() - backgroundedAt).coerceAtLeast(0L)
         val timeoutMs = timeoutSeconds.coerceAtLeast(0) * 1_000L
         if (timeoutSeconds <= 0 || elapsedMs >= timeoutMs) {
-            _isLocked.value = true
+            lockNow()
+        } else {
+            lastBackgroundedAtMs = null
         }
-        lastBackgroundedAtMs = null
     }
 
     fun unlock() {
@@ -61,8 +66,12 @@ class AppLockManager(
     }
 
     fun lockNow() {
+        val wasLocked = _isLocked.value
         _isLocked.value = true
         lastBackgroundedAtMs = null
+        if (!wasLocked) {
+            onLocked()
+        }
     }
 
     fun canAuthenticate(context: Context): Boolean {

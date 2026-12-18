@@ -1,7 +1,9 @@
 package top.xihale.puremail.feature.thread
 
+import androidx.compose.ui.unit.dp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -184,6 +186,38 @@ class HtmlBodyWebViewTest {
         assertEquals(0, parseMeasuredCssHeight("undefined"))
         assertEquals(0, parseMeasuredCssHeight("-12"))
         assertEquals(0, parseMeasuredCssHeight(null))
+        assertEquals(MAX_MEASURED_HEIGHT_CSS_PX, parseMeasuredCssHeight("99999999"))
+        assertEquals(0, parseMeasuredCssHeight("Infinity"))
+        assertEquals(0, parseMeasuredCssHeight("NaN"))
+    }
+
+    @Test
+    fun clampMeasuredHeightDp_enforcesMinAndMaxBounds() {
+        assertEquals(48.dp, clampMeasuredHeightDp(0))
+        assertEquals(48.dp, clampMeasuredHeightDp(12))
+        assertEquals(640.dp, clampMeasuredHeightDp(640))
+        assertEquals(20_000.dp, clampMeasuredHeightDp(250_000))
+    }
+
+    @Test
+    fun jsLinkDisplayTextHelpers_quoteParseAndDetectPhishing() {
+        assertEquals("\"https://a.test/?q=\\\"x\\\"\\n\"", quoteJsString("https://a.test/?q=\"x\"\n"))
+        assertEquals("https://paypal.com", parseJsStringResult("\"https://paypal.com\""))
+        assertEquals("Click \"here\"", parseJsStringResult("\"Click \\\"here\\\"\""))
+        assertNull(parseJsStringResult("null"))
+        assertNull(parseJsStringResult("undefined"))
+        assertNull(parseJsStringResult("\"   \""))
+
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("__omLastClickedLink"))
+        val resolverJs = buildResolveClickedLinkTextJs("https://evil.example/login?x=\"1\"")
+        assertTrue(resolverJs.contains("__omLastClickedLink"))
+        assertTrue(resolverJs.contains("\\\"1\\\""))
+
+        val extracted = parseJsStringResult("\"https://paypal.com/verify\"")
+        assertTrue(HtmlSafetyPolicy.isSuspiciousLink(displayText = extracted, href = "https://evil.example/login"))
+        assertFalse(HtmlSafetyPolicy.isSuspiciousLink(displayText = extracted, href = "https://paypal.com/verify"))
+        assertTrue(HtmlSafetyPolicy.isSuspiciousLink(displayText = null, href = "https://xn--pple-43d.com/login"))
+        assertFalse(HtmlSafetyPolicy.isSuspiciousLink(displayText = null, href = "https://example.com/safe"))
     }
 
     @Test

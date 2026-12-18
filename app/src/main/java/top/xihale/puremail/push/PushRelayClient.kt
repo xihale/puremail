@@ -44,7 +44,11 @@ data class PushRelayAccountPayload(
     val imapTls: String,
     val username: String,
     val password: String,
-)
+) {
+    override fun toString(): String =
+        "PushRelayAccountPayload(id=$id, email=$email, imapHost=$imapHost, " +
+            "imapPort=$imapPort, imapTls=$imapTls, username=$username, password=[REDACTED])"
+}
 
 /**
  * Outcome of an HTTP request against a user's self-hosted Push Relay server.

@@ -119,7 +119,7 @@ class DefaultAppContainer(context: Context) : AppContainer {
     }
 
     override val appLockManager: AppLockManager by lazy {
-        AppLockManager()
+        AppLockManager(onLocked = { secretStore.clearCache() })
     }
 }
 
