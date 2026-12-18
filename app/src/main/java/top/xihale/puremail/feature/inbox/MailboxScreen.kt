@@ -1,6 +1,7 @@
 package top.xihale.puremail.feature.inbox
 
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -8,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -194,7 +196,7 @@ fun MailboxScreen(
     val listState = rememberLazyListState()
     val pullToRefreshState = rememberPullToRefreshState()
     val selectionBackProgress = remember { Animatable(0f) }
-    val fastSpatialSpec = PureMailMotion.fastSpatialSpec<Float>()
+    val selectionCancelSpec = PureMailMotion.noBounceSpatialSpec<Float>()
     val isTwoPane = isTwoPaneLayout() && onReply != null && onForward != null && onOpenAttachment != null
     var selectedDetailThreadId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedDetailMailboxId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -206,9 +208,14 @@ fun MailboxScreen(
             }
             haptics.segmentTick()
             viewModel.clearSelection()
-            selectionBackProgress.snapTo(0f)
         } catch (_: CancellationException) {
-            selectionBackProgress.animateTo(0f, animationSpec = fastSpatialSpec)
+            selectionBackProgress.animateTo(0f, animationSpec = selectionCancelSpec)
+        }
+    }
+
+    LaunchedEffect(uiState.isSelectionMode) {
+        if (uiState.isSelectionMode && selectionBackProgress.value != 0f) {
+            selectionBackProgress.snapTo(0f)
         }
     }
 
@@ -315,24 +322,30 @@ fun MailboxScreen(
             containerColor = MaterialTheme.colorScheme.surface,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
-                if (uiState.isSelectionMode) {
-                    SelectionTopBar(
-                        selectedCount = uiState.selectedThreadKeys.size,
-                        onClearSelection = viewModel::clearSelection,
-                        onSelectAll = {
-                            haptics.segmentTick()
-                            viewModel.selectAll()
-                        },
-                        modifier = Modifier.graphicsLayer {
-                            val p = selectionBackProgress.value
-                            if (p > 0f) {
-                                alpha = 1f - p * 0.45f
-                                translationY = -p * 12.dp.toPx()
-                            }
-                        },
-                    )
-                } else {
-                    DockedMailboxSearchBar(
+                val topBarEffects = PureMailMotion.fastEffectsSpec<Float>()
+                AnimatedContent(
+                    targetState = uiState.isSelectionMode,
+                    transitionSpec = { fadeIn(topBarEffects) togetherWith fadeOut(topBarEffects) },
+                    label = "mailbox_top_bar",
+                ) { selecting ->
+                    if (selecting) {
+                        SelectionTopBar(
+                            selectedCount = uiState.selectedThreadKeys.size,
+                            onClearSelection = viewModel::clearSelection,
+                            onSelectAll = {
+                                haptics.segmentTick()
+                                viewModel.selectAll()
+                            },
+                            modifier = Modifier.graphicsLayer {
+                                val p = selectionBackProgress.value
+                                if (p > 0f) {
+                                    alpha = 1f - p * 0.45f
+                                    translationY = -p * 12.dp.toPx()
+                                }
+                            },
+                        )
+                    } else {
+                        DockedMailboxSearchBar(
                         placeholder = when (uiState.scope) {
                             is ThreadScope.Unified -> stringResource(R.string.inbox_search_mail)
                             is ThreadScope.Mailbox -> stringResource(
@@ -350,7 +363,8 @@ fun MailboxScreen(
                         },
                         onOpenFilters = viewModel::openFiltersSheet,
                         onOpenAccountMenu = onOpenSettings,
-                    )
+                        )
+                    }
                 }
             },
             floatingActionButton = {

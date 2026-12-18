@@ -88,6 +88,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -177,7 +178,7 @@ fun AddAccountScreen(
     var advancedExpanded by rememberSaveable { mutableStateOf(false) }
     val backProgress = remember { Animatable(0f) }
     var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
-    val backProgressSpec = PureMailMotion.fastSpatialSpec<Float>()
+    val backProgressSpec = PureMailMotion.noBounceSpatialSpec<Float>()
 
     PredictiveBackHandler(enabled = currentStep == AddAccountStep.CREDENTIALS) { progress ->
         try {
@@ -185,11 +186,16 @@ fun AddAccountScreen(
                 backProgress.snapTo(backEvent.progress)
                 backSwipeEdge = backEvent.swipeEdge
             }
-            backProgress.snapTo(0f)
             currentStep = AddAccountStep.PROVIDER_SELECTION
         } catch (_: CancellationException) {
-            // Back gesture cancelled; smoothly settle back to rest on Step 2.
+            // Back gesture cancelled; settle smoothly without overshoot.
             backProgress.animateTo(0f, animationSpec = backProgressSpec)
+        }
+    }
+
+    LaunchedEffect(currentStep) {
+        if (currentStep == AddAccountStep.CREDENTIALS && backProgress.value != 0f) {
+            backProgress.snapTo(0f)
         }
     }
 
@@ -223,20 +229,12 @@ fun AddAccountScreen(
     }
 
     val stepNumber = if (currentStep == AddAccountStep.PROVIDER_SELECTION) 1 else 2
-    val progress by animateFloatAsState(
-        targetValue = if (currentStep == AddAccountStep.PROVIDER_SELECTION) {
-            0.5f
-        } else {
-            1f - backProgress.value * 0.5f
-        },
-        animationSpec = if (backProgress.value > 0f) {
-            snap<Float>()
-        } else {
-            PureMailMotion.fastSpatialSpec<Float>()
-        },
+    val stepProgress by animateFloatAsState(
+        targetValue = if (currentStep == AddAccountStep.PROVIDER_SELECTION) 0.5f else 1f,
+        animationSpec = PureMailMotion.noBounceSpatialSpec<Float>(),
         label = "editorial_step_progress",
     )
-    val stepSpatialSpec = PureMailMotion.fastSpatialSpec<IntOffset>()
+    val stepSpatialSpec = PureMailMotion.noBounceSpatialSpec<IntOffset>()
     val stepEffectsSpec = PureMailMotion.fastEffectsSpec<Float>()
 
     Scaffold(
@@ -288,7 +286,10 @@ fun AddAccountScreen(
 
             // Thin 2.dp animated editorial hairline progress
             LinearProgressIndicator(
-                progress = { progress },
+                progress = {
+                    val p = if (currentStep == AddAccountStep.CREDENTIALS) backProgress.value else 0f
+                    (stepProgress - p * 0.5f).coerceIn(0.5f, 1f)
+                },
                 strokeCap = StrokeCap.Round,
                 color = MaterialTheme.colorScheme.primary,
                 trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
@@ -302,29 +303,36 @@ fun AddAccountScreen(
                 targetState = currentStep,
                 transitionSpec = {
                     if (targetState == AddAccountStep.CREDENTIALS) {
-                        (slideInHorizontally(stepSpatialSpec) { it / 3 } + fadeIn(stepEffectsSpec)) togetherWith
-                            (slideOutHorizontally(stepSpatialSpec) { -it / 4 } + fadeOut(stepEffectsSpec))
+                        (slideInHorizontally(stepSpatialSpec) { it } + fadeIn(stepEffectsSpec, initialAlpha = 0.85f)) togetherWith
+                            (slideOutHorizontally(stepSpatialSpec) { -it / 4 } + fadeOut(stepEffectsSpec, targetAlpha = 0.85f))
                     } else {
-                        (slideInHorizontally(stepSpatialSpec) { -it / 3 } + fadeIn(stepEffectsSpec)) togetherWith
-                            (slideOutHorizontally(stepSpatialSpec) { it / 4 } + fadeOut(stepEffectsSpec))
+                        (slideInHorizontally(stepSpatialSpec) { -it / 4 } + fadeIn(stepEffectsSpec, initialAlpha = 0.85f)) togetherWith
+                            (slideOutHorizontally(stepSpatialSpec) { it })
                     }
                 },
                 label = "editorial_add_account_step",
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
-                    .graphicsLayer {
+                    .weight(1f),
+            ) { step ->
+                val stepBackModifier = if (step == AddAccountStep.CREDENTIALS) {
+                    Modifier.graphicsLayer {
                         val p = backProgress.value
-                        if (p > 0f && currentStep == AddAccountStep.CREDENTIALS) {
-                            val s = 1f - p * 0.06f
-                            val dir = if (backSwipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                        if (p > 0f) {
+                            val s = 1f - p * 0.08f
+                            val isRightEdge = backSwipeEdge == BackEventCompat.EDGE_RIGHT
+                            val dir = if (isRightEdge) -1f else 1f
+                            transformOrigin = TransformOrigin(if (isRightEdge) 0f else 1f, 0.5f)
                             scaleX = s
                             scaleY = s
-                            translationX = dir * p * 36.dp.toPx()
-                            alpha = 1f - p * 0.2f
+                            translationX = dir * p * 28.dp.toPx()
+                            alpha = 1f - p * 0.15f
                         }
-                    },
-            ) { step ->
+                    }
+                } else {
+                    Modifier
+                }
+                Box(modifier = Modifier.fillMaxSize().then(stepBackModifier)) {
                 when (step) {
                     AddAccountStep.PROVIDER_SELECTION -> EditorialBentoProviderStep(
                         onChooseProvider = { provider ->
@@ -346,6 +354,7 @@ fun AddAccountScreen(
                         onChangeProvider = { currentStep = AddAccountStep.PROVIDER_SELECTION },
                         viewModel = viewModel,
                     )
+                }
                 }
             }
         }

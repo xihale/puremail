@@ -371,7 +371,7 @@ fun PureMailNavGraph(
         popExitTransition = {
             resolvePopExitTransition(initialState.destination, reduceMotion, motionScheme)
         },
-        modifier = modifier,
+        modifier = modifier.background(MaterialTheme.colorScheme.surface),
     ) {
         composable<Route.Onboarding> {
             OnboardingScreen(

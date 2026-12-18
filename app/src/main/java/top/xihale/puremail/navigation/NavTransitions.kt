@@ -2,6 +2,9 @@ package top.xihale.puremail.navigation
 
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,15 +19,25 @@ import androidx.compose.material3.MotionScheme
 import top.xihale.puremail.ui.motion.PureMailMotion
 
 /**
- * Material 3 Expressive navigation transitions for PureMail.
+ * Material 3 Expressive & Predictive-Back-safe navigation transitions for PureMail.
  *
- * Uses [MotionScheme] spatial & effects spring specs supplied by the caller (normally
- * `MaterialTheme.motionScheme`), paired within the same fast spatial/effects family.
+ * Screen-level spatial transitions use a critically damped (non-bouncy) spring so
+ * predictive-back scrubbing, commit, and cancellation never wobble or overshoot,
+ * while effects (alpha) stay paired with `motionScheme.fastEffectsSpec()`.
+ *
+ * Pop transitions avoid full simultaneous fadeIn/fadeOut ghosting and use full-travel
+ * slide/modal dismissal paired with subtle parallax/scale on the revealed screen underneath.
  * When `reduceMotion` is active, all spatial/scale movement is replaced by a short
  * symmetric fade using [PureMailMotion.ReducedMotionFadeDurationMs].
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 object NavTransitions {
+
+    private fun <T> screenSpatialSpec(): FiniteAnimationSpec<T> =
+        spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        )
 
     private fun reducedEnter(): EnterTransition =
         fadeIn(animationSpec = tween(PureMailMotion.ReducedMotionFadeDurationMs))
@@ -40,11 +53,9 @@ object NavTransitions {
     ): EnterTransition {
         if (reduceMotion) return reducedEnter()
         return slideInHorizontally(
-            animationSpec = motionScheme.fastSpatialSpec(),
-            initialOffsetX = { fullWidth ->
-                (fullWidth * PureMailMotion.SharedAxisXEnterOffsetFraction).toInt()
-            },
-        ) + fadeIn(animationSpec = motionScheme.fastEffectsSpec())
+            animationSpec = screenSpatialSpec(),
+            initialOffsetX = { fullWidth -> fullWidth },
+        )
     }
 
     fun sharedAxisXExit(
@@ -53,11 +64,12 @@ object NavTransitions {
     ): ExitTransition {
         if (reduceMotion) return reducedExit()
         return slideOutHorizontally(
-            animationSpec = motionScheme.fastSpatialSpec(),
-            targetOffsetX = { fullWidth ->
-                -(fullWidth * PureMailMotion.SharedAxisXExitOffsetFraction).toInt()
-            },
-        ) + fadeOut(animationSpec = motionScheme.fastEffectsSpec())
+            animationSpec = screenSpatialSpec(),
+            targetOffsetX = { fullWidth -> -(fullWidth / 4) },
+        ) + fadeOut(
+            animationSpec = motionScheme.fastEffectsSpec(),
+            targetAlpha = 0.85f,
+        )
     }
 
     fun sharedAxisXPopEnter(
@@ -66,11 +78,15 @@ object NavTransitions {
     ): EnterTransition {
         if (reduceMotion) return reducedEnter()
         return slideInHorizontally(
-            animationSpec = motionScheme.fastSpatialSpec(),
-            initialOffsetX = { fullWidth ->
-                -(fullWidth * PureMailMotion.SharedAxisXExitOffsetFraction).toInt()
-            },
-        ) + fadeIn(animationSpec = motionScheme.fastEffectsSpec())
+            animationSpec = screenSpatialSpec(),
+            initialOffsetX = { fullWidth -> -(fullWidth / 4) },
+        ) + scaleIn(
+            animationSpec = screenSpatialSpec(),
+            initialScale = PureMailMotion.ModalBackgroundScale,
+        ) + fadeIn(
+            animationSpec = motionScheme.fastEffectsSpec(),
+            initialAlpha = 0.85f,
+        )
     }
 
     fun sharedAxisXPopExit(
@@ -79,11 +95,9 @@ object NavTransitions {
     ): ExitTransition {
         if (reduceMotion) return reducedExit()
         return slideOutHorizontally(
-            animationSpec = motionScheme.fastSpatialSpec(),
-            targetOffsetX = { fullWidth ->
-                (fullWidth * PureMailMotion.SharedAxisXEnterOffsetFraction).toInt()
-            },
-        ) + fadeOut(animationSpec = motionScheme.fastEffectsSpec())
+            animationSpec = screenSpatialSpec(),
+            targetOffsetX = { fullWidth -> fullWidth },
+        )
     }
 
     // --- Shared Axis Y / Modal Rise (Compose, AttachmentPreview, MessageFile) ---
@@ -94,14 +108,9 @@ object NavTransitions {
     ): EnterTransition {
         if (reduceMotion) return reducedEnter()
         return slideInVertically(
-            animationSpec = motionScheme.fastSpatialSpec(),
-            initialOffsetY = { fullHeight ->
-                (fullHeight * PureMailMotion.ModalRiseOffsetFraction).toInt()
-            },
-        ) + scaleIn(
-            animationSpec = motionScheme.fastSpatialSpec(),
-            initialScale = PureMailMotion.FadeThroughScale,
-        ) + fadeIn(animationSpec = motionScheme.fastEffectsSpec())
+            animationSpec = screenSpatialSpec(),
+            initialOffsetY = { fullHeight -> fullHeight },
+        )
     }
 
     fun modalRisePopExit(
@@ -110,14 +119,12 @@ object NavTransitions {
     ): ExitTransition {
         if (reduceMotion) return reducedExit()
         return slideOutVertically(
-            animationSpec = motionScheme.fastSpatialSpec(),
-            targetOffsetY = { fullHeight ->
-                (fullHeight * PureMailMotion.ModalRiseOffsetFraction).toInt()
-            },
+            animationSpec = screenSpatialSpec(),
+            targetOffsetY = { fullHeight -> fullHeight },
         ) + scaleOut(
-            animationSpec = motionScheme.fastSpatialSpec(),
+            animationSpec = screenSpatialSpec(),
             targetScale = PureMailMotion.FadeThroughScale,
-        ) + fadeOut(animationSpec = motionScheme.fastEffectsSpec())
+        )
     }
 
     /** Source modal exiting forward into another modal destination. */
@@ -127,9 +134,12 @@ object NavTransitions {
     ): ExitTransition {
         if (reduceMotion) return reducedExit()
         return scaleOut(
-            animationSpec = motionScheme.fastSpatialSpec(),
+            animationSpec = screenSpatialSpec(),
             targetScale = PureMailMotion.ModalBackgroundScale,
-        ) + fadeOut(animationSpec = motionScheme.fastEffectsSpec())
+        ) + fadeOut(
+            animationSpec = motionScheme.fastEffectsSpec(),
+            targetAlpha = 0.85f,
+        )
     }
 
     /** Covered background/source screen exiting forward into a modal destination. */
@@ -139,9 +149,12 @@ object NavTransitions {
     ): ExitTransition {
         if (reduceMotion) return reducedExit()
         return scaleOut(
-            animationSpec = motionScheme.fastSpatialSpec(),
+            animationSpec = screenSpatialSpec(),
             targetScale = PureMailMotion.ModalBackgroundScale,
-        ) + fadeOut(animationSpec = motionScheme.fastEffectsSpec())
+        ) + fadeOut(
+            animationSpec = motionScheme.fastEffectsSpec(),
+            targetAlpha = 0.85f,
+        )
     }
 
     /** Covered background/source screen re-entering when a modal destination pops. */
@@ -151,9 +164,12 @@ object NavTransitions {
     ): EnterTransition {
         if (reduceMotion) return reducedEnter()
         return scaleIn(
-            animationSpec = motionScheme.fastSpatialSpec(),
+            animationSpec = screenSpatialSpec(),
             initialScale = PureMailMotion.ModalBackgroundScale,
-        ) + fadeIn(animationSpec = motionScheme.fastEffectsSpec())
+        ) + fadeIn(
+            animationSpec = motionScheme.fastEffectsSpec(),
+            initialAlpha = 0.85f,
+        )
     }
 
     // --- Fade Through / Shared Axis Z (Search from any source) ---
@@ -164,7 +180,7 @@ object NavTransitions {
     ): EnterTransition {
         if (reduceMotion) return reducedEnter()
         return scaleIn(
-            animationSpec = motionScheme.fastSpatialSpec(),
+            animationSpec = screenSpatialSpec(),
             initialScale = PureMailMotion.FadeThroughScale,
         ) + fadeIn(animationSpec = motionScheme.fastEffectsSpec())
     }
@@ -174,10 +190,7 @@ object NavTransitions {
         motionScheme: MotionScheme,
     ): ExitTransition {
         if (reduceMotion) return reducedExit()
-        return scaleOut(
-            animationSpec = motionScheme.fastSpatialSpec(),
-            targetScale = PureMailMotion.FadeThroughScale,
-        ) + fadeOut(animationSpec = motionScheme.fastEffectsSpec())
+        return fadeOut(animationSpec = motionScheme.fastEffectsSpec())
     }
 
     fun fadeThroughPopEnter(
@@ -186,9 +199,12 @@ object NavTransitions {
     ): EnterTransition {
         if (reduceMotion) return reducedEnter()
         return scaleIn(
-            animationSpec = motionScheme.fastSpatialSpec(),
+            animationSpec = screenSpatialSpec(),
             initialScale = PureMailMotion.FadeThroughScale,
-        ) + fadeIn(animationSpec = motionScheme.fastEffectsSpec())
+        ) + fadeIn(
+            animationSpec = motionScheme.fastEffectsSpec(),
+            initialAlpha = 0.85f,
+        )
     }
 
     fun fadeThroughPopExit(
@@ -197,8 +213,8 @@ object NavTransitions {
     ): ExitTransition {
         if (reduceMotion) return reducedExit()
         return scaleOut(
-            animationSpec = motionScheme.fastSpatialSpec(),
-            targetScale = PureMailMotion.FadeThroughScale,
+            animationSpec = screenSpatialSpec(),
+            targetScale = 0.92f,
         ) + fadeOut(animationSpec = motionScheme.fastEffectsSpec())
     }
 }
