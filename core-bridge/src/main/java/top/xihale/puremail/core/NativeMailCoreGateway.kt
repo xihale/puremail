@@ -15,6 +15,7 @@ import uniffi.mail_ffi.AccountConfig as FfiAccountConfig
 import uniffi.mail_ffi.Address as FfiAddress
 import uniffi.mail_ffi.Attachment as FfiAttachment
 import uniffi.mail_ffi.Authentication as FfiAuthentication
+import uniffi.mail_ffi.BodyCacheStats as FfiBodyCacheStats
 import uniffi.mail_ffi.Category as FfiCategory
 import uniffi.mail_ffi.CoreEvent as FfiCoreEvent
 import uniffi.mail_ffi.Destination as FfiDestination
@@ -197,6 +198,27 @@ class NativeMailCoreGateway private constructor(
 
     override suspend fun saveSource(emailId: String, directory: String): String =
         withIo { core.saveSource(emailId, directory) }
+
+    override suspend fun bodyCacheStats(): BodyCacheStats =
+        withIo { core.bodyCacheStats().toDomain() }
+
+    override suspend fun evictBodies(
+        maxBytes: Long?,
+        maxAgeDays: Int?,
+        preserveFlaggedAndUnread: Boolean,
+    ): Long = withIo {
+        core.evictBodies(
+            maxBytes = maxBytes?.coerceAtLeast(0L)?.toULong(),
+            maxAgeDays = maxAgeDays?.coerceAtLeast(0)?.toUInt(),
+            preserveFlaggedAndUnread = preserveFlaggedAndUnread,
+        ).toLong()
+    }
+
+    override suspend fun clearAllBodies(): Long =
+        withIo { core.clearAllBodies().toLong() }
+
+    override suspend fun compactDatabase(): Long =
+        withIo { core.compactDatabase().toLong() }
 
     override suspend fun suggestAddresses(query: String, limit: Int): List<Address> =
         withIo { core.suggestAddresses(query, limit.toUInt()).map { it.toDomain() } }
@@ -509,6 +531,13 @@ private fun FfiUnsubscribeOutcome.toDomain(): UnsubscribeOutcome = when (this) {
     is FfiUnsubscribeOutcome.Done -> UnsubscribeOutcome.Done
     is FfiUnsubscribeOutcome.OpenInBrowser -> UnsubscribeOutcome.OpenInBrowser(url)
 }
+
+private fun FfiBodyCacheStats.toDomain(): BodyCacheStats = BodyCacheStats(
+    bodyCount = bodyCount.toLong(),
+    bodyBytes = bodyBytes.toLong(),
+    emailCount = emailCount.toLong(),
+    databaseBytes = databaseBytes.toLong(),
+)
 
 private fun FfiRenderedBody.toDomain(): RenderedBody = RenderedBody(
     html = html,

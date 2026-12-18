@@ -19,7 +19,12 @@ pub(crate) fn read_body(
         .map_err(|error| Error::Network(error.to_string()))
 }
 
+pub fn ensure_tls_provider() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 pub(crate) fn agent(url: &str, timeout: Duration) -> ureq::Agent {
+    ensure_tls_provider();
     let builder = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
         .http_status_as_error(false)

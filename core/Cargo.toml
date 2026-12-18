@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.0.1-beta.1"
 edition = "2024"
 license = "AGPL-3.0-only"
 authors = ["xihale", "Charles Gauthereau", "Soluce Technologies"]
@@ -39,9 +39,7 @@ thiserror = "2"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
 uniffi = "=0.31"
-zune-jpegxl = "0.5"
-zune-core = "0.5"
-ureq = { version = "3", default-features = false, features = ["rustls"] }
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 url = "2"
 percent-encoding = "2"
 utf7-imap = "0.3"
@@ -64,21 +62,3 @@ opt-level = 3
 
 [profile.release.package.ring]
 opt-level = 3
-
-[profile.release.package.ammonia]
-opt-level = 2
-
-[profile.release.package.html5ever]
-opt-level = 2
-
-[profile.release.package.cssparser]
-opt-level = 2
-
-[profile.release.package.mail-mime]
-opt-level = 2
-
-[profile.release.package.rusqlite]
-opt-level = 2
-
-[profile.release.package.libsqlite3-sys]
-opt-level = 2

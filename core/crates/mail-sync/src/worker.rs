@@ -190,7 +190,7 @@ impl Worker {
                     .ok()
                     .flatten()
                     .map(|inbox| vec![inbox.id]);
-                self.sync(inboxes, true).await;
+                self.sync(inboxes, false).await;
                 let _ = reply.send(());
             }
             urgent => self.handle_urgent(urgent).await,
@@ -250,16 +250,16 @@ impl Worker {
     async fn serve_urgent(&mut self) {
         while let Ok(command) = self.receiver.try_recv() {
             match command {
-                Command::DrainOperations => {
-                    if let Ok(refresh) = self.drain_operations().await
-                        && !refresh.is_empty()
-                    {
+                Command::DrainOperations => match self.drain_operations().await {
+                    Ok(refresh) if !refresh.is_empty() => {
                         self.deferred.push_back(Command::Sync {
                             mailbox_ids: Some(refresh),
                             force: false,
                         });
                     }
-                }
+                    Ok(_) => {}
+                    Err(error) => self.report(error),
+                },
                 command @ (Command::FetchBody { .. }
                 | Command::SaveAttachment { .. }
                 | Command::SaveSource { .. }) => self.handle_urgent(command).await,
@@ -269,6 +269,9 @@ impl Worker {
     }
 
     fn next_retry_delay(&self) -> Option<Duration> {
+        if !self.has_secret() {
+            return None;
+        }
         let retry_at = self
             .store
             .next_operation_retry_at(&self.account.id)
@@ -346,12 +349,9 @@ impl Worker {
             return;
         }
         self.set_status(SyncStatus::Syncing);
+        let reused = self.connection.is_some();
         let mut result = self.sync_once(mailbox_ids.clone(), force).await;
-        for _ in 0..2 {
-            if !matches!(result, Err(Error::Network(_))) {
-                break;
-            }
-            self.connection = None;
+        if reused && self.connection.is_none() && matches!(result, Err(Error::Network(_))) {
             result = self.sync_once(mailbox_ids.clone(), force).await;
         }
         match result {
@@ -396,13 +396,16 @@ impl Worker {
     }
 
     async fn refresh_mailbox_list(&mut self) -> Result<()> {
-        let mut connection = self.take_connection().await?;
-        let remote_mailboxes = connection.list_mailboxes().await;
-        self.keep_connection(connection);
-        self.store
-            .replace_mailboxes(&self.account.id, &remote_mailboxes?)?;
+        let remote_mailboxes = self
+            .with_imap(None, async |connection| connection.list_mailboxes().await)
+            .await?;
+        let changed = self
+            .store
+            .replace_mailboxes(&self.account.id, &remote_mailboxes)?;
         self.mailbox_list_refreshed_at = Some(Instant::now());
-        self.events.emit(CoreEvent::AccountsChanged);
+        if changed {
+            self.events.emit(CoreEvent::AccountsChanged);
+        }
         Ok(())
     }
 
@@ -618,7 +621,6 @@ impl Worker {
             .iter()
             .map(|update| (update.uid, update.flags))
             .collect();
-        let local_changes_pending = self.store.has_pending_operations(&self.account.id)?;
         let mut changed = !removed.is_empty();
         let unverified = self.store.unverified_attachment_uids(mailbox.id)?;
         for batch in unverified.chunks(100) {
@@ -629,12 +631,17 @@ impl Worker {
                 .await
             {
                 Ok(updates) => updates,
-                Err(Error::Network(ref message)) if message.contains("during parsing") => break,
+                Err(Error::Network(ref message) | Error::Server(ref message))
+                    if message.contains("during parsing") =>
+                {
+                    break;
+                }
                 Err(error) => return Err(error),
             };
             changed |= self.store.set_attachment_flags(mailbox.id, &updates)?;
             self.serve_urgent().await;
         }
+        let local_changes_pending = self.store.has_pending_operations(&self.account.id)?;
         if !local_changes_pending {
             changed |= self.store.update_flags(mailbox.id, &updates)?;
             changed |= self.store.clear_unconfirmed_links(mailbox.id)?;
@@ -1170,8 +1177,7 @@ where
         }
         operations::update_payload(store, op_id, operation)?;
         if filed_by_server {
-            store.complete_operation(op_id)?;
-            return Ok(false);
+            return Ok(true);
         }
     }
     let Operation::Send { raw, .. } = operation else {

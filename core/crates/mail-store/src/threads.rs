@@ -182,46 +182,56 @@ impl Store {
             Box::new(category.map(Category::code)),
         ];
         let filter_sql = filter_sql(filter, &mut values);
+        let sql = format!(
+            "SELECT mt.rowid, mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
+               mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded, {EMAIL_COLUMNS}
+             FROM mailbox_thread mt JOIN email e ON e.id = mt.latest_email_id
+             WHERE {scope_filter}
+               AND {filter_sql}
+               AND (?5 IS NULL OR mt.category = ?5)
+               AND (mt.last_received_at < ?2 OR (mt.last_received_at = ?2 AND mt.rowid < ?3))
+             ORDER BY mt.last_received_at DESC, mt.rowid DESC
+             LIMIT ?4"
+        );
         let connection = self.read();
-        let mut statement = connection
-            .prepare_cached(&format!(
-                "SELECT mt.rowid, mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
-                   mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded, {EMAIL_COLUMNS}
-                 FROM mailbox_thread mt JOIN email e ON e.id = mt.latest_email_id
-                 WHERE {scope_filter}
-                   AND {filter_sql}
-                   AND (?5 IS NULL OR mt.category = ?5)
-                   AND (mt.last_received_at < ?2 OR (mt.last_received_at = ?2 AND mt.rowid < ?3))
-                 ORDER BY mt.last_received_at DESC, mt.rowid DESC
-                 LIMIT ?4"
-            ))
-            .storage()?;
         let mut last_position = None;
-        let mut threads: Vec<ThreadSummary> = statement
-            .query_map(params_from_iter(values.iter()), |row| {
-                let row_id: i64 = row.get(0)?;
-                let last_received_at: i64 = row.get(7)?;
-                last_position = Some((last_received_at, row_id));
-                let latest = email_from_row(row, 11)?;
-                Ok(ThreadSummary {
-                    thread_id: row.get(1)?,
-                    mailbox_id: row.get(2)?,
-                    account_id: latest.account_id.clone(),
-                    message_count: row.get(3)?,
-                    unread_count: row.get(4)?,
-                    is_flagged: row.get(5)?,
-                    has_attachment: row.get(6)?,
-                    attachments: Vec::new(),
-                    last_received_at,
-                    category: Category::from_code(row.get(8)?),
-                    remind_at: row.get(9)?,
-                    reminded: row.get(10)?,
-                    latest,
+        let query_threads = |statement: &mut rusqlite::Statement<'_>,
+                             last_position: &mut Option<(i64, i64)>|
+         -> Result<Vec<ThreadSummary>> {
+            statement
+                .query_map(params_from_iter(values.iter()), |row| {
+                    let row_id: i64 = row.get(0)?;
+                    let last_received_at: i64 = row.get(7)?;
+                    *last_position = Some((last_received_at, row_id));
+                    let latest = email_from_row(row, 11)?;
+                    Ok(ThreadSummary {
+                        thread_id: row.get(1)?,
+                        mailbox_id: row.get(2)?,
+                        account_id: latest.account_id.clone(),
+                        message_count: row.get(3)?,
+                        unread_count: row.get(4)?,
+                        is_flagged: row.get(5)?,
+                        has_attachment: row.get(6)?,
+                        attachments: Vec::new(),
+                        last_received_at,
+                        category: Category::from_code(row.get(8)?),
+                        remind_at: row.get(9)?,
+                        reminded: row.get(10)?,
+                        latest,
+                    })
                 })
-            })
-            .storage()?
-            .collect::<rusqlite::Result<_>>()
-            .storage()?;
+                .storage()?
+                .collect::<rusqlite::Result<_>>()
+                .storage()
+        };
+        let mut threads: Vec<ThreadSummary> =
+            if !filter.account_ids.is_empty() || !filter.keep_thread_ids.is_empty() {
+                let mut statement = connection.prepare(&sql).storage()?;
+                query_threads(&mut statement, &mut last_position)?
+            } else {
+                let mut statement = connection.prepare_cached(&sql).storage()?;
+                query_threads(&mut statement, &mut last_position)?
+            };
 
         let attachment_thread_ids: Vec<i64> = threads
             .iter()

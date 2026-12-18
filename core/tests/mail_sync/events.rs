@@ -114,7 +114,7 @@ impl Drop for DropFlag {
 }
 
 #[test]
-fn never_releases_a_replaced_sink() {
+fn releases_a_replaced_sink() {
     let events = Events::start();
     let dropped = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let flag = DropFlag(dropped.clone());
@@ -126,9 +126,12 @@ fn never_releases_a_replaced_sink() {
     events.set_sink(Arc::new(move |event| recorded.lock().unwrap().push(event)));
     events.emit(CoreEvent::AccountsChanged);
     assert!(arrives(&received, &CoreEvent::AccountsChanged));
-    std::thread::sleep(Duration::from_millis(100));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while !dropped.load(std::sync::atomic::Ordering::SeqCst) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
     assert!(
-        !dropped.load(std::sync::atomic::Ordering::SeqCst),
-        "the replaced sink was released into a runtime that may reuse its handle"
+        dropped.load(std::sync::atomic::Ordering::SeqCst),
+        "the replaced sink should be dropped instead of leaked"
     );
 }

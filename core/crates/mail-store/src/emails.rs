@@ -529,23 +529,37 @@ impl Store {
                 })
                 .storage()?;
             let has_attachment = !body.attachments.is_empty();
+            let attachments_json =
+                serde_json::to_string(&body.attachments).unwrap_or_else(|_| "[]".into());
+            let unsubscribe_json = body
+                .unsubscribe
+                .as_ref()
+                .and_then(|unsubscribe| serde_json::to_string(unsubscribe).ok());
+            let bcc_json = addresses_to_json(&body.bcc);
+            let byte_size = (body.html.as_deref().map_or(0, str::len)
+                + body.text.len()
+                + attachments_json.len()
+                + unsubscribe_json.as_deref().map_or(0, str::len)
+                + body.calendar.as_deref().map_or(0, str::len)
+                + bcc_json.len()) as i64;
+            let accessed_at = mail_model::now_millis();
             transaction
                 .prepare_cached(
-                    "INSERT OR REPLACE INTO email_body (email_id, html, text, attachments_json, has_remote_content, unsubscribe_json, calendar, bcc_json)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    "INSERT OR REPLACE INTO email_body (email_id, html, text, attachments_json, has_remote_content, unsubscribe_json, calendar, bcc_json, last_accessed_at, byte_size)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                 )
                 .storage()?
                 .execute(params![
                     email_id,
                     body.html,
                     body.text,
-                    serde_json::to_string(&body.attachments).unwrap_or_else(|_| "[]".into()),
+                    attachments_json,
                     body.has_remote_content,
-                    body.unsubscribe
-                        .as_ref()
-                        .and_then(|unsubscribe| serde_json::to_string(unsubscribe).ok()),
+                    unsubscribe_json,
                     body.calendar,
-                    addresses_to_json(&body.bcc),
+                    bcc_json,
+                    accessed_at,
+                    byte_size,
                 ])
                 .storage()?;
             transaction
@@ -1154,5 +1168,185 @@ impl Store {
                 .storage()?;
             Ok(next != i64::MAX)
         })
+    }
+
+    /// Updates `last_accessed_at` for a cached body at most once per hour to keep
+    /// LRU ordering fresh without causing write amplification on repeated reads.
+    pub fn touch_body_access(&self, email_id: i64, now_ms: i64) -> Result<()> {
+        const TOUCH_COOLDOWN_MS: i64 = 60 * 60 * 1000;
+        let stale_before = now_ms.saturating_sub(TOUCH_COOLDOWN_MS);
+        self.write(|transaction| {
+            transaction
+                .prepare_cached(
+                    "UPDATE email_body
+                     SET last_accessed_at = ?2
+                     WHERE email_id = ?1 AND last_accessed_at < ?3",
+                )
+                .storage()?
+                .execute(params![email_id, now_ms, stale_before])
+                .storage()?;
+            Ok(())
+        })
+    }
+
+    pub fn body_cache_stats(&self) -> Result<mail_model::BodyCacheStats> {
+        let connection = self.read();
+        let (body_count, body_bytes): (i64, i64) = connection
+            .query_row(
+                "SELECT COUNT(*), COALESCE(SUM(byte_size), 0) FROM email_body",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .storage()?;
+        let email_count: i64 = connection
+            .query_row("SELECT COUNT(*) FROM email", [], |row| row.get(0))
+            .storage()?;
+        let page_count: i64 = connection
+            .query_row("PRAGMA page_count", [], |row| row.get(0))
+            .storage()?;
+        let page_size: i64 = connection
+            .query_row("PRAGMA page_size", [], |row| row.get(0))
+            .storage()?;
+        Ok(mail_model::BodyCacheStats {
+            body_count: body_count.max(0) as u64,
+            body_bytes: body_bytes.max(0) as u64,
+            email_count: email_count.max(0) as u64,
+            database_bytes: page_count.max(0).saturating_mul(page_size.max(0)) as u64,
+        })
+    }
+
+    /// Evicts cached email bodies by age (`max_age_ms`) and/or total size budget (`max_bytes`)
+    /// in LRU order (`last_accessed_at ASC`). Headers, threads, and pending operations remain intact.
+    pub fn evict_bodies(
+        &self,
+        max_bytes: Option<u64>,
+        max_age_ms: Option<i64>,
+        preserve_flagged_and_unread: bool,
+    ) -> Result<u64> {
+        let now_ms = mail_model::now_millis();
+        self.write(|transaction| {
+            let mut evicted_ids: Vec<i64> = Vec::new();
+
+            if let Some(age_ms) = max_age_ms.filter(|&v| v > 0) {
+                let cutoff = now_ms.saturating_sub(age_ms);
+                let sql = if preserve_flagged_and_unread {
+                    "SELECT b.email_id
+                     FROM email_body b
+                     JOIN email e ON e.id = b.email_id
+                     WHERE b.last_accessed_at < ?1
+                       AND e.received_at < ?1
+                       AND e.is_flagged = 0
+                       AND e.is_seen = 1"
+                } else {
+                    "SELECT b.email_id
+                     FROM email_body b
+                     JOIN email e ON e.id = b.email_id
+                     WHERE b.last_accessed_at < ?1
+                       AND e.received_at < ?1"
+                };
+                let mut stmt = transaction.prepare_cached(sql).storage()?;
+                let ids: Vec<i64> = stmt
+                    .query_map([cutoff], |row| row.get(0))
+                    .storage()?
+                    .collect::<rusqlite::Result<_>>()
+                    .storage()?;
+                evicted_ids.extend(ids);
+            }
+
+            if !evicted_ids.is_empty() {
+                for id in &evicted_ids {
+                    transaction
+                        .prepare_cached("DELETE FROM email_body WHERE email_id = ?1")
+                        .storage()?
+                        .execute([*id])
+                        .storage()?;
+                    transaction
+                        .prepare_cached("UPDATE email SET body_state = 0 WHERE id = ?1")
+                        .storage()?
+                        .execute([*id])
+                        .storage()?;
+                }
+            }
+
+            let mut removed = evicted_ids.len() as u64;
+
+            if let Some(limit) = max_bytes {
+                let mut total_bytes: i64 = transaction
+                    .query_row(
+                        "SELECT COALESCE(SUM(byte_size), 0) FROM email_body",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .storage()?;
+                if total_bytes.max(0) as u64 > limit {
+                    let sql = if preserve_flagged_and_unread {
+                        "SELECT b.email_id, b.byte_size
+                         FROM email_body b
+                         JOIN email e ON e.id = b.email_id
+                         WHERE e.is_flagged = 0 AND e.is_seen = 1
+                         ORDER BY b.last_accessed_at ASC, e.received_at ASC"
+                    } else {
+                        "SELECT b.email_id, b.byte_size
+                         FROM email_body b
+                         JOIN email e ON e.id = b.email_id
+                         ORDER BY b.last_accessed_at ASC, e.received_at ASC"
+                    };
+                    let mut stmt = transaction.prepare_cached(sql).storage()?;
+                    let candidates: Vec<(i64, i64)> = stmt
+                        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                        .storage()?
+                        .collect::<rusqlite::Result<_>>()
+                        .storage()?;
+                    for (email_id, size) in candidates {
+                        if total_bytes.max(0) as u64 <= limit {
+                            break;
+                        }
+                        transaction
+                            .prepare_cached("DELETE FROM email_body WHERE email_id = ?1")
+                            .storage()?
+                            .execute([email_id])
+                            .storage()?;
+                        transaction
+                            .prepare_cached("UPDATE email SET body_state = 0 WHERE id = ?1")
+                            .storage()?
+                            .execute([email_id])
+                            .storage()?;
+                        total_bytes = total_bytes.saturating_sub(size.max(0));
+                        removed += 1;
+                    }
+                }
+            }
+
+            Ok(removed)
+        })
+    }
+
+    pub fn clear_all_bodies(&self) -> Result<u64> {
+        self.write(|transaction| {
+            let deleted = transaction
+                .execute("DELETE FROM email_body", [])
+                .storage()? as u64;
+            transaction
+                .execute("UPDATE email SET body_state = 0 WHERE body_state != 0", [])
+                .storage()?;
+            Ok(deleted)
+        })
+    }
+
+    pub fn compact_database(&self) -> Result<u64> {
+        let connection = self
+            .writer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        connection
+            .execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE); PRAGMA optimize;")
+            .storage()?;
+        let page_count: i64 = connection
+            .query_row("PRAGMA page_count", [], |row| row.get(0))
+            .storage()?;
+        let page_size: i64 = connection
+            .query_row("PRAGMA page_size", [], |row| row.get(0))
+            .storage()?;
+        Ok(page_count.max(0).saturating_mul(page_size.max(0)) as u64)
     }
 }

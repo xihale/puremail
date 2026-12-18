@@ -94,7 +94,7 @@ impl Store {
         &self,
         account_id: &str,
         remote_mailboxes: &[RemoteMailbox],
-    ) -> Result<()> {
+    ) -> Result<bool> {
         if !remote_mailboxes
             .iter()
             .any(|mailbox| mailbox.role == Some(MailboxRole::Inbox))
@@ -112,14 +112,19 @@ impl Store {
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                      ON CONFLICT (account_id, remote_name) DO UPDATE SET
                        name = excluded.name, depth = excluded.depth,
-                       role = excluded.role, selectable = excluded.selectable",
+                       role = excluded.role, selectable = excluded.selectable
+                     WHERE mailbox.name IS NOT excluded.name
+                        OR mailbox.depth IS NOT excluded.depth
+                        OR mailbox.role IS NOT excluded.role
+                        OR mailbox.selectable IS NOT excluded.selectable",
                 )
                 .storage()?;
             let mut remember = transaction
                 .prepare_cached("INSERT OR IGNORE INTO temp.seen_mailbox (remote_name) VALUES (?1)")
                 .storage()?;
+            let mut changed = 0usize;
             for mailbox in remote_mailboxes {
-                upsert
+                changed += upsert
                     .execute(params![
                         account_id,
                         mailbox.remote_name,
@@ -131,7 +136,7 @@ impl Store {
                     .storage()?;
                 remember.execute([&mailbox.remote_name]).storage()?;
             }
-            transaction
+            changed += transaction
                 .execute(
                     "DELETE FROM mailbox WHERE account_id = ?1
                        AND remote_name NOT IN (SELECT remote_name FROM temp.seen_mailbox)
@@ -140,7 +145,7 @@ impl Store {
                 )
                 .storage()?;
             transaction.execute("DELETE FROM email WHERE account_id = ?1 AND id NOT IN (SELECT email_id FROM email_mailbox)", [account_id]).storage()?;
-            Ok(())
+            Ok(changed > 0)
         })
     }
 

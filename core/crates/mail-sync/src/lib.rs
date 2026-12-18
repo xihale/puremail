@@ -5,7 +5,7 @@ mod worker;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::Duration;
 
@@ -29,9 +29,10 @@ use mail_auth::oauth::{self, Grant, Identity, PendingSignIn};
 use operations::Operation;
 use worker::{Command, Heartbeat, Secret, Worker};
 
-const PERIODIC_SYNC_INTERVAL: Duration = Duration::from_secs(3 * 60);
-const IDLE_RENEWAL: Duration = Duration::from_secs(25 * 60);
-const IDLE_RECONNECT_DELAY: Duration = Duration::from_secs(30);
+const PERIODIC_SYNC_INTERVAL: Duration = Duration::from_secs(10 * 60);
+const PERIODIC_SYNC_INTERVAL_FALLBACK: Duration = Duration::from_secs(3 * 60);
+const IDLE_RENEWAL: Duration = Duration::from_secs(14 * 60);
+const IDLE_BACKOFF_SECS: [u64; 5] = [15, 30, 60, 300, 900];
 const UNSUBSCRIBE_TIMEOUT: Duration = Duration::from_secs(15);
 const STALLED_WORKER_TIMEOUT_MS: i64 = 20 * 60 * 1000;
 
@@ -66,6 +67,8 @@ struct AccountHandle {
     heartbeat: Heartbeat,
     idle: Option<JoinHandle<()>>,
     idle_refresh: Arc<Notify>,
+    idle_unsupported: Arc<AtomicBool>,
+    secret_version: Arc<AtomicU64>,
 }
 
 impl AccountHandle {
@@ -158,10 +161,13 @@ impl Engine {
             Arc::new(RwLock::new(None)),
             Arc::new(tokio::sync::Mutex::new(token)),
             None,
+            Arc::default(),
+            Arc::default(),
         );
         self.accounts().insert(handle.account.id.clone(), handle);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn spawn_worker(
         &self,
         account: Account,
@@ -169,6 +175,8 @@ impl Engine {
         smtp_secret: Secret,
         tokens: TokenCache,
         idle: Option<JoinHandle<()>>,
+        idle_unsupported: Arc<AtomicBool>,
+        secret_version: Arc<AtomicU64>,
     ) -> AccountHandle {
         let (commands, receiver) = mpsc::unbounded_channel();
         let worker = Worker::new(
@@ -191,6 +199,8 @@ impl Engine {
             heartbeat,
             idle,
             idle_refresh: Arc::default(),
+            idle_unsupported,
+            secret_version,
         }
     }
 
@@ -204,20 +214,25 @@ impl Engine {
             if let Some(idle) = handle.idle.take() {
                 idle.abort();
             }
-            restarted_account_ids.push(handle.account.id.clone());
-            let _ = self
-                .store
-                .reset_in_flight_operations(Some(&handle.account.id));
+            let account_id = handle.account.id.clone();
+            restarted_account_ids.push(account_id.clone());
             *handle = self.spawn_worker(
                 handle.account.clone(),
                 handle.secret.clone(),
                 handle.smtp_secret.clone(),
                 handle.tokens.clone(),
                 None,
+                handle.idle_unsupported.clone(),
+                handle.secret_version.clone(),
             );
-            let _ = handle.commands.send(Command::Sync {
-                mailbox_ids: None,
-                force: false,
+            let store = self.store.clone();
+            let commands = handle.commands.clone();
+            self.runtime.spawn_blocking(move || {
+                let _ = store.reset_in_flight_operations(Some(&account_id));
+                let _ = commands.send(Command::Sync {
+                    mailbox_ids: None,
+                    force: false,
+                });
             });
         }
         if self.watching() {
@@ -538,25 +553,35 @@ impl Engine {
     }
 
     pub fn unlock_account(&self, account_id: &str, secret: String) {
-        let unlocked = match self.accounts().get(account_id) {
+        let commands = match self.accounts().get(account_id) {
             Some(handle) => {
                 *handle
                     .secret
                     .write()
                     .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(secret);
-                true
+                handle.secret_version.fetch_add(1, Ordering::SeqCst);
+                handle.idle_refresh.notify_one();
+                Some(handle.commands.clone())
             }
-            None => false,
+            None => None,
         };
-        if unlocked && self.watching() {
-            self.start_idle(account_id);
-            self.dispatch(
-                account_id,
-                Command::Sync {
-                    mailbox_ids: None,
-                    force: false,
-                },
-            );
+        if let Some(commands) = commands {
+            let store = self.store.clone();
+            let id = account_id.to_owned();
+            self.runtime.spawn_blocking(move || {
+                let _ = store.reset_operation_retries(&id);
+                let _ = commands.send(Command::DrainOperations);
+            });
+            if self.watching() {
+                self.start_idle(account_id);
+                self.dispatch(
+                    account_id,
+                    Command::Sync {
+                        mailbox_ids: None,
+                        force: false,
+                    },
+                );
+            }
         }
     }
 
@@ -642,6 +667,8 @@ impl Engine {
                 handle.smtp_secret.clone(),
                 handle.tokens.clone(),
                 None,
+                Arc::default(),
+                Arc::default(),
             );
         }
         if self.watching() {
@@ -726,11 +753,34 @@ impl Engine {
 
     pub async fn body(&self, email_id: i64) -> Result<RenderedBody> {
         if let Some(body) = self.store.body(email_id)? {
+            let _ = self.store.touch_body_access(email_id, now_millis());
             return Ok(body);
         }
         let account_id = self.store.account_of_email(email_id)?;
         self.request(&account_id, |reply| Command::FetchBody { email_id, reply })
             .await
+    }
+
+    pub fn body_cache_stats(&self) -> Result<mail_model::BodyCacheStats> {
+        self.store.body_cache_stats()
+    }
+
+    pub fn evict_bodies(
+        &self,
+        max_bytes: Option<u64>,
+        max_age_ms: Option<i64>,
+        preserve_flagged_and_unread: bool,
+    ) -> Result<u64> {
+        self.store
+            .evict_bodies(max_bytes, max_age_ms, preserve_flagged_and_unread)
+    }
+
+    pub fn clear_all_bodies(&self) -> Result<u64> {
+        self.store.clear_all_bodies()
+    }
+
+    pub fn compact_database(&self) -> Result<u64> {
+        self.store.compact_database()
     }
 
     pub async fn save_attachment(
@@ -739,6 +789,10 @@ impl Engine {
         index: u32,
         directory: PathBuf,
     ) -> Result<String> {
+        let subdir = format!("{email_id}-{index}");
+        if let Some(cached) = find_cached_contained_file(&directory, &subdir) {
+            return Ok(cached);
+        }
         let account_id = self.store.account_of_email(email_id)?;
         self.request(&account_id, |reply| Command::SaveAttachment {
             email_id,
@@ -1125,7 +1179,23 @@ impl Engine {
         let engine = Arc::downgrade(self);
         let ticker = self.runtime.spawn(async move {
             loop {
-                tokio::time::sleep(PERIODIC_SYNC_INTERVAL).await;
+                let interval = match engine.upgrade() {
+                    Some(engine) => {
+                        let accounts = engine.accounts();
+                        let all_idle = !accounts.is_empty()
+                            && accounts.values().all(|handle| {
+                                !handle.idle_unsupported.load(Ordering::SeqCst)
+                                    && handle.idle.as_ref().is_some_and(|idle| !idle.is_finished())
+                            });
+                        if all_idle {
+                            PERIODIC_SYNC_INTERVAL
+                        } else {
+                            PERIODIC_SYNC_INTERVAL_FALLBACK
+                        }
+                    }
+                    None => return,
+                };
+                tokio::time::sleep(interval).await;
                 let Some(engine) = engine.upgrade() else {
                     return;
                 };
@@ -1184,6 +1254,11 @@ impl Engine {
             found.extend(self.store.take_new_mail(&account.id)?);
         }
         found.sort_by_key(|message| message.email.received_at);
+        if !self.foreground.load(Ordering::SeqCst) {
+            for handle in self.accounts().values() {
+                let _ = handle.commands.send(Command::Disconnect);
+            }
+        }
         Ok(found)
     }
 
@@ -1261,6 +1336,9 @@ impl Engine {
         let Some(handle) = accounts.get_mut(account_id) else {
             return;
         };
+        if handle.idle_unsupported.load(Ordering::SeqCst) {
+            return;
+        }
         if handle.idle.as_ref().is_some_and(|idle| !idle.is_finished()) {
             return;
         }
@@ -1274,6 +1352,8 @@ impl Engine {
             foreground: self.foreground.clone(),
             background_watch: self.background_watch.clone(),
             refresh: handle.idle_refresh.clone(),
+            idle_unsupported: handle.idle_unsupported.clone(),
+            secret_version: handle.secret_version.clone(),
         };
         handle.idle = Some(self.runtime.spawn(watch.run()));
     }
@@ -1313,44 +1393,131 @@ struct InboxWatch {
     foreground: Arc<AtomicBool>,
     background_watch: Arc<AtomicBool>,
     refresh: Arc<Notify>,
+    idle_unsupported: Arc<AtomicBool>,
+    secret_version: Arc<AtomicU64>,
+}
+
+fn idle_reconnect_delay(attempt: u32, account_id: &str) -> Duration {
+    let base_secs = IDLE_BACKOFF_SECS
+        .get(attempt as usize)
+        .copied()
+        .unwrap_or(*IDLE_BACKOFF_SECS.last().unwrap());
+    let base_ms = base_secs * 1000;
+    let seed = (now_millis() as u64)
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add(
+            account_id
+                .bytes()
+                .fold(0u64, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u64)),
+        );
+    let jitter_ms = seed % (base_ms / 4).max(1);
+    Duration::from_millis(base_ms + jitter_ms)
 }
 
 impl InboxWatch {
+    fn has_secret(&self) -> bool {
+        self.secret
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .is_some()
+    }
+
     async fn run(self) {
+        let mut attempt = 0u32;
+        let mut auth_failed_version: Option<u64> = None;
         loop {
+            let current_version = self.secret_version.load(Ordering::SeqCst);
+            if !self.has_secret() || auth_failed_version == Some(current_version) {
+                self.refresh.notified().await;
+                continue;
+            }
             let inbox = self
                 .store
                 .mailbox_by_role(&self.account.id, MailboxRole::Inbox)
                 .ok()
                 .flatten();
-            if let Some(inbox) = inbox
-                && let Ok(credential) =
-                    credentials::credential(&self.account, &self.secret, &self.tokens, &self.events)
-                        .await
-                && let Ok(mut connection) =
-                    proto_imap::connect(&self.account.imap, &self.account.username, &credential)
-                        .await
-            {
-                if !connection.capabilities.idle {
-                    connection.logout().await;
-                    return;
-                }
-                if !self.foreground.load(Ordering::SeqCst) {
-                    self.catch_up().await;
-                }
-                while let Ok((next, changed)) = connection
-                    .wait_for_changes(&inbox.remote_name, IDLE_RENEWAL, self.refresh.notified())
+            if let Some(inbox) = inbox {
+                let credential = match credentials::credential(
+                    &self.account,
+                    &self.secret,
+                    &self.tokens,
+                    &self.events,
+                )
+                .await
+                {
+                    Ok(credential) => credential,
+                    Err(Error::Auth) => {
+                        auth_failed_version = Some(current_version);
+                        self.refresh.notified().await;
+                        continue;
+                    }
+                    Err(_) => {
+                        let delay = idle_reconnect_delay(attempt, &self.account.id);
+                        attempt = attempt.saturating_add(1);
+                        tokio::select! {
+                            () = tokio::time::sleep(delay) => {}
+                            () = self.refresh.notified() => {
+                                attempt = 0;
+                            }
+                        }
+                        continue;
+                    }
+                };
+                match proto_imap::connect(&self.account.imap, &self.account.username, &credential)
                     .await
                 {
-                    connection = next;
-                    if changed {
-                        self.catch_up().await;
+                    Ok(mut connection) => {
+                        if !connection.capabilities.idle {
+                            self.idle_unsupported.store(true, Ordering::SeqCst);
+                            connection.logout().await;
+                            return;
+                        }
+                        if !self.foreground.load(Ordering::SeqCst) {
+                            self.catch_up().await;
+                        }
+                        loop {
+                            match connection
+                                .wait_for_changes(
+                                    &inbox.remote_name,
+                                    IDLE_RENEWAL,
+                                    self.refresh.notified(),
+                                )
+                                .await
+                            {
+                                Ok((next, changed)) => {
+                                    attempt = 0;
+                                    connection = next;
+                                    if changed {
+                                        self.catch_up().await;
+                                    }
+                                }
+                                Err(Error::Auth) => {
+                                    auth_failed_version = Some(current_version);
+                                    break;
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                        if auth_failed_version == Some(current_version) {
+                            self.refresh.notified().await;
+                            continue;
+                        }
                     }
+                    Err(Error::Auth) => {
+                        auth_failed_version = Some(current_version);
+                        self.refresh.notified().await;
+                        continue;
+                    }
+                    Err(_) => {}
                 }
             }
+            let delay = idle_reconnect_delay(attempt, &self.account.id);
+            attempt = attempt.saturating_add(1);
             tokio::select! {
-                () = tokio::time::sleep(IDLE_RECONNECT_DELAY) => {}
-                () = self.refresh.notified() => {}
+                () = tokio::time::sleep(delay) => {}
+                () = self.refresh.notified() => {
+                    attempt = 0;
+                }
             }
         }
     }
@@ -1370,6 +1537,7 @@ impl InboxWatch {
 }
 
 fn post_one_click(url: &str) -> Result<()> {
+    mail_auth::ensure_tls_provider();
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(UNSUBSCRIBE_TIMEOUT))
         .build()
@@ -1430,6 +1598,29 @@ pub(crate) fn safe_file_name(filename: &str) -> String {
     } else {
         trimmed.to_owned()
     }
+}
+
+pub(crate) fn find_cached_contained_file(directory: &Path, subdir: &str) -> Option<String> {
+    if directory.as_os_str().is_empty() {
+        return None;
+    }
+    let canonical_dir = std::fs::canonicalize(directory).ok()?;
+    let safe_subdir = safe_file_name(subdir);
+    let parent = canonical_dir.join(&safe_subdir);
+    let canonical_parent = std::fs::canonicalize(&parent).ok()?;
+    if !canonical_parent.starts_with(&canonical_dir) {
+        return None;
+    }
+    let entries = std::fs::read_dir(&canonical_parent).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if let Ok(meta) = std::fs::symlink_metadata(&path) {
+            if meta.file_type().is_file() && meta.len() > 0 {
+                return Some(path.to_string_lossy().into_owned());
+            }
+        }
+    }
+    None
 }
 
 pub(crate) fn write_contained_file(

@@ -516,6 +516,14 @@ impl std::fmt::Debug for CoreEvent {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BodyCacheStats {
+    pub body_count: u64,
+    pub body_bytes: u64,
+    pub email_count: u64,
+    pub database_bytes: u64,
+}
+
 pub fn now_millis() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

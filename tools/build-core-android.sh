@@ -76,6 +76,11 @@ export CC_aarch64_linux_android="$ndk_bin/aarch64-linux-android26-clang"
 export AR_aarch64_linux_android="$ndk_bin/llvm-ar"
 export RANLIB_aarch64_linux_android="$ndk_bin/llvm-ranlib"
 
+if [[ "$profile" == "release" ]]; then
+  export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="${CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS:-} -C force-unwind-tables=no -C link-arg=-Wl,--pack-dyn-relocs=android"
+  export CFLAGS_aarch64_linux_android="${CFLAGS_aarch64_linux_android:-} -fno-unwind-tables -fno-asynchronous-unwind-tables"
+fi
+
 jni_dir="$root/core-bridge/src/main/jniLibs"
 kotlin_out="$root/core-bridge/src/main/java"
 bindings_file="$kotlin_out/uniffi/mail_ffi/mail_ffi.kt"
@@ -106,7 +111,7 @@ if [[ "$need_bindgen" == true ]]; then
   rm -rf "$kotlin_out/uniffi/mail_ffi"
   # Build unstripped host cdylib for uniffi-bindgen metadata extraction (release .so has strip = true)
   cargo build -p mail-ffi --lib "${extra_features[@]}"
-  cargo run -p mail-ffi --bin uniffi-bindgen -- generate \
+  cargo run -p mail-ffi --features bindgen-cli --bin uniffi-bindgen -- generate \
     --library "target/debug/libmail_ffi.so" \
     --language kotlin \
     --out-dir "$kotlin_out"

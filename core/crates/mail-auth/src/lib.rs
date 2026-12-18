@@ -1,6 +1,8 @@
 pub mod graph;
 mod http;
 pub mod oauth;
+
+pub use http::ensure_tls_provider;
 pub mod server;
 
 use std::time::Duration;
@@ -76,10 +78,14 @@ pub async fn discover(email: &str) -> Result<ServerConfig> {
             smtp_username: None,
         });
     }
-    let urls = [
-        format!("https://autoconfig.{domain}/mail/config-v1.1.xml?emailaddress={email}"),
-        format!("https://autoconfig.thunderbird.net/v1.1/{domain}"),
-    ];
+    let mut urls = Vec::with_capacity(2);
+    if let Ok(url) = url::Url::parse_with_params(
+        &format!("https://autoconfig.{domain}/mail/config-v1.1.xml"),
+        &[("emailaddress", email)],
+    ) {
+        urls.push(url.into());
+    }
+    urls.push(format!("https://autoconfig.thunderbird.net/v1.1/{domain}"));
     for url in urls {
         let body = tokio::task::spawn_blocking(move || fetch(&url))
             .await
@@ -108,6 +114,7 @@ pub async fn discover(email: &str) -> Result<ServerConfig> {
 }
 
 fn fetch(url: &str) -> Option<String> {
+    http::ensure_tls_provider();
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(HTTP_TIMEOUT))
         .build()

@@ -40,6 +40,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0020_unread_indexes.sql"),
     include_str!("migrations/0021_recompute_has_attachment.sql"),
     include_str!("migrations/0022_perf_indexes.sql"),
+    include_str!("migrations/0023_body_cache_meta.sql"),
 ];
 
 pub struct Store {
@@ -86,19 +87,29 @@ fn open_connection(path: &Path, configure_wal: bool) -> Result<Connection> {
     let connection = Connection::open(path).storage()?;
     if configure_wal {
         connection
-            .execute_batch("PRAGMA journal_mode = WAL;")
+            .execute_batch(
+                "PRAGMA journal_mode = WAL;
+                 PRAGMA synchronous = NORMAL;
+                 PRAGMA foreign_keys = ON;
+                 PRAGMA temp_store = MEMORY;
+                 PRAGMA busy_timeout = 5000;
+                 PRAGMA cache_size = -16000;
+                 PRAGMA mmap_size = 67108864;",
+            )
+            .storage()?;
+    } else {
+        connection
+            .execute_batch(
+                "PRAGMA query_only = ON;
+                 PRAGMA synchronous = NORMAL;
+                 PRAGMA foreign_keys = ON;
+                 PRAGMA temp_store = MEMORY;
+                 PRAGMA busy_timeout = 5000;
+                 PRAGMA cache_size = -8000;
+                 PRAGMA mmap_size = 67108864;",
+            )
             .storage()?;
     }
-    connection
-        .execute_batch(
-            "PRAGMA synchronous = NORMAL;
-             PRAGMA foreign_keys = ON;
-             PRAGMA temp_store = MEMORY;
-             PRAGMA busy_timeout = 5000;
-             PRAGMA cache_size = -16000;
-             PRAGMA mmap_size = 67108864;",
-        )
-        .storage()?;
     Ok(connection)
 }
 

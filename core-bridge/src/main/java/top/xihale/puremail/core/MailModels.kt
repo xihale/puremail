@@ -264,6 +264,13 @@ sealed class SyncStatus {
     data object Offline : SyncStatus()
 }
 
+data class BodyCacheStats(
+    val bodyCount: Long = 0L,
+    val bodyBytes: Long = 0L,
+    val emailCount: Long = 0L,
+    val databaseBytes: Long = 0L,
+)
+
 sealed class CoreEvent {
     data class MailboxesChanged(val mailboxIds: List<String>) : CoreEvent()
     data object AccountsChanged : CoreEvent()

@@ -40,11 +40,7 @@ pub async fn send_mail(access_token: &str, mime: &[u8]) -> Result<()> {
     let authorization = format!("Bearer {access_token}");
     let body = request_body(mime);
     let (status, answer) = tokio::task::spawn_blocking(move || {
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .timeout_global(Some(TIMEOUT))
-            .http_status_as_error(false)
-            .build()
-            .into();
+        let agent = crate::http::agent(SEND_MAIL_URL, TIMEOUT);
         let mut response = agent
             .post(SEND_MAIL_URL)
             .header("Authorization", &authorization)

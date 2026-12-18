@@ -14,13 +14,15 @@ crate-type = ["lib", "cdylib"]
 [[bin]]
 name = "uniffi-bindgen"
 path = "src/bin/uniffi_bindgen.rs"
+required-features = ["bindgen-cli"]
 
 [features]
 test-ca = ["mail-sync/test-ca"]
+bindgen-cli = ["uniffi/cli"]
 
 [dependencies]
 mail-model.workspace = true
 mail-sync.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
-uniffi = { workspace = true, features = ["cli"] }
+uniffi.workspace = true

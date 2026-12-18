@@ -109,6 +109,18 @@ interface MailCoreGateway {
         directory: String,
     ): String
 
+    suspend fun bodyCacheStats(): BodyCacheStats
+
+    suspend fun evictBodies(
+        maxBytes: Long? = null,
+        maxAgeDays: Int? = null,
+        preserveFlaggedAndUnread: Boolean = true,
+    ): Long
+
+    suspend fun clearAllBodies(): Long
+
+    suspend fun compactDatabase(): Long
+
     suspend fun suggestAddresses(
         query: String,
         limit: Int = 10,

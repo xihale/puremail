@@ -163,6 +163,25 @@ pub struct EmailSummary {
     pub original_sender: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct BodyCacheStats {
+    pub body_count: u64,
+    pub body_bytes: u64,
+    pub email_count: u64,
+    pub database_bytes: u64,
+}
+
+impl From<mail_model::BodyCacheStats> for BodyCacheStats {
+    fn from(stats: mail_model::BodyCacheStats) -> Self {
+        Self {
+            body_count: stats.body_count,
+            body_bytes: stats.body_bytes,
+            email_count: stats.email_count,
+            database_bytes: stats.database_bytes,
+        }
+    }
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct SearchHit {
     pub email: EmailSummary,
@@ -842,10 +861,17 @@ fn normalize_lexically(path: &Path) -> PathBuf {
     }
 }
 
+#[derive(Clone, Copy)]
+enum LifecycleCommand {
+    Foreground,
+    Background,
+}
+
 #[derive(uniffi::Object)]
 pub struct MailCore {
     key: PathBuf,
     engine: Arc<Engine>,
+    lifecycle_tx: tokio::sync::mpsc::UnboundedSender<LifecycleCommand>,
     runtime: Option<tokio::runtime::Runtime>,
 }
 
@@ -926,9 +952,25 @@ impl MailCore {
                 detail: error.to_string(),
             })?;
         let engine = Engine::open(&key, runtime.handle().clone())?;
+        let (lifecycle_tx, mut lifecycle_rx) =
+            tokio::sync::mpsc::unbounded_channel::<LifecycleCommand>();
+        let lifecycle_engine = engine.clone();
+        let lifecycle_handle = runtime.handle().clone();
+        runtime.spawn(async move {
+            while let Some(command) = lifecycle_rx.recv().await {
+                let engine = lifecycle_engine.clone();
+                let _ = lifecycle_handle
+                    .spawn_blocking(move || match command {
+                        LifecycleCommand::Foreground => engine.on_foreground(),
+                        LifecycleCommand::Background => engine.on_background(),
+                    })
+                    .await;
+            }
+        });
         let core = Arc::new(MailCore {
             key: key.clone(),
             engine,
+            lifecycle_tx,
             runtime: Some(runtime),
         });
         open_cores.insert(key, Arc::downgrade(&core));
@@ -937,10 +979,7 @@ impl MailCore {
 
     pub fn subscribe(&self, listener: Arc<dyn EventListener>) {
         self.engine.set_event_sink(Arc::new(move |event| {
-            let core_event: CoreEvent = event.into();
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                listener.on_event(core_event);
-            }));
+            listener.on_event(event.into());
         }));
     }
 
@@ -1234,6 +1273,32 @@ impl MailCore {
             .await
     }
 
+    pub async fn body_cache_stats(&self) -> CoreResult<BodyCacheStats> {
+        self.blocking(|engine| engine.body_cache_stats().map(Into::into))
+            .await
+    }
+
+    pub async fn evict_bodies(
+        &self,
+        max_bytes: Option<u64>,
+        max_age_days: Option<u32>,
+        preserve_flagged_and_unread: bool,
+    ) -> CoreResult<u64> {
+        let max_age_ms = max_age_days.map(|days| (days as i64) * 24 * 60 * 60 * 1000);
+        self.blocking(move |engine| {
+            engine.evict_bodies(max_bytes, max_age_ms, preserve_flagged_and_unread)
+        })
+        .await
+    }
+
+    pub async fn clear_all_bodies(&self) -> CoreResult<u64> {
+        self.blocking(|engine| engine.clear_all_bodies()).await
+    }
+
+    pub async fn compact_database(&self) -> CoreResult<u64> {
+        self.blocking(|engine| engine.compact_database()).await
+    }
+
     pub async fn suggest_addresses(&self, query: String, limit: u32) -> CoreResult<Vec<Address>> {
         self.blocking(move |engine| engine.suggest_addresses(&query, limit).map(convert_all))
             .await
@@ -1394,11 +1459,11 @@ impl MailCore {
     }
 
     pub fn on_foreground(&self) {
-        self.engine.on_foreground();
+        let _ = self.lifecycle_tx.send(LifecycleCommand::Foreground);
     }
 
     pub fn on_background(&self) {
-        self.engine.on_background();
+        let _ = self.lifecycle_tx.send(LifecycleCommand::Background);
     }
 
     pub fn set_background_watch(&self, enabled: bool) {
@@ -1446,22 +1511,6 @@ mod tests {
         assert!(validated_directory("").is_err());
         assert!(validated_directory("/tmp/foo\0bar").is_err());
         assert!(validated_directory("/tmp/safe").is_ok());
-    }
-
-    #[test]
-    fn panicking_event_listener_is_contained_by_catch_unwind() {
-        struct PanickingListener;
-        impl EventListener for PanickingListener {
-            fn on_event(&self, _event: CoreEvent) {
-                panic!("foreign listener boom");
-            }
-        }
-
-        let listener: Arc<dyn EventListener> = Arc::new(PanickingListener);
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            listener.on_event(CoreEvent::AccountsChanged);
-        }));
-        assert!(result.is_err());
     }
 
     #[test]

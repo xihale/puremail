@@ -189,6 +189,18 @@ impl Store {
         })
     }
 
+    pub fn reset_operation_retries(&self, account_id: &str) -> Result<()> {
+        self.write(|transaction| {
+            transaction
+                .execute(
+                    "UPDATE pending_op SET next_retry_at = 0 WHERE account_id = ?1 AND failed = 0",
+                    [account_id],
+                )
+                .storage()?;
+            Ok(())
+        })
+    }
+
     pub fn reset_in_flight_operations(&self, account_id: Option<&str>) -> Result<()> {
         self.write(|transaction| {
             transaction

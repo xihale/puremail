@@ -679,11 +679,19 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_body(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_body_cache_stats(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_check_new_mail(
+    ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_clear_all_bodies(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_clear_thread_reminders(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_compact_database(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_discover(
+    ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_evict_bodies(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_list_accounts(
     ): Int
@@ -812,11 +820,19 @@ external fun uniffi_mail_ffi_fn_method_mailcore_begin_sign_in(`ptr`: Long,`provi
 ): RustBuffer.ByValue
 external fun uniffi_mail_ffi_fn_method_mailcore_body(`ptr`: Long,`emailId`: RustBuffer.ByValue,
 ): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_body_cache_stats(`ptr`: Long,
+): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_check_new_mail(`ptr`: Long,`budgetMs`: Int,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_clear_all_bodies(`ptr`: Long,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_clear_thread_reminders(`ptr`: Long,`threadId`: RustBuffer.ByValue,
 ): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_compact_database(`ptr`: Long,
+): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_discover(`ptr`: Long,`email`: RustBuffer.ByValue,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_evict_bodies(`ptr`: Long,`maxBytes`: RustBuffer.ByValue,`maxAgeDays`: RustBuffer.ByValue,`preserveFlaggedAndUnread`: Byte,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_list_accounts(`ptr`: Long,
 ): Long
@@ -1038,13 +1054,25 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_body() != 20776) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_body_cache_stats() != 60610) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_check_new_mail() != 53864) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_clear_all_bodies() != 33012) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_clear_thread_reminders() != 13579) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_compact_database() != 39464) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_discover() != 13186) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_evict_bodies() != 8041) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_accounts() != 53732) {
@@ -1445,6 +1473,29 @@ public object FfiConverterUInt: FfiConverter<UInt, Int> {
 
     override fun write(value: UInt, buf: ByteBuffer) {
         buf.putInt(value.toInt())
+    }
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterULong: FfiConverter<ULong, Long> {
+    override fun lift(value: Long): ULong {
+        return value.toULong()
+    }
+
+    override fun read(buf: ByteBuffer): ULong {
+        return lift(buf.getLong())
+    }
+
+    override fun lower(value: ULong): Long {
+        return value.toLong()
+    }
+
+    override fun allocationSize(value: ULong) = 8UL
+
+    override fun write(value: ULong, buf: ByteBuffer) {
+        buf.putLong(value.toLong())
     }
 }
 
@@ -1989,11 +2040,19 @@ public interface MailCoreInterface {
     
     suspend fun `body`(`emailId`: kotlin.String): RenderedBody
     
+    suspend fun `bodyCacheStats`(): BodyCacheStats
+    
     suspend fun `checkNewMail`(`budgetMs`: kotlin.UInt): List<NewMessage>
+    
+    suspend fun `clearAllBodies`(): kotlin.ULong
     
     suspend fun `clearThreadReminders`(`threadId`: kotlin.String): List<kotlin.String>
     
+    suspend fun `compactDatabase`(): kotlin.ULong
+    
     suspend fun `discover`(`email`: kotlin.String): ServerConfig
+    
+    suspend fun `evictBodies`(`maxBytes`: kotlin.ULong?, `maxAgeDays`: kotlin.UInt?, `preserveFlaggedAndUnread`: kotlin.Boolean): kotlin.ULong
     
     suspend fun `listAccounts`(): List<Account>
     
@@ -2289,6 +2348,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `bodyCacheStats`() : BodyCacheStats {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_body_cache_stats(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeBodyCacheStats.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `checkNewMail`(`budgetMs`: kotlin.UInt) : List<NewMessage> {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
@@ -2302,6 +2382,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
         { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterSequenceTypeNewMessage.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `clearAllBodies`() : kotlin.ULong {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_clear_all_bodies(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_u64(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_u64(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_u64(future) },
+        // lift function
+        { FfiConverterULong.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
     )
@@ -2331,6 +2432,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `compactDatabase`() : kotlin.ULong {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_compact_database(
+                uniffiHandle,
+                
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_u64(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_u64(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_u64(future) },
+        // lift function
+        { FfiConverterULong.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `discover`(`email`: kotlin.String) : ServerConfig {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
@@ -2344,6 +2466,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
         { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterTypeServerConfig.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `evictBodies`(`maxBytes`: kotlin.ULong?, `maxAgeDays`: kotlin.UInt?, `preserveFlaggedAndUnread`: kotlin.Boolean) : kotlin.ULong {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_evict_bodies(
+                uniffiHandle,
+                FfiConverterOptionalULong.lower(`maxBytes`),FfiConverterOptionalUInt.lower(`maxAgeDays`),FfiConverterBoolean.lower(`preserveFlaggedAndUnread`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_u64(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_u64(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_u64(future) },
+        // lift function
+        { FfiConverterULong.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
     )
@@ -3401,6 +3544,54 @@ public object FfiConverterTypeAttachment: FfiConverterRustBuffer<Attachment> {
             FfiConverterString.write(value.`filename`, buf)
             FfiConverterString.write(value.`mimeType`, buf)
             FfiConverterDouble.write(value.`size`, buf)
+    }
+}
+
+
+
+data class BodyCacheStats (
+    var `bodyCount`: kotlin.ULong
+    , 
+    var `bodyBytes`: kotlin.ULong
+    , 
+    var `emailCount`: kotlin.ULong
+    , 
+    var `databaseBytes`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeBodyCacheStats: FfiConverterRustBuffer<BodyCacheStats> {
+    override fun read(buf: ByteBuffer): BodyCacheStats {
+        return BodyCacheStats(
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: BodyCacheStats) = (
+            FfiConverterULong.allocationSize(value.`bodyCount`) +
+            FfiConverterULong.allocationSize(value.`bodyBytes`) +
+            FfiConverterULong.allocationSize(value.`emailCount`) +
+            FfiConverterULong.allocationSize(value.`databaseBytes`)
+    )
+
+    override fun write(value: BodyCacheStats, buf: ByteBuffer) {
+            FfiConverterULong.write(value.`bodyCount`, buf)
+            FfiConverterULong.write(value.`bodyBytes`, buf)
+            FfiConverterULong.write(value.`emailCount`, buf)
+            FfiConverterULong.write(value.`databaseBytes`, buf)
     }
 }
 
@@ -5384,6 +5575,70 @@ public object FfiConverterTypeUnsubscribeOutcome : FfiConverterRustBuffer<Unsubs
 }
 
 
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalUInt: FfiConverterRustBuffer<kotlin.UInt?> {
+    override fun read(buf: ByteBuffer): kotlin.UInt? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterUInt.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.UInt?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterUInt.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.UInt?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterUInt.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalULong: FfiConverterRustBuffer<kotlin.ULong?> {
+    override fun read(buf: ByteBuffer): kotlin.ULong? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterULong.read(buf)
+    }
+
+    override fun allocationSize(value: kotlin.ULong?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterULong.allocationSize(value)
+        }
+    }
+
+    override fun write(value: kotlin.ULong?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterULong.write(value, buf)
+        }
+    }
+}
 
 
 

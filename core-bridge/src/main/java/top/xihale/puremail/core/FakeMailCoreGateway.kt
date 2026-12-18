@@ -462,6 +462,46 @@ class FakeMailCoreGateway(
     override suspend fun saveSource(emailId: String, directory: String): String =
         "$directory/message-$emailId.eml"
 
+    override suspend fun bodyCacheStats(): BodyCacheStats {
+        val totalBytes = bodies.values.sumOf { body ->
+            (body.html?.length ?: 0).toLong() + body.text.length.toLong()
+        }
+        return BodyCacheStats(
+            bodyCount = bodies.size.toLong(),
+            bodyBytes = totalBytes,
+            emailCount = emails.size.toLong(),
+            databaseBytes = totalBytes + emails.size * 512L,
+        )
+    }
+
+    override suspend fun evictBodies(
+        maxBytes: Long?,
+        maxAgeDays: Int?,
+        preserveFlaggedAndUnread: Boolean,
+    ): Long {
+        if (maxBytes == null || maxBytes < 0L) return 0L
+        var current = bodies.values.sumOf { (it.html?.length ?: 0).toLong() + it.text.length.toLong() }
+        var removed = 0L
+        val keys = bodies.keys.toList()
+        for (id in keys) {
+            if (current <= maxBytes) break
+            val email = emails[id]
+            if (preserveFlaggedAndUnread && email != null && (email.isFlagged || !email.isSeen)) continue
+            val body = bodies.remove(id) ?: continue
+            current -= ((body.html?.length ?: 0).toLong() + body.text.length.toLong())
+            removed += 1L
+        }
+        return removed
+    }
+
+    override suspend fun clearAllBodies(): Long {
+        val count = bodies.size.toLong()
+        bodies.clear()
+        return count
+    }
+
+    override suspend fun compactDatabase(): Long = bodyCacheStats().databaseBytes
+
     override suspend fun suggestAddresses(query: String, limit: Int): List<Address> {
         val q = query.lowercase()
         return emails.values

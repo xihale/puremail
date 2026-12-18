@@ -1,22 +1,45 @@
 use base64::Engine;
-use zune_core::bit_depth::BitDepth;
-use zune_core::colorspace::ColorSpace;
-use zune_core::options::EncoderOptions;
-use zune_jpegxl::JxlSimpleEncoder;
 
 use super::{png_from_jxl, readable_png};
 use crate::render;
 
-fn jxl(pixels: &[u8], width: usize, height: usize, colorspace: ColorSpace) -> Vec<u8> {
-    let mut encoded = Vec::new();
-    JxlSimpleEncoder::new(
-        pixels,
-        EncoderOptions::new(width, height, colorspace, BitDepth::Eight),
-    )
-    .encode(&mut encoded)
-    .unwrap();
-    encoded
-}
+// Pre-encoded 2x2 JXL test fixtures so tests do not require an encoder dev-dependency.
+const JXL_RGBA_2X2: &[u8] = &[
+    255, 10, 8, 0, 2, 128, 149, 8, 8, 16, 0, 232, 2, 75, 24, 155, 156, 113, 132, 3, 56, 128, 3, 56,
+    32, 74, 192, 57, 5, 1, 0, 32, 68, 128, 8, 16, 1, 34, 64, 132, 255, 247, 239, 249, 239, 161, 49,
+    231, 156, 107, 237, 115, 111, 146, 36, 9, 1, 85, 85, 85, 85, 85, 213, 255, 255, 255, 115, 239,
+    235, 238, 238, 238, 134, 255, 247, 239, 249, 239, 161, 49, 231, 156, 107, 237, 115, 111, 146,
+    36, 9, 1, 85, 85, 85, 85, 85, 213, 255, 255, 255, 115, 239, 235, 238, 238, 238, 134, 255, 247,
+    239, 249, 239, 161, 49, 231, 156, 107, 237, 115, 111, 146, 36, 9, 1, 85, 85, 85, 85, 85, 213,
+    255, 255, 255, 115, 239, 235, 238, 238, 238, 134, 255, 247, 239, 249, 239, 161, 49, 231, 156,
+    107, 237, 115, 111, 146, 36, 9, 1, 85, 85, 85, 85, 85, 213, 255, 255, 255, 115, 239, 235, 238,
+    238, 238, 62, 0, 199, 191, 0, 60, 0, 30, 254, 143, 254, 231, 254, 135, 255, 213, 127, 242, 227,
+    209, 255, 240, 191, 250, 143, 254, 135, 63,
+];
+
+const JXL_LUMA_2X2: &[u8] = &[
+    255, 10, 8, 0, 2, 128, 160, 184, 17, 8, 2, 1, 0, 140, 2, 75, 24, 155, 156, 113, 132, 3, 56,
+    128, 3, 56, 32, 74, 192, 57, 5, 1, 0, 32, 68, 128, 8, 16, 1, 34, 64, 132, 255, 247, 239, 249,
+    239, 161, 49, 231, 156, 107, 237, 115, 146, 36, 73, 66, 64, 85, 85, 85, 85, 85, 245, 255, 255,
+    255, 220, 251, 186, 187, 187, 187, 225, 255, 253, 123, 254, 123, 104, 204, 57, 231, 90, 251,
+    156, 36, 73, 146, 16, 80, 85, 85, 85, 85, 85, 253, 255, 255, 63, 247, 190, 238, 238, 238, 110,
+    248, 127, 255, 158, 255, 30, 26, 115, 206, 185, 214, 62, 39, 73, 146, 36, 4, 84, 85, 85, 85,
+    85, 85, 255, 255, 255, 207, 189, 175, 187, 187, 187, 27, 254, 223, 191, 231, 191, 135, 198,
+    156, 115, 174, 181, 207, 73, 146, 36, 9, 1, 85, 85, 85, 85, 85, 213, 255, 255, 255, 115, 239,
+    235, 238, 238, 238, 30, 110, 200, 139, 118, 92,
+];
+
+const JXL_RGB_2X2: &[u8] = &[
+    255, 10, 8, 0, 2, 128, 72, 8, 2, 1, 0, 160, 2, 75, 24, 155, 156, 113, 132, 3, 56, 128, 3, 56,
+    32, 74, 192, 57, 5, 1, 0, 32, 68, 128, 8, 16, 1, 34, 64, 132, 255, 247, 239, 249, 239, 161, 49,
+    231, 156, 107, 237, 115, 111, 146, 36, 9, 1, 85, 85, 85, 85, 85, 213, 255, 255, 255, 115, 239,
+    235, 238, 238, 238, 134, 255, 247, 239, 249, 239, 161, 49, 231, 156, 107, 237, 115, 111, 146,
+    36, 9, 1, 85, 85, 85, 85, 85, 213, 255, 255, 255, 115, 239, 235, 238, 238, 238, 134, 255, 247,
+    239, 249, 239, 161, 49, 231, 156, 107, 237, 115, 111, 146, 36, 9, 1, 85, 85, 85, 85, 85, 213,
+    255, 255, 255, 115, 239, 235, 238, 238, 238, 134, 255, 247, 239, 249, 239, 161, 49, 231, 156,
+    107, 237, 115, 111, 146, 36, 9, 1, 85, 85, 85, 85, 85, 213, 255, 255, 255, 115, 239, 235, 238,
+    238, 238, 62, 0, 139, 150, 31, 124, 249, 30, 0, 0,
+];
 
 fn decode_png(bytes: &[u8]) -> (png::ColorType, u32, u32, Vec<u8>) {
     let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
@@ -33,7 +56,7 @@ fn turns_a_jpeg_xl_image_into_a_png_with_the_same_pixels_and_transparency() {
     let pixels = [
         255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 0, 255, 255, 255, 255,
     ];
-    let png = png_from_jxl(&jxl(&pixels, 2, 2, ColorSpace::RGBA)).unwrap();
+    let png = png_from_jxl(JXL_RGBA_2X2).unwrap();
     assert_eq!(
         decode_png(&png),
         (png::ColorType::Rgba, 2, 2, pixels.to_vec())
@@ -43,7 +66,7 @@ fn turns_a_jpeg_xl_image_into_a_png_with_the_same_pixels_and_transparency() {
 #[test]
 fn keeps_the_shades_of_a_grey_jpeg_xl_image() {
     let pixels = [0, 200, 90, 255];
-    let png = png_from_jxl(&jxl(&pixels, 2, 2, ColorSpace::Luma)).unwrap();
+    let png = png_from_jxl(JXL_LUMA_2X2).unwrap();
     let shades: Vec<u8> = pixels.iter().flat_map(|&shade| [shade; 3]).collect();
     assert_eq!(decode_png(&png), (png::ColorType::Rgb, 2, 2, shades));
 }
@@ -56,12 +79,7 @@ fn leaves_other_images_and_broken_jpeg_xl_alone() {
 
 #[test]
 fn shows_an_inline_jpeg_xl_image_as_a_png() {
-    let image = base64::engine::general_purpose::STANDARD.encode(jxl(
-        &[10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120],
-        2,
-        2,
-        ColorSpace::RGB,
-    ));
+    let image = base64::engine::general_purpose::STANDARD.encode(JXL_RGB_2X2);
     let raw = format!(
         "From: a@example.com\r\nTo: b@example.com\r\nSubject: Photo\r\nMIME-Version: 1.0\r\n\
 Content-Type: multipart/related; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\

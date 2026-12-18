@@ -718,11 +718,16 @@ impl ImapConnection {
             )
             .await
             {
-                Err(Error::Network(message))
-                    if include_bodystructure && message.contains("during parsing") =>
+                Err(error)
+                    if include_bodystructure
+                        && matches!(
+                            &error,
+                            Error::Network(message) | Error::Server(message)
+                                if message.contains("during parsing")
+                        ) =>
                 {
                     hosts_without_bodystructure().insert(self.host.clone());
-                    Err(Error::Network(message))
+                    Err(error)
                 }
                 result => result,
             };
@@ -756,15 +761,27 @@ impl ImapConnection {
         })
         .await
         {
-            Err(Error::Network(message))
-                if include_bodystructure && message.contains("during parsing") =>
+            Err(error)
+                if include_bodystructure
+                    && matches!(
+                        &error,
+                        Error::Network(message) | Error::Server(message)
+                            if message.contains("during parsing")
+                    ) =>
             {
                 hosts_without_bodystructure().insert(self.host.clone());
-                return Err(Error::Network(message));
+                return Err(error);
             }
-            Err(Error::Network(message)) if partial_fetch && message.contains("during parsing") => {
+            Err(error)
+                if partial_fetch
+                    && matches!(
+                        &error,
+                        Error::Network(message) | Error::Server(message)
+                            if message.contains("during parsing")
+                    ) =>
+            {
                 hosts_without_partial_fetch().insert(self.host.clone());
-                return Err(Error::Network(message));
+                return Err(error);
             }
             result => result?,
         };
@@ -808,9 +825,15 @@ impl ImapConnection {
         })
         .await
         {
-            Err(Error::Network(message)) if message.contains("during parsing") => {
+            Err(error)
+                if matches!(
+                    &error,
+                    Error::Network(message) | Error::Server(message)
+                        if message.contains("during parsing")
+                ) =>
+            {
                 hosts_without_bodystructure().insert(self.host.clone());
-                return Err(Error::Network(message));
+                return Err(error);
             }
             result => result?,
         };
@@ -1523,9 +1546,10 @@ fn item_value(raw: &[u8], at: usize) -> Option<(Option<Vec<u8>>, usize)> {
                 .trim_end_matches('+')
                 .parse()
                 .ok()?;
-            let start = close + 3;
-            let value = raw.get(start..start + length)?;
-            Some((Some(value.to_vec()), start + length))
+            let start = close.checked_add(3)?;
+            let end = start.checked_add(length)?;
+            let value = raw.get(start..end)?;
+            Some((Some(value.to_vec()), end))
         }
         b'(' => {
             let mut depth = 0usize;
