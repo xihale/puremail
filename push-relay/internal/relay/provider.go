@@ -53,6 +53,9 @@ var (
 
 func defaultSafeHTTPClient() *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// Disable environment proxy (HTTP_PROXY/HTTPS_PROXY) so outbound requests
+	// cannot bypass SSRF-pinned dialing.
+	transport.Proxy = nil
 	safeDialer := netutil.SafeDialer{
 		Dialer: &net.Dialer{
 			Timeout:   10 * time.Second,

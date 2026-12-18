@@ -7,10 +7,14 @@ import (
 	"bytes"
 	"context"
 	"crypto/subtle"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
@@ -46,6 +50,10 @@ const (
 	maxAccountsPerUser    = 20
 	defaultWakeupDebounce = 2 * time.Second
 	maxWakeupFanout       = 8
+	maxAccountIDLen       = 128
+	maxAccountEmailLen    = 320
+	maxAccountHostLen     = 255
+	maxAccountUserLen     = 320
 )
 
 var responseBufPool = sync.Pool{
@@ -62,7 +70,9 @@ type authEntry struct {
 type relayServer struct {
 	tokens         map[string]string // token -> userID
 	authEntries    []authEntry       // precomputed token byte slices for zero-alloc constant-time auth
+	allowUnauth    bool
 	store          *store.EncryptedStore
+	saveState      func(store.PersistentState) error // optional test hook; defaults to store.Save
 	watchers       *imap.Manager
 	provider       relay.PushProvider
 	rootCtx        context.Context
@@ -71,6 +81,71 @@ type relayServer struct {
 	mu         sync.RWMutex
 	users      map[string]store.UserState
 	lastWakeup map[string]time.Time
+	stateSeq   uint64
+
+	persistMu        sync.Mutex
+	lastPersistedSeq uint64
+}
+
+func isEnvFlagTrue(v string) bool {
+	v = strings.TrimSpace(v)
+	return v == "1" || strings.EqualFold(v, "true")
+}
+
+func validateStartupAuth(tokens map[string]string, allowUnauth bool) error {
+	if len(tokens) == 0 && !allowUnauth {
+		return errors.New("AUTH_TOKENS or AUTH_TOKEN must be set (set ALLOW_UNAUTHENTICATED=1 to explicitly allow unauthenticated mode)")
+	}
+	return nil
+}
+
+func isLoopbackListenAddr(listenAddr string) (bool, error) {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(listenAddr))
+	if err != nil {
+		return false, fmt.Errorf("invalid LISTEN_ADDR %q: %w", listenAddr, err)
+	}
+	if host == "" {
+		return false, nil
+	}
+	lower := strings.ToLower(strings.TrimSuffix(host, "."))
+	if lower == "localhost" {
+		return true, nil
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return ip.Unmap().IsLoopback(), nil
+	}
+	return false, nil
+}
+
+func validateListenConfig(listenAddr, tlsCertFile, tlsKeyFile string, insecurePlaintext bool) (useTLS bool, err error) {
+	listenAddr = strings.TrimSpace(listenAddr)
+	tlsCertFile = strings.TrimSpace(tlsCertFile)
+	tlsKeyFile = strings.TrimSpace(tlsKeyFile)
+
+	if (tlsCertFile == "") != (tlsKeyFile == "") {
+		return false, errors.New("both TLS_CERT_FILE and TLS_KEY_FILE must be set together")
+	}
+	if tlsCertFile != "" {
+		return true, nil
+	}
+
+	loopback, err := isLoopbackListenAddr(listenAddr)
+	if err != nil {
+		return false, err
+	}
+	if !loopback && !insecurePlaintext {
+		return false, fmt.Errorf("refusing to serve plaintext HTTP on non-loopback address %q without TLS_CERT_FILE/TLS_KEY_FILE (set INSECURE_PLAINTEXT_HTTP=1 to override)", listenAddr)
+	}
+	return false, nil
+}
+
+func hasControlChars(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 func parseAuthTokens(authTokensEnv, legacyAuthTokenEnv string) map[string]string {
@@ -162,7 +237,12 @@ func (s *relayServer) routes() http.Handler {
 func (s *relayServer) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID := "default"
-		if len(s.authEntries) > 0 {
+		if len(s.authEntries) == 0 {
+			if !s.allowUnauth {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication not configured"})
+				return
+			}
+		} else {
 			header := r.Header.Get("Authorization")
 			const prefix = "Bearer "
 			if !strings.HasPrefix(header, prefix) {
@@ -234,7 +314,10 @@ func (s *relayServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	needPersist := s.persistEnabled()
-	var snapshot store.PersistentState
+	var (
+		snapshot store.PersistentState
+		seq      uint64
+	)
 
 	s.mu.Lock()
 	u := s.ensureUserLocked(userID)
@@ -247,20 +330,24 @@ func (s *relayServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 	u.Devices[endpoint] = rec
 	s.users[userID] = u
 	if needPersist {
+		s.stateSeq++
+		seq = s.stateSeq
 		snapshot = s.cloneStateLocked()
 	}
 	s.mu.Unlock()
 
 	if needPersist {
-		if err := s.persist(snapshot); err != nil {
+		if err := s.persist(seq, snapshot); err != nil {
 			s.mu.Lock()
-			cur := s.ensureUserLocked(userID)
-			if existed {
-				cur.Devices[endpoint] = prevRec
-			} else {
-				delete(cur.Devices, endpoint)
+			if s.stateSeq == seq {
+				cur := s.ensureUserLocked(userID)
+				if existed {
+					cur.Devices[endpoint] = prevRec
+				} else {
+					delete(cur.Devices, endpoint)
+				}
+				s.users[userID] = cur
 			}
-			s.users[userID] = cur
 			s.mu.Unlock()
 			log.Printf("persist error on register [%s]: %v", userID, err)
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist state"})
@@ -290,7 +377,10 @@ func (s *relayServer) handleUnregister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	needPersist := s.persistEnabled()
-	var snapshot store.PersistentState
+	var (
+		snapshot store.PersistentState
+		seq      uint64
+	)
 
 	s.mu.Lock()
 	u := s.ensureUserLocked(userID)
@@ -299,17 +389,21 @@ func (s *relayServer) handleUnregister(w http.ResponseWriter, r *http.Request) {
 		delete(u.Devices, endpoint)
 		s.users[userID] = u
 		if needPersist {
+			s.stateSeq++
+			seq = s.stateSeq
 			snapshot = s.cloneStateLocked()
 		}
 	}
 	s.mu.Unlock()
 
 	if existed && needPersist {
-		if err := s.persist(snapshot); err != nil {
+		if err := s.persist(seq, snapshot); err != nil {
 			s.mu.Lock()
-			cur := s.ensureUserLocked(userID)
-			cur.Devices[endpoint] = prevRec
-			s.users[userID] = cur
+			if s.stateSeq == seq {
+				cur := s.ensureUserLocked(userID)
+				cur.Devices[endpoint] = prevRec
+				s.users[userID] = cur
+			}
 			s.mu.Unlock()
 			log.Printf("persist error on unregister [%s]: %v", userID, err)
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist state"})
@@ -345,23 +439,51 @@ func (s *relayServer) handleSyncAccounts(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "too many accounts"})
 		return
 	}
+	allowPlaintextIMAP := isEnvFlagTrue(os.Getenv("ALLOW_PLAINTEXT_IMAP"))
 	cleaned := make([]store.AccountRecord, 0, len(req.Accounts))
 	for _, acc := range req.Accounts {
+		if hasControlChars(acc.ID) || hasControlChars(acc.Email) || hasControlChars(acc.IMAPHost) || hasControlChars(acc.Username) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error": "account fields must not contain control characters",
+			})
+			return
+		}
 		acc.ID = strings.TrimSpace(acc.ID)
 		acc.Email = strings.TrimSpace(acc.Email)
 		acc.IMAPHost = strings.TrimSpace(acc.IMAPHost)
 		acc.IMAPTLS = strings.ToLower(strings.TrimSpace(acc.IMAPTLS))
+		acc.Username = strings.TrimSpace(acc.Username)
+		if len(acc.ID) > maxAccountIDLen || len(acc.Email) > maxAccountEmailLen || len(acc.IMAPHost) > maxAccountHostLen || len(acc.Username) > maxAccountUserLen {
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error": "account field exceeds maximum allowed length",
+			})
+			return
+		}
 		if acc.IMAPTLS == "" {
 			acc.IMAPTLS = "tls"
 		}
+		switch acc.IMAPTLS {
+		case "tls", "starttls":
+		case "none":
+			if !allowPlaintextIMAP {
+				writeJSON(w, http.StatusBadRequest, map[string]string{
+					"error": "plaintext IMAP (imap_tls=none) is disabled; set ALLOW_PLAINTEXT_IMAP=1 to allow",
+				})
+				return
+			}
+		default:
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error": "imap_tls must be tls or starttls",
+			})
+			return
+		}
 		if acc.IMAPPort <= 0 {
-			if acc.IMAPTLS == "starttls" {
+			if acc.IMAPTLS == "starttls" || acc.IMAPTLS == "none" {
 				acc.IMAPPort = 143
 			} else {
 				acc.IMAPPort = 993
 			}
 		}
-		acc.Username = strings.TrimSpace(acc.Username)
 		if acc.ID == "" || acc.IMAPHost == "" || acc.Username == "" || acc.Password == "" {
 			writeJSON(w, http.StatusBadRequest, map[string]string{
 				"error": "each account requires id, imap_host, username, and password",
@@ -386,6 +508,7 @@ func (s *relayServer) handleSyncAccounts(w http.ResponseWriter, r *http.Request)
 	var (
 		snapshot     store.PersistentState
 		prevAccounts []store.AccountRecord
+		seq          uint64
 	)
 
 	s.mu.Lock()
@@ -396,6 +519,8 @@ func (s *relayServer) handleSyncAccounts(w http.ResponseWriter, r *http.Request)
 	u.Accounts = cleaned
 	s.users[userID] = u
 	if needPersist {
+		s.stateSeq++
+		seq = s.stateSeq
 		snapshot = s.cloneStateLocked()
 	} else {
 		s.pruneLastWakeupForUserLocked(userID, activeIDs)
@@ -403,11 +528,13 @@ func (s *relayServer) handleSyncAccounts(w http.ResponseWriter, r *http.Request)
 	s.mu.Unlock()
 
 	if needPersist {
-		if err := s.persist(snapshot); err != nil {
+		if err := s.persist(seq, snapshot); err != nil {
 			s.mu.Lock()
-			cur := s.ensureUserLocked(userID)
-			cur.Accounts = prevAccounts
-			s.users[userID] = cur
+			if s.stateSeq == seq {
+				cur := s.ensureUserLocked(userID)
+				cur.Accounts = prevAccounts
+				s.users[userID] = cur
+			}
 			s.mu.Unlock()
 			log.Printf("persist error on sync accounts [%s]: %v", userID, err)
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist state"})
@@ -436,6 +563,7 @@ func (s *relayServer) handleDeleteAccounts(w http.ResponseWriter, r *http.Reques
 		snapshot     store.PersistentState
 		prevAccounts []store.AccountRecord
 		hadAccounts  bool
+		seq          uint64
 	)
 
 	s.mu.Lock()
@@ -448,6 +576,8 @@ func (s *relayServer) handleDeleteAccounts(w http.ResponseWriter, r *http.Reques
 		u.Accounts = nil
 		s.users[userID] = u
 		if needPersist {
+			s.stateSeq++
+			seq = s.stateSeq
 			snapshot = s.cloneStateLocked()
 		}
 	}
@@ -457,11 +587,13 @@ func (s *relayServer) handleDeleteAccounts(w http.ResponseWriter, r *http.Reques
 	s.mu.Unlock()
 
 	if hadAccounts && needPersist {
-		if err := s.persist(snapshot); err != nil {
+		if err := s.persist(seq, snapshot); err != nil {
 			s.mu.Lock()
-			cur := s.ensureUserLocked(userID)
-			cur.Accounts = prevAccounts
-			s.users[userID] = cur
+			if s.stateSeq == seq {
+				cur := s.ensureUserLocked(userID)
+				cur.Accounts = prevAccounts
+				s.users[userID] = cur
+			}
 			s.mu.Unlock()
 			log.Printf("persist error on delete accounts [%s]: %v", userID, err)
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist state"})
@@ -649,14 +781,32 @@ func (s *relayServer) cloneStateLocked() store.PersistentState {
 }
 
 func (s *relayServer) persistEnabled() bool {
-	return s.store != nil && s.store.Enabled()
+	return s.saveState != nil || (s.store != nil && s.store.Enabled())
 }
 
-func (s *relayServer) persist(st store.PersistentState) error {
+func (s *relayServer) persist(seq uint64, st store.PersistentState) error {
 	if !s.persistEnabled() {
 		return nil
 	}
-	return s.store.Save(st)
+	s.persistMu.Lock()
+	defer s.persistMu.Unlock()
+
+	if seq < s.lastPersistedSeq {
+		// A newer snapshot has already been persisted; drop this stale snapshot
+		// so out-of-order writes cannot resurrect deleted state.
+		return nil
+	}
+	var err error
+	if s.saveState != nil {
+		err = s.saveState(st)
+	} else {
+		err = s.store.Save(st)
+	}
+	if err != nil {
+		return err
+	}
+	s.lastPersistedSeq = seq
+	return nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -681,12 +831,24 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 func main() {
 	listenAddr := strings.TrimSpace(os.Getenv("LISTEN_ADDR"))
 	if listenAddr == "" {
-		listenAddr = ":8080"
+		listenAddr = "127.0.0.1:8080"
+	}
+
+	tlsCertFile := strings.TrimSpace(os.Getenv("TLS_CERT_FILE"))
+	tlsKeyFile := strings.TrimSpace(os.Getenv("TLS_KEY_FILE"))
+	insecurePlaintext := isEnvFlagTrue(os.Getenv("INSECURE_PLAINTEXT_HTTP"))
+	useTLS, err := validateListenConfig(listenAddr, tlsCertFile, tlsKeyFile, insecurePlaintext)
+	if err != nil {
+		log.Fatalf("invalid listen/TLS configuration: %v", err)
 	}
 
 	tokens := parseAuthTokens(os.Getenv("AUTH_TOKENS"), os.Getenv("AUTH_TOKEN"))
+	allowUnauth := isEnvFlagTrue(os.Getenv("ALLOW_UNAUTHENTICATED"))
+	if err := validateStartupAuth(tokens, allowUnauth); err != nil {
+		log.Fatalf("invalid auth configuration: %v", err)
+	}
 	if len(tokens) == 0 {
-		log.Println("WARNING: AUTH_TOKENS / AUTH_TOKEN is empty; endpoints are unauthenticated")
+		log.Println("WARNING: ALLOW_UNAUTHENTICATED=1 is set with empty AUTH_TOKENS / AUTH_TOKEN; endpoints are unauthenticated")
 	}
 
 	stateFile := strings.TrimSpace(os.Getenv("STATE_FILE"))
@@ -721,6 +883,7 @@ func main() {
 		imap.NewManager(imap.IDLEWatcher{Proxy: proxyCfg}),
 		relay.NewUnifiedPushProvider(),
 	)
+	relaySrv.allowUnauth = allowUnauth
 	if err := relaySrv.loadAndResume(); err != nil {
 		log.Fatalf("load persisted state: %v", err)
 	}
@@ -733,9 +896,21 @@ func main() {
 		WriteTimeout:      15 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
+	if useTLS {
+		srv.TLSConfig = &tls.Config{
+			MinVersion: tls.VersionTLS12,
+		}
+	}
 
 	go func() {
-		log.Printf("puremail-pushd listening on %s (%d user token(s) configured)", listenAddr, len(tokens))
+		if useTLS {
+			log.Printf("puremail-pushd listening on https://%s (%d user token(s) configured)", listenAddr, len(tokens))
+			if err := srv.ListenAndServeTLS(tlsCertFile, tlsKeyFile); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Fatalf("https server error: %v", err)
+			}
+			return
+		}
+		log.Printf("puremail-pushd listening on http://%s (%d user token(s) configured)", listenAddr, len(tokens))
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("http server error: %v", err)
 		}

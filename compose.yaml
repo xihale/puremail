@@ -3,8 +3,8 @@ services:
     image: greenmail/standalone:2.1.15
     container_name: openmailbox-mail
     ports:
-      - "3993:3993"
-      - "3465:3465"
+      - "127.0.0.1:3993:3993"
+      - "127.0.0.1:3465:3465"
     volumes:
       - ./tools/mail-server/.certificates/server.p12:/home/greenmail/greenmail.p12:ro
     environment:
@@ -22,9 +22,9 @@ services:
     container_name: openmailbox-stalwart
     profiles: [ "oauth" ]
     ports:
-      - "443:443"
-      - "993:993"
-      - "465:465"
+      - "127.0.0.1:443:443"
+      - "127.0.0.1:993:993"
+      - "127.0.0.1:465:465"
       - "127.0.0.1:18080:8080"
     environment:
       STALWART_RECOVERY_ADMIN: admin:openmailbox-admin
@@ -34,7 +34,7 @@ services:
     container_name: openmailbox-performance-imap
     profiles: [ "performance" ]
     ports:
-      - "3994:31993"
+      - "127.0.0.1:3994:31993"
     volumes:
       - ./tools/mail-server/.certificates/server.pem:/etc/dovecot/ssl/tls.crt:ro
       - ./tools/mail-server/.certificates/server.key:/etc/dovecot/ssl/tls.key:ro

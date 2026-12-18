@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -392,7 +393,8 @@ func TestDispatchWakeupConcurrentFanout(t *testing.T) {
 	defer cancel()
 
 	provider := &slowProvider{delay: 60 * time.Millisecond}
-	s := newRelayServer(ctx, nil, nil, imap.NewManager(fakeWatcher{}), provider)
+	tokens := parseAuthTokens("alice:tok-alice", "")
+	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), provider)
 	s.wakeupDebounce = 0
 
 	devs := make(map[string]store.DeviceRecord, 6)
@@ -435,6 +437,248 @@ func BenchmarkHealthzAuth(b *testing.B) {
 		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusOK {
 			b.Fatalf("unexpected status %d", rec.Code)
+		}
+	}
+}
+
+func TestFailClosedAuthStartupAndMiddleware(t *testing.T) {
+	if err := validateStartupAuth(nil, false); err == nil {
+		t.Fatal("expected validateStartupAuth to fail when tokens empty and ALLOW_UNAUTHENTICATED is false")
+	}
+	if err := validateStartupAuth(map[string]string{}, false); err == nil {
+		t.Fatal("expected validateStartupAuth to fail for empty token map")
+	}
+	if err := validateStartupAuth(nil, true); err != nil {
+		t.Fatalf("expected validateStartupAuth to allow empty tokens when allowUnauth=true, got %v", err)
+	}
+	if err := validateStartupAuth(parseAuthTokens("alice:tok", ""), false); err != nil {
+		t.Fatalf("expected validateStartupAuth to succeed with configured token, got %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Default server with empty tokens fails closed (401).
+	sClosed := newRelayServer(ctx, nil, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
+	rec := httptest.NewRecorder()
+	sClosed.routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when no tokens and allowUnauth=false, got %d", rec.Code)
+	}
+
+	// Explicit allowUnauth=true permits requests without bearer token.
+	sOpen := newRelayServer(ctx, nil, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
+	sOpen.allowUnauth = true
+	rec = httptest.NewRecorder()
+	sOpen.routes().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 when allowUnauth=true, got %d", rec.Code)
+	}
+}
+
+func TestPersistDropsStaleOutOfOrderSnapshot(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	statePath := filepath.Join(t.TempDir(), "state.enc")
+	encStore, err := store.NewEncryptedStore(statePath, strings.Repeat("34", 32))
+	if err != nil {
+		t.Fatalf("NewEncryptedStore: %v", err)
+	}
+
+	tokens := parseAuthTokens("alice:tok-alice", "")
+	s := newRelayServer(ctx, tokens, encStore, imap.NewManager(fakeWatcher{}), &countingProvider{})
+
+	staleSnapshot := store.PersistentState{
+		Users: map[string]store.UserState{
+			"alice": {
+				Devices: map[string]store.DeviceRecord{},
+				Accounts: []store.AccountRecord{
+					{ID: "acc-deleted", Email: "a@ex.com", IMAPHost: "imap.ex.com", IMAPPort: 993, IMAPTLS: "tls", Username: "a", Password: "pw"},
+				},
+			},
+		},
+	}
+	newerSnapshot := store.PersistentState{
+		Users: map[string]store.UserState{
+			"alice": {
+				Devices:  map[string]store.DeviceRecord{},
+				Accounts: nil,
+			},
+		},
+	}
+
+	// Simulate out-of-order completion: seq=2 (delete) persists before seq=1 (older sync).
+	if err := s.persist(2, newerSnapshot); err != nil {
+		t.Fatalf("persist seq 2: %v", err)
+	}
+	if err := s.persist(1, staleSnapshot); err != nil {
+		t.Fatalf("persist seq 1: %v", err)
+	}
+
+	loaded, err := encStore.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if len(loaded.Users["alice"].Accounts) != 0 {
+		t.Fatalf("stale snapshot resurrected deleted account: %+v", loaded.Users["alice"].Accounts)
+	}
+
+	// Concurrent sync + delete race test: final on-disk state must match latest in-memory state.
+	h := s.routes()
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(2)
+		go func(n int) {
+			defer wg.Done()
+			body := fmt.Sprintf(`{"accounts":[{"id":"acc-%d","email":"a@ex.com","imap_host":"imap.ex.com","imap_port":993,"imap_tls":"tls","username":"a","password":"pw"}]}`, n)
+			req := httptest.NewRequest(http.MethodPost, "/v1/accounts/sync", bytes.NewBufferString(body))
+			req.Header.Set("Authorization", "Bearer tok-alice")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Errorf("sync #%d status %d", n, rec.Code)
+			}
+		}(i)
+		go func() {
+			defer wg.Done()
+			req := httptest.NewRequest(http.MethodDelete, "/v1/accounts", nil)
+			req.Header.Set("Authorization", "Bearer tok-alice")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Errorf("delete status %d", rec.Code)
+			}
+		}()
+	}
+	wg.Wait()
+
+	// Final explicit delete must leave 0 accounts on disk.
+	req := httptest.NewRequest(http.MethodDelete, "/v1/accounts", nil)
+	req.Header.Set("Authorization", "Bearer tok-alice")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("final delete status %d", rec.Code)
+	}
+	loaded, err = encStore.Load()
+	if err != nil {
+		t.Fatalf("final Load: %v", err)
+	}
+	if len(loaded.Users["alice"].Accounts) != 0 {
+		t.Fatalf("expected 0 accounts after final delete, got %+v", loaded.Users["alice"].Accounts)
+	}
+}
+
+func TestValidateListenConfigTLSAndLoopback(t *testing.T) {
+	cases := []struct {
+		name      string
+		addr      string
+		cert      string
+		key       string
+		insecure  bool
+		wantTLS   bool
+		wantError bool
+	}{
+		{"loopback ipv4 plaintext", "127.0.0.1:8080", "", "", false, false, false},
+		{"loopback localhost plaintext", "localhost:8080", "", "", false, false, false},
+		{"loopback ipv6 plaintext", "[::1]:8080", "", "", false, false, false},
+		{"wildcard plaintext rejected", ":8080", "", "", false, false, true},
+		{"all-ipv4 plaintext rejected", "0.0.0.0:8080", "", "", false, false, true},
+		{"all-ipv6 plaintext rejected", "[::]:8080", "", "", false, false, true},
+		{"lan ip plaintext rejected", "192.168.1.10:8080", "", "", false, false, true},
+		{"wildcard plaintext with opt-in", ":8080", "", "", true, false, false},
+		{"wildcard with tls", ":8443", "/etc/tls/cert.pem", "/etc/tls/key.pem", false, true, false},
+		{"cert without key rejected", ":8443", "/etc/tls/cert.pem", "", false, false, true},
+		{"key without cert rejected", ":8443", "", "/etc/tls/key.pem", false, false, true},
+		{"malformed listen addr", "not-a-host-port", "", "", false, false, true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			gotTLS, err := validateListenConfig(tc.addr, tc.cert, tc.key, tc.insecure)
+			if tc.wantError {
+				if err == nil {
+					t.Fatalf("expected error, got nil (useTLS=%v)", gotTLS)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if gotTLS != tc.wantTLS {
+				t.Fatalf("useTLS = %v, want %v", gotTLS, tc.wantTLS)
+			}
+		})
+	}
+}
+
+func TestSyncAccountsIMAPTLSAllowlistAndInputValidation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	tokens := parseAuthTokens("alice:tok-alice", "")
+	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
+	h := s.routes()
+
+	postSync := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/v1/accounts/sync", bytes.NewBufferString(body))
+		req.Header.Set("Authorization", "Bearer tok-alice")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// tls and starttls are allowed.
+	for _, tlsMode := range []string{"tls", "starttls"} {
+		body := fmt.Sprintf(`{"accounts":[{"id":"a1","email":"a@ex.com","imap_host":"imap.ex.com","imap_port":993,"imap_tls":%q,"username":"a","password":"pw"}]}`, tlsMode)
+		if rec := postSync(body); rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 for imap_tls=%q, got %d (%s)", tlsMode, rec.Code, rec.Body.String())
+		}
+	}
+
+	// imap_tls=none rejected by default, and unknown values rejected.
+	for _, tlsMode := range []string{"none", "sslv3", "plaintext"} {
+		body := fmt.Sprintf(`{"accounts":[{"id":"a1","email":"a@ex.com","imap_host":"imap.ex.com","imap_port":143,"imap_tls":%q,"username":"a","password":"pw"}]}`, tlsMode)
+		if rec := postSync(body); rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for imap_tls=%q without opt-in, got %d", tlsMode, rec.Code)
+		}
+	}
+
+	// imap_tls=none allowed when ALLOW_PLAINTEXT_IMAP=1.
+	t.Run("allow_plaintext_imap", func(t *testing.T) {
+		t.Setenv("ALLOW_PLAINTEXT_IMAP", "1")
+		body := `{"accounts":[{"id":"a1","email":"a@ex.com","imap_host":"imap.ex.com","imap_port":143,"imap_tls":"none","username":"a","password":"pw"}]}`
+		if rec := postSync(body); rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 for imap_tls=none with ALLOW_PLAINTEXT_IMAP=1, got %d (%s)", rec.Code, rec.Body.String())
+		}
+	})
+
+	// Control characters (\r, \n, \x00) rejected on id, email, imap_host, username.
+	ctrlBodies := []string{
+		`{"accounts":[{"id":"a1\nforged","email":"a@ex.com","imap_host":"imap.ex.com","imap_port":993,"imap_tls":"tls","username":"a","password":"pw"}]}`,
+		`{"accounts":[{"id":"a1","email":"a@ex.com\r\n","imap_host":"imap.ex.com","imap_port":993,"imap_tls":"tls","username":"a","password":"pw"}]}`,
+		`{"accounts":[{"id":"a1","email":"a@ex.com","imap_host":"imap.ex.com\u0000","imap_port":993,"imap_tls":"tls","username":"a","password":"pw"}]}`,
+		`{"accounts":[{"id":"a1","email":"a@ex.com","imap_host":"imap.ex.com","imap_port":993,"imap_tls":"tls","username":"user\nline","password":"pw"}]}`,
+	}
+	for i, body := range ctrlBodies {
+		if rec := postSync(body); rec.Code != http.StatusBadRequest {
+			t.Fatalf("case %d: expected 400 for control chars, got %d", i, rec.Code)
+		}
+	}
+
+	// Length caps enforced on id, email, imap_host.
+	longID := strings.Repeat("a", maxAccountIDLen+1)
+	longEmail := strings.Repeat("b", maxAccountEmailLen+1)
+	longHost := strings.Repeat("c", maxAccountHostLen+1)
+	lenBodies := []string{
+		fmt.Sprintf(`{"accounts":[{"id":%q,"email":"a@ex.com","imap_host":"imap.ex.com","imap_port":993,"imap_tls":"tls","username":"a","password":"pw"}]}`, longID),
+		fmt.Sprintf(`{"accounts":[{"id":"a1","email":%q,"imap_host":"imap.ex.com","imap_port":993,"imap_tls":"tls","username":"a","password":"pw"}]}`, longEmail),
+		fmt.Sprintf(`{"accounts":[{"id":"a1","email":"a@ex.com","imap_host":%q,"imap_port":993,"imap_tls":"tls","username":"a","password":"pw"}]}`, longHost),
+	}
+	for i, body := range lenBodies {
+		if rec := postSync(body); rec.Code != http.StatusBadRequest {
+			t.Fatalf("length case %d: expected 400 for oversized field, got %d", i, rec.Code)
 		}
 	}
 }

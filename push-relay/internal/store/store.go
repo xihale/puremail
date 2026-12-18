@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -20,11 +21,18 @@ import (
 	"time"
 )
 
-const stateMagic = "PMST01"
+const (
+	stateMagicV1     = "PMST01"
+	stateMagicV2     = "PMST02"
+	pbkdf2SaltLen    = 16
+	pbkdf2Iterations = 210_000
+	aes256KeyLen     = 32
+)
 
 var (
-	stateMagicBytes = []byte(stateMagic)
-	jsonBufPool     = sync.Pool{
+	stateMagicV1Bytes = []byte(stateMagicV1)
+	stateMagicV2Bytes = []byte(stateMagicV2)
+	jsonBufPool       = sync.Pool{
 		New: func() any {
 			return bytes.NewBuffer(make([]byte, 0, 1024))
 		},
@@ -63,17 +71,21 @@ type PersistentState struct {
 // EncryptedStore persists PersistentState encrypted with AES-256-GCM.
 // When Path or Key is empty, Load/Save operate as clean in-memory no-ops.
 type EncryptedStore struct {
-	mu       sync.RWMutex
-	path     string
-	dir      string
-	dirReady bool
-	key      []byte
-	gcm      cipher.AEAD
+	mu         sync.RWMutex
+	path       string
+	dir        string
+	dirReady   bool
+	isRawKey   bool
+	passphrase []byte
+	key        []byte
+	gcm        cipher.AEAD
 }
 
 // NewEncryptedStore constructs a store for path and keySpec.
-// If keySpec is a 64-character hex string, it is decoded directly to 32 bytes;
-// otherwise, if non-empty, its SHA-256 digest is used as the 32-byte AES-256 key.
+// If keySpec is a 64-character hex string, it is decoded directly to a 32-byte AES-256 key
+// (PMST01 fast path). Otherwise, if non-empty, Save derives a 32-byte key per write using
+// salted PBKDF2-HMAC-SHA256 (PMST02 format), while Load retains backward-compatible PMST01
+// decryption using the legacy SHA-256 digest.
 func NewEncryptedStore(path, keySpec string) (*EncryptedStore, error) {
 	path = strings.TrimSpace(path)
 	keySpec = strings.TrimSpace(keySpec)
@@ -81,11 +93,15 @@ func NewEncryptedStore(path, keySpec string) (*EncryptedStore, error) {
 		return &EncryptedStore{}, nil
 	}
 
-	var key []byte
+	var (
+		key      []byte
+		isRawKey bool
+	)
 	if len(keySpec) == 64 {
 		decoded, err := hex.DecodeString(keySpec)
-		if err == nil && len(decoded) == 32 {
+		if err == nil && len(decoded) == aes256KeyLen {
 			key = decoded
+			isRawKey = true
 		}
 	}
 	if key == nil {
@@ -101,11 +117,59 @@ func NewEncryptedStore(path, keySpec string) (*EncryptedStore, error) {
 		return nil, fmt.Errorf("store: init gcm: %w", err)
 	}
 	return &EncryptedStore{
-		path: path,
-		dir:  filepath.Dir(path),
-		key:  key,
-		gcm:  gcm,
+		path:       path,
+		dir:        filepath.Dir(path),
+		isRawKey:   isRawKey,
+		passphrase: []byte(keySpec),
+		key:        key,
+		gcm:        gcm,
 	}, nil
+}
+
+// pbkdf2SHA256 derives a key of length keyLen using RFC 2898 PBKDF2-HMAC-SHA256.
+func pbkdf2SHA256(password, salt []byte, iter, keyLen int) []byte {
+	prf := hmac.New(sha256.New, password)
+	hashLen := prf.Size()
+	numBlocks := (keyLen + hashLen - 1) / hashLen
+
+	var buf [4]byte
+	dk := make([]byte, 0, numBlocks*hashLen)
+	u := make([]byte, hashLen)
+	for block := 1; block <= numBlocks; block++ {
+		prf.Reset()
+		prf.Write(salt)
+		buf[0] = byte(block >> 24)
+		buf[1] = byte(block >> 16)
+		buf[2] = byte(block >> 8)
+		buf[3] = byte(block)
+		prf.Write(buf[:4])
+		dk = prf.Sum(dk)
+		t := dk[len(dk)-hashLen:]
+		copy(u, t)
+
+		for n := 2; n <= iter; n++ {
+			prf.Reset()
+			prf.Write(u)
+			u = u[:0]
+			u = prf.Sum(u)
+			for x := range u {
+				t[x] ^= u[x]
+			}
+		}
+	}
+	return dk[:keyLen]
+}
+
+func newAESGCM(key []byte) (cipher.AEAD, error) {
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, fmt.Errorf("store: init cipher: %w", err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, fmt.Errorf("store: init gcm: %w", err)
+	}
+	return gcm, nil
 }
 
 // Enabled reports whether disk persistence is active.
@@ -131,20 +195,46 @@ func (s *EncryptedStore) Load() (PersistentState, error) {
 		return empty, fmt.Errorf("store: read state file: %w", err)
 	}
 
-	gcm := s.gcm
-	headerLen := len(stateMagic) + gcm.NonceSize()
-	if len(raw) < headerLen+gcm.Overhead() {
-		return empty, errors.New("store: state file is truncated or corrupt")
-	}
-	if !bytes.Equal(raw[:len(stateMagic)], stateMagicBytes) {
-		return empty, errors.New("store: unrecognized state file header")
-	}
+	var plaintext []byte
+	switch {
+	case bytes.HasPrefix(raw, stateMagicV2Bytes):
+		prefixLen := len(stateMagicV2) + pbkdf2SaltLen
+		nonceSize := s.gcm.NonceSize()
+		headerLen := prefixLen + nonceSize
+		if len(raw) < headerLen+s.gcm.Overhead() {
+			return empty, errors.New("store: state file is truncated or corrupt")
+		}
+		salt := raw[len(stateMagicV2):prefixLen]
+		aad := raw[:prefixLen]
+		nonce := raw[prefixLen:headerLen]
+		ciphertext := raw[headerLen:]
 
-	nonce := raw[len(stateMagic):headerLen]
-	ciphertext := raw[headerLen:]
-	plaintext, err := gcm.Open(nil, nonce, ciphertext, stateMagicBytes)
-	if err != nil {
-		return empty, fmt.Errorf("store: decrypt state (wrong STATE_ENCRYPTION_KEY?): %w", err)
+		derivedKey := pbkdf2SHA256(s.passphrase, salt, pbkdf2Iterations, aes256KeyLen)
+		gcm, err := newAESGCM(derivedKey)
+		if err != nil {
+			return empty, err
+		}
+		plaintext, err = gcm.Open(nil, nonce, ciphertext, aad)
+		if err != nil {
+			return empty, fmt.Errorf("store: decrypt state (wrong STATE_ENCRYPTION_KEY?): %w", err)
+		}
+	case bytes.HasPrefix(raw, stateMagicV1Bytes):
+		gcm := s.gcm
+		headerLen := len(stateMagicV1) + gcm.NonceSize()
+		if len(raw) < headerLen+gcm.Overhead() {
+			return empty, errors.New("store: state file is truncated or corrupt")
+		}
+		nonce := raw[len(stateMagicV1):headerLen]
+		ciphertext := raw[headerLen:]
+		plaintext, err = gcm.Open(nil, nonce, ciphertext, stateMagicV1Bytes)
+		if err != nil {
+			return empty, fmt.Errorf("store: decrypt state (wrong STATE_ENCRYPTION_KEY?): %w", err)
+		}
+	default:
+		if len(raw) < len(stateMagicV1) {
+			return empty, errors.New("store: state file is truncated or corrupt")
+		}
+		return empty, errors.New("store: unrecognized state file header")
 	}
 
 	var st PersistentState
@@ -184,26 +274,66 @@ func (s *EncryptedStore) Save(st PersistentState) error {
 	}
 	plaintext := bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})
 
-	gcm := s.gcm
-	nonceSize := gcm.NonceSize()
-	var nonceStack [12]byte
-	var nonce []byte
-	if nonceSize == len(nonceStack) {
-		nonce = nonceStack[:]
-	} else {
-		nonce = make([]byte, nonceSize)
-	}
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		if buf.Cap() <= 64*1024 {
-			jsonBufPool.Put(buf)
+	var out []byte
+	if s.isRawKey {
+		gcm := s.gcm
+		nonceSize := gcm.NonceSize()
+		var nonceStack [12]byte
+		var nonce []byte
+		if nonceSize == len(nonceStack) {
+			nonce = nonceStack[:]
+		} else {
+			nonce = make([]byte, nonceSize)
 		}
-		return fmt.Errorf("store: generate nonce: %w", err)
-	}
+		if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+			if buf.Cap() <= 64*1024 {
+				jsonBufPool.Put(buf)
+			}
+			return fmt.Errorf("store: generate nonce: %w", err)
+		}
 
-	out := make([]byte, 0, len(stateMagic)+nonceSize+len(plaintext)+gcm.Overhead())
-	out = append(out, stateMagicBytes...)
-	out = append(out, nonce...)
-	out = gcm.Seal(out, nonce, plaintext, stateMagicBytes)
+		out = make([]byte, 0, len(stateMagicV1)+nonceSize+len(plaintext)+gcm.Overhead())
+		out = append(out, stateMagicV1Bytes...)
+		out = append(out, nonce...)
+		out = gcm.Seal(out, nonce, plaintext, stateMagicV1Bytes)
+	} else {
+		var salt [pbkdf2SaltLen]byte
+		if _, err := io.ReadFull(rand.Reader, salt[:]); err != nil {
+			if buf.Cap() <= 64*1024 {
+				jsonBufPool.Put(buf)
+			}
+			return fmt.Errorf("store: generate salt: %w", err)
+		}
+		derivedKey := pbkdf2SHA256(s.passphrase, salt[:], pbkdf2Iterations, aes256KeyLen)
+		gcm, err := newAESGCM(derivedKey)
+		if err != nil {
+			if buf.Cap() <= 64*1024 {
+				jsonBufPool.Put(buf)
+			}
+			return err
+		}
+		nonceSize := gcm.NonceSize()
+		var nonceStack [12]byte
+		var nonce []byte
+		if nonceSize == len(nonceStack) {
+			nonce = nonceStack[:]
+		} else {
+			nonce = make([]byte, nonceSize)
+		}
+		if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+			if buf.Cap() <= 64*1024 {
+				jsonBufPool.Put(buf)
+			}
+			return fmt.Errorf("store: generate nonce: %w", err)
+		}
+
+		out = make([]byte, 0, len(stateMagicV2)+pbkdf2SaltLen+nonceSize+len(plaintext)+gcm.Overhead())
+		out = append(out, stateMagicV2Bytes...)
+		out = append(out, salt[:]...)
+		aad := out[:len(stateMagicV2)+pbkdf2SaltLen]
+		out = append(out, nonce...)
+		out = gcm.Seal(out, nonce, plaintext, aad)
+	}
 	if buf.Cap() <= 64*1024 {
 		jsonBufPool.Put(buf)
 	}

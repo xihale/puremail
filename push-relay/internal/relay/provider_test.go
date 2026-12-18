@@ -113,6 +113,29 @@ func TestUnifiedPushProviderReusesKeepAliveConnection(t *testing.T) {
 	}
 }
 
+func TestUnifiedPushProviderDisablesEnvProxy(t *testing.T) {
+	t.Setenv("ALLOW_PRIVATE_TARGETS", "1")
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	p := NewUnifiedPushProvider()
+	tr, ok := p.Client.Transport.(*http.Transport)
+	if !ok {
+		t.Fatalf("expected *http.Transport, got %T", p.Client.Transport)
+	}
+	if tr.Proxy != nil {
+		t.Fatal("expected transport.Proxy to be explicitly nil to prevent SSRF proxy bypass")
+	}
+	if err := p.Send(context.Background(), srv.URL, WakeupPayload{AccountID: "acc-1"}); err != nil {
+		t.Fatalf("Send should ignore HTTP_PROXY/HTTPS_PROXY, got error: %v", err)
+	}
+}
+
 func BenchmarkUnifiedPushProviderSend(b *testing.B) {
 	b.Setenv("ALLOW_PRIVATE_TARGETS", "1")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
