@@ -114,8 +114,8 @@ fun PushRelaySettingsScreen(
 
     var enabled by rememberSaveable { mutableStateOf(settings.pushRelayEnabled) }
     var serverUrl by rememberSaveable { mutableStateOf(settings.pushRelayUrl) }
-    var bearerToken by rememberSaveable { mutableStateOf("") }
-    var showToken by rememberSaveable { mutableStateOf(false) }
+    var bearerToken by remember { mutableStateOf("") }
+    var showToken by remember { mutableStateOf(false) }
     var mode by rememberSaveable { mutableStateOf(settings.pushRelayMode) }
     var tokenLoaded by remember { mutableStateOf(false) }
 
@@ -501,7 +501,7 @@ fun PushRelaySettingsScreen(
                 horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
             ) {
                 FilledTonalButton(
-                    enabled = !isBusy && serverUrl.isNotBlank(),
+                    enabled = tokenLoaded && !isBusy && serverUrl.isNotBlank(),
                     shape = CircleShape,
                     onClick = {
                         isTesting = true
@@ -541,7 +541,7 @@ fun PushRelaySettingsScreen(
                 }
 
                 Button(
-                    enabled = !isBusy && !isUrlInvalid,
+                    enabled = tokenLoaded && !isBusy && !isUrlInvalid,
                     shape = CircleShape,
                     onClick = {
                         scope.launch {
@@ -598,7 +598,7 @@ fun PushRelaySettingsScreen(
                 horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
             ) {
                 FilledTonalButton(
-                    enabled = !isBusy && serverUrl.isNotBlank() && !isUrlInvalid,
+                    enabled = tokenLoaded && !isBusy && serverUrl.isNotBlank() && !isUrlInvalid,
                     onClick = {
                         isSyncing = true
                         scope.launch {
@@ -626,7 +626,7 @@ fun PushRelaySettingsScreen(
                 }
 
                 OutlinedButton(
-                    enabled = !isBusy && serverUrl.isNotBlank() && !isUrlInvalid,
+                    enabled = tokenLoaded && !isBusy && serverUrl.isNotBlank() && !isUrlInvalid,
                     onClick = {
                         isClearing = true
                         scope.launch {

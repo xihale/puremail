@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.security.KeyStore
@@ -82,16 +83,27 @@ class AndroidKeystoreSecretStore(
                 cache[key] = ABSENT
                 return@synchronized null
             }
-            val decrypted = runCatching {
+            val decrypted = try {
+                val secretKey = getExistingSecretKey()
+                if (secretKey == null) {
+                    Log.w(TAG, "Master key unavailable when reading secret; not caching as absent")
+                    return@synchronized null
+                }
                 val payload = Base64.decode(encoded, Base64.NO_WRAP)
-                if (payload.size <= GCM_IV_LENGTH) return@runCatching null
+                if (payload.size <= GCM_IV_LENGTH) {
+                    Log.w(TAG, "Malformed encrypted payload for secret; not caching as absent")
+                    return@synchronized null
+                }
                 val iv = payload.copyOfRange(0, GCM_IV_LENGTH)
                 val cipherText = payload.copyOfRange(GCM_IV_LENGTH, payload.size)
                 val cipher = Cipher.getInstance(TRANSFORMATION)
-                cipher.init(Cipher.DECRYPT_MODE, getOrCreateSecretKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+                cipher.init(Cipher.DECRYPT_MODE, secretKey, GCMParameterSpec(GCM_TAG_BITS, iv))
                 String(cipher.doFinal(cipherText), Charsets.UTF_8)
-            }.getOrNull()
-            cache[key] = decrypted ?: ABSENT
+            } catch (e: Exception) {
+                Log.w(TAG, "Keystore decryption failed; not caching as absent", e)
+                return@synchronized null
+            }
+            cache[key] = decrypted
             decrypted
         }
     }
@@ -125,14 +137,18 @@ class AndroidKeystoreSecretStore(
         }
     }
 
-    private fun getOrCreateSecretKey(): SecretKey {
+    private fun getExistingSecretKey(): SecretKey? {
         cachedKey?.let { return it }
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         val existing = keyStore.getKey(keyAlias, null) as? SecretKey
         if (existing != null) {
             cachedKey = existing
-            return existing
         }
+        return existing
+    }
+
+    private fun getOrCreateSecretKey(): SecretKey {
+        getExistingSecretKey()?.let { return it }
 
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
         val spec = KeyGenParameterSpec.Builder(
@@ -148,6 +164,7 @@ class AndroidKeystoreSecretStore(
     }
 
     companion object {
+        private const val TAG = "AndroidKeystoreSecretStore"
         private val ABSENT = Any()
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "puremail_master_key"

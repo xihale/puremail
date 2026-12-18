@@ -18,6 +18,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import top.xihale.puremail.PureMailApp
+import top.xihale.puremail.core.NewMessage
 import java.util.concurrent.TimeUnit
 
 /**
@@ -48,18 +49,23 @@ class SyncWorker(
                         "hasPermission=${container.notificationHelper.hasNotificationPermission()}",
                 )
                 if (newMessages.isNotEmpty()) {
-                    // Once take_new_mail() has consumed these messages and advanced the high-water
-                    // mark, never allow coroutine cancellation to drop the notification.
+                    pendingNewMailQueue.enqueue(newMessages)
+                }
+                val toNotify = pendingNewMailQueue.snapshot()
+                if (toNotify.isNotEmpty()) {
+                    // Retain unacknowledged messages until notifyNewMail succeeds so retries
+                    // never silently drop notifications after checkNewMail advances core state.
                     withContext(NonCancellable) {
                         val accounts = container.mailRepository.accounts.value.ifEmpty {
                             container.mailRepository.gateway.listAccounts()
                         }
                         val accountsById = accounts.associateBy { it.id }
                         container.notificationHelper.notifyNewMail(
-                            messages = newMessages,
+                            messages = toNotify,
                             accounts = accountsById,
                             settings = settings,
                         )
+                        pendingNewMailQueue.acknowledge(toNotify.map { it.email.id }.toSet())
                     }
                 }
                 container.mailRepository.surfaceDueReminders()
@@ -71,9 +77,37 @@ class SyncWorker(
         }
     }
 
+    internal class PendingNewMailQueue(
+        private val maxEntries: Int = 50,
+    ) {
+        private val pending = LinkedHashMap<String, NewMessage>()
+
+        @Synchronized
+        fun enqueue(messages: List<NewMessage>) {
+            for (msg in messages) {
+                pending[msg.email.id] = msg
+            }
+            while (pending.size > maxEntries) {
+                val oldestKey = pending.keys.firstOrNull() ?: break
+                pending.remove(oldestKey)
+            }
+        }
+
+        @Synchronized
+        fun snapshot(): List<NewMessage> = pending.values.toList()
+
+        @Synchronized
+        fun acknowledge(emailIds: Set<String>) {
+            for (id in emailIds) {
+                pending.remove(id)
+            }
+        }
+    }
+
     companion object {
         private const val TAG = "SyncWorker"
         private val syncMutex = Mutex()
+        private val pendingNewMailQueue = PendingNewMailQueue()
         const val PERIODIC_WORK_NAME = "puremail_periodic_sync"
         const val ONE_TIME_WORK_NAME = "puremail_immediate_sync"
 

@@ -128,4 +128,21 @@ class SettingsViewModelTest {
         assertTrue(removedCallbackInvoked)
         assertEquals(1, repo.accounts.value.size)
     }
+
+    @Test
+    fun `completeReauthorize invokes repository reauthorize and clears error`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = SettingsViewModel(repo, settings)
+        vm.completeReauthorize("acc-1", "puremail://oauth/callback?code=abc")
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isBusy)
+        assertEquals(null, vm.uiState.value.error)
+        assertFalse("acc-1" in repo.authRequiredAccountIds.value)
+    }
 }

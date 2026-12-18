@@ -17,7 +17,6 @@ enum class ComposeFormatAction {
     BOLD,
     ITALIC,
     BULLET_LIST,
-    LINK,
 }
 
 data class ActiveFormatState(
@@ -60,7 +59,6 @@ object ComposeRichText {
         ComposeFormatAction.BOLD -> toggleInlineDelimiter(value, "**")
         ComposeFormatAction.ITALIC -> toggleInlineDelimiter(value, "*")
         ComposeFormatAction.BULLET_LIST -> toggleBulletList(value)
-        ComposeFormatAction.LINK -> insertLink(value)
     }
 
     /**
@@ -421,31 +419,6 @@ object ComposeRichText {
         }
         val newStart = if (start == end) newCursor else lineStart
         return TextFieldValue(updated, TextRange(newStart, newCursor))
-    }
-
-    private fun insertLink(value: TextFieldValue): TextFieldValue {
-        val text = value.text
-        val start = value.selection.min.coerceIn(0, text.length)
-        val end = value.selection.max.coerceIn(0, text.length)
-        val selected = text.substring(start, end)
-
-        return if (selected.startsWith("http://") || selected.startsWith("https://")) {
-            val inserted = "[]($selected)"
-            val updated = text.replaceRange(start, end, inserted)
-            TextFieldValue(updated, TextRange(start + 1))
-        } else if (selected.isNotEmpty()) {
-            val urlPlaceholder = "https://"
-            val inserted = "[$selected]($urlPlaceholder)"
-            val updated = text.replaceRange(start, end, inserted)
-            val urlStart = start + selected.length + 3
-            TextFieldValue(updated, TextRange(urlStart, urlStart + urlPlaceholder.length))
-        } else {
-            val labelPlaceholder = "link"
-            val urlPlaceholder = "https://"
-            val inserted = "[$labelPlaceholder]($urlPlaceholder)"
-            val updated = text.replaceRange(start, end, inserted)
-            TextFieldValue(updated, TextRange(start + 1, start + 1 + labelPlaceholder.length))
-        }
     }
 
     private fun countLeadingStars(text: String, pos: Int): Int {

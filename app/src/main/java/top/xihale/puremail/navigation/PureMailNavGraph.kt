@@ -7,6 +7,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -195,16 +196,27 @@ fun PureMailNavGraph(
     val motionScheme = MaterialTheme.motionScheme
 
     var pendingOAuthCallback by remember { mutableStateOf<String?>(null) }
+    var pendingReauthAccountId by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingReauthCallback by remember { mutableStateOf<Pair<String, String>?>(null) }
     var pendingComposePrefill by remember { mutableStateOf<ComposeInitialParams?>(null) }
 
     LaunchedEffect(pendingAction) {
         when (val action = pendingAction) {
             null -> Unit
             is AppLaunchAction.OAuthCallback -> {
-                pendingOAuthCallback = action.url
-                // Ensure AddAccountScreen is visible if not already on it
-                navController.navigate(Route.AddAccount()) {
-                    launchSingleTop = true
+                val reauthAccountId = pendingReauthAccountId
+                if (reauthAccountId != null) {
+                    pendingReauthAccountId = null
+                    pendingReauthCallback = reauthAccountId to action.url
+                    navController.navigate(Route.SettingsAccountDetail(accountId = reauthAccountId)) {
+                        launchSingleTop = true
+                    }
+                } else {
+                    pendingOAuthCallback = action.url
+                    // Ensure AddAccountScreen is visible if not already on it
+                    navController.navigate(Route.AddAccount()) {
+                        launchSingleTop = true
+                    }
                 }
                 onActionConsumed()
             }
@@ -267,6 +279,9 @@ fun PureMailNavGraph(
             val route = entry.toRoute<Route.AddAccount>()
             val initialProvider = runCatching { EmailProvider.valueOf(route.providerName) }
                 .getOrDefault(EmailProvider.GOOGLE)
+            LaunchedEffect(Unit) {
+                pendingReauthAccountId = null
+            }
             AddAccountScreen(
                 mailRepository = mailRepository,
                 initialProvider = initialProvider,
@@ -516,6 +531,9 @@ fun PureMailNavGraph(
 
         composable<Route.SettingsAccountDetail> { entry ->
             val route = entry.toRoute<Route.SettingsAccountDetail>()
+            val matchingReauthUrl = pendingReauthCallback
+                ?.takeIf { it.first == route.accountId }
+                ?.second
             AccountDetailSettingsScreen(
                 accountId = route.accountId,
                 mailRepository = mailRepository,
@@ -523,6 +541,9 @@ fun PureMailNavGraph(
                 onNavigateBack = { navController.popBackStack() },
                 onOpenIdentity = { id -> navController.navigate(Route.SettingsIdentity(id)) },
                 onOpenServers = { id -> navController.navigate(Route.SettingsServers(id)) },
+                reauthCallbackUrl = matchingReauthUrl,
+                onReauthStarted = { id -> pendingReauthAccountId = id },
+                onReauthCallbackConsumed = { pendingReauthCallback = null },
             )
         }
 

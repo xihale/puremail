@@ -259,12 +259,13 @@ fun HtmlBodyWebView(
                                 view: WebView,
                                 request: WebResourceRequest,
                             ): Boolean {
-                                val url = request.url?.toString() ?: return true
-                                if (HtmlSafetyPolicy.isAllowedExternalScheme(url)) {
-                                    if (HtmlSafetyPolicy.isSuspiciousLink(displayText = null, href = url)) {
-                                        pendingSuspiciousUrl = url
+                                val url = request.url?.toString()
+                                if (shouldHandleExternalNavigation(url = url, hasGesture = request.hasGesture())) {
+                                    val targetUrl = url!!
+                                    if (HtmlSafetyPolicy.isSuspiciousLink(displayText = null, href = targetUrl)) {
+                                        pendingSuspiciousUrl = targetUrl
                                     } else {
-                                        openExternalUrl(view.context, url)
+                                        openExternalUrl(view.context, targetUrl)
                                     }
                                 }
                                 return true
@@ -515,6 +516,9 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
         private val TAP_RECHECK_DELAYS_MS = longArrayOf(80L, 240L)
     }
 }
+
+internal fun shouldHandleExternalNavigation(url: String?, hasGesture: Boolean): Boolean =
+    hasGesture && !url.isNullOrBlank() && HtmlSafetyPolicy.isAllowedExternalScheme(url)
 
 internal fun parseMeasuredCssHeight(rawJsResult: String?): Int {
     if (rawJsResult.isNullOrBlank() || rawJsResult == "null" || rawJsResult == "undefined") return 0

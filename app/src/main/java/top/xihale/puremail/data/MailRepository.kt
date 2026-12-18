@@ -56,6 +56,9 @@ class MailRepository(
     private val scope: CoroutineScope,
     ioDispatcher: CoroutineDispatcher? = null,
 ) {
+    internal val applicationScope: CoroutineScope
+        get() = scope
+
     internal val ioDispatcher: CoroutineDispatcher = ioDispatcher ?: resolveDefaultIoDispatcher(scope)
 
     private val _accounts = MutableStateFlow<List<Account>>(emptyList())

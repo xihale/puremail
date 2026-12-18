@@ -109,6 +109,9 @@ class MailboxViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
     private var loadJob: Job? = null
+    private var loadMoreJob: Job? = null
+    private var refreshJob: Job? = null
+    private var scopeGeneration: Long = 0L
     private val softReloadRequests = MutableSharedFlow<Unit>(
         extraBufferCapacity = 1,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
@@ -172,9 +175,17 @@ class MailboxViewModel(
 
     fun selectScope(scope: ThreadScope) {
         if (_uiState.value.scope == scope) return
+        scopeGeneration += 1L
+        loadMoreJob?.cancel()
+        loadMoreJob = null
+        refreshJob?.cancel()
+        refreshJob = null
         _uiState.update {
             it.copy(
                 scope = scope,
+                nextCursor = null,
+                isLoadingMore = false,
+                isRefreshing = false,
                 selectedThreadKeys = emptySet(),
                 errorMessage = null,
                 errorMessageRes = null,
@@ -190,9 +201,17 @@ class MailboxViewModel(
 
     fun selectCategory(category: Category) {
         if (_uiState.value.selectedCategory == category) return
+        scopeGeneration += 1L
+        loadMoreJob?.cancel()
+        loadMoreJob = null
+        refreshJob?.cancel()
+        refreshJob = null
         _uiState.update {
             it.copy(
                 selectedCategory = category,
+                nextCursor = null,
+                isLoadingMore = false,
+                isRefreshing = false,
                 selectedThreadKeys = emptySet(),
             )
         }
@@ -200,16 +219,26 @@ class MailboxViewModel(
     }
 
     fun refresh() {
-        viewModelScope.launch {
+        val expectedGeneration = scopeGeneration
+        val targetScope = _uiState.value.scope
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
             _uiState.update { it.copy(isRefreshing = true, errorMessage = null, errorMessageRes = null) }
-            val accountId = when (val scope = _uiState.value.scope) {
-                is ThreadScope.Unified -> null
-                is ThreadScope.Mailbox -> mailboxes.value.firstOrNull { it.id == scope.mailboxId }?.accountId
+            try {
+                val accountId = when (targetScope) {
+                    is ThreadScope.Unified -> null
+                    is ThreadScope.Mailbox -> mailboxes.value.firstOrNull { it.id == targetScope.mailboxId }?.accountId
+                }
+                invalidateUnreadCategoriesCache()
+                runCatching { mailRepository.syncNow(accountId) }
+                if (scopeGeneration == expectedGeneration) {
+                    loadThreadsSuspend(showLoading = false, expectedGeneration = expectedGeneration)
+                }
+            } finally {
+                if (scopeGeneration == expectedGeneration) {
+                    _uiState.update { it.copy(isRefreshing = false) }
+                }
             }
-            invalidateUnreadCategoriesCache()
-            runCatching { mailRepository.syncNow(accountId) }
-            loadThreadsSuspend(showLoading = false)
-            _uiState.update { it.copy(isRefreshing = false) }
         }
     }
 
@@ -217,86 +246,128 @@ class MailboxViewModel(
         val current = _uiState.value
         val cursor = current.nextCursor ?: return
         if (current.isLoadingMore || current.isLoading) return
-        viewModelScope.launch {
+        val expectedGeneration = scopeGeneration
+        val targetScope = current.scope
+        val targetCategory = current.selectedCategory
+        loadMoreJob?.cancel()
+        loadMoreJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMore = true) }
-            runCatching {
+            try {
                 val filter = currentThreadFilter()
                 val category = activeCategoryOrNull()
-                withContext(ioDispatcher) {
-                    mailRepository.listThreads(
-                        scope = current.scope,
-                        filter = filter,
-                        category = category,
-                        cursor = cursor,
-                    )
+                val result = runCatching {
+                    withContext(ioDispatcher) {
+                        mailRepository.listThreads(
+                            scope = targetScope,
+                            filter = filter,
+                            category = category,
+                            cursor = cursor,
+                        )
+                    }
                 }
-            }.onSuccess { page ->
-                _uiState.update { state ->
-                    val existingKeys = state.threads.mapTo(HashSet()) { it.key }
-                    val appended = page.threads.filter { it.key !in existingKeys }
-                    state.copy(
-                        threads = state.threads + appended,
-                        nextCursor = page.nextCursor,
-                        isLoadingMore = false,
-                    )
+                if (scopeGeneration != expectedGeneration) return@launch
+                result.onSuccess { page ->
+                    _uiState.update { state ->
+                        if (scopeGeneration != expectedGeneration ||
+                            state.scope != targetScope ||
+                            state.selectedCategory != targetCategory
+                        ) {
+                            return@update state
+                        }
+                        val existingKeys = state.threads.mapTo(HashSet()) { it.key }
+                        val appended = page.threads.filter { it.key !in existingKeys }
+                        state.copy(
+                            threads = state.threads + appended,
+                            nextCursor = page.nextCursor,
+                            isLoadingMore = false,
+                        )
+                    }
+                }.onFailure { err ->
+                    _uiState.update { state ->
+                        if (scopeGeneration != expectedGeneration) return@update state
+                        state.copy(isLoadingMore = false, errorMessage = err.message)
+                    }
                 }
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(isLoadingMore = false, errorMessage = err.message)
+            } finally {
+                if (scopeGeneration == expectedGeneration) {
+                    _uiState.update { it.copy(isLoadingMore = false) }
                 }
             }
         }
     }
 
     fun loadThreads(showLoading: Boolean = false) {
+        val expectedGeneration = scopeGeneration
+        loadMoreJob?.cancel()
+        loadMoreJob = null
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
-            loadThreadsSuspend(showLoading)
+            loadThreadsSuspend(showLoading, expectedGeneration)
         }
     }
 
-    private suspend fun loadThreadsSuspend(showLoading: Boolean) {
+    private suspend fun loadThreadsSuspend(
+        showLoading: Boolean,
+        expectedGeneration: Long = scopeGeneration,
+    ) {
         if (showLoading) {
             _uiState.update { it.copy(isLoading = true, errorMessage = null, errorMessageRes = null) }
         }
         val state = _uiState.value
+        val targetScope = state.scope
+        val targetCategory = state.selectedCategory
         val filter = currentThreadFilter()
         val category = activeCategoryOrNull()
-        runCatching {
-            val page = withContext(ioDispatcher) {
-                mailRepository.listThreads(
-                    scope = state.scope,
-                    filter = filter,
-                    category = category,
-                    cursor = null,
-                )
+        try {
+            val result = runCatching {
+                val page = withContext(ioDispatcher) {
+                    mailRepository.listThreads(
+                        scope = targetScope,
+                        filter = filter,
+                        category = category,
+                        cursor = null,
+                    )
+                }
+                val unreadCats = if (category != null) {
+                    computeUnreadCategories(targetScope, filter, category, page)
+                } else {
+                    emptySet()
+                }
+                page to unreadCats
             }
-            val unreadCats = if (category != null) {
-                computeUnreadCategories(state.scope, filter, category, page)
-            } else {
-                emptySet()
+            if (scopeGeneration != expectedGeneration) return
+            result.onSuccess { (page, unreadCats) ->
+                _uiState.update { current ->
+                    if (scopeGeneration != expectedGeneration ||
+                        current.scope != targetScope ||
+                        current.selectedCategory != targetCategory
+                    ) {
+                        return@update current
+                    }
+                    val validKeys = page.threads.mapTo(HashSet()) { it.key }
+                    current.copy(
+                        threads = page.threads,
+                        nextCursor = page.nextCursor,
+                        unreadCategories = unreadCats,
+                        selectedThreadKeys = current.selectedThreadKeys.intersect(validKeys),
+                        isLoading = false,
+                        errorMessage = null,
+                        errorMessageRes = null,
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { current ->
+                    if (scopeGeneration != expectedGeneration) return@update current
+                    current.copy(
+                        isLoading = false,
+                        errorMessage = err.message,
+                        errorMessageRes = if (err.message == null) R.string.inbox_error_load_conversations else null,
+                    )
+                }
             }
-            page to unreadCats
-        }.onSuccess { (page, unreadCats) ->
-            _uiState.update { current ->
-                val validKeys = page.threads.mapTo(HashSet()) { it.key }
-                current.copy(
-                    threads = page.threads,
-                    nextCursor = page.nextCursor,
-                    unreadCategories = unreadCats,
-                    selectedThreadKeys = current.selectedThreadKeys.intersect(validKeys),
-                    isLoading = false,
-                    errorMessage = null,
-                    errorMessageRes = null,
-                )
-            }
-        }.onFailure { err ->
-            _uiState.update {
-                it.copy(
-                    isLoading = false,
-                    errorMessage = err.message,
-                    errorMessageRes = if (err.message == null) R.string.inbox_error_load_conversations else null,
-                )
+        } finally {
+            if (scopeGeneration == expectedGeneration) {
+                _uiState.update { it.copy(isLoading = false) }
             }
         }
     }

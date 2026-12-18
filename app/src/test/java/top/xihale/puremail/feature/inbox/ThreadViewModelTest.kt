@@ -49,10 +49,16 @@ class ThreadViewModelTest {
         val state = vm.uiState.value
         assertFalse(state.isLoading)
         assertEquals(2, state.emails.size)
-        assertTrue("101" in state.expandedEmailIds)
-        assertTrue("102" in state.expandedEmailIds)
-        assertNotNull(state.bodies["101"])
-        assertTrue(state.bodies["101"]!!.hasRemoteContent)
+        // Only the latest message is expanded by default to avoid spawning unbounded WebViews.
+        assertEquals(setOf("102"), state.expandedEmailIds)
+        assertNotNull(state.bodies["102"])
+
+        // Expanding an older message on demand loads its body.
+        vm.toggleExpand("101")
+        advanceUntilIdle()
+        assertTrue("101" in vm.uiState.value.expandedEmailIds)
+        assertNotNull(vm.uiState.value.bodies["101"])
+        assertTrue(vm.uiState.value.bodies["101"]!!.hasRemoteContent)
 
         vm.allowRemoteImages("101")
         assertTrue("101" in vm.uiState.value.remoteImagesAllowedIds)

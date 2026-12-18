@@ -111,10 +111,7 @@ class ThreadViewModel(
                     }
                 }
             }.onSuccess { (emails, reminder) ->
-                val defaultExpanded = buildSet {
-                    emails.filter { !it.isSeen }.forEach { add(it.id) }
-                    emails.lastOrNull()?.let { add(it.id) }
-                }
+                val defaultExpanded = emails.lastOrNull()?.id?.let { setOf(it) }.orEmpty()
                 _uiState.update {
                     it.copy(
                         emails = emails,

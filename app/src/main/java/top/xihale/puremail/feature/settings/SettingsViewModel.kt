@@ -289,6 +289,33 @@ class SettingsViewModel(
         _transient.update { it.copy(pendingReauthRequest = null) }
     }
 
+    fun completeReauthorize(accountId: String, callbackUrl: String) {
+        viewModelScope.launch {
+            _transient.update {
+                it.copy(isBusy = true, error = null, errorRes = null, statusMessage = null, statusMessageRes = null)
+            }
+            runCatching {
+                mailRepository.reauthorize(accountId, callbackUrl)
+            }.onSuccess {
+                _transient.update {
+                    it.copy(
+                        isBusy = false,
+                        error = null,
+                        errorRes = null,
+                    )
+                }
+            }.onFailure { err ->
+                _transient.update {
+                    it.copy(
+                        isBusy = false,
+                        error = err.message,
+                        errorRes = if (err.message == null) R.string.settings_error_reauth else null,
+                    )
+                }
+            }
+        }
+    }
+
     fun setSignature(accountId: String, signature: String) {
         viewModelScope.launch {
             settingsRepository.setSignature(accountId, signature)

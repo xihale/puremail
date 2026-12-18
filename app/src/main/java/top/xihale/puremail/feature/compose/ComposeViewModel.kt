@@ -15,6 +15,8 @@ import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,7 +31,6 @@ enum class ComposeMode {
     REPLY,
     REPLY_ALL,
     FORWARD,
-    DRAFT,
 }
 
 enum class RecipientField {
@@ -103,6 +104,7 @@ class ComposeViewModel(
     private val mailRepository: MailRepository,
     private val settingsRepository: SettingsRepository,
     private val initialParams: ComposeInitialParams = ComposeInitialParams(),
+    private val operationScope: CoroutineScope = mailRepository.applicationScope,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -194,14 +196,6 @@ class ComposeViewModel(
                             subject = prefixSubject(refEmail.subject.orEmpty(), "Fwd:")
                             quotedText = buildForwardedBlock(refEmail, refBody?.text.orEmpty())
                         }
-                        ComposeMode.DRAFT -> {
-                            draftEmailId = refEmail.id
-                            toList = refEmail.to
-                            ccList = refEmail.cc
-                            bccList = refBody?.bcc.orEmpty()
-                            subject = refEmail.subject.orEmpty()
-                            body = refBody?.text.orEmpty()
-                        }
                         ComposeMode.NEW -> Unit
                     }
                 }
@@ -291,15 +285,14 @@ class ComposeViewModel(
         querySuggestions(value.trim())
     }
 
-    fun commitRecipientInput(field: RecipientField) {
+    fun commitRecipientInput(field: RecipientField): Boolean {
         val raw = when (field) {
             RecipientField.TO -> _uiState.value.toInput
             RecipientField.CC -> _uiState.value.ccInput
             RecipientField.BCC -> _uiState.value.bccInput
         }.trim()
-        if (raw.isNotEmpty()) {
-            addRecipientToken(field, raw)
-        }
+        if (raw.isEmpty()) return true
+        return addRecipientToken(field, raw)
     }
 
     fun selectSuggestion(address: Address) {
@@ -328,7 +321,7 @@ class ComposeViewModel(
         }
     }
 
-    private fun addRecipientToken(field: RecipientField, token: String) {
+    private fun addRecipientToken(field: RecipientField, token: String): Boolean {
         val parsed = parseAddress(token)
         if (parsed == null) {
             _uiState.update {
@@ -338,11 +331,12 @@ class ComposeViewModel(
                     errorArg = token,
                 )
             }
-            return
+            return false
         }
         addRecipient(field, parsed)
         setFieldInput(field, "")
         _uiState.update { it.copy(suggestions = emptyList(), error = null, errorResId = null, errorArg = null) }
+        return true
     }
 
     private fun addRecipient(field: RecipientField, address: Address) {
@@ -520,7 +514,8 @@ class ComposeViewModel(
     }
 
     fun send() {
-        commitPendingInputs()
+        if (_uiState.value.isSending || _uiState.value.isSavingDraft) return
+        if (!commitPendingInputs()) return
         val state = _uiState.value
         val accountId = state.selectedAccountId
         if (accountId == null) {
@@ -545,8 +540,8 @@ class ComposeViewModel(
         }
 
         val draft = buildDraft(state, accountId)
-        viewModelScope.launch {
-            _uiState.update { it.copy(isSending = true, error = null, errorResId = null, errorArg = null) }
+        _uiState.update { it.copy(isSending = true, error = null, errorResId = null, errorArg = null) }
+        operationScope.launch(start = CoroutineStart.UNDISPATCHED) {
             runCatching { mailRepository.send(draft) }
                 .onSuccess {
                     _uiState.update {
@@ -572,7 +567,8 @@ class ComposeViewModel(
     }
 
     fun saveDraft() {
-        commitPendingInputs()
+        if (_uiState.value.isSending || _uiState.value.isSavingDraft) return
+        if (!commitPendingInputs()) return
         val state = _uiState.value
         val accountId = state.selectedAccountId
         if (accountId == null) {
@@ -587,8 +583,8 @@ class ComposeViewModel(
         }
 
         val draft = buildDraft(state, accountId)
-        viewModelScope.launch {
-            _uiState.update { it.copy(isSavingDraft = true, error = null, errorResId = null, errorArg = null) }
+        _uiState.update { it.copy(isSavingDraft = true, error = null, errorResId = null, errorArg = null) }
+        operationScope.launch(start = CoroutineStart.UNDISPATCHED) {
             runCatching { mailRepository.saveDraft(draft) }
                 .onSuccess {
                     _uiState.update {
@@ -613,10 +609,15 @@ class ComposeViewModel(
         }
     }
 
-    private fun commitPendingInputs() {
-        if (_uiState.value.toInput.isNotBlank()) commitRecipientInput(RecipientField.TO)
-        if (_uiState.value.ccInput.isNotBlank()) commitRecipientInput(RecipientField.CC)
-        if (_uiState.value.bccInput.isNotBlank()) commitRecipientInput(RecipientField.BCC)
+    internal fun commitPendingInputs(): Boolean {
+        val toOk = if (_uiState.value.toInput.isNotBlank()) commitRecipientInput(RecipientField.TO) else true
+        val ccOk = if (_uiState.value.ccInput.isNotBlank()) commitRecipientInput(RecipientField.CC) else true
+        val bccOk = if (_uiState.value.bccInput.isNotBlank()) commitRecipientInput(RecipientField.BCC) else true
+        val current = _uiState.value
+        return toOk && ccOk && bccOk &&
+            current.toInput.isBlank() &&
+            current.ccInput.isBlank() &&
+            current.bccInput.isBlank()
     }
 
     private fun buildDraft(state: ComposeUiState, accountId: String): Draft {

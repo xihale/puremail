@@ -188,4 +188,32 @@ class ComposeViewModelTest {
         vm.clearError()
         assertNull(vm.uiState.value.error)
     }
+
+    @Test
+    fun `send and saveDraft abort with visible error when unparsed invalid recipient remains`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = ComposeViewModel(repo, settings)
+        advanceUntilIdle()
+
+        vm.updateRecipientInput(RecipientField.TO, "valid@example.com,")
+        vm.updateRecipientInput(RecipientField.CC, "not-an-email")
+        vm.updateSubject("Test")
+
+        vm.send()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.sentSuccess)
+        assertNotNull(vm.uiState.value.error)
+        assertEquals(0, gateway.sentDrafts.size)
+
+        vm.saveDraft()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.draftSaved)
+        assertNotNull(vm.uiState.value.error)
+        assertEquals(0, gateway.savedDrafts.size)
+    }
 }

@@ -49,6 +49,8 @@ object BackupCrypto {
     private const val GCM_TAG_BYTES = GCM_TAG_BITS / 8
     private const val KEY_BITS = 256
     const val PBKDF2_ITERATIONS = 210_000
+    const val MAX_ENCRYPTED_ARCHIVE_BYTES = 16 * 1024 * 1024
+    const val MAX_DECOMPRESSED_BYTES = 32 * 1024 * 1024
     private const val PBKDF2_ALGORITHM = "PBKDF2WithHmacSHA256"
     private const val CIPHER_TRANSFORMATION = "AES/GCM/NoPadding"
 
@@ -128,6 +130,10 @@ object BackupCrypto {
             Arrays.fill(passphrase, '\u0000')
             throw BackupCryptoException.CorruptFile("file is too short")
         }
+        if (archive.size > MAX_ENCRYPTED_ARCHIVE_BYTES) {
+            Arrays.fill(passphrase, '\u0000')
+            throw BackupCryptoException.CorruptFile("backup archive exceeds maximum allowed size")
+        }
 
         val magicSlice = archive.copyOfRange(0, MAGIC.size)
         if (!magicSlice.contentEquals(MAGIC)) {
@@ -184,9 +190,26 @@ object BackupCrypto {
         return baos.toByteArray()
     }
 
-    private fun gzipDecompress(data: ByteArray): ByteArray {
+    internal fun gzipDecompress(
+        data: ByteArray,
+        maxBytes: Int = MAX_DECOMPRESSED_BYTES,
+    ): ByteArray {
         return GZIPInputStream(ByteArrayInputStream(data)).use { gzip ->
-            gzip.readBytes()
+            val out = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val read = gzip.read(buffer)
+                if (read == -1) break
+                total += read
+                if (total > maxBytes) {
+                    throw BackupCryptoException.CorruptFile(
+                        "decompressed backup exceeds maximum allowed size ($maxBytes bytes)",
+                    )
+                }
+                out.write(buffer, 0, read)
+            }
+            out.toByteArray()
         }
     }
 }

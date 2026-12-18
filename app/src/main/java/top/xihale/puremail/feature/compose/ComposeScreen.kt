@@ -172,10 +172,14 @@ fun ComposeScreen(
     }
 
     val handleClose: () -> Unit = {
-        if (state.shouldConfirmDiscard) {
-            showDiscardDialog = true
-        } else {
-            onNavigateBack()
+        when {
+            state.isSending || state.isSavingDraft -> Unit
+            state.shouldConfirmDiscard -> {
+                showDiscardDialog = true
+            }
+            else -> {
+                onNavigateBack()
+            }
         }
     }
 
@@ -259,7 +263,6 @@ fun ComposeScreen(
         ComposeMode.REPLY -> stringResource(R.string.compose_title_reply)
         ComposeMode.REPLY_ALL -> stringResource(R.string.compose_title_reply_all)
         ComposeMode.FORWARD -> stringResource(R.string.compose_title_forward)
-        ComposeMode.DRAFT -> stringResource(R.string.compose_title_draft)
     }
 
     val activeFormats = remember(state.bodyValue) {
@@ -289,7 +292,10 @@ fun ComposeScreen(
                     scrolledContainerColor = MaterialTheme.colorScheme.surface,
                 ),
                 navigationIcon = {
-                    IconButton(onClick = handleClose) {
+                    IconButton(
+                        onClick = handleClose,
+                        enabled = !state.isSending && !state.isSavingDraft,
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = stringResource(R.string.compose_close),

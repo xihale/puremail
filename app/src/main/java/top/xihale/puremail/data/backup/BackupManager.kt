@@ -5,8 +5,12 @@ import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SecretStore
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.UserSettings
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.Arrays
@@ -19,6 +23,7 @@ class BackupManager(
     private val settingsRepository: SettingsRepository,
     private val secretStore: SecretStore,
     private val clock: () -> Long = { System.currentTimeMillis() },
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
 
     private val json = Json {
@@ -56,13 +61,15 @@ class BackupManager(
         val accounts = mailRepository.accounts.value.ifEmpty { mailRepository.gateway.listAccounts() }
         val idToEmail = accounts.associate { it.id to it.email.lowercase() }
 
-        val accountBackups = accounts.map { account ->
-            val canExportPassword = includeCredentials && account.authentication == Authentication.PASSWORD
-            AccountBackup.from(
-                account = account,
-                password = if (canExportPassword) secretStore.getAccountSecret(account.id) else null,
-                smtpPassword = if (canExportPassword) secretStore.getSmtpSecret(account.id) else null,
-            )
+        val accountBackups = withContext(ioDispatcher) {
+            accounts.map { account ->
+                val canExportPassword = includeCredentials && account.authentication == Authentication.PASSWORD
+                AccountBackup.from(
+                    account = account,
+                    password = if (canExportPassword) secretStore.getAccountSecret(account.id) else null,
+                    smtpPassword = if (canExportPassword) secretStore.getSmtpSecret(account.id) else null,
+                )
+            }
         }
 
         val emailKeyedSignatures = currentSettings.signatures
@@ -94,13 +101,15 @@ class BackupManager(
             accountOrderEmails = accountOrderEmails,
         )
 
-        val plaintext = json.encodeToString(archive).toByteArray(Charsets.UTF_8)
-        try {
-            val encrypted = BackupCrypto.encrypt(plaintext, passphrase)
-            outputStream.write(encrypted)
-            outputStream.flush()
-        } finally {
-            Arrays.fill(plaintext, 0)
+        withContext(ioDispatcher) {
+            val plaintext = json.encodeToString(archive).toByteArray(Charsets.UTF_8)
+            try {
+                val encrypted = BackupCrypto.encrypt(plaintext, passphrase)
+                outputStream.write(encrypted)
+                outputStream.flush()
+            } finally {
+                Arrays.fill(plaintext, 0)
+            }
         }
     }
 
@@ -367,10 +376,13 @@ class BackupManager(
         }
     }
 
-    private fun readArchive(inputStream: InputStream, passphrase: CharArray): BackupArchive {
-        val encrypted = inputStream.readBytes()
+    private suspend fun readArchive(
+        inputStream: InputStream,
+        passphrase: CharArray,
+    ): BackupArchive = withContext(ioDispatcher) {
+        val encrypted = readBoundedBytes(inputStream, BackupCrypto.MAX_ENCRYPTED_ARCHIVE_BYTES)
         val plaintext = BackupCrypto.decrypt(encrypted, passphrase)
-        return try {
+        try {
             val archive = json.decodeFromString<BackupArchive>(String(plaintext, Charsets.UTF_8))
             if (archive.schemaVersion > BackupArchive.CURRENT_SCHEMA_VERSION || archive.schemaVersion < 1) {
                 throw BackupCryptoException.CorruptFile("unsupported schema version ${archive.schemaVersion}")
@@ -383,5 +395,23 @@ class BackupManager(
         } finally {
             Arrays.fill(plaintext, 0)
         }
+    }
+
+    private fun readBoundedBytes(inputStream: InputStream, maxBytes: Int): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val read = inputStream.read(buffer)
+            if (read == -1) break
+            total += read
+            if (total > maxBytes) {
+                throw BackupCryptoException.CorruptFile(
+                    "backup file exceeds maximum allowed size ($maxBytes bytes)",
+                )
+            }
+            out.write(buffer, 0, read)
+        }
+        return out.toByteArray()
     }
 }

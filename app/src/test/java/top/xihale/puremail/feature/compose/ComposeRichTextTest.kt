@@ -66,19 +66,6 @@ class ComposeRichTextTest {
     }
 
     @Test
-    fun link_wrapsSelectedLabelOrUrlCleanly() {
-        val labelSelected = TextFieldValue("Visit PureMail now", TextRange(6, 14))
-        val linked = ComposeRichText.applyFormat(labelSelected, ComposeFormatAction.LINK)
-        assertEquals("Visit [PureMail](https://) now", linked.text)
-        assertEquals("https://", linked.text.substring(linked.selection.min, linked.selection.max))
-
-        val urlSelected = TextFieldValue("https://puremail.app", TextRange(0, 20))
-        val urlLinked = ComposeRichText.applyFormat(urlSelected, ComposeFormatAction.LINK)
-        assertEquals("[](https://puremail.app)", urlLinked.text)
-        assertEquals(TextRange(1), urlLinked.selection)
-    }
-
-    @Test
     fun visualTransformation_hidesDelimitersStylesBoldItalicAndMapsAllOffsetsSafely() {
         val transformation = ComposeMarkdownVisualTransformation(
             linkColor = Color.Blue,

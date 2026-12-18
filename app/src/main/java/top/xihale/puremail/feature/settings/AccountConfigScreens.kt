@@ -324,8 +324,8 @@ fun ServersSettingsScreen(
 
     var username by rememberSaveable(account?.id) { mutableStateOf(account?.username.orEmpty()) }
     var smtpUsername by rememberSaveable(account?.id) { mutableStateOf(account?.smtpUsername.orEmpty()) }
-    var newPassword by rememberSaveable(account?.id) { mutableStateOf("") }
-    var passwordVisible by rememberSaveable { mutableStateOf(false) }
+    var newPassword by remember(account?.id) { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 

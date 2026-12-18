@@ -184,4 +184,12 @@ class HtmlBodyWebViewTest {
         assertEquals(0, parseMeasuredCssHeight("-12"))
         assertEquals(0, parseMeasuredCssHeight(null))
     }
+
+    @Test
+    fun shouldHandleExternalNavigation_requiresUserGesture() {
+        assertTrue(shouldHandleExternalNavigation("https://example.com", hasGesture = true))
+        assertFalse(shouldHandleExternalNavigation("https://example.com", hasGesture = false))
+        assertFalse(shouldHandleExternalNavigation("javascript:alert(1)", hasGesture = true))
+        assertFalse(shouldHandleExternalNavigation(null, hasGesture = true))
+    }
 }

@@ -130,9 +130,9 @@ fun BackupSettingsScreen(
 
     // Export state
     var includeCredentials by rememberSaveable { mutableStateOf(true) }
-    var exportPassphrase by rememberSaveable { mutableStateOf("") }
-    var confirmPassphrase by rememberSaveable { mutableStateOf("") }
-    var showExportPassphrase by rememberSaveable { mutableStateOf(false) }
+    var exportPassphrase by remember { mutableStateOf("") }
+    var confirmPassphrase by remember { mutableStateOf("") }
+    var showExportPassphrase by remember { mutableStateOf(false) }
     var isExporting by remember { mutableStateOf(false) }
 
     // Import state

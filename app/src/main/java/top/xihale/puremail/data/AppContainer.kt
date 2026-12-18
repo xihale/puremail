@@ -1,6 +1,7 @@
 package top.xihale.puremail.data
 
 import android.content.Context
+import top.xihale.puremail.BuildConfig
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.AccountConfig
 import top.xihale.puremail.core.Address
@@ -73,9 +74,16 @@ class DefaultAppContainer(context: Context) : AppContainer {
             val dataDir = File(appContext.filesDir, "mail-core").apply { mkdirs() }
             runCatching {
                 NativeMailCoreGateway.open(dataDir.absolutePath)
-            }.getOrElse {
-                // Fallback for emulators/environments missing the compiled native ABI .so
-                FakeMailCoreGateway(seedSampleData = false)
+            }.getOrElse { error ->
+                if (BuildConfig.DEBUG) {
+                    // Fallback for debug builds on emulators/environments missing the compiled native ABI .so
+                    FakeMailCoreGateway(seedSampleData = false)
+                } else {
+                    throw IllegalStateException(
+                        "Failed to initialize NativeMailCoreGateway in release build",
+                        error,
+                    )
+                }
             }
         }
     }
@@ -140,11 +148,6 @@ internal class LazyMailCoreGateway(
             real.events.collect { event -> _events.emit(event) }
         }
         real
-    }
-
-    /** Triggers asynchronous native initialization on [Dispatchers.IO] without blocking. */
-    fun warmUp() {
-        deferred.start()
     }
 
     val isInitialized: Boolean

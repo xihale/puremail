@@ -239,6 +239,9 @@ fun AccountDetailSettingsScreen(
     onOpenIdentity: (accountId: String) -> Unit,
     onOpenServers: (accountId: String) -> Unit,
     modifier: Modifier = Modifier,
+    reauthCallbackUrl: String? = null,
+    onReauthStarted: (accountId: String) -> Unit = {},
+    onReauthCallbackConsumed: () -> Unit = {},
     viewModel: SettingsViewModel = viewModel(
         factory = SettingsViewModel.factory(mailRepository, settingsRepository),
     ),
@@ -254,8 +257,15 @@ fun AccountDetailSettingsScreen(
 
     LaunchedEffect(state.pendingReauthRequest) {
         val req = state.pendingReauthRequest ?: return@LaunchedEffect
+        onReauthStarted(accountId)
         launchCustomTab(context, req.url)
         viewModel.consumeReauthRequest()
+    }
+
+    LaunchedEffect(reauthCallbackUrl) {
+        val callback = reauthCallbackUrl ?: return@LaunchedEffect
+        onReauthCallbackConsumed()
+        viewModel.completeReauthorize(accountId, callback)
     }
 
     if (showRemoveDialog && account != null) {

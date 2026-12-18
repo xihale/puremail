@@ -343,4 +343,18 @@ class BackupManagerTest {
             assertEquals("Backup New Sig", settings.settings.value.signatures[added.id])
         }
     }
+
+    @Test
+    fun `BackupCrypto gzipDecompress rejects decompressed payloads exceeding maxBytes`() {
+        val largePlaintext = ByteArray(4096) { 'A'.code.toByte() }
+        val compressed = ByteArrayOutputStream().use { out ->
+            java.util.zip.GZIPOutputStream(out).use { it.write(largePlaintext) }
+            out.toByteArray()
+        }
+
+        val thrown = runCatching {
+            BackupCrypto.gzipDecompress(compressed, maxBytes = 1024)
+        }.exceptionOrNull()
+        assertTrue(thrown is BackupCryptoException.CorruptFile)
+    }
 }

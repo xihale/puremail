@@ -1,3 +1,5 @@
+import java.io.File
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -26,19 +28,28 @@ android {
     val releaseKeystorePath = System.getenv("PUREMAIL_KEYSTORE_FILE")
         ?.takeIf { it.isNotBlank() }
         ?: System.getenv("OPENMAILBOX_KEYSTORE_FILE")
+    val releaseStorePassword = System.getenv("PUREMAIL_KEYSTORE_PASSWORD")
+        ?.takeIf { it.isNotBlank() }
+        ?: System.getenv("OPENMAILBOX_KEYSTORE_PASSWORD")
+    val releaseKeyAlias = System.getenv("PUREMAIL_KEY_ALIAS")
+        ?.takeIf { it.isNotBlank() }
+        ?: System.getenv("OPENMAILBOX_KEY_ALIAS")
+    val releaseKeyPassword = System.getenv("PUREMAIL_KEY_PASSWORD")
+        ?.takeIf { it.isNotBlank() }
+        ?: System.getenv("OPENMAILBOX_KEY_PASSWORD")
+    val hasReleaseSigning = !releaseKeystorePath.isNullOrBlank() &&
+        file(releaseKeystorePath).exists() &&
+        !releaseStorePassword.isNullOrBlank() &&
+        !releaseKeyAlias.isNullOrBlank() &&
+        !releaseKeyPassword.isNullOrBlank()
+
     signingConfigs {
-        if (!releaseKeystorePath.isNullOrBlank() && file(releaseKeystorePath).exists()) {
+        if (hasReleaseSigning) {
             create("release") {
-                storeFile = file(releaseKeystorePath)
-                storePassword = (System.getenv("PUREMAIL_KEYSTORE_PASSWORD")
-                    ?.takeIf { it.isNotBlank() }
-                    ?: System.getenv("OPENMAILBOX_KEYSTORE_PASSWORD")).orEmpty()
-                keyAlias = (System.getenv("PUREMAIL_KEY_ALIAS")
-                    ?.takeIf { it.isNotBlank() }
-                    ?: System.getenv("OPENMAILBOX_KEY_ALIAS")).orEmpty()
-                keyPassword = (System.getenv("PUREMAIL_KEY_PASSWORD")
-                    ?.takeIf { it.isNotBlank() }
-                    ?: System.getenv("OPENMAILBOX_KEY_PASSWORD")).orEmpty()
+                storeFile = file(releaseKeystorePath!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
             }
         }
     }
@@ -48,7 +59,6 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             signingConfig = signingConfigs.findByName("release")
-                ?: signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -91,6 +101,37 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+    }
+}
+
+val releaseKeystoreFileEnv = providers.environmentVariable("PUREMAIL_KEYSTORE_FILE")
+    .orElse(providers.environmentVariable("OPENMAILBOX_KEYSTORE_FILE"))
+val releaseStorePasswordEnv = providers.environmentVariable("PUREMAIL_KEYSTORE_PASSWORD")
+    .orElse(providers.environmentVariable("OPENMAILBOX_KEYSTORE_PASSWORD"))
+val releaseKeyAliasEnv = providers.environmentVariable("PUREMAIL_KEY_ALIAS")
+    .orElse(providers.environmentVariable("OPENMAILBOX_KEY_ALIAS"))
+val releaseKeyPasswordEnv = providers.environmentVariable("PUREMAIL_KEY_PASSWORD")
+    .orElse(providers.environmentVariable("OPENMAILBOX_KEY_PASSWORD"))
+val isReleaseSigningConfigured = releaseKeystoreFileEnv.orNull
+    ?.takeIf { it.isNotBlank() }
+    ?.let { File(it).exists() } == true &&
+    !releaseStorePasswordEnv.orNull.isNullOrBlank() &&
+    !releaseKeyAliasEnv.orNull.isNullOrBlank() &&
+    !releaseKeyPasswordEnv.orNull.isNullOrBlank()
+
+tasks.matching { task ->
+    val name = task.name
+    (name.startsWith("assemble") || name.startsWith("bundle") || name.startsWith("package")) &&
+        name.contains("Release", ignoreCase = true)
+}.configureEach {
+    val configured = isReleaseSigningConfigured
+    doFirst {
+        if (!configured) {
+            throw GradleException(
+                "Release signing is not configured. Set PUREMAIL_KEYSTORE_FILE (existing file), " +
+                    "PUREMAIL_KEYSTORE_PASSWORD, PUREMAIL_KEY_ALIAS, and PUREMAIL_KEY_PASSWORD."
+            )
+        }
     }
 }
 
