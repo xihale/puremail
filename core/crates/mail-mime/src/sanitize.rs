@@ -600,6 +600,10 @@ fn sanitize_url_function_tokens(
 /// Post-processes `ammonia`-cleaned HTML via `html5ever`'s tokenizer to:
 /// 1. Sanitize CSS inside `<style>...</style>` blocks with `cssparser`.
 /// 2. Strip remote `1x1` / `0x0` or hidden (`display:none` / `visibility:hidden`) tracking pixel `<img>` elements.
+/// 3. Strip hidden email preheader nodes whose inline style marks them hidden while preserving
+///    legitimate layout/image wrappers and `<details>` disclosures.
+/// 4. Collapse/strip zero-width preheader spacer floods (`&zwnj;`, `&nbsp;`, `\u{200B}`, `\u{200C}`,
+///    `\u{200D}`, `\u{FEFF}`, `\u{034F}`, `\u{00AD}` runs).
 fn post_process_html(html: &str) -> String {
     let sink = HtmlPostProcessor::new(html.len());
     let tokenizer = Tokenizer::new(sink, TokenizerOpts::default());
@@ -612,8 +616,16 @@ fn post_process_html(html: &str) -> String {
     tokenizer.sink.into_output()
 }
 
+const MAX_SOFT_HIDDEN_DEPTH: usize = 16;
+
 struct HtmlPostProcessor {
     state: RefCell<PostProcessState>,
+}
+
+struct SoftHiddenFrame {
+    depth: usize,
+    has_visible_content: bool,
+    buf: String,
 }
 
 struct PostProcessState {
@@ -621,6 +633,10 @@ struct PostProcessState {
     in_style: bool,
     style_open_tag: String,
     style_buf: String,
+    hard_hidden_depth: usize,
+    soft_frames: Vec<SoftHiddenFrame>,
+    in_pre_depth: usize,
+    text_buf: String,
 }
 
 impl HtmlPostProcessor {
@@ -631,6 +647,10 @@ impl HtmlPostProcessor {
                 in_style: false,
                 style_open_tag: String::new(),
                 style_buf: String::new(),
+                hard_hidden_depth: 0,
+                soft_frames: Vec::new(),
+                in_pre_depth: 0,
+                text_buf: String::new(),
             }),
         }
     }
@@ -641,19 +661,69 @@ impl HtmlPostProcessor {
 }
 
 impl PostProcessState {
+    fn current_out(&mut self) -> &mut String {
+        if let Some(frame) = self.soft_frames.last_mut() {
+            &mut frame.buf
+        } else {
+            &mut self.out
+        }
+    }
+
+    fn mark_soft_visible(&mut self) {
+        if let Some(frame) = self.soft_frames.last_mut() {
+            frame.has_visible_content = true;
+        }
+    }
+
+    fn flush_text(&mut self) {
+        if self.text_buf.is_empty() {
+            return;
+        }
+        if self.hard_hidden_depth == 0 {
+            let collapse_nbsp = self.in_pre_depth == 0;
+            let cleaned = strip_zero_width_floods(&self.text_buf, collapse_nbsp);
+            let out = if let Some(frame) = self.soft_frames.last_mut() {
+                &mut frame.buf
+            } else {
+                &mut self.out
+            };
+            write_escaped_text(out, &cleaned);
+        }
+        self.text_buf.clear();
+    }
+
     fn flush_style(&mut self) {
         if !self.in_style {
             return;
         }
         let sanitized_css = sanitize_css(&self.style_buf);
         if !sanitized_css.trim().is_empty() {
-            self.out.push_str(&self.style_open_tag);
-            self.out.push_str(&sanitized_css);
-            self.out.push_str("</style>");
+            let out = if let Some(frame) = self.soft_frames.last_mut() {
+                &mut frame.buf
+            } else {
+                &mut self.out
+            };
+            out.push_str(&self.style_open_tag);
+            out.push_str(&sanitized_css);
+            out.push_str("</style>");
         }
         self.in_style = false;
         self.style_open_tag.clear();
         self.style_buf.clear();
+    }
+
+    fn flush_remaining_soft_frames(&mut self) {
+        while let Some(frame) = self.soft_frames.pop() {
+            if frame.has_visible_content {
+                let parent = if let Some(parent_frame) = self.soft_frames.last_mut() {
+                    parent_frame.has_visible_content = true;
+                    &mut parent_frame.buf
+                } else {
+                    &mut self.out
+                };
+                parent.push_str(&frame.buf);
+            }
+        }
     }
 }
 
@@ -665,35 +735,152 @@ impl TokenSink for HtmlPostProcessor {
         match token {
             HtmlToken::TagToken(tag) => match tag.kind {
                 TagKind::StartTag => {
-                    if &*tag.name == "style" {
+                    state.flush_text();
+
+                    let tag_name = tag.name.as_ref();
+                    let is_void = tag.self_closing || is_void_element(tag_name);
+
+                    if state.hard_hidden_depth > 0 {
+                        if tag_name == "style" {
+                            state.hard_hidden_depth += 1;
+                            return TokenSinkResult::RawData(states::RawKind::Rawtext);
+                        }
+                        if !is_void {
+                            state.hard_hidden_depth += 1;
+                        }
+                        return TokenSinkResult::Continue;
+                    }
+
+                    if tag_name == "style" {
                         state.flush_style();
                         state.in_style = true;
                         write_start_tag(&mut state.style_open_tag, &tag);
                         return TokenSinkResult::RawData(states::RawKind::Rawtext);
                     }
-                    if (&*tag.name).eq_ignore_ascii_case("meta") {
+                    if tag_name.eq_ignore_ascii_case("meta") {
                         return TokenSinkResult::Continue;
                     }
-                    if &*tag.name == "img" && is_remote_tracking_pixel(&tag.attrs) {
+                    if tag_name == "img" && is_remote_tracking_pixel(&tag.attrs) {
                         return TokenSinkResult::Continue;
                     }
-                    write_start_tag(&mut state.out, &tag);
+
+                    let parsed_style = tag
+                        .attrs
+                        .iter()
+                        .find(|attr| &*attr.name.local == "style")
+                        .map(|attr| parse_inline_style(attr.value.as_ref()));
+
+                    let hidden_kind = parsed_style
+                        .as_ref()
+                        .map(|style| style.classify_hidden(tag_name))
+                        .unwrap_or(HiddenKind::None);
+
+                    match hidden_kind {
+                        HiddenKind::Hard => {
+                            if !is_void {
+                                state.hard_hidden_depth = 1;
+                            }
+                            return TokenSinkResult::Continue;
+                        }
+                        HiddenKind::Soft
+                            if !is_void && state.soft_frames.len() < MAX_SOFT_HIDDEN_DEPTH =>
+                        {
+                            let mut buf = String::new();
+                            write_start_tag(&mut buf, &tag);
+                            state.soft_frames.push(SoftHiddenFrame {
+                                depth: 1,
+                                has_visible_content: false,
+                                buf,
+                            });
+                            if matches!(tag_name, "pre" | "code") {
+                                state.in_pre_depth += 1;
+                            }
+                            return TokenSinkResult::Continue;
+                        }
+                        _ => {}
+                    }
+
+                    if !state.soft_frames.is_empty() {
+                        let reveals_visible =
+                            matches!(tag_name, "img" | "table" | "details" | "summary")
+                                || parsed_style.is_some_and(|s| s.font_size_visible)
+                                || (tag_name == "font"
+                                    && tag
+                                        .attrs
+                                        .iter()
+                                        .any(|attr| &*attr.name.local == "size"));
+                        if reveals_visible {
+                            state.mark_soft_visible();
+                        }
+                        if !is_void
+                            && let Some(frame) = state.soft_frames.last_mut()
+                        {
+                            frame.depth += 1;
+                        }
+                    }
+
+                    if !is_void && matches!(tag_name, "pre" | "code") {
+                        state.in_pre_depth += 1;
+                    }
+
+                    write_start_tag(state.current_out(), &tag);
                 }
                 TagKind::EndTag => {
-                    if &*tag.name == "style" && state.in_style {
+                    state.flush_text();
+
+                    let tag_name = tag.name.as_ref();
+
+                    if state.hard_hidden_depth > 0 {
+                        if !is_void_element(tag_name) {
+                            state.hard_hidden_depth -= 1;
+                        }
+                        return TokenSinkResult::Continue;
+                    }
+
+                    if tag_name == "style" && state.in_style {
                         state.flush_style();
+                        return TokenSinkResult::Continue;
+                    }
+
+                    if matches!(tag_name, "pre" | "code") {
+                        state.in_pre_depth = state.in_pre_depth.saturating_sub(1);
+                    }
+
+                    if let Some(frame) = state.soft_frames.last_mut() {
+                        frame.buf.push_str("</");
+                        frame.buf.push_str(tag_name);
+                        frame.buf.push('>');
+                        if !is_void_element(tag_name) {
+                            frame.depth = frame.depth.saturating_sub(1);
+                        }
+                        if frame.depth == 0 {
+                            let finished = state.soft_frames.pop().expect("soft frame present");
+                            if finished.has_visible_content {
+                                let parent = if let Some(parent_frame) = state.soft_frames.last_mut()
+                                {
+                                    parent_frame.has_visible_content = true;
+                                    &mut parent_frame.buf
+                                } else {
+                                    &mut state.out
+                                };
+                                parent.push_str(&finished.buf);
+                            }
+                        }
                     } else {
                         state.out.push_str("</");
-                        state.out.push_str(tag.name.as_ref());
+                        state.out.push_str(tag_name);
                         state.out.push('>');
                     }
                 }
             },
             HtmlToken::CharacterTokens(text) => {
+                if state.hard_hidden_depth > 0 {
+                    return TokenSinkResult::Continue;
+                }
                 if state.in_style {
                     state.style_buf.push_str(&text);
                 } else {
-                    write_escaped_text(&mut state.out, &text);
+                    state.text_buf.push_str(&text);
                 }
             }
             HtmlToken::DoctypeToken(_)
@@ -706,8 +893,322 @@ impl TokenSink for HtmlPostProcessor {
     }
 
     fn end(&self) {
-        self.state.borrow_mut().flush_style();
+        let mut state = self.state.borrow_mut();
+        state.flush_text();
+        state.flush_style();
+        state.flush_remaining_soft_frames();
     }
+}
+
+fn is_void_element(tag_name: &str) -> bool {
+    matches!(
+        tag_name,
+        "area"
+            | "base"
+            | "br"
+            | "col"
+            | "embed"
+            | "hr"
+            | "img"
+            | "input"
+            | "link"
+            | "meta"
+            | "param"
+            | "source"
+            | "track"
+            | "wbr"
+    )
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HiddenKind {
+    None,
+    Hard,
+    Soft,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct ParsedInlineStyle {
+    display_none: bool,
+    mso_hide_all: bool,
+    opacity_zero: bool,
+    visibility_hidden: bool,
+    overflow_hidden: bool,
+    max_height_zero: bool,
+    max_height_tiny: bool,
+    height_zero: bool,
+    height_tiny: bool,
+    max_width_zero: bool,
+    max_width_tiny: bool,
+    width_zero: bool,
+    width_tiny: bool,
+    font_size_zero: bool,
+    font_size_tiny: bool,
+    font_size_visible: bool,
+    line_height_tiny: bool,
+}
+
+impl ParsedInlineStyle {
+    fn has_tiny_dimension(&self) -> bool {
+        self.max_height_tiny
+            || self.height_tiny
+            || self.max_width_tiny
+            || self.width_tiny
+            || self.font_size_tiny
+            || self.line_height_tiny
+    }
+
+    fn classify_hidden(&self, tag_name: &str) -> HiddenKind {
+        if matches!(tag_name, "details" | "summary") {
+            return HiddenKind::None;
+        }
+        if self.display_none || self.mso_hide_all || self.opacity_zero {
+            return HiddenKind::Hard;
+        }
+        if self.visibility_hidden && (self.has_tiny_dimension() || self.overflow_hidden) {
+            return HiddenKind::Hard;
+        }
+        if self.max_height_zero
+            && (self.overflow_hidden
+                || self.max_width_zero
+                || self.height_zero
+                || self.font_size_tiny
+                || self.line_height_tiny)
+        {
+            return HiddenKind::Hard;
+        }
+        if self.height_zero && self.overflow_hidden {
+            return HiddenKind::Hard;
+        }
+        // Keep table cells/wrappers intact on standalone `font-size:0`/`max-height:0` so
+        // `ORIGINAL` mode layout gutters and image wrappers are never shifted.
+        if !matches!(
+            tag_name,
+            "table" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th"
+        ) && (self.font_size_zero || self.max_height_zero)
+        {
+            return HiddenKind::Soft;
+        }
+        HiddenKind::None
+    }
+}
+
+fn classify_length_token(tok: &Token<'_>, allow_unitless_tiny: bool) -> (bool, bool) {
+    match tok {
+        Token::Number { value, .. } if value.is_finite() && *value >= 0.0 => {
+            (*value == 0.0, *value == 0.0 || (allow_unitless_tiny && *value <= 1.0))
+        }
+        Token::Dimension { value, unit, .. } if value.is_finite() && *value >= 0.0 => {
+            let is_zero = *value == 0.0;
+            let is_tiny = is_zero
+                || ((unit.eq_ignore_ascii_case("px") || unit.eq_ignore_ascii_case("pt"))
+                    && *value <= 1.0);
+            (is_zero, is_tiny)
+        }
+        Token::Percentage { unit_value, .. } if unit_value.is_finite() && *unit_value >= 0.0 => {
+            (*unit_value == 0.0, *unit_value == 0.0)
+        }
+        _ => (false, false),
+    }
+}
+
+fn parse_inline_style(style: &str) -> ParsedInlineStyle {
+    let mut parsed = ParsedInlineStyle::default();
+    let mut parser = Parser::new(style);
+    loop {
+        let prop = match parser.next() {
+            Ok(Token::Ident(name)) => name.as_ref().to_owned(),
+            Ok(Token::Semicolon) => continue,
+            Ok(_) => {
+                skip_statement_tokens(&mut parser);
+                continue;
+            }
+            Err(_) => break,
+        };
+        if !matches!(parser.next(), Ok(Token::Colon)) {
+            skip_statement_tokens(&mut parser);
+            continue;
+        }
+        let val = match parser.next() {
+            Ok(Token::Semicolon) => continue,
+            Ok(tok) => tok.clone(),
+            Err(_) => break,
+        };
+
+        if prop.eq_ignore_ascii_case("display") {
+            parsed.display_none =
+                matches!(&val, Token::Ident(v) if v.eq_ignore_ascii_case("none"));
+        } else if prop.eq_ignore_ascii_case("mso-hide") {
+            parsed.mso_hide_all = matches!(&val, Token::Ident(v) if v.eq_ignore_ascii_case("all"));
+        } else if prop.eq_ignore_ascii_case("opacity") {
+            parsed.opacity_zero = match &val {
+                Token::Number { value, .. } if value.is_finite() => *value <= 0.0,
+                Token::Percentage { unit_value, .. } if unit_value.is_finite() => {
+                    *unit_value <= 0.0
+                }
+                _ => false,
+            };
+        } else if prop.eq_ignore_ascii_case("visibility") {
+            parsed.visibility_hidden = matches!(
+                &val,
+                Token::Ident(v)
+                    if v.eq_ignore_ascii_case("hidden") || v.eq_ignore_ascii_case("collapse")
+            );
+        } else if prop.eq_ignore_ascii_case("overflow")
+            || prop.eq_ignore_ascii_case("overflow-x")
+            || prop.eq_ignore_ascii_case("overflow-y")
+        {
+            let is_hidden = matches!(
+                &val,
+                Token::Ident(v)
+                    if v.eq_ignore_ascii_case("hidden") || v.eq_ignore_ascii_case("clip")
+            );
+            if is_hidden {
+                parsed.overflow_hidden = true;
+            } else if prop.eq_ignore_ascii_case("overflow") {
+                parsed.overflow_hidden = false;
+            }
+        } else if prop.eq_ignore_ascii_case("max-height") {
+            let (zero, tiny) = classify_length_token(&val, true);
+            parsed.max_height_zero = zero;
+            parsed.max_height_tiny = tiny;
+        } else if prop.eq_ignore_ascii_case("height") {
+            let (zero, tiny) = classify_length_token(&val, true);
+            parsed.height_zero = zero;
+            parsed.height_tiny = tiny;
+        } else if prop.eq_ignore_ascii_case("max-width") {
+            let (zero, tiny) = classify_length_token(&val, true);
+            parsed.max_width_zero = zero;
+            parsed.max_width_tiny = tiny;
+        } else if prop.eq_ignore_ascii_case("width") {
+            let (zero, tiny) = classify_length_token(&val, true);
+            parsed.width_zero = zero;
+            parsed.width_tiny = tiny;
+        } else if prop.eq_ignore_ascii_case("line-height") {
+            let (_, tiny) = classify_length_token(&val, false);
+            parsed.line_height_tiny = tiny;
+        } else if prop.eq_ignore_ascii_case("font-size") {
+            match &val {
+                Token::Number { value, .. } if value.is_finite() && *value >= 0.0 => {
+                    parsed.font_size_zero = *value == 0.0;
+                    parsed.font_size_tiny = *value <= 1.0;
+                    parsed.font_size_visible = *value > 1.0;
+                }
+                Token::Dimension { value, unit, .. } if value.is_finite() && *value >= 0.0 => {
+                    let is_px_or_pt =
+                        unit.eq_ignore_ascii_case("px") || unit.eq_ignore_ascii_case("pt");
+                    parsed.font_size_zero = *value == 0.0;
+                    parsed.font_size_tiny = *value == 0.0 || (is_px_or_pt && *value <= 1.0);
+                    parsed.font_size_visible = !parsed.font_size_tiny && *value > 0.0;
+                }
+                Token::Percentage { unit_value, .. } if unit_value.is_finite() && *unit_value >= 0.0 => {
+                    parsed.font_size_zero = *unit_value == 0.0;
+                    parsed.font_size_tiny = *unit_value == 0.0;
+                    parsed.font_size_visible = *unit_value > 0.0;
+                }
+                Token::Ident(v) => {
+                    parsed.font_size_zero = false;
+                    parsed.font_size_tiny = false;
+                    parsed.font_size_visible = !v.eq_ignore_ascii_case("inherit");
+                }
+                _ => {
+                    parsed.font_size_zero = false;
+                    parsed.font_size_tiny = false;
+                    parsed.font_size_visible = false;
+                }
+            }
+        }
+
+        skip_statement_tokens(&mut parser);
+    }
+    parsed
+}
+
+fn is_zero_width_spacer(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{200B}' // ZERO WIDTH SPACE
+            | '\u{200C}' // ZERO WIDTH NON-JOINER (&zwnj;)
+            | '\u{200D}' // ZERO WIDTH JOINER (&zwj;)
+            | '\u{FEFF}' // ZERO WIDTH NO-BREAK SPACE / BOM
+            | '\u{034F}' // COMBINING GRAPHEME JOINER (&#847;)
+            | '\u{00AD}' // SOFT HYPHEN (&shy;)
+    )
+}
+
+fn is_flood_whitespace(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00A0}' // NO-BREAK SPACE (&nbsp;)
+            | ' '
+            | '\t'
+            | '\n'
+            | '\r'
+            | '\u{2000}'..='\u{200A}' // EN/EM/FIGURE/THIN/HAIR spaces
+    )
+}
+
+fn strip_zero_width_floods(text: &str, collapse_nbsp_flood: bool) -> Cow<'_, str> {
+    if !text
+        .chars()
+        .any(|ch| is_zero_width_spacer(ch) || (collapse_nbsp_flood && ch == '\u{00A0}'))
+    {
+        return Cow::Borrowed(text);
+    }
+
+    let mut out = String::with_capacity(text.len());
+    let mut modified = false;
+    let mut last_copied = 0usize;
+
+    let mut iter = text.char_indices().peekable();
+    while let Some(&(idx, ch)) = iter.peek() {
+        if is_zero_width_spacer(ch) || is_flood_whitespace(ch) {
+            let run_start = idx;
+            let mut run_end = idx;
+            let mut zw_count = 0usize;
+            let mut nbsp_count = 0usize;
+            let mut has_ws = false;
+
+            while let Some(&(c_idx, c)) = iter.peek() {
+                if is_zero_width_spacer(c) {
+                    zw_count += 1;
+                    run_end = c_idx + c.len_utf8();
+                    iter.next();
+                } else if is_flood_whitespace(c) {
+                    if c == '\u{00A0}' {
+                        nbsp_count += 1;
+                    }
+                    has_ws = true;
+                    run_end = c_idx + c.len_utf8();
+                    iter.next();
+                } else {
+                    break;
+                }
+            }
+
+            let is_zw_flood = zw_count >= 3 || (zw_count >= 2 && nbsp_count >= 2);
+            let is_nbsp_flood = collapse_nbsp_flood && nbsp_count >= 12;
+
+            if is_zw_flood || is_nbsp_flood {
+                out.push_str(&text[last_copied..run_start]);
+                if run_start > 0 && run_end < text.len() && has_ws {
+                    out.push(' ');
+                }
+                last_copied = run_end;
+                modified = true;
+            }
+        } else {
+            iter.next();
+        }
+    }
+
+    if !modified {
+        return Cow::Borrowed(text);
+    }
+    if last_copied < text.len() {
+        out.push_str(&text[last_copied..]);
+    }
+    Cow::Owned(out)
 }
 
 fn write_start_tag(out: &mut String, tag: &Tag) {
@@ -1320,6 +1821,120 @@ mod tests {
         assert!(
             !svg_html.contains("data:image/svg+xml"),
             "image/svg+xml cid part must not be expanded to data URI: {svg_html}"
+        );
+    }
+
+    #[test]
+    fn hidden_preheader_nodes_are_stripped() {
+        let body = render_html(
+            r#"<div style="display: none !important; max-height: 0px; overflow: hidden;">
+                 Preheader A <br><span>nested <b>text</b></span><img src="https://track.example/p.gif" width="1" height="1">
+               </div>
+               <span style="mso-hide: all; font-size: 1px;">Preheader B</span>
+               <div style="opacity: 0;">Preheader C</div>
+               <div style="max-height: 0; overflow: hidden;">Preheader D</div>
+               <div style="max-height: 0;">Preheader E</div>
+               <span style="font-size: 0px; line-height: 0;">Preheader F</span>
+               <div style="visibility: hidden; font-size: 1px; line-height: 1px;">Preheader G</div>
+               <div style="visibility: hidden; max-height: 0px; max-width: 0px;">Preheader H</div>
+               <p>Actual visible email body</p>"#,
+        );
+        let html = body.html.unwrap();
+        for leaked in [
+            "Preheader A",
+            "nested",
+            "Preheader B",
+            "Preheader C",
+            "Preheader D",
+            "Preheader E",
+            "Preheader F",
+            "Preheader G",
+            "Preheader H",
+        ] {
+            assert!(!html.contains(leaked), "hidden preheader `{leaked}` leaked in: {html}");
+        }
+        assert!(html.contains("<p>Actual visible email body</p>"), "visible body missing: {html}");
+        assert!(!body.has_remote_content);
+    }
+
+    #[test]
+    fn visible_content_layout_wrappers_and_details_are_preserved() {
+        let body = render_html(
+            r#"<div class="mj-column-per-100" style="font-size:0px;text-align:left;direction:ltr;display:inline-block;vertical-align:top;width:100%;">
+                 <span style="display:none">Hidden inside wrapper</span>
+                 <table>
+                   <tr>
+                     <td width="20" style="font-size:0;line-height:0;">&nbsp;</td>
+                     <td style="font-size:0;line-height:0;"><img src="https://cdn.example/hero.png" width="600" height="200" alt="Hero"></td>
+                     <td style="font-size:14px;">MJML Cell Text</td>
+                   </tr>
+                 </table>
+               </div>
+               <div style="font-size:0;">
+                 <div style="display:inline-block;font-size:16px;">Inline Column</div>
+               </div>
+               <div style="visibility:hidden;height:40px;">Sized Placeholder</div>
+               <div style="opacity:0.5;">Half Opacity</div>
+               <div style="display:none;display:block;">Restored Block</div>
+               <details><summary>More details</summary><p>Disclosure body</p></details>"#,
+        );
+        let html = body.html.unwrap();
+        assert!(
+            !html.contains("Hidden inside wrapper"),
+            "hard-hidden child inside soft wrapper should be stripped: {html}"
+        );
+        assert!(html.contains("https://cdn.example/hero.png"), "hero image dropped: {html}");
+        assert!(html.contains("MJML Cell Text"), "MJML cell text dropped: {html}");
+        assert!(html.contains("width=\"20\""), "table gutter cell dropped: {html}");
+        assert!(html.contains("Inline Column"), "inline-block column dropped: {html}");
+        assert!(html.contains("Sized Placeholder"), "non-zero visibility:hidden dropped: {html}");
+        assert!(html.contains("Half Opacity"), "opacity:0.5 dropped: {html}");
+        assert!(html.contains("Restored Block"), "display:none overridden by display:block dropped: {html}");
+        assert!(html.contains("<details>"), "details tag dropped: {html}");
+        assert!(html.contains("<summary>More details</summary>"), "summary tag dropped: {html}");
+        assert!(html.contains("<p>Disclosure body</p>"), "details body dropped: {html}");
+        assert!(body.has_remote_content);
+    }
+
+    #[test]
+    fn zero_width_preheader_spacer_floods_are_stripped_without_corrupting_text() {
+        let zwnj_nbsp = "&zwnj;&nbsp;".repeat(40);
+        let litmus_hack = "&#847; &zwnj; &nbsp; &#8199; &#65279; &shy; ".repeat(20);
+        let unicode_flood = "\u{200B}\u{200C}\u{200D}\u{FEFF}\u{034F}\u{00AD}".repeat(10);
+        let nbsp_flood = "&nbsp;".repeat(20);
+        let raw_html = format!(
+            r#"<div>{zwnj_nbsp}</div>
+               <p>Summary{litmus_hack}</p>
+               <p>Hello{zwnj_nbsp}World</p>
+               <p>Zero{unicode_flood}Gap</p>
+               <p>Before{nbsp_flood}After</p>
+               <p>Emoji: 👨‍👩‍👧‍👦 Persian: می&#x200C;خواهم Soft: super&shy;long Unit: 10&nbsp;px</p>
+               <pre>code{nbsp_flood}indent</pre>"#
+        );
+        let body = render_html(&raw_html);
+        let html = body.html.unwrap();
+
+        assert!(html.contains("<div></div>"), "zwnj/nbsp div flood not stripped: {html}");
+        assert!(html.contains("<p>Summary</p>"), "litmus trailing flood not stripped: {html}");
+        assert!(
+            html.contains("<p>Hello World</p>"),
+            "in-between zwnj/nbsp flood should collapse to single space: {html}"
+        );
+        assert!(
+            html.contains("<p>ZeroGap</p>"),
+            "pure zero-width flood should be stripped: {html}"
+        );
+        assert!(
+            html.contains("<p>Before After</p>"),
+            "pure nbsp flood between words should collapse to single space: {html}"
+        );
+        assert!(html.contains("👨‍👩‍👧‍👦"), "emoji ZWJ sequence corrupted: {html}");
+        assert!(html.contains("می\u{200C}خواهم"), "Persian ZWNJ corrupted: {html}");
+        assert!(html.contains("super\u{00AD}long"), "single soft hyphen corrupted: {html}");
+        assert!(html.contains("10\u{00A0}px"), "normal nbsp corrupted: {html}");
+        assert!(
+            html.contains(&format!("<pre>code{}indent</pre>", "\u{00A0}".repeat(20))),
+            "nbsp inside <pre> should be preserved: {html}"
         );
     }
 }
