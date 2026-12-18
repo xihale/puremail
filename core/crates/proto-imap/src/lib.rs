@@ -346,26 +346,33 @@ async fn read_line(tcp: &mut TcpStream) -> Result<String> {
 }
 
 pub fn uid_set(uids: &[u32]) -> String {
+    use std::fmt::Write;
+    if uids.is_empty() {
+        return String::new();
+    }
     let mut sorted = uids.to_vec();
     sorted.sort_unstable();
     sorted.dedup();
-    let mut ranges: Vec<String> = Vec::new();
+    let mut out = String::with_capacity(sorted.len().min(64) * 6);
     let mut index = 0;
     while index < sorted.len() {
+        if !out.is_empty() {
+            out.push(',');
+        }
         let start = sorted[index];
         let mut end = start;
         while index + 1 < sorted.len() && sorted[index + 1] == end + 1 {
             index += 1;
             end = sorted[index];
         }
-        ranges.push(if start == end {
-            start.to_string()
+        if start == end {
+            let _ = write!(out, "{start}");
         } else {
-            format!("{start}:{end}")
-        });
+            let _ = write!(out, "{start}:{end}");
+        }
         index += 1;
     }
-    ranges.join(",")
+    out
 }
 
 fn flags_of(fetch: &Fetch) -> Flags {

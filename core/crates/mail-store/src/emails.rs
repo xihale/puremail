@@ -65,6 +65,17 @@ pub struct ReplyContext {
 }
 
 impl Store {
+    pub fn has_local_uids(&self, mailbox_id: i64) -> Result<bool> {
+        let connection = self.read();
+        connection
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM email_mailbox WHERE mailbox_id = ?1 AND uid IS NOT NULL)",
+            )
+            .storage()?
+            .query_row([mailbox_id], |row| row.get(0))
+            .storage()
+    }
+
     pub fn local_uids(&self, mailbox_id: i64) -> Result<Vec<u32>> {
         let connection = self.read();
         let mut statement = connection
@@ -94,6 +105,12 @@ impl Store {
                     |row| row.get(0),
                 )
                 .storage()?;
+            let mut link_mailbox = transaction
+                .prepare_cached(
+                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid) VALUES (?1, ?2, ?3)
+                     ON CONFLICT (mailbox_id, email_id) DO UPDATE SET uid = excluded.uid",
+                )
+                .storage()?;
             for message in messages {
                 let existing = find_by_message_id(transaction, account_id, message)?;
                 let (email_id, thread_id) = match existing {
@@ -111,12 +128,7 @@ impl Store {
                         inserted
                     }
                 };
-                transaction
-                    .prepare_cached(
-                        "INSERT INTO email_mailbox (mailbox_id, email_id, uid) VALUES (?1, ?2, ?3)
-                         ON CONFLICT (mailbox_id, email_id) DO UPDATE SET uid = excluded.uid",
-                    )
-                    .storage()?
+                link_mailbox
                     .execute(params![mailbox_id, email_id, message.uid])
                     .storage()?;
                 if existing.is_some() {
@@ -124,6 +136,7 @@ impl Store {
                 }
                 touched_threads.insert(thread_id);
             }
+            drop(link_mailbox);
             refresh_threads(transaction, &touched_threads)
         })
     }
@@ -249,16 +262,30 @@ impl Store {
                     .storage()?
                     .collect::<rusqlite::Result<_>>()
                     .storage()?;
-                if keyword == Keyword::Seen {
+                if keyword == Keyword::Seen && !changed.is_empty() {
                     let delta = if value { -1 } else { 1 };
+                    let mut mailbox_deltas: std::collections::HashMap<i64, i64> =
+                        std::collections::HashMap::new();
+                    let mut find_mailboxes = transaction
+                        .prepare_cached("SELECT mailbox_id FROM email_mailbox WHERE email_id = ?1")
+                        .storage()?;
                     for (email_id, _) in &changed {
-                        transaction
-                            .prepare_cached(
-                                "UPDATE mailbox SET unread_count = MAX(unread_count + ?2, 0)
-                                 WHERE id IN (SELECT mailbox_id FROM email_mailbox WHERE email_id = ?1)",
-                            )
-                            .storage()?
-                            .execute(params![email_id, delta])
+                        let rows = find_mailboxes
+                            .query_map([email_id], |row| row.get::<_, i64>(0))
+                            .storage()?;
+                        for mailbox_id in rows {
+                            *mailbox_deltas.entry(mailbox_id.storage()?).or_default() += delta;
+                        }
+                    }
+                    drop(find_mailboxes);
+                    let mut update_unread = transaction
+                        .prepare_cached(
+                            "UPDATE mailbox SET unread_count = MAX(unread_count + ?2, 0) WHERE id = ?1",
+                        )
+                        .storage()?;
+                    for (mailbox_id, total_delta) in mailbox_deltas {
+                        update_unread
+                            .execute(params![mailbox_id, total_delta])
                             .storage()?;
                     }
                 }
@@ -475,37 +502,58 @@ impl Store {
 
     pub fn save_body(&self, email_id: i64, body: &RenderedBody) -> Result<Vec<i64>> {
         self.write(|transaction| {
-            let (previous_has_attachment, thread_id): (bool, i64) = transaction
-                .query_row(
-                    "SELECT has_attachment, thread_id FROM email WHERE id = ?1",
-                    [email_id],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+            let (previous_has_attachment, thread_id, search_key, subject, from_json, to_json, cc_json): (
+                bool,
+                i64,
+                Option<i64>,
+                Option<String>,
+                String,
+                String,
+                String,
+            ) = transaction
+                .prepare_cached(
+                    "SELECT has_attachment, thread_id, search_key, subject, from_json, to_json, cc_json
+                     FROM email WHERE id = ?1",
                 )
+                .storage()?
+                .query_row([email_id], |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                        row.get(6)?,
+                    ))
+                })
                 .storage()?;
             let has_attachment = !body.attachments.is_empty();
             transaction
-                .execute(
+                .prepare_cached(
                     "INSERT OR REPLACE INTO email_body (email_id, html, text, attachments_json, has_remote_content, unsubscribe_json, calendar, bcc_json)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                    params![
-                        email_id,
-                        body.html,
-                        body.text,
-                        serde_json::to_string(&body.attachments).unwrap_or_else(|_| "[]".into()),
-                        body.has_remote_content,
-                        body.unsubscribe
-                            .as_ref()
-                            .and_then(|unsubscribe| serde_json::to_string(unsubscribe).ok()),
-                        body.calendar,
-                        addresses_to_json(&body.bcc),
-                    ],
                 )
+                .storage()?
+                .execute(params![
+                    email_id,
+                    body.html,
+                    body.text,
+                    serde_json::to_string(&body.attachments).unwrap_or_else(|_| "[]".into()),
+                    body.has_remote_content,
+                    body.unsubscribe
+                        .as_ref()
+                        .and_then(|unsubscribe| serde_json::to_string(unsubscribe).ok()),
+                    body.calendar,
+                    addresses_to_json(&body.bcc),
+                ])
                 .storage()?;
             transaction
-                .execute(
+                .prepare_cached(
                     "UPDATE email SET body_state = 2, has_attachment = ?2, attachment_verified = 1 WHERE id = ?1",
-                    params![email_id, has_attachment],
                 )
+                .storage()?
+                .execute(params![email_id, has_attachment])
                 .storage()?;
             let mut changed_mailboxes = Vec::new();
             if previous_has_attachment != has_attachment {
@@ -520,28 +568,27 @@ impl Store {
                     .collect::<rusqlite::Result<_>>()
                     .storage()?;
             }
-            let indexed_body: String = body.text.chars().take(INDEXED_BODY_LIMIT).collect();
-            transaction
-                .execute(
-                    "DELETE FROM email_fts WHERE rowid = (SELECT search_key FROM email WHERE id = ?1)",
-                    [email_id],
-                )
-                .storage()?;
-            let subject: Option<String> = transaction
-                .query_row("SELECT subject FROM email WHERE id = ?1", [email_id], |row| row.get(0))
-                .storage()?;
-            transaction
-                .execute(
-                    "INSERT INTO email_fts (rowid, subject, participants, body)
-                     SELECT search_key, ?2, ?3, ?4 FROM email WHERE id = ?1",
-                    params![
-                        email_id,
+            if let Some(search_key) = search_key {
+                let indexed_body = truncate_chars(&body.text, INDEXED_BODY_LIMIT);
+                transaction
+                    .prepare_cached("DELETE FROM email_fts WHERE rowid = ?1")
+                    .storage()?
+                    .execute([search_key])
+                    .storage()?;
+                let participants = participants_from_json(&from_json, &to_json, &cc_json);
+                transaction
+                    .prepare_cached(
+                        "INSERT INTO email_fts (rowid, subject, participants, body) VALUES (?1, ?2, ?3, ?4)",
+                    )
+                    .storage()?
+                    .execute(params![
+                        search_key,
                         subject.as_deref().map(searchable),
-                        searchable(&participants_of_email(transaction, email_id)?),
-                        searchable(&indexed_body)
-                    ],
-                )
-                .storage()?;
+                        searchable(&participants),
+                        searchable(indexed_body),
+                    ])
+                    .storage()?;
+            }
             Ok(changed_mailboxes)
         })
     }
@@ -840,15 +887,15 @@ fn insert_email(
     Ok((email_id, thread_id))
 }
 
-fn participants_of_email(transaction: &Transaction, email_id: i64) -> Result<String> {
-    let (from, to, cc): (String, String, String) = transaction
-        .query_row(
-            "SELECT from_json, to_json, cc_json FROM email WHERE id = ?1",
-            [email_id],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .storage()?;
-    Ok([from, to, cc]
+fn truncate_chars(text: &str, max_chars: usize) -> &str {
+    match text.char_indices().nth(max_chars) {
+        Some((idx, _)) => &text[..idx],
+        None => text,
+    }
+}
+
+fn participants_from_json(from: &str, to: &str, cc: &str) -> String {
+    [from, to, cc]
         .iter()
         .flat_map(|json| addresses_from_json(json))
         .flat_map(|address| {
@@ -858,7 +905,16 @@ fn participants_of_email(transaction: &Transaction, email_id: i64) -> Result<Str
                 .chain(std::iter::once(address.email))
         })
         .collect::<Vec<_>>()
-        .join(" "))
+        .join(" ")
+}
+
+fn participants_of_email(transaction: &Transaction, email_id: i64) -> Result<String> {
+    let (from, to, cc): (String, String, String) = transaction
+        .prepare_cached("SELECT from_json, to_json, cc_json FROM email WHERE id = ?1")
+        .storage()?
+        .query_row([email_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .storage()?;
+    Ok(participants_from_json(&from, &to, &cc))
 }
 
 pub(crate) fn thread_ids_of(transaction: &Transaction, email_ids: &[i64]) -> Result<HashSet<i64>> {

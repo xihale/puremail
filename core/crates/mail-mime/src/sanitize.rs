@@ -98,22 +98,50 @@ pub(crate) fn sanitize_html(raw_html: &str) -> String {
     post_process_html(&cleaned)
 }
 
-fn normalize_url_prefix(url: &str, max_chars: usize) -> String {
-    url.chars()
-        .skip_while(|c| c.is_ascii_whitespace() || c.is_control())
-        .filter(|c| !c.is_control())
-        .take(max_chars)
-        .map(|c| c.to_ascii_lowercase())
-        .collect()
+struct AsciiPrefix {
+    buf: [u8; 32],
+    len: usize,
+}
+
+impl AsciiPrefix {
+    fn from_url(url: &str, max_chars: usize) -> Self {
+        let limit = max_chars.min(32);
+        let mut buf = [0u8; 32];
+        let mut len = 0;
+        let mut started = false;
+        for ch in url.chars() {
+            if !started && (ch.is_ascii_whitespace() || ch.is_control()) {
+                continue;
+            }
+            if ch.is_control() {
+                continue;
+            }
+            started = true;
+            if len >= limit {
+                break;
+            }
+            buf[len] = if ch.is_ascii() {
+                (ch as u8).to_ascii_lowercase()
+            } else {
+                b'?'
+            };
+            len += 1;
+        }
+        Self { buf, len }
+    }
+
+    fn as_str(&self) -> &str {
+        std::str::from_utf8(&self.buf[..self.len]).expect("ASCII prefix")
+    }
 }
 
 fn has_data_scheme(url: &str) -> bool {
-    normalize_url_prefix(url, 8).starts_with("data:")
+    AsciiPrefix::from_url(url, 8).as_str().starts_with("data:")
 }
 
 fn is_safe_raster_data_url(url: &str) -> bool {
-    let normalized = normalize_url_prefix(url, 32);
-    let Some(rest) = normalized.strip_prefix("data:") else {
+    let prefix = AsciiPrefix::from_url(url, 32);
+    let Some(rest) = prefix.as_str().strip_prefix("data:") else {
         return false;
     };
     const SAFE_RASTER_MIMES: &[&str] = &[
@@ -149,7 +177,8 @@ fn is_dangerous_background(value: &str) -> bool {
 }
 
 fn is_dangerous_css_url(url: &str) -> bool {
-    let normalized = normalize_url_prefix(url, 32);
+    let prefix = AsciiPrefix::from_url(url, 32);
+    let normalized = prefix.as_str();
 
     if normalized.starts_with("http:")
         || normalized.starts_with("https:")
@@ -168,13 +197,8 @@ fn is_dangerous_css_url(url: &str) -> bool {
 }
 
 fn is_dangerous_scheme_string(value: &str) -> bool {
-    let normalized: String = value
-        .chars()
-        .skip_while(|c| c.is_ascii_whitespace() || c.is_control())
-        .filter(|c| !c.is_control())
-        .take(16)
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
+    let prefix = AsciiPrefix::from_url(value, 16);
+    let normalized = prefix.as_str();
     normalized.starts_with("javascript:") || normalized.starts_with("vbscript:")
 }
 
@@ -627,25 +651,45 @@ fn write_start_tag(out: &mut String, tag: &Tag) {
 }
 
 fn write_escaped_text(out: &mut String, text: &str) {
-    for ch in text.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            _ => out.push(ch),
+    let bytes = text.as_bytes();
+    let mut last = 0;
+    for (i, &b) in bytes.iter().enumerate() {
+        let escaped = match b {
+            b'&' => "&amp;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            _ => continue,
+        };
+        if last < i {
+            out.push_str(&text[last..i]);
         }
+        out.push_str(escaped);
+        last = i + 1;
+    }
+    if last < bytes.len() {
+        out.push_str(&text[last..]);
     }
 }
 
 fn write_escaped_attr(out: &mut String, value: &str) {
-    for ch in value.chars() {
-        match ch {
-            '&' => out.push_str("&amp;"),
-            '"' => out.push_str("&quot;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            _ => out.push(ch),
+    let bytes = value.as_bytes();
+    let mut last = 0;
+    for (i, &b) in bytes.iter().enumerate() {
+        let escaped = match b {
+            b'&' => "&amp;",
+            b'"' => "&quot;",
+            b'<' => "&lt;",
+            b'>' => "&gt;",
+            _ => continue,
+        };
+        if last < i {
+            out.push_str(&value[last..i]);
         }
+        out.push_str(escaped);
+        last = i + 1;
+    }
+    if last < bytes.len() {
+        out.push_str(&value[last..]);
     }
 }
 
@@ -668,7 +712,8 @@ fn is_remote_tracking_pixel(attrs: &[html5ever::Attribute]) -> bool {
     let Some(src) = src else {
         return false;
     };
-    let src_lower = src.trim().to_ascii_lowercase();
+    let src_prefix = AsciiPrefix::from_url(src, 8);
+    let src_lower = src_prefix.as_str();
     let is_remote = src_lower.starts_with("http://")
         || src_lower.starts_with("https://")
         || src_lower.starts_with("//");

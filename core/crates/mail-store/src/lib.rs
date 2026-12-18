@@ -39,6 +39,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0019_reminders.sql"),
     include_str!("migrations/0020_unread_indexes.sql"),
     include_str!("migrations/0021_recompute_has_attachment.sql"),
+    include_str!("migrations/0022_perf_indexes.sql"),
 ];
 
 pub struct Store {
@@ -130,6 +131,7 @@ fn migrate_with(connection: &Connection, migrations: &[&str]) -> Result<()> {
     let version: i64 = connection
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .storage()?;
+    let mut applied = false;
     for (index, migration) in migrations.iter().enumerate().skip(version as usize) {
         let transaction = connection.unchecked_transaction().storage()?;
         transaction.execute_batch(migration).storage()?;
@@ -137,6 +139,10 @@ fn migrate_with(connection: &Connection, migrations: &[&str]) -> Result<()> {
             .pragma_update(None, "user_version", index as i64 + 1)
             .storage()?;
         transaction.commit().storage()?;
+        applied = true;
+    }
+    if applied {
+        let _ = connection.execute_batch("PRAGMA analysis_limit = 400; PRAGMA optimize;");
     }
     Ok(())
 }

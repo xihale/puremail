@@ -82,3 +82,63 @@ fn migration_0021_cleans_up_false_positive_has_attachment_flags() {
     assert!(store.thread_emails(3, Some(1)).unwrap()[0].has_attachment);
     std::fs::remove_dir_all(&directory).ok();
 }
+
+#[test]
+fn migration_0022_creates_perf_indexes_and_has_local_uids_works() {
+    let (store, _dir) = crate::test_support::store();
+    store
+        .insert_account(&crate::test_support::account("alice"))
+        .unwrap();
+    store
+        .replace_mailboxes(
+            "alice",
+            &[mail_model::RemoteMailbox {
+                remote_name: "INBOX".into(),
+                name: "INBOX".into(),
+                depth: 0,
+                role: Some(mail_model::MailboxRole::Inbox),
+                selectable: true,
+            }],
+        )
+        .unwrap();
+    let inbox = store
+        .mailbox_by_role("alice", mail_model::MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    assert!(!store.has_local_uids(inbox).unwrap());
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[mail_model::FetchedMessage {
+                uid: 42,
+                flags: mail_model::Flags::default(),
+                internal_date: Some(1_000),
+                size: 10,
+                headers: mail_model::ParsedHeaders {
+                    message_id: Some("42@x.org".into()),
+                    ..mail_model::ParsedHeaders::default()
+                },
+            }],
+        )
+        .unwrap();
+    assert!(store.has_local_uids(inbox).unwrap());
+
+    let conn = store.read();
+    for expected_index in [
+        "email_unverified_attachment",
+        "email_unknown_signals",
+        "email_unseen_by_account",
+        "correspondent_by_rank",
+    ] {
+        let exists: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1)",
+                [expected_index],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(exists, "missing expected index {expected_index}");
+    }
+}

@@ -516,7 +516,7 @@ impl Worker {
             && state.uidvalidity == status.uid_validity
             && state.uidnext == status.uid_next
             && flags_unchanged
-            && (status.messages == 0 || !self.store.local_uids(mailbox.id)?.is_empty());
+            && (status.messages == 0 || self.store.has_local_uids(mailbox.id)?);
         if unchanged {
             return Ok(true);
         }

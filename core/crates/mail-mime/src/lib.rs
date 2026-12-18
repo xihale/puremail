@@ -33,10 +33,11 @@ pub fn parse_summary(header: &[u8], partial_text: &[u8]) -> ParsedHeaders {
     let Some(message) = charsets::parse(&raw) else {
         return ParsedHeaders::default();
     };
+    let empty_cids = HashSet::new();
     let has_attachment = !partial_text.is_empty()
         && message
             .attachments()
-            .any(|part| is_user_attachment(&part, &HashSet::new()));
+            .any(|part| is_user_attachment(&part, &empty_cids));
     ParsedHeaders {
         message_id: message.message_id().map(str::to_owned),
         in_reply_to: message
@@ -150,12 +151,28 @@ pub fn server_preview(text: &str) -> Option<String> {
 }
 
 fn normalize_whitespace(text: &str, max_characters: usize) -> String {
-    text.split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .take(max_characters)
-        .collect()
+    if max_characters == 0 {
+        return String::new();
+    }
+    let mut out = String::with_capacity(max_characters.min(text.len()));
+    let mut count = 0;
+    for word in text.split_whitespace() {
+        if count > 0 {
+            if count >= max_characters {
+                break;
+            }
+            out.push(' ');
+            count += 1;
+        }
+        for ch in word.chars() {
+            if count >= max_characters {
+                return out;
+            }
+            out.push(ch);
+            count += 1;
+        }
+    }
+    out
 }
 
 pub fn with_bcc_header(raw: &[u8], recipients: &[String]) -> Vec<u8> {
@@ -190,12 +207,13 @@ pub fn render(raw: &[u8]) -> Result<RenderedBody> {
         .any(|part| part.is_content_type("text", "html"));
     let text = message.text_bodies().collect::<Vec<_>>().join("\n");
     let mut inline_content_ids = HashSet::new();
+    let mut has_remote_content = false;
     let html = has_html.then(|| {
         let joined = message.html_bodies().collect::<Vec<_>>().join("\n");
         let sanitized = sanitize::sanitize_html(&joined);
+        has_remote_content = references_remote_content(&sanitized);
         embed_inline_images(&message, sanitized, &mut inline_content_ids)
     });
-    let has_remote_content = html.as_deref().is_some_and(references_remote_content);
     let attachments = message
         .attachments()
         .enumerate()
@@ -271,37 +289,24 @@ fn unsubscribe(message: &Message) -> Option<Unsubscribe> {
     })
 }
 
-fn replace_ascii_case_insensitive(
-    haystack: &str,
-    needle_lower: &str,
-    replacement: &str,
-) -> (String, bool) {
-    if needle_lower.is_empty() {
-        return (haystack.to_owned(), false);
-    }
-    let lower = haystack.to_ascii_lowercase();
-    let mut out = String::with_capacity(haystack.len());
-    let mut last = 0;
-    let mut replaced = false;
-    while let Some(pos) = lower[last..].find(needle_lower) {
-        let start = last + pos;
-        out.push_str(&haystack[last..start]);
-        out.push_str(replacement);
-        last = start + needle_lower.len();
-        replaced = true;
-    }
-    if !replaced {
-        return (haystack.to_owned(), false);
-    }
-    out.push_str(&haystack[last..]);
-    (out, true)
+fn contains_cid_prefix(html: &str) -> bool {
+    html.as_bytes()
+        .windows(4)
+        .any(|window| window.eq_ignore_ascii_case(b"cid:"))
 }
 
 fn embed_inline_images(
     message: &Message,
-    mut html: String,
+    html: String,
     inline_content_ids: &mut HashSet<String>,
 ) -> String {
+    if !contains_cid_prefix(&html) {
+        return html;
+    }
+    let html_lower = html.to_ascii_lowercase();
+    let mut data_uris: Vec<String> = Vec::new();
+    let mut needles: Vec<(String, usize)> = Vec::new();
+
     for part in message.attachments() {
         let Some(content_id) = part.content_id() else {
             continue;
@@ -310,12 +315,11 @@ fn embed_inline_images(
         let cid_encoded = content_id
             .contains('@')
             .then(|| format!("cid:{}", content_id.replace('@', "%40").to_ascii_lowercase()));
-        let html_lower = html.to_ascii_lowercase();
-        let has_ref = html_lower.contains(&cid_plain)
-            || cid_encoded
-                .as_deref()
-                .is_some_and(|encoded| html_lower.contains(encoded));
-        if !has_ref || part.decoded_len() > INLINE_IMAGE_LIMIT {
+        let has_plain = html_lower.contains(&cid_plain);
+        let has_encoded = cid_encoded
+            .as_deref()
+            .is_some_and(|encoded| html_lower.contains(encoded));
+        if (!has_plain && !has_encoded) || part.decoded_len() > INLINE_IMAGE_LIMIT {
             continue;
         }
         let Some(content_type) = part.content_type() else {
@@ -335,37 +339,86 @@ fn embed_inline_images(
         };
         let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
         let data_uri = format!("data:{mime_type};base64,{encoded}");
-        let (next_html, replaced_plain) =
-            replace_ascii_case_insensitive(&html, &cid_plain, &data_uri);
-        html = next_html;
-        let replaced_encoded = if let Some(encoded_needle) = cid_encoded {
-            let (next_html, replaced) =
-                replace_ascii_case_insensitive(&html, &encoded_needle, &data_uri);
-            html = next_html;
-            replaced
+        let uri_index = data_uris.len();
+        data_uris.push(data_uri);
+        if has_plain {
+            needles.push((cid_plain, uri_index));
+        }
+        if has_encoded
+            && let Some(encoded_needle) = cid_encoded
+        {
+            needles.push((encoded_needle, uri_index));
+        }
+        inline_content_ids.insert(content_id.to_owned());
+    }
+
+    if needles.is_empty() {
+        return html;
+    }
+    needles.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
+
+    let extra_capacity: usize = data_uris.iter().map(String::len).sum();
+    let mut out = String::with_capacity(html.len() + extra_capacity);
+    let mut last = 0;
+    let mut cursor = 0;
+    while let Some(rel) = html_lower[cursor..].find("cid:") {
+        let pos = cursor + rel;
+        let tail = &html_lower[pos..];
+        if let Some((needle, uri_index)) = needles
+            .iter()
+            .find(|(needle, _)| tail.starts_with(needle.as_str()))
+        {
+            out.push_str(&html[last..pos]);
+            out.push_str(&data_uris[*uri_index]);
+            last = pos + needle.len();
+            cursor = last;
         } else {
-            false
-        };
-        if replaced_plain || replaced_encoded {
-            inline_content_ids.insert(content_id.to_owned());
+            cursor = pos + 4;
         }
     }
-    html
+    out.push_str(&html[last..]);
+    out
+}
+
+fn ends_with_ignore_ascii_case(haystack: &[u8], suffix: &[u8]) -> bool {
+    haystack.len() >= suffix.len()
+        && haystack[haystack.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
 }
 
 fn references_remote_content(html: &str) -> bool {
-    let lowercase = html.to_ascii_lowercase();
-    [
-        "src=\"http",
-        "src='http",
-        "url(http",
-        "url(\"http",
-        "url('http",
-        "background=\"http",
-        "srcset=\"http",
-    ]
-    .iter()
-    .any(|pattern| lowercase.contains(pattern))
+    const PREFIXES: &[&[u8]] = &[
+        b"src=\"",
+        b"src='",
+        b"url(",
+        b"url(\"",
+        b"url('",
+        b"background=\"",
+        b"srcset=\"",
+    ];
+    let bytes = html.as_bytes();
+    if bytes.len() < 8 {
+        return false;
+    }
+    let mut i = 4;
+    while i + 4 <= bytes.len() {
+        if (bytes[i] | 0x20) == b'h'
+            && (bytes[i + 1] | 0x20) == b't'
+            && (bytes[i + 2] | 0x20) == b't'
+            && (bytes[i + 3] | 0x20) == b'p'
+        {
+            let before = &bytes[..i];
+            if PREFIXES
+                .iter()
+                .any(|prefix| ends_with_ignore_ascii_case(before, prefix))
+            {
+                return true;
+            }
+            i += 4;
+        } else {
+            i += 1;
+        }
+    }
+    false
 }
 
 fn is_signature_part(part: &MessagePart) -> bool {
@@ -679,5 +732,60 @@ mod regression_tests {
         let raw = b"From: a@example.com\r\nTo: to@example.com\r\n\r\nBody";
         let recipients = vec!["evil@example.com\r\nSubject: Spoof".to_owned()];
         assert_eq!(with_bcc_header(raw, &recipients), raw);
+    }
+
+    #[test]
+    fn normalize_whitespace_streams_and_respects_char_limit() {
+        assert_eq!(normalize_whitespace("  hello   world\t\nfoo  ", 100), "hello world foo");
+        assert_eq!(normalize_whitespace("hello   world", 5), "hello");
+        assert_eq!(normalize_whitespace("hello   world", 6), "hello ");
+        assert_eq!(normalize_whitespace("hello   world", 7), "hello w");
+        assert_eq!(normalize_whitespace("héllo   wörld", 7), "héllo w");
+        assert_eq!(normalize_whitespace("   ", 10), "");
+        assert_eq!(normalize_whitespace("abc", 0), "");
+    }
+
+    #[test]
+    fn references_remote_content_matches_case_insensitively_without_false_positives() {
+        assert!(references_remote_content(r#"<img SRC="HTTPS://cdn.example/a.png">"#));
+        assert!(references_remote_content(r#"<img src='Http://cdn.example/a.png'>"#));
+        assert!(references_remote_content(r#"<div style="background: URL(https://cdn.example/a.png)">"#));
+        assert!(references_remote_content(r#"<table BACKGROUND="https://cdn.example/a.png">"#));
+        assert!(references_remote_content(r#"<img SRCSET="https://cdn.example/a.png 2x">"#));
+        assert!(!references_remote_content(r#"<p>Visit https://example.com today</p>"#));
+        assert!(!references_remote_content(r#"<img src="data:image/png;base64,AAAA">"#));
+    }
+
+    #[test]
+    fn embed_inline_images_handles_prefix_overlapping_cids_in_single_pass() {
+        let raw = concat!(
+            "From: a@example.com\r\n",
+            "MIME-Version: 1.0\r\n",
+            "Content-Type: multipart/related; boundary=\"b1\"\r\n",
+            "\r\n",
+            "--b1\r\n",
+            "Content-Type: text/html; charset=utf-8\r\n",
+            "\r\n",
+            "<p><img src=\"cid:img1\"><img src=\"cid:img10\"></p>\r\n",
+            "--b1\r\n",
+            "Content-Type: image/png\r\n",
+            "Content-Transfer-Encoding: base64\r\n",
+            "Content-ID: <img1>\r\n",
+            "\r\n",
+            "AAAA\r\n",
+            "--b1\r\n",
+            "Content-Type: image/png\r\n",
+            "Content-Transfer-Encoding: base64\r\n",
+            "Content-ID: <img10>\r\n",
+            "\r\n",
+            "BBBB\r\n",
+            "--b1--\r\n"
+        );
+        let body = render(raw.as_bytes()).unwrap();
+        let html = body.html.unwrap();
+        assert!(html.contains("data:image/png;base64,AAAA"));
+        assert!(html.contains("data:image/png;base64,BBBB"));
+        assert!(!html.contains("cid:"));
+        assert!(body.attachments.is_empty());
     }
 }

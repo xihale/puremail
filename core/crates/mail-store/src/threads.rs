@@ -22,13 +22,11 @@ struct StoredAttachmentMeta {
 }
 
 fn is_ignored_signature_mime(mime_type: &str) -> bool {
-    matches!(
-        mime_type.trim().to_ascii_lowercase().as_str(),
-        "application/pgp-signature"
-            | "application/pkcs7-signature"
-            | "application/x-pkcs7-signature"
-            | "application/pgp-encrypted"
-    )
+    let trimmed = mime_type.trim();
+    trimmed.eq_ignore_ascii_case("application/pgp-signature")
+        || trimmed.eq_ignore_ascii_case("application/pkcs7-signature")
+        || trimmed.eq_ignore_ascii_case("application/x-pkcs7-signature")
+        || trimmed.eq_ignore_ascii_case("application/pgp-encrypted")
 }
 const REMINDERS: &str = "reminder r JOIN email x ON x.id = r.email_id
      JOIN email_mailbox rm ON rm.email_id = r.email_id
