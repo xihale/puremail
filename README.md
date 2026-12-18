@@ -3,10 +3,10 @@
 
 # PureMail
 
-**An open-source Android-native email client (`top.xihale.puremail` · `v0.1.0`) built with Kotlin, Jetpack Compose, Material 3 Expressive, and a Rust IMAP/SMTP core — with zero middle servers.**
+**An open-source Android-native email client (`top.xihale.puremail` · `v0.0.1-beta.1`) built with Kotlin, Jetpack Compose, Material 3 Expressive, and a Rust IMAP/SMTP core — with zero middle servers.**
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue)](https://www.gnu.org/licenses/agpl-3.0)
-[![Version](https://img.shields.io/badge/Version-0.1.0-109BE6)](#overview)
+[![Version](https://img.shields.io/badge/Version-0.0.1--beta.1-109BE6)](#overview)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org)
 [![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-Material%203%20Expressive-4285F4?logo=jetpackcompose&logoColor=white)](https://developer.android.com/compose)
 [![Rust](https://img.shields.io/badge/Core-Rust-B7410E?logo=rust&logoColor=white)](https://www.rust-lang.org)
@@ -19,7 +19,7 @@
 
 ## Overview
 
-**PureMail** (`top.xihale.puremail`, `v0.1.0`) is a pure Android-native email client derived from [OpenMailbox](https://github.com/SoluceTechnologies/openmailbox) under **GNU AGPL-3.0-only**. It pairs a Rust IMAP/SMTP/MIME/SQLite engine (`core/`, 8 crates) bridged via **UniFFI + JNA** with a 100% native **Jetpack Compose** and **Material 3 Expressive** interface.
+**PureMail** (`top.xihale.puremail`, `v0.0.1-beta.1`) is a pure Android-native email client derived from [OpenMailbox](https://github.com/SoluceTechnologies/openmailbox) under **GNU AGPL-3.0-only**. It pairs a Rust IMAP/SMTP/MIME/SQLite engine (`core/`, 8 crates) bridged via **UniFFI + JNA** with a 100% native **Jetpack Compose** and **Material 3 Expressive** interface.
 
 **Direct IMAP & SMTP, zero middle servers:** your messages and credentials only travel between your Android device and your mail providers. Secrets are encrypted on-device with Android Keystore (`AES/GCM/NoPadding`).
 
@@ -83,7 +83,7 @@ See `tools/mail-server/` for running a local GreenMail / Stalwart Docker mail se
 PureMail is built upon and modified from **[OpenMailbox](https://github.com/SoluceTechnologies/openmailbox)** ([openmailbox.eu](https://openmailbox.eu)), created by **Charles Gauthereau** and **Soluce Technologies**. Sincere thanks to the upstream authors for building and open-sourcing the Rust mail engine and architecture that made PureMail possible.
 
 - **Upstream Copyright**: `Copyright (C) Charles Gauthereau & Soluce Technologies`
-- **Modification Notice (2026-12-16)**: Modified by `xihale` into PureMail (`top.xihale.puremail`, `v0.1.0`) — an Android-only Jetpack Compose + Material 3 Expressive rewrite removing iOS/React Native, targeting `arm64-v8a` with 16 KB page alignment, adding `.ombak` encrypted backup, biometric app lock, OTP auto-extraction, standard `ammonia`/`cssparser`/`html5ever` sanitization, and startup/rendering optimizations. See [NOTICE](NOTICE) for full details.
+- **Modification Notice (2026-12-16)**: Modified by `xihale` into PureMail (`top.xihale.puremail`, `v0.0.1-beta.1`) — an Android-only Jetpack Compose + Material 3 Expressive rewrite removing iOS/React Native, targeting `arm64-v8a` with 16 KB page alignment, adding `.ombak` encrypted backup, biometric app lock, OTP auto-extraction, standard `ammonia`/`cssparser`/`html5ever` sanitization, and startup/rendering optimizations. See [NOTICE](NOTICE) for full details.
 
 ---
 

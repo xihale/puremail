@@ -5,7 +5,7 @@ title: PureMail
 abstract: An open-source Android-native email client built with Kotlin, Jetpack Compose, Material 3 Expressive, and a Rust IMAP/SMTP core, with zero middle servers. Derived from OpenMailbox.
 authors:
   - alias: xihale
-version: 0.1.0
+version: 0.0.1-beta.1
 date-released: 2026-12-16
 license: AGPL-3.0-only
 repository-code: https://github.com/xihale/puremail

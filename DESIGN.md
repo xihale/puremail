@@ -18,9 +18,12 @@ PureMail adopts a **Things 3–inspired tactile paper-on-tray aesthetic** built 
 4. **Generous Breathing Room**: Separate sections with `20.dp–24.dp` rhythm and crisp `1.dp` hairlines rather than heavy borders or nested cards.
 
 ### Explicit Anti-Patterns (Do Not Introduce)
-- **No `<hr>` / row-by-row horizontal dividers**: Never place `HorizontalDivider` / `EditorialHairline` rules between Inbox rows, Search results, Drawer sections, Thread headers, or Onboarding blocks. Separate content with **generous whitespace and paper-on-tray surface contrast** instead (only whisper-quiet `0.5.dp` `alpha = 0.08f–0.10f` separators inside dense Compose header fields when strictly needed).
+- **No `<hr>` / row-by-row horizontal dividers**: Never place `HorizontalDivider` / `EditorialHairline` rules between Inbox rows, Search results, Drawer sections, Thread headers, or Onboarding blocks. Separate content with **generous whitespace and paper-on-tray surface contrast** instead (only whisper-quiet `EditorialHairline(subtle = true)` `0.5.dp` `alpha = 0.06f` inside dense Compose headers, expanded metadata cards, or backup summary cards when strictly needed).
 - **No heavy card outlines**: In Light mode, `#FFFFFF` paper + `1.5.dp` soft shadow on `#F5F6F8` tray requires **no border (`null`)**. In Dark mode, card edges use a whisper-quiet `0.5.dp` border (`onSurface` at `alpha = 0.10f` max).
 - **No double-boxed cards**: Never nest an elevated card inside another card of the same visual weight.
+- **No inverted dark-mode surfaces**: Never place `surfaceContainerLow` rows inside a `surfaceContainerHigh` `ModalBottomSheet` or `AlertDialog` (causes sunken black holes in Dark & Pure Dark mode). Always use `thingsSheetContainerColor()` + `thingsSheetItemContainerColor()` and `thingsDialogContainerColor()`.
+- **No M3 minimum-touch-target row inflation**: Never place `IconButton` or `AssistChip` inside a tight multi-line text `Row`, where `LocalMinimumInteractiveComponentSize` (`48.dp`) silently inflates line gaps. Keep trailing icon buttons as siblings of the text `Column`.
+- **No orphan action pills in reader chrome**: Keep infrequent actions (e.g., sender categorization) in overflow menus or contextual expanded metadata cards rather than floating standalone capsules between the subject and sender.
 - **No hardcoded rainbow brand colors**: All 7 provider marks (`ic_provider_*.xml`) are monochrome vectors tinted dynamically via `MaterialTheme.colorScheme`.
 - **No raw text monograms**: Never use plain text letters (`"G"`, `"Q"`, `"163"`, `"M"`, `"iC"`) as provider badges.
 - **No walls of helper text on primary forms**: Defer setup guides and external links to `ProviderHelpBottomSheet`.
@@ -46,6 +49,14 @@ Defined in `app/src/main/java/top/xihale/puremail/theme/Color.kt` & `Theme.kt`. 
 | **Today Yellow** | `ThingsTodayYellowLight` / `ThingsTodayYellowDark` | `#E6A800` | `#FFC933` | Starred threads, VIP markers, Today highlights |
 | **Coral Destructive** | `error` / `errorContainer` | `#E54D4D` / `#FDECEC` | `#FF6B6B` / `#4A1F24` | Delete actions and inline error banners only |
 
+### Pure Dark (OLED) Neutral Surface Ladder
+When Pure Dark is enabled (`Theme.kt` & `OpenMailboxPureDarkColorScheme` in `Color.kt`), surface containers step monotonically through neutral OLED charcoal so they harmonize with both the default palette and Material You Dynamic Color without blue cast:
+- `background` / `surface` / `surfaceContainerLowest`: `#000000`
+- `surfaceContainerLow`: `#111214` (elevated cards, dialogs, bottom sheets)
+- `surfaceContainer`: `#191B1E` (items inside bottom sheets, unselected tonal pills)
+- `surfaceContainerHigh`: `#212428` (floating toolbars, active secondary wells)
+- `surfaceContainerHighest`: `#2A2D32` (highest interactive tracks)
+
 ---
 
 ## 3. Typography & Tabular Numerals
@@ -68,17 +79,20 @@ Defined in `theme/Type.kt` with Things 3 editorial tracking overrides in `Editor
 Aligned with `theme/Shape.kt` and `ui/components/EditorialStationery.kt`:
 
 ### Soft Tactile Paper Elevation
-- **Tray (Level 0)**: Flat `surface` (`#F5F6F8` / `#1B1F25`).
-- **Paper Card (Level 1)**: `surfaceContainerLow` (`#FFFFFF` / `#242932`) with `1.5.dp` `shadowElevation` and **no border** in Light mode (`thingsPaperBorder() == null`); `0.dp` shadow and whisper-quiet `0.5.dp` `onSurface.copy(alpha = 0.10f)` border in Dark mode.
+- **Tray (Level 0)**: Flat `surface` (`#F5F6F8` / `#1B1F25` / `#000000` Pure Dark).
+- **Paper Card (Level 1)**: `surfaceContainerLow` (`#FFFFFF` / `#242932` / `#111214`) with `1.5.dp` `shadowElevation` and **no border** in Light mode (`thingsPaperBorder() == null`); `0.dp` shadow and whisper-quiet `0.5.dp` `onSurface.copy(alpha = 0.10f)` border in Dark & Pure Dark mode.
+- **Modal Bottom Sheets**: `StationerySheetShape` (`28.dp` top corners) with `thingsSheetContainerColor()` (Light `surface` tray / Dark & Pure Dark `surfaceContainerLow`) and item cards on `thingsSheetItemContainerColor()` (Light `surfaceContainerLowest` `#FFFFFF` / Dark & Pure Dark `surfaceContainer` + `thingsPaperBorder()` + `thingsPaperShadowElevation()`).
+- **Modal Dialogs (`AlertDialog` / `ConfirmDialog`)**: `MaterialTheme.shapes.extraLarge` (`28.dp`) on `thingsDialogContainerColor()` (Light `surfaceContainerLowest` `#FFFFFF` / Dark & Pure Dark `surfaceContainerLow`), `headlineSmall` titles, `CircleShape` pill buttons, and `StationeryInputShape` + `stationeryTextFieldColors()` for any embedded inputs.
 - **Magic Plus (`+`) FAB (Level 2)**: `CircleShape` (`56.dp`), Inbox Blue (`primary` / `onPrimary`), crisp elevated shadow.
 
 ### Corner Radius Ladder
 - `32.dp` (top only): Flush bottom stationery deck on `OnboardingScreen`.
+- `28.dp`: Modal bottom sheets (`StationerySheetShape`, top only) and modal dialogs (`MaterialTheme.shapes.extraLarge`).
 - `24.dp`: Featured Bento provider tiles (`124.dp` height).
 - `20.dp`: Compact Bento tiles (`76.dp`), Custom IMAP/SMTP strip (`64.dp`), `SectionCard` outer corners (`4.dp` inner corners, `2.dp` gap).
-- `16.dp`: Tactile `OutlinedTextField`s, inline error/status banners, attachment preview sheets.
-- `12.dp`: Tonal icon squircle badges (`40.dp` compact / `44.dp` Step 2 header).
-- `CircleShape` (`50%`): Magic Plus (`+`) FAB, `52.dp–56.dp` primary/tonal CTAs, search pill, OTP copy chips, `AccountAvatar`.
+- `16.dp` (`StationeryInputShape`): Tactile `OutlinedTextField`s, collapsed thread message cards, expanded sender details cards, `CalendarInviteCard`, bottom-sheet item cards, attachment preview sheets.
+- `12.dp` (`StationeryIconBadgeShape`): Tonal icon squircle badges (`40.dp` compact / `44.dp` Step 2 header), compact inline utility strips (blocked remote images, unsubscribe).
+- `CircleShape` (`50%`): Magic Plus (`+`) FAB, `52.dp–56.dp` primary/tonal CTAs, dialog action buttons, search pills (`MailboxScreen` & `SearchScreen`), OTP copy chips, reminder pills, `AccountAvatar`.
 
 ### Spacing Grid (`OpenMailboxSpacing`)
 - `xs = 4.dp`, `sm = 8.dp`, `md = 12.dp`, `lg = 16.dp`, `xl = 24.dp`, `xxl = 32.dp`, `segmentedGap = 2.dp`.
@@ -101,13 +115,41 @@ Aligned with `theme/Shape.kt` and `ui/components/EditorialStationery.kt`:
 
 - **Onboarding (`OnboardingScreen.kt`)**: Airy tray canvas (`PUREMAIL`, `PureMailSealBadge`, 2-line headline, hairline) + flush `32.dp` elevated paper deck (`56.dp` Inbox Blue pill `添加邮箱` + `52.dp` tonal `从备份恢复`).
 - **2-Step Add Account (`AddAccountScreen.kt`)**: Chrome-free header (`Back`, `01 / 02`, `2.dp` Inbox Blue progress hairline) → Step 1 Asymmetric Bento Grid (elevated paper tiles + bespoke vectors) → Step 2 Calm Form (provider emblem + title + `更换`, elevated paper inputs with generic `密码` label, silent Google App Password space-stripping, collapsible `高级设置`, `56.dp` Inbox Blue pill `连接`, `?` `ProviderHelpBottomSheet` with direct `LocalUriHandler` links including `https://myaccount.google.com/apppasswords`).
-- **Inbox (`MailboxScreen.kt`, `ThreadRow.kt`, `MailboxesDrawerContent.kt`)**: Airy tray backdrop, elevated paper search pill, Inbox Blue unread dots, Today Yellow stars, Verified Teal icon-only OTP copy chips, and signature circular **Magic Plus (`+`) Inbox Blue FAB**.
-- **Thread Reader (`ThreadScreen.kt`, `HtmlBodyWebView.kt`)**: Editorial subject header (`-0.5.sp`), hairline-bordered category/reminder pills, Verified Teal OTP banner, and zero-flicker harmonized `HtmlBodyWebView` (automatically adapts to `#FFFFFF` / `#242932` paper via `MaterialTheme.colorScheme`, `#puremail-body-root` `getBoundingClientRect().height` measurement eliminating height feedback loops, and spacer-table/padding normalization preventing mobile text crush, with CSP `script-src 'none'` strictly enforced).
+- **Inbox & Search (`MailboxScreen.kt`, `SearchScreen.kt`, `ThreadRow.kt`, `MailboxesDrawerContent.kt`)**: Airy tray backdrop, unified `56.dp` elevated paper search pill (`surfaceContainerLow` + `thingsPaperBorder()` + `thingsPaperShadowElevation()`), Inbox Blue unread dots, Today Yellow stars, Verified Teal icon-only OTP copy chips, and signature circular **Magic Plus (`+`) Inbox Blue FAB**.
+- **Thread Reader (`ThreadScreen.kt`, `CalendarInviteCard.kt`, `NativeHtmlBody.kt`, `HtmlBodyWebView.kt`)**: Clean editorial subject (`-0.5.sp`) + Today Yellow star (Verified Teal Soft reminder pill shown only when active; no standalone category pill), 2-line sender row with top-aligned tabular date and trailing view-options button outside the text column, `16.dp` elevated paper expanded sender details card (`52.dp` label column, de-duplicated addresses, tabular date, subtle hairline-separated `设置发件人分类` action), `12.dp` paper strips for blocked remote images / unsubscribe, `16.dp` elevated paper `CalendarInviteCard`, Verified Teal OTP banner, and zero-flicker harmonized `HtmlBodyWebView` (automatically adapts to `#FFFFFF` / `#242932` / `#000000` via `MaterialTheme.colorScheme`, `#puremail-body-root` `getBoundingClientRect().height` measurement eliminating height feedback loops, and spacer-table/padding normalization preventing mobile text crush, with CSP `script-src 'none'` strictly enforced).
 - **Settings, Push Relay, Backup & Security**: Unified elevated paper `SectionCard`s on the tray, `16.dp` tactile inputs, `52.dp` pill CTAs, `PureMailSealBadge` on Biometric Lock & About, and bespoke provider emblems on Account Management.
 
 ---
 
-## 7. Localization (EN / ZH) & Accessibility
+## 7. Motion & Reduced-Motion
+
+Navigation motion lives in `navigation/NavTransitions.kt` and is routed through the single symmetric resolver in `PureMailNavGraph.kt`. Motion follows Material 3 Expressive roles: **spatial** springs move/scale surfaces (`fastSpatialSpec()`), while **effects** springs drive fades (`fastEffectsSpec()`); each transition pairs matching spec families and never mixes default/fast effects asymmetrically.
+
+### PureMailMotion Tokens (`ui/motion/MotionTokens.kt`)
+| Token | Value | Usage |
+| :--- | :--- | :--- |
+| `SharedAxisXEnterOffsetFraction` | `0.16f` | Entering / popped-exit horizontal shared-axis travel |
+| `SharedAxisXExitOffsetFraction` | `0.06f` | Exiting / popped-enter horizontal shared-axis travel |
+| `ModalRiseOffsetFraction` | `0.10f` | Modal-rise vertical travel (enter from bottom / exit to bottom) |
+| `FadeThroughScale` | `0.96f` | Fade-through and modal-content scale |
+| `ModalBackgroundScale` | `0.96f` | Covered background screen scale during modal rise/pop |
+| `ReducedMotionFadeDurationMs` | `120` | Symmetric fade duration when reduced motion is active |
+
+### Navigation Transition Matrix
+| Destination family | Transition | Enter / Exit | Pop enter / Pop exit |
+| :--- | :--- | :--- | :--- |
+| Standard hierarchical pushes (Onboarding, AddAccount, Mailbox, Thread, Attachment, Settings + sub-screens) | **Shared Axis X** | Slide from right + fade / slide out left + fade | Reverse slide from left + fade / slide out right + fade |
+| Search (from any source screen) | **Fade Through** | Scale + fade in / scale + fade out | Symmetric scale + fade in/out |
+| Compose, AttachmentPreview, MessageFile (from any source screen) | **Modal Rise** | Rise from bottom + scale + fade; covered background scales/fades out | Modal slides down + scales/fades out; background scales/fades back in |
+
+### Reduced-Motion Contract
+- Reduced motion is active when **either** the in-app `reduceMotion` accessibility setting is enabled **or** the system animator scale is disabled (`Settings.Global.ANIMATOR_DURATION_SCALE == 0` / `ValueAnimator.areAnimatorsEnabled() == false`), surfaced via `LocalReduceMotion`.
+- In reduced motion, all spatial/scale navigation transitions are replaced by a symmetric `fadeIn` / `fadeOut` using `PureMailMotion.ReducedMotionFadeDurationMs` (`120ms`), and Material components use `PureMailMotion.ReducedMotionScheme`.
+- Navigation remains **predictive-back safe**: the NavHost relies on standard Navigation Compose transitions/resolvers without custom back interception, so system predictive-back progress and cancellation stay intact.
+
+---
+
+## 8. Localization (EN / ZH) & Accessibility
 
 - **100% EN == ZH Key Parity**: `app/src/main/res/values/strings.xml` and `values-zh/strings.xml` maintain identical key sets (verified programmatically before every release).
 - **Touch Targets & Contrast**: Minimum `48.dp` targets (`52–56.dp` CTAs, `64.dp` rows), WCAG AA contrast on all `on*` pairs, `contentDescription` on interactive controls, and full edge-to-edge `statusBarsPadding()` / `navigationBarsPadding()` / `imePadding()`.
