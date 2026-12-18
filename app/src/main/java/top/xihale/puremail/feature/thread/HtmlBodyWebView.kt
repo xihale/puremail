@@ -750,23 +750,42 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
           }
           continue;
         }
-        var rawStyle = (pe.getAttribute('style') || '').toLowerCase();
         var pcs = window.getComputedStyle(pe);
         if (!pcs) continue;
         var pfs = parseFloat(pcs.fontSize);
         var pmh = parseFloat(pcs.maxHeight);
         var pw = parseFloat(pcs.width);
         var ph = parseFloat(pcs.height);
-        var isHiddenPreheader =
+        var isHardHiddenPreheader =
           pcs.display === 'none' ||
-          rawStyle.indexOf('mso-hide:all') !== -1 ||
-          rawStyle.indexOf('mso-hide: all') !== -1 ||
           parseFloat(pcs.opacity) === 0 ||
-          (!isNaN(pfs) && pfs < 1.5 && tag !== 'BR' && tag !== 'HR') ||
           (!isNaN(pmh) && pmh <= 1 && pcs.overflow === 'hidden') ||
           (!isNaN(pw) && pw <= 1 && !isNaN(ph) && ph <= 1 && pcs.overflow === 'hidden');
-        if (isHiddenPreheader) {
+        if (isHardHiddenPreheader) {
           pe.style.setProperty('display', 'none', 'important');
+        } else if (!isNaN(pfs) && pfs < 1.5 && tag !== 'BR' && tag !== 'HR') {
+          var isTableWrapper = tag === 'TABLE' || tag === 'TBODY' || tag === 'THEAD' ||
+            tag === 'TFOOT' || tag === 'TR' || tag === 'TD' || tag === 'TH';
+          var hasStructuralChild = pe.querySelector('table, tr, td, p, h1, h2, h3, h4, ul, ol, img') !== null;
+          var hasVisibleFontChild = false;
+          if (!isTableWrapper && !hasStructuralChild) {
+            var childEls = pe.querySelectorAll('*');
+            for (var ce = 0; ce < childEls.length; ce++) {
+              var ccs = window.getComputedStyle(childEls[ce]);
+              if (ccs && parseFloat(ccs.fontSize) >= 8) {
+                hasVisibleFontChild = true;
+                break;
+              }
+            }
+          }
+          if (isTableWrapper || hasStructuralChild || hasVisibleFontChild) {
+            // Standard MJML/Steam whitespace-collapse wrapper (e.g. td style="font-size:0pt;line-height:0pt"):
+            // reset font-size/line-height without hiding nested content.
+            pe.style.removeProperty('font-size');
+            pe.style.removeProperty('line-height');
+          } else {
+            pe.style.setProperty('display', 'none', 'important');
+          }
         }
       }
 
@@ -1217,7 +1236,7 @@ private val ZERO_WIDTH_SPACER_FLOOD_REGEX = Regex(
 )
 
 private val HIDDEN_PREHEADER_BLOCK_REGEX = Regex(
-    pattern = """<(div|span|p)\b[^>]*\bstyle\s*=\s*["'][^"']*(?:display\s*:\s*none|mso-hide\s*:\s*all|max-height\s*:\s*0(?:px)?\b|font-size\s*:\s*0(?:px|pt|em|rem)?\b|opacity\s*:\s*0(?:\.0+)?\b)[^"']*["'][^>]*>[^<]*</\1>""",
+    pattern = """<(div|span|p)\b[^>]*\bstyle\s*=\s*["'][^"']*(?:display\s*:\s*none|max-height\s*:\s*0(?:px)?\b|font-size\s*:\s*0(?:px|pt|em|rem)?\b|opacity\s*:\s*0(?:\.0+)?\b)[^"']*["'][^>]*>[^<]*</\1>""",
     options = setOf(RegexOption.IGNORE_CASE),
 )
 

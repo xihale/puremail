@@ -239,6 +239,27 @@ class HtmlBodyWebViewTest {
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("isThDataTable"))
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("avgCellLen <= 120"))
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("rowsToCheck"))
+
+        // 4. Steam/MJML `td style="font-size:0pt; line-height:0pt"` wrapper regression:
+        //    never hide table/structural/visible-child wrappers on font-size < 1.5, and never
+        //    hide solely on Outlook-only `mso-hide:all`.
+        assertFalse(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("mso-hide:all"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("isTableWrapper || hasStructuralChild || hasVisibleFontChild"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("pe.style.removeProperty('font-size')"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("pe.style.removeProperty('line-height')"))
+    }
+
+    @Test
+    fun stripClientPreheadersAndZeroWidth_preservesSteamZeroPtTdWrapper() {
+        val steamHtml = """
+            <table><tr>
+              <td class="td" style="width:775px; min-width:775px; font-size:0pt; line-height:0pt;">
+                <table><tr><td style="font-size:16px">Thank you for your Steam purchase!</td></tr></table>
+              </td>
+            </tr></table>
+        """.trimIndent()
+        val cleaned = stripClientPreheadersAndZeroWidth(steamHtml)
+        assertTrue(cleaned.contains("Thank you for your Steam purchase!"))
     }
 
     @Test
