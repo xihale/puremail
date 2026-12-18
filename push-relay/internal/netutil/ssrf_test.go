@@ -3,8 +3,11 @@ package netutil
 
 import (
 	"context"
+	"errors"
 	"net"
 	"net/netip"
+	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -23,10 +26,16 @@ func TestIsBlockedIP(t *testing.T) {
 		"::ffff:169.254.169.254",
 		"fe80::1",
 		"0.0.0.0",
+		"0.1.2.3",
 		"::",
 		"224.0.0.1",
 		"ff02::1",
 		"100.64.0.1",
+		"198.18.0.1",
+		"198.19.255.254",
+		"64:ff9b::7f00:1",
+		"64:ff9b:1::1",
+		"2002:7f00:1::1",
 		"255.255.255.255",
 	}
 	for _, raw := range blocked {
@@ -118,4 +127,35 @@ func TestSafeDialerBlocksLoopbackUnlessOptedIn(t *testing.T) {
 		t.Fatalf("expected SafeDialer to allow loopback with ALLOW_PRIVATE_TARGETS=1: %v", err)
 	}
 	_ = conn.Close()
+}
+
+func TestRedactAccountIDAndSanitizeError(t *testing.T) {
+	rawID := "alice@example.com-secret-id"
+	redacted := RedactAccountID(rawID)
+	if len(redacted) != 12 {
+		t.Fatalf("expected 12-hex redacted account ID, got %q", redacted)
+	}
+	if strings.Contains(redacted, "alice") || strings.Contains(redacted, "example") {
+		t.Fatalf("redacted account ID leaked raw input: %q", redacted)
+	}
+	if RedactAccountID("") != "<empty>" {
+		t.Fatalf("expected <empty> for empty account ID")
+	}
+
+	urlErr := &url.Error{
+		Op:  "Post",
+		URL: "https://user:supersecret@ntfy.example/private-topic-token",
+		Err: errors.New("connection refused"),
+	}
+	sanitized := SanitizeError(urlErr)
+	if sanitized == nil {
+		t.Fatal("expected non-nil sanitized error")
+	}
+	msg := sanitized.Error()
+	if strings.Contains(msg, "supersecret") || strings.Contains(msg, "private-topic-token") || strings.Contains(msg, "ntfy.example") {
+		t.Fatalf("SanitizeError leaked URL/credentials: %q", msg)
+	}
+	if !strings.Contains(msg, "connection refused") {
+		t.Fatalf("SanitizeError lost underlying cause: %q", msg)
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -133,6 +134,19 @@ func TestUnifiedPushProviderDisablesEnvProxy(t *testing.T) {
 	}
 	if err := p.Send(context.Background(), srv.URL, WakeupPayload{AccountID: "acc-1"}); err != nil {
 		t.Fatalf("Send should ignore HTTP_PROXY/HTTPS_PROXY, got error: %v", err)
+	}
+}
+
+func TestUnifiedPushProviderSanitizesURLErrors(t *testing.T) {
+	p := NewUnifiedPushProvider()
+	secretEndpoint := "https://127.0.0.1:1/secret-up-topic-xyz123?token=topsecret"
+	err := p.Send(context.Background(), secretEndpoint, WakeupPayload{AccountID: "acc-1"})
+	if err == nil {
+		t.Fatal("expected error for blocked loopback endpoint")
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "secret-up-topic-xyz123") || strings.Contains(msg, "topsecret") {
+		t.Fatalf("Send error leaked secret UnifiedPush URL/token: %q", msg)
 	}
 }
 

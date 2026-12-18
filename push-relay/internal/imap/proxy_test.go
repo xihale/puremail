@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -92,16 +93,21 @@ func TestSOCKS5hConnectHandshake(t *testing.T) {
 		}
 		_, _ = conn.Write([]byte{0x01, 0x00})
 
-		// Read CONNECT request (ATYP=0x03 domain)
-		hdr := make([]byte, 5)
+		// Read CONNECT request (ATYP=0x01 IPv4 for locally validated IP)
+		hdr := make([]byte, 4)
 		if _, err := io.ReadFull(conn, hdr); err != nil {
 			return
 		}
-		domain := make([]byte, hdr[4])
-		_, _ = io.ReadFull(conn, domain)
+		if hdr[3] != 0x01 {
+			return
+		}
+		ipBytes := make([]byte, 4)
+		if _, err := io.ReadFull(conn, ipBytes); err != nil {
+			return
+		}
 		portBytes := make([]byte, 2)
 		_, _ = io.ReadFull(conn, portBytes)
-		gotTarget <- string(domain)
+		gotTarget <- net.IP(ipBytes).String()
 
 		// Reply success (0x05 0x00 0x00 0x01 127.0.0.1 0)
 		_, _ = conn.Write([]byte{0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0})
@@ -109,7 +115,7 @@ func TestSOCKS5hConnectHandshake(t *testing.T) {
 	}()
 
 	cfg := ProxyConfig{ProxyURL: "socks5h://alice:secret@" + ln.Addr().String()}
-	conn, usedProxy, err := cfg.DialContext(context.Background(), "imap.gmail.com:993")
+	conn, usedProxy, err := cfg.DialContext(context.Background(), "93.184.216.34:993")
 	if err != nil {
 		t.Fatalf("DialContext socks5h failed: %v", err)
 	}
@@ -117,8 +123,8 @@ func TestSOCKS5hConnectHandshake(t *testing.T) {
 	if !usedProxy {
 		t.Fatal("expected usedProxy=true")
 	}
-	if target := <-gotTarget; target != "imap.gmail.com" {
-		t.Fatalf("expected remote domain imap.gmail.com, got %q", target)
+	if target := <-gotTarget; target != "93.184.216.34" {
+		t.Fatalf("expected validated IP 93.184.216.34, got %q", target)
 	}
 	msg := make([]byte, 5)
 	if _, err := io.ReadFull(conn, msg); err != nil || string(msg) != "HELLO" {
@@ -143,7 +149,7 @@ func TestHTTPConnectHandshake(t *testing.T) {
 
 		br := bufio.NewReader(conn)
 		reqLine, err := br.ReadString('\n')
-		if err != nil || !strings.HasPrefix(reqLine, "CONNECT imap.gmail.com:993 HTTP/1.1") {
+		if err != nil || !strings.HasPrefix(reqLine, "CONNECT 93.184.216.34:993 HTTP/1.1") {
 			return
 		}
 		auth := ""
@@ -161,7 +167,7 @@ func TestHTTPConnectHandshake(t *testing.T) {
 	}()
 
 	cfg := ProxyConfig{ProxyURL: "http://bob:pw@" + ln.Addr().String()}
-	conn, usedProxy, err := cfg.DialContext(context.Background(), "imap.gmail.com:993")
+	conn, usedProxy, err := cfg.DialContext(context.Background(), "93.184.216.34:993")
 	if err != nil {
 		t.Fatalf("DialContext http connect failed: %v", err)
 	}
@@ -215,7 +221,7 @@ func TestHTTPConnectFailureDoesNotPanic(t *testing.T) {
 			}()
 
 			cfg := ProxyConfig{ProxyURL: "http://" + ln.Addr().String()}
-			conn, usedProxy, err := cfg.DialContext(context.Background(), "imap.gmail.com:993")
+			conn, usedProxy, err := cfg.DialContext(context.Background(), "93.184.216.34:993")
 			if err == nil {
 				if conn != nil {
 					_ = conn.Close()
@@ -238,5 +244,86 @@ func TestProxyDialContextBlocksSSRFTargets(t *testing.T) {
 			}
 			t.Errorf("expected SSRF target %s to be blocked", addr)
 		}
+	}
+}
+
+func TestProxyDialContextBlocksDNSRebindBeforeDialingProxy(t *testing.T) {
+	// Start a mock proxy listener and assert it is NEVER dialed when DNS resolves to a private IP.
+	proxyLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen proxy: %v", err)
+	}
+	defer proxyLn.Close()
+	var proxyHit atomic.Bool
+	go func() {
+		c, err := proxyLn.Accept()
+		if err == nil {
+			proxyHit.Store(true)
+			_ = c.Close()
+		}
+	}()
+
+	// Mock UDP DNS server returning 127.0.0.1 for any A query.
+	dnsPC, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen dns: %v", err)
+	}
+	defer dnsPC.Close()
+	go func() {
+		buf := make([]byte, 512)
+		for {
+			n, addr, err := dnsPC.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			if n < 12 {
+				continue
+			}
+			// Build minimal DNS response with 1 A record = 127.0.0.1
+			resp := make([]byte, 0, n+16)
+			resp = append(resp, buf[0], buf[1]) // ID
+			resp = append(resp, 0x81, 0x80)     // standard response, no error
+			resp = append(resp, buf[4], buf[5]) // QDCOUNT
+			resp = append(resp, 0x00, 0x01)     // ANCOUNT = 1
+			resp = append(resp, 0x00, 0x00, 0x00, 0x00)
+			resp = append(resp, buf[12:n]...) // echo question
+			// Answer: pointer to offset 12, TYPE A, CLASS IN, TTL 60, RDLEN 4, 127.0.0.1
+			resp = append(resp, 0xc0, 0x0c, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3c, 0x00, 0x04, 127, 0, 0, 1)
+			_, _ = dnsPC.WriteTo(resp, addr)
+		}
+	}()
+
+	resolver := &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "udp", dnsPC.LocalAddr().String())
+		},
+	}
+
+	cfg := ProxyConfig{
+		ProxyURL: "socks5h://" + proxyLn.Addr().String(),
+		Resolver: resolver,
+	}
+	conn, _, err := cfg.DialContext(context.Background(), "rebind.example.com:993")
+	if err == nil {
+		if conn != nil {
+			_ = conn.Close()
+		}
+		t.Fatal("expected DNS rebinding target to be blocked before dialing proxy")
+	}
+	if proxyHit.Load() {
+		t.Fatal("proxy should never be dialed for a hostname resolving to a blocked IP")
+	}
+}
+
+func TestProxyValidateSanitizesCredentialsInURLError(t *testing.T) {
+	bad := ProxyConfig{ProxyURL: "socks5h://alice:supersecretpassword@127.0.0.1:bad\x7fport"}
+	err := bad.Validate()
+	if err == nil {
+		t.Fatal("expected Validate to fail on malformed proxy URL")
+	}
+	if strings.Contains(err.Error(), "supersecretpassword") {
+		t.Fatalf("Validate error leaked proxy credentials: %q", err.Error())
 	}
 }

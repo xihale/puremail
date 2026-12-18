@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Package relay defines zero-knowledge push wake-up payloads and delivery providers.
+// Package relay defines content-free push wake-up payloads and delivery providers.
 package relay
 
 import (
@@ -18,7 +18,7 @@ import (
 	"github.com/xihale/puremail-push-relay/internal/netutil"
 )
 
-// WakeupPayload is the zero-knowledge JSON message sent to wake up PureMail.
+// WakeupPayload is the content-free JSON message sent to wake up PureMail.
 // It intentionally contains only routing metadata and never email subjects or bodies.
 type WakeupPayload struct {
 	AccountID string `json:"account_id"`
@@ -27,7 +27,7 @@ type WakeupPayload struct {
 	Timestamp int64  `json:"ts"`
 }
 
-// PushProvider delivers a zero-knowledge WakeupPayload to a registered device endpoint.
+// PushProvider delivers a content-free WakeupPayload to a registered device endpoint.
 type PushProvider interface {
 	Send(ctx context.Context, endpoint string, payload WakeupPayload) error
 }
@@ -116,6 +116,8 @@ func (p *UnifiedPushProvider) Send(ctx context.Context, endpoint string, payload
 	buf := payloadBufPool.Get().(*bytes.Buffer)
 	buf.Reset()
 	defer func() {
+		clear(buf.Bytes())
+		buf.Reset()
 		if buf.Cap() <= 4096 {
 			payloadBufPool.Put(buf)
 		}
@@ -127,7 +129,7 @@ func (p *UnifiedPushProvider) Send(ctx context.Context, endpoint string, payload
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
 	if err != nil {
-		return fmt.Errorf("unifiedpush: build request: %w", err)
+		return fmt.Errorf("unifiedpush: build request: %w", netutil.SanitizeError(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("TTL", "86400")
@@ -138,7 +140,7 @@ func (p *UnifiedPushProvider) Send(ctx context.Context, endpoint string, payload
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return fmt.Errorf("unifiedpush: send request: %w", err)
+		return fmt.Errorf("unifiedpush: send request: %w", netutil.SanitizeError(err))
 	}
 	defer func() {
 		// Drain bounded response body so HTTP/1.1 keep-alive connections can be reused.

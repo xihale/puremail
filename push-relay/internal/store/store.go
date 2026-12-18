@@ -6,10 +6,7 @@ import (
 	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
-	"crypto/hmac"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,20 +16,25 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/crypto/argon2"
 )
 
 const (
-	stateMagicV1     = "PMST01"
-	stateMagicV2     = "PMST02"
-	pbkdf2SaltLen    = 16
-	pbkdf2Iterations = 210_000
-	aes256KeyLen     = 32
+	stateMagic    = "PMST02"
+	statePurpose  = "puremail-pushd:state:v2"
+	saltLen       = 16
+	argon2Time    = 2
+	argon2Memory  = 19 * 1024 // 19 MiB (OWASP Argon2id minimum)
+	argon2Threads = 1
+	aes256KeyLen  = 32
+	gcmNonceLen   = 12
+	gcmTagLen     = 16
 )
 
 var (
-	stateMagicV1Bytes = []byte(stateMagicV1)
-	stateMagicV2Bytes = []byte(stateMagicV2)
-	jsonBufPool       = sync.Pool{
+	stateMagicBytes = []byte(stateMagic)
+	jsonBufPool     = sync.Pool{
 		New: func() any {
 			return bytes.NewBuffer(make([]byte, 0, 1024))
 		},
@@ -68,96 +70,72 @@ type PersistentState struct {
 	Users map[string]UserState `json:"users"`
 }
 
-// EncryptedStore persists PersistentState encrypted with AES-256-GCM.
+// EncryptedStore persists PersistentState encrypted with Argon2id + AES-256-GCM (PMST02).
 // When Path or Key is empty, Load/Save operate as clean in-memory no-ops.
 type EncryptedStore struct {
-	mu         sync.RWMutex
-	path       string
-	dir        string
-	dirReady   bool
-	isRawKey   bool
-	passphrase []byte
-	key        []byte
-	gcm        cipher.AEAD
+	mu       sync.RWMutex
+	path     string
+	dir      string
+	dirReady bool
+	secret   []byte
+}
+
+// ValidateEncryptionKey rejects weak keys (<32 chars) and known example/placeholder keys.
+func ValidateEncryptionKey(keySpec string) error {
+	keySpec = strings.TrimSpace(keySpec)
+	if len(keySpec) < 32 {
+		return errors.New("store: STATE_ENCRYPTION_KEY must be at least 32 characters (generate with: openssl rand -hex 32)")
+	}
+	lower := strings.ToLower(keySpec)
+	for _, bad := range []string{
+		"replace-with",
+		"changeme",
+		"placeholder",
+		"your-secret",
+		"your-key",
+		"example-key",
+		"0123456789abcdef0123456789abcdef",
+	} {
+		if strings.Contains(lower, bad) {
+			return errors.New("store: STATE_ENCRYPTION_KEY appears to be a placeholder or example key; generate a random key with: openssl rand -hex 32")
+		}
+	}
+	if strings.Trim(lower, "0") == "" {
+		return errors.New("store: STATE_ENCRYPTION_KEY must not be all zeros")
+	}
+	return nil
 }
 
 // NewEncryptedStore constructs a store for path and keySpec.
-// If keySpec is a 64-character hex string, it is decoded directly to a 32-byte AES-256 key
-// (PMST01 fast path). Otherwise, if non-empty, Save derives a 32-byte key per write using
-// salted PBKDF2-HMAC-SHA256 (PMST02 format), while Load retains backward-compatible PMST01
-// decryption using the legacy SHA-256 digest.
+// Every Save derives a fresh 32-byte AES-256 key using Argon2id with a random 16-byte salt
+// and authenticates the format magic, purpose binding, and salt via AES-GCM AAD.
 func NewEncryptedStore(path, keySpec string) (*EncryptedStore, error) {
 	path = strings.TrimSpace(path)
 	keySpec = strings.TrimSpace(keySpec)
 	if path == "" || keySpec == "" {
 		return &EncryptedStore{}, nil
 	}
+	if err := ValidateEncryptionKey(keySpec); err != nil {
+		return nil, err
+	}
 
-	var (
-		key      []byte
-		isRawKey bool
-	)
-	if len(keySpec) == 64 {
-		decoded, err := hex.DecodeString(keySpec)
-		if err == nil && len(decoded) == aes256KeyLen {
-			key = decoded
-			isRawKey = true
-		}
-	}
-	if key == nil {
-		sum := sha256.Sum256([]byte(keySpec))
-		key = sum[:]
-	}
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, fmt.Errorf("store: init cipher: %w", err)
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, fmt.Errorf("store: init gcm: %w", err)
-	}
 	return &EncryptedStore{
-		path:       path,
-		dir:        filepath.Dir(path),
-		isRawKey:   isRawKey,
-		passphrase: []byte(keySpec),
-		key:        key,
-		gcm:        gcm,
+		path:   path,
+		dir:    filepath.Dir(path),
+		secret: []byte(keySpec),
 	}, nil
 }
 
-// pbkdf2SHA256 derives a key of length keyLen using RFC 2898 PBKDF2-HMAC-SHA256.
-func pbkdf2SHA256(password, salt []byte, iter, keyLen int) []byte {
-	prf := hmac.New(sha256.New, password)
-	hashLen := prf.Size()
-	numBlocks := (keyLen + hashLen - 1) / hashLen
+func buildStateAAD(headerPrefix []byte) []byte {
+	aad := make([]byte, 0, len(statePurpose)+1+len(headerPrefix))
+	aad = append(aad, statePurpose...)
+	aad = append(aad, 0)
+	aad = append(aad, headerPrefix...)
+	return aad
+}
 
-	var buf [4]byte
-	dk := make([]byte, 0, numBlocks*hashLen)
-	u := make([]byte, hashLen)
-	for block := 1; block <= numBlocks; block++ {
-		prf.Reset()
-		prf.Write(salt)
-		buf[0] = byte(block >> 24)
-		buf[1] = byte(block >> 16)
-		buf[2] = byte(block >> 8)
-		buf[3] = byte(block)
-		prf.Write(buf[:4])
-		dk = prf.Sum(dk)
-		t := dk[len(dk)-hashLen:]
-		copy(u, t)
-
-		for n := 2; n <= iter; n++ {
-			prf.Reset()
-			prf.Write(u)
-			u = u[:0]
-			u = prf.Sum(u)
-			for x := range u {
-				t[x] ^= u[x]
-			}
-		}
-	}
-	return dk[:keyLen]
+func deriveAES256Key(secret, salt []byte) []byte {
+	return argon2.IDKey(secret, salt, argon2Time, argon2Memory, argon2Threads, aes256KeyLen)
 }
 
 func newAESGCM(key []byte) (cipher.AEAD, error) {
@@ -172,22 +150,46 @@ func newAESGCM(key []byte) (cipher.AEAD, error) {
 	return gcm, nil
 }
 
+// Close zeroizes in-memory key material held by the store.
+func (s *EncryptedStore) Close() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	clear(s.secret)
+	s.secret = nil
+}
+
 // Enabled reports whether disk persistence is active.
 func (s *EncryptedStore) Enabled() bool {
-	return s != nil && s.path != "" && len(s.key) == 32 && s.gcm != nil
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.path != "" && len(s.secret) >= 32
 }
 
 // Load reads and decrypts state from disk. Returns an empty PersistentState if the file
 // does not exist yet or if persistence is disabled.
 func (s *EncryptedStore) Load() (PersistentState, error) {
 	empty := PersistentState{Users: make(map[string]UserState)}
-	if !s.Enabled() {
+	if s == nil {
 		return empty, nil
 	}
 
 	s.mu.RLock()
-	raw, err := os.ReadFile(s.path)
+	if s.path == "" || len(s.secret) < 32 {
+		s.mu.RUnlock()
+		return empty, nil
+	}
+	path := s.path
+	secret := bytes.Clone(s.secret)
+	raw, err := os.ReadFile(path)
 	s.mu.RUnlock()
+	defer clear(secret)
+
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return empty, nil
@@ -195,46 +197,35 @@ func (s *EncryptedStore) Load() (PersistentState, error) {
 		return empty, fmt.Errorf("store: read state file: %w", err)
 	}
 
-	var plaintext []byte
-	switch {
-	case bytes.HasPrefix(raw, stateMagicV2Bytes):
-		prefixLen := len(stateMagicV2) + pbkdf2SaltLen
-		nonceSize := s.gcm.NonceSize()
-		headerLen := prefixLen + nonceSize
-		if len(raw) < headerLen+s.gcm.Overhead() {
-			return empty, errors.New("store: state file is truncated or corrupt")
-		}
-		salt := raw[len(stateMagicV2):prefixLen]
-		aad := raw[:prefixLen]
-		nonce := raw[prefixLen:headerLen]
-		ciphertext := raw[headerLen:]
+	if len(raw) < len(stateMagic) {
+		return empty, errors.New("store: state file is truncated or corrupt")
+	}
+	if !bytes.HasPrefix(raw, stateMagicBytes) {
+		return empty, fmt.Errorf("store: unsupported or legacy state file header (expected %s)", stateMagic)
+	}
 
-		derivedKey := pbkdf2SHA256(s.passphrase, salt, pbkdf2Iterations, aes256KeyLen)
-		gcm, err := newAESGCM(derivedKey)
-		if err != nil {
-			return empty, err
-		}
-		plaintext, err = gcm.Open(nil, nonce, ciphertext, aad)
-		if err != nil {
-			return empty, fmt.Errorf("store: decrypt state (wrong STATE_ENCRYPTION_KEY?): %w", err)
-		}
-	case bytes.HasPrefix(raw, stateMagicV1Bytes):
-		gcm := s.gcm
-		headerLen := len(stateMagicV1) + gcm.NonceSize()
-		if len(raw) < headerLen+gcm.Overhead() {
-			return empty, errors.New("store: state file is truncated or corrupt")
-		}
-		nonce := raw[len(stateMagicV1):headerLen]
-		ciphertext := raw[headerLen:]
-		plaintext, err = gcm.Open(nil, nonce, ciphertext, stateMagicV1Bytes)
-		if err != nil {
-			return empty, fmt.Errorf("store: decrypt state (wrong STATE_ENCRYPTION_KEY?): %w", err)
-		}
-	default:
-		if len(raw) < len(stateMagicV1) {
-			return empty, errors.New("store: state file is truncated or corrupt")
-		}
-		return empty, errors.New("store: unrecognized state file header")
+	prefixLen := len(stateMagic) + saltLen
+	headerLen := prefixLen + gcmNonceLen
+	if len(raw) < headerLen+gcmTagLen {
+		return empty, errors.New("store: state file is truncated or corrupt")
+	}
+
+	salt := raw[len(stateMagic):prefixLen]
+	aad := buildStateAAD(raw[:prefixLen])
+	nonce := raw[prefixLen:headerLen]
+	ciphertext := raw[headerLen:]
+
+	derivedKey := deriveAES256Key(secret, salt)
+	gcm, err := newAESGCM(derivedKey)
+	clear(derivedKey)
+	if err != nil {
+		return empty, err
+	}
+
+	plaintext, err := gcm.Open(nil, nonce, ciphertext, aad)
+	defer clear(plaintext)
+	if err != nil {
+		return empty, fmt.Errorf("store: decrypt state (wrong STATE_ENCRYPTION_KEY?): %w", err)
 	}
 
 	var st PersistentState
@@ -255,95 +246,81 @@ func (s *EncryptedStore) Load() (PersistentState, error) {
 
 // Save encrypts and atomically writes state to disk (0600 permissions).
 func (s *EncryptedStore) Save(st PersistentState) error {
-	if !s.Enabled() {
+	if s == nil {
 		return nil
 	}
 
+	s.mu.RLock()
+	if s.path == "" || len(s.secret) < 32 {
+		s.mu.RUnlock()
+		return nil
+	}
+	secret := bytes.Clone(s.secret)
+	s.mu.RUnlock()
+	defer clear(secret)
+
 	// Marshal JSON and encrypt outside the filesystem lock so concurrent readers/writers
-	// do not block on CPU-bound serialization or AES-GCM encryption.
+	// do not block on CPU-bound serialization or Argon2id + AES-GCM encryption.
 	buf := jsonBufPool.Get().(*bytes.Buffer)
 	buf.Reset()
-	enc := json.NewEncoder(buf)
-	enc.SetEscapeHTML(false)
-	err := enc.Encode(st)
-	if err != nil {
+	releaseBuf := func() {
+		if buf == nil {
+			return
+		}
+		clear(buf.Bytes())
+		buf.Reset()
 		if buf.Cap() <= 64*1024 {
 			jsonBufPool.Put(buf)
 		}
+		buf = nil
+	}
+	defer releaseBuf()
+
+	enc := json.NewEncoder(buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(st); err != nil {
 		return fmt.Errorf("store: encode state json: %w", err)
 	}
 	plaintext := bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})
 
-	var out []byte
-	if s.isRawKey {
-		gcm := s.gcm
-		nonceSize := gcm.NonceSize()
-		var nonceStack [12]byte
-		var nonce []byte
-		if nonceSize == len(nonceStack) {
-			nonce = nonceStack[:]
-		} else {
-			nonce = make([]byte, nonceSize)
-		}
-		if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-			if buf.Cap() <= 64*1024 {
-				jsonBufPool.Put(buf)
-			}
-			return fmt.Errorf("store: generate nonce: %w", err)
-		}
-
-		out = make([]byte, 0, len(stateMagicV1)+nonceSize+len(plaintext)+gcm.Overhead())
-		out = append(out, stateMagicV1Bytes...)
-		out = append(out, nonce...)
-		out = gcm.Seal(out, nonce, plaintext, stateMagicV1Bytes)
-	} else {
-		var salt [pbkdf2SaltLen]byte
-		if _, err := io.ReadFull(rand.Reader, salt[:]); err != nil {
-			if buf.Cap() <= 64*1024 {
-				jsonBufPool.Put(buf)
-			}
-			return fmt.Errorf("store: generate salt: %w", err)
-		}
-		derivedKey := pbkdf2SHA256(s.passphrase, salt[:], pbkdf2Iterations, aes256KeyLen)
-		gcm, err := newAESGCM(derivedKey)
-		if err != nil {
-			if buf.Cap() <= 64*1024 {
-				jsonBufPool.Put(buf)
-			}
-			return err
-		}
-		nonceSize := gcm.NonceSize()
-		var nonceStack [12]byte
-		var nonce []byte
-		if nonceSize == len(nonceStack) {
-			nonce = nonceStack[:]
-		} else {
-			nonce = make([]byte, nonceSize)
-		}
-		if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-			if buf.Cap() <= 64*1024 {
-				jsonBufPool.Put(buf)
-			}
-			return fmt.Errorf("store: generate nonce: %w", err)
-		}
-
-		out = make([]byte, 0, len(stateMagicV2)+pbkdf2SaltLen+nonceSize+len(plaintext)+gcm.Overhead())
-		out = append(out, stateMagicV2Bytes...)
-		out = append(out, salt[:]...)
-		aad := out[:len(stateMagicV2)+pbkdf2SaltLen]
-		out = append(out, nonce...)
-		out = gcm.Seal(out, nonce, plaintext, aad)
+	var salt [saltLen]byte
+	defer clear(salt[:])
+	if _, err := io.ReadFull(rand.Reader, salt[:]); err != nil {
+		return fmt.Errorf("store: generate salt: %w", err)
 	}
-	if buf.Cap() <= 64*1024 {
-		jsonBufPool.Put(buf)
+
+	derivedKey := deriveAES256Key(secret, salt[:])
+	gcm, err := newAESGCM(derivedKey)
+	clear(derivedKey)
+	if err != nil {
+		return err
 	}
+
+	var nonce [gcmNonceLen]byte
+	if _, err := io.ReadFull(rand.Reader, nonce[:]); err != nil {
+		return fmt.Errorf("store: generate nonce: %w", err)
+	}
+
+	prefixLen := len(stateMagic) + saltLen
+	out := make([]byte, 0, prefixLen+gcmNonceLen+len(plaintext)+gcm.Overhead())
+	out = append(out, stateMagicBytes...)
+	out = append(out, salt[:]...)
+	aad := buildStateAAD(out[:prefixLen])
+	out = append(out, nonce[:]...)
+	out = gcm.Seal(out, nonce[:], plaintext, aad)
+
+	// Zeroize plaintext buffer immediately after encryption.
+	releaseBuf()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.path == "" || len(s.secret) < 32 {
+		return errors.New("store: closed")
+	}
 
 	if !s.dirReady {
-		if err := os.MkdirAll(s.dir, 0o700); err != nil {
-			return fmt.Errorf("store: mkdir %s: %w", s.dir, err)
+		if err := ensurePrivateDir(s.dir); err != nil {
+			return err
 		}
 		s.dirReady = true
 	}
@@ -351,8 +328,8 @@ func (s *EncryptedStore) Save(st PersistentState) error {
 	tmpFile, err := os.CreateTemp(s.dir, filepath.Base(s.path)+".*.tmp")
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			if mkErr := os.MkdirAll(s.dir, 0o700); mkErr != nil {
-				return fmt.Errorf("store: mkdir %s: %w", s.dir, mkErr)
+			if mkErr := ensurePrivateDir(s.dir); mkErr != nil {
+				return mkErr
 			}
 			tmpFile, err = os.CreateTemp(s.dir, filepath.Base(s.path)+".*.tmp")
 		}
@@ -387,5 +364,31 @@ func (s *EncryptedStore) Save(st PersistentState) error {
 		return fmt.Errorf("store: atomic rename: %w", err)
 	}
 	cleanup = false
+	if err := syncDir(s.dir); err != nil {
+		return fmt.Errorf("store: sync directory: %w", err)
+	}
 	return nil
+}
+
+func ensurePrivateDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("store: mkdir %s: %w", dir, err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return fmt.Errorf("store: chmod dir %s: %w", dir, err)
+	}
+	return nil
+}
+
+func syncDir(dir string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	syncErr := d.Sync()
+	closeErr := d.Close()
+	if syncErr != nil {
+		return syncErr
+	}
+	return closeErr
 }

@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -21,9 +22,10 @@ import (
 
 // ProxyConfig controls optional outbound SOCKS5 / HTTP CONNECT proxying for IMAP connections.
 type ProxyConfig struct {
-	ProxyURL   string   // e.g. "socks5h://127.0.0.1:7890" or "http://127.0.0.1:7890"
-	ProxyHosts []string // optional suffix allowlist (e.g. "gmail.com,googlemail.com"); empty = all non-bypassed hosts
-	NoProxy    []string // optional suffix bypass list (e.g. "qq.com,163.com")
+	ProxyURL   string        // e.g. "socks5h://127.0.0.1:7890" or "http://127.0.0.1:7890"
+	ProxyHosts []string      // optional suffix allowlist (e.g. "gmail.com,googlemail.com"); empty = all non-bypassed hosts
+	NoProxy    []string      // optional suffix bypass list (e.g. "qq.com,163.com")
+	Resolver   *net.Resolver // optional DNS resolver for local SSRF validation before dialing proxy
 }
 
 // ProxyConfigFromEnv loads ProxyConfig from IMAP_PROXY, IMAP_PROXY_HOSTS, and IMAP_NO_PROXY.
@@ -46,7 +48,7 @@ func (c ProxyConfig) Validate() error {
 	}
 	u, err := url.Parse(strings.TrimSpace(c.ProxyURL))
 	if err != nil {
-		return fmt.Errorf("invalid IMAP_PROXY URL: %w", err)
+		return fmt.Errorf("invalid IMAP_PROXY URL: %w", netutil.SanitizeError(err))
 	}
 	switch strings.ToLower(u.Scheme) {
 	case "socks5", "socks5h", "http":
@@ -111,7 +113,7 @@ func (c ProxyConfig) DialContext(ctx context.Context, targetAddr string) (net.Co
 
 	u, err := url.Parse(strings.TrimSpace(c.ProxyURL))
 	if err != nil {
-		return nil, true, fmt.Errorf("parse proxy URL: %w", err)
+		return nil, true, fmt.Errorf("parse proxy URL: %w", netutil.SanitizeError(err))
 	}
 	proxyAddr := u.Host
 	if _, _, splitErr := net.SplitHostPort(proxyAddr); splitErr != nil {
@@ -124,6 +126,21 @@ func (c ProxyConfig) DialContext(ctx context.Context, targetAddr string) (net.Co
 
 	dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
+
+	// Resolve and validate the target host locally before dialing the proxy so a
+	// malicious DNS record pointing to a private/loopback/metadata IP cannot bypass
+	// SSRF protection via remote proxy resolution. The caller preserves the original
+	// hostname in tls.Config.ServerName for TLS SNI and certificate verification.
+	connectHost := host
+	if !netutil.AllowPrivateTargets() {
+		ips, resErr := netutil.ResolveAndValidateHost(dialCtx, c.Resolver, host, true)
+		if resErr != nil {
+			return nil, true, fmt.Errorf("blocked target address %q: %w", targetAddr, resErr)
+		}
+		connectHost = ips[0].String()
+	}
+	connectAddr := net.JoinHostPort(connectHost, portStr)
+
 	conn, err := imapNetDialer.DialContext(dialCtx, "tcp", proxyAddr)
 	if err != nil {
 		return nil, true, fmt.Errorf("dial proxy %s: %w", proxyAddr, err)
@@ -133,10 +150,10 @@ func (c ProxyConfig) DialContext(ctx context.Context, targetAddr string) (net.Co
 	var hsErr error
 	switch strings.ToLower(u.Scheme) {
 	case "socks5", "socks5h":
-		hsErr = socks5Connect(conn, u.User, host, uint16(portNum))
+		hsErr = socks5Connect(conn, u.User, connectHost, uint16(portNum))
 	case "http":
 		var tunConn net.Conn
-		tunConn, hsErr = httpConnect(conn, u.User, targetAddr)
+		tunConn, hsErr = httpConnect(conn, u.User, connectAddr)
 		if hsErr == nil && tunConn != nil {
 			conn = tunConn
 		}
@@ -217,14 +234,28 @@ func socks5Connect(conn net.Conn, user *url.Userinfo, host string, port uint16) 
 		return fmt.Errorf("socks5 unsupported auth method 0x%02x", methodResp[1])
 	}
 
-	// 3. CONNECT request with ATYP=0x03 (domain) for remote DNS resolution
-	if len(host) > 255 {
-		return errors.New("socks5 target host exceeds 255 bytes")
-	}
+	// 3. CONNECT request: use IPv4 (ATYP=0x01) / IPv6 (ATYP=0x04) for locally validated IP
+	// addresses to prevent proxy-side DNS rebinding, falling back to ATYP=0x03 only for hostnames.
 	var reqBuf [7 + 255]byte
 	req := reqBuf[:0]
-	req = append(req, 0x05, 0x01, 0x00, 0x03, byte(len(host)))
-	req = append(req, host...)
+	if ip, err := netip.ParseAddr(host); err == nil {
+		ip = ip.Unmap()
+		if ip.Is4() {
+			a4 := ip.As4()
+			req = append(req, 0x05, 0x01, 0x00, 0x01)
+			req = append(req, a4[:]...)
+		} else {
+			a16 := ip.As16()
+			req = append(req, 0x05, 0x01, 0x00, 0x04)
+			req = append(req, a16[:]...)
+		}
+	} else {
+		if len(host) > 255 {
+			return errors.New("socks5 target host exceeds 255 bytes")
+		}
+		req = append(req, 0x05, 0x01, 0x00, 0x03, byte(len(host)))
+		req = append(req, host...)
+	}
 	req = append(req, byte(port>>8), byte(port&0xFF))
 	if _, err := conn.Write(req); err != nil {
 		return fmt.Errorf("socks5 connect write: %w", err)

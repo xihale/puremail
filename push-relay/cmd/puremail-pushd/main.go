@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Command puremail-pushd runs a lightweight, multi-user, self-hosted, zero-knowledge
-// push relay server for PureMail Android clients.
+// Command puremail-pushd runs a lightweight, multi-user, self-hosted push relay
+// server for PureMail Android clients.
 package main
 
 import (
@@ -54,7 +54,89 @@ const (
 	maxAccountEmailLen    = 320
 	maxAccountHostLen     = 255
 	maxAccountUserLen     = 320
+	maxRateLimitEntries   = 4096
+	rateLimitStaleTTL     = 5 * time.Minute
+	defaultIPRatePerSec   = 10.0
+	defaultIPBurst        = 60.0
+	defaultUserRatePerSec = 10.0
+	defaultUserBurst      = 40.0
 )
+
+type tokenBucket struct {
+	tokens   float64
+	lastSeen time.Time
+}
+
+// keyRateLimiter enforces a memory-bounded per-key token bucket rate limit.
+type keyRateLimiter struct {
+	mu      sync.Mutex
+	rate    float64
+	burst   float64
+	buckets map[string]*tokenBucket
+}
+
+func newKeyRateLimiter(ratePerSec, burst float64) *keyRateLimiter {
+	return &keyRateLimiter{
+		rate:    ratePerSec,
+		burst:   burst,
+		buckets: make(map[string]*tokenBucket),
+	}
+}
+
+func (l *keyRateLimiter) Allow(key string) bool {
+	if l == nil || l.rate <= 0 || l.burst <= 0 {
+		return true
+	}
+	now := time.Now()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if len(l.buckets) >= maxRateLimitEntries {
+		for k, b := range l.buckets {
+			if now.Sub(b.lastSeen) > rateLimitStaleTTL {
+				delete(l.buckets, k)
+			}
+		}
+		if len(l.buckets) >= maxRateLimitEntries {
+			// Evict one arbitrary bucket to keep memory strictly bounded under IP flood.
+			for k := range l.buckets {
+				delete(l.buckets, k)
+				break
+			}
+		}
+	}
+
+	b, ok := l.buckets[key]
+	if !ok {
+		b = &tokenBucket{tokens: l.burst, lastSeen: now}
+		l.buckets[key] = b
+	} else {
+		elapsed := now.Sub(b.lastSeen).Seconds()
+		if elapsed > 0 {
+			b.tokens += elapsed * l.rate
+			if b.tokens > l.burst {
+				b.tokens = l.burst
+			}
+		}
+		b.lastSeen = now
+	}
+	if b.tokens < 1.0 {
+		return false
+	}
+	b.tokens -= 1.0
+	return true
+}
+
+func clientIPFromRequest(r *http.Request) string {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err == nil && host != "" {
+		return host
+	}
+	if r.RemoteAddr != "" {
+		return strings.TrimSpace(r.RemoteAddr)
+	}
+	return "unknown"
+}
 
 var responseBufPool = sync.Pool{
 	New: func() any {
@@ -77,6 +159,8 @@ type relayServer struct {
 	provider       relay.PushProvider
 	rootCtx        context.Context
 	wakeupDebounce time.Duration
+	ipLimiter      *keyRateLimiter
+	userLimiter    *keyRateLimiter
 
 	mu         sync.RWMutex
 	users      map[string]store.UserState
@@ -95,6 +179,14 @@ func isEnvFlagTrue(v string) bool {
 func validateStartupAuth(tokens map[string]string, allowUnauth bool) error {
 	if len(tokens) == 0 && !allowUnauth {
 		return errors.New("AUTH_TOKENS or AUTH_TOKEN must be set (set ALLOW_UNAUTHENTICATED=1 to explicitly allow unauthenticated mode)")
+	}
+	for tok := range tokens {
+		lower := strings.ToLower(strings.TrimSpace(tok))
+		for _, bad := range []string{"replace-with", "changeme", "placeholder", "your-token", "example-token"} {
+			if strings.Contains(lower, bad) {
+				return errors.New("AUTH_TOKENS / AUTH_TOKEN contains a placeholder or example token; generate a random token with: openssl rand -hex 32")
+			}
+		}
 	}
 	return nil
 }
@@ -134,7 +226,7 @@ func validateListenConfig(listenAddr, tlsCertFile, tlsKeyFile string, insecurePl
 		return false, err
 	}
 	if !loopback && !insecurePlaintext {
-		return false, fmt.Errorf("refusing to serve plaintext HTTP on non-loopback address %q without TLS_CERT_FILE/TLS_KEY_FILE (set INSECURE_PLAINTEXT_HTTP=1 to override)", listenAddr)
+		return false, fmt.Errorf("refusing to serve plaintext HTTP on non-loopback address %q without TLS_CERT_FILE/TLS_KEY_FILE (set ALLOW_INSECURE_HTTP=true to override)", listenAddr)
 	}
 	return false, nil
 }
@@ -198,6 +290,8 @@ func newRelayServer(
 		provider:       provider,
 		rootCtx:        rootCtx,
 		wakeupDebounce: defaultWakeupDebounce,
+		ipLimiter:      newKeyRateLimiter(defaultIPRatePerSec, defaultIPBurst),
+		userLimiter:    newKeyRateLimiter(defaultUserRatePerSec, defaultUserBurst),
 		users:          make(map[string]store.UserState),
 		lastWakeup:     make(map[string]time.Time),
 	}
@@ -224,6 +318,13 @@ func (s *relayServer) loadAndResume() error {
 	return nil
 }
 
+func setSecurityHeaders(h http.Header) {
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Content-Security-Policy", "default-src 'none'")
+}
+
 func (s *relayServer) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.withAuth(s.handleHealthz))
@@ -231,7 +332,15 @@ func (s *relayServer) routes() http.Handler {
 	mux.HandleFunc("POST /v1/devices/unregister", s.withAuth(s.handleUnregister))
 	mux.HandleFunc("POST /v1/accounts/sync", s.withAuth(s.handleSyncAccounts))
 	mux.HandleFunc("DELETE /v1/accounts", s.withAuth(s.handleDeleteAccounts))
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		setSecurityHeaders(w.Header())
+		if s.ipLimiter != nil && !s.ipLimiter.Allow(clientIPFromRequest(r)) {
+			w.Header().Set("Retry-After", "1")
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate limit exceeded"})
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
 }
 
 func (s *relayServer) withAuth(next http.HandlerFunc) http.HandlerFunc {
@@ -256,15 +365,35 @@ func (s *relayServer) withAuth(next http.HandlerFunc) http.HandlerFunc {
 					matchedUser = entry.userID
 				}
 			}
+			clear(provided)
 			if matchedUser == "" {
 				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid bearer token"})
 				return
 			}
 			userID = matchedUser
 		}
+		if s.userLimiter != nil && !s.userLimiter.Allow(userID) {
+			w.Header().Set("Retry-After", "1")
+			writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "rate limit exceeded"})
+			return
+		}
 		ctx := context.WithValue(r.Context(), ctxKeyUser{}, userID)
 		next(w, r.WithContext(ctx))
 	}
+}
+
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, maxBytes int64, dst any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "request body too large"})
+			return false
+		}
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+		return false
+	}
+	return true
 }
 
 func userFromContext(ctx context.Context) string {
@@ -291,10 +420,8 @@ func (s *relayServer) handleHealthz(w http.ResponseWriter, r *http.Request) {
 
 func (s *relayServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 	userID := userFromContext(r.Context())
-	r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
 	var req registerRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+	if !decodeJSONBody(w, r, 16*1024, &req) {
 		return
 	}
 	endpoint := strings.TrimSpace(req.Endpoint)
@@ -364,10 +491,8 @@ func (s *relayServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 
 func (s *relayServer) handleUnregister(w http.ResponseWriter, r *http.Request) {
 	userID := userFromContext(r.Context())
-	r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
 	var req unregisterRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+	if !decodeJSONBody(w, r, 16*1024, &req) {
 		return
 	}
 	endpoint := strings.TrimSpace(req.Endpoint)
@@ -428,10 +553,8 @@ func (s *relayServer) handleUnregister(w http.ResponseWriter, r *http.Request) {
 
 func (s *relayServer) handleSyncAccounts(w http.ResponseWriter, r *http.Request) {
 	userID := userFromContext(r.Context())
-	r.Body = http.MaxBytesReader(w, r.Body, 256*1024)
 	var req syncAccountsRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid JSON body"})
+	if !decodeJSONBody(w, r, 256*1024, &req) {
 		return
 	}
 
@@ -439,7 +562,6 @@ func (s *relayServer) handleSyncAccounts(w http.ResponseWriter, r *http.Request)
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "too many accounts"})
 		return
 	}
-	allowPlaintextIMAP := isEnvFlagTrue(os.Getenv("ALLOW_PLAINTEXT_IMAP"))
 	cleaned := make([]store.AccountRecord, 0, len(req.Accounts))
 	for _, acc := range req.Accounts {
 		if hasControlChars(acc.ID) || hasControlChars(acc.Email) || hasControlChars(acc.IMAPHost) || hasControlChars(acc.Username) {
@@ -464,21 +586,14 @@ func (s *relayServer) handleSyncAccounts(w http.ResponseWriter, r *http.Request)
 		}
 		switch acc.IMAPTLS {
 		case "tls", "starttls":
-		case "none":
-			if !allowPlaintextIMAP {
-				writeJSON(w, http.StatusBadRequest, map[string]string{
-					"error": "plaintext IMAP (imap_tls=none) is disabled; set ALLOW_PLAINTEXT_IMAP=1 to allow",
-				})
-				return
-			}
 		default:
 			writeJSON(w, http.StatusBadRequest, map[string]string{
-				"error": "imap_tls must be tls or starttls",
+				"error": "imap_tls must be tls or starttls (plaintext IMAP is disallowed)",
 			})
 			return
 		}
 		if acc.IMAPPort <= 0 {
-			if acc.IMAPTLS == "starttls" || acc.IMAPTLS == "none" {
+			if acc.IMAPTLS == "starttls" {
 				acc.IMAPPort = 143
 			} else {
 				acc.IMAPPort = 993
@@ -557,6 +672,7 @@ func (s *relayServer) handleSyncAccounts(w http.ResponseWriter, r *http.Request)
 
 func (s *relayServer) handleDeleteAccounts(w http.ResponseWriter, r *http.Request) {
 	userID := userFromContext(r.Context())
+	r.Body = http.MaxBytesReader(w, r.Body, 4*1024)
 
 	needPersist := s.persistEnabled()
 	var (
@@ -662,18 +778,19 @@ func (s *relayServer) dispatchWakeup(ctx context.Context, userID string, payload
 	}
 	s.mu.Unlock()
 
+	accLogID := netutil.RedactAccountID(payload.AccountID)
 	if len(devices) == 0 {
-		log.Printf("wakeup [%s/%s]: no registered devices", userID, payload.AccountID)
+		log.Printf("wakeup [%s/%s]: no registered devices", userID, accLogID)
 		return nil
 	}
 
 	deliver := func(dev store.DeviceRecord) error {
 		redacted := redactEndpointURL(dev.Endpoint)
 		if err := s.provider.Send(ctx, dev.Endpoint, payload); err != nil {
-			log.Printf("wakeup [%s/%s] -> %s failed: %v", userID, payload.AccountID, redacted, err)
+			log.Printf("wakeup [%s/%s] -> %s failed: %v", userID, accLogID, redacted, netutil.SanitizeError(err))
 			return err
 		}
-		log.Printf("wakeup [%s/%s] -> %s delivered", userID, payload.AccountID, redacted)
+		log.Printf("wakeup [%s/%s] -> %s delivered", userID, accLogID, redacted)
 		return nil
 	}
 
@@ -821,8 +938,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 	h := w.Header()
 	h.Set("Content-Type", "application/json; charset=utf-8")
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Cache-Control", "no-store")
+	setSecurityHeaders(h)
 	h.Set("Content-Length", strconv.Itoa(buf.Len()))
 	w.WriteHeader(status)
 	_, _ = w.Write(buf.Bytes())
@@ -836,10 +952,18 @@ func main() {
 
 	tlsCertFile := strings.TrimSpace(os.Getenv("TLS_CERT_FILE"))
 	tlsKeyFile := strings.TrimSpace(os.Getenv("TLS_KEY_FILE"))
-	insecurePlaintext := isEnvFlagTrue(os.Getenv("INSECURE_PLAINTEXT_HTTP"))
+	insecurePlaintext := isEnvFlagTrue(os.Getenv("ALLOW_INSECURE_HTTP"))
 	useTLS, err := validateListenConfig(listenAddr, tlsCertFile, tlsKeyFile, insecurePlaintext)
 	if err != nil {
 		log.Fatalf("invalid listen/TLS configuration: %v", err)
+	}
+	if !useTLS {
+		if loopback, lbErr := isLoopbackListenAddr(listenAddr); lbErr == nil && !loopback {
+			log.Printf("WARNING: ALLOW_INSECURE_HTTP is enabled on non-loopback address %s without TLS; bearer tokens and IMAP credentials will be transmitted in plaintext unless terminated by a trusted TLS reverse proxy", listenAddr)
+		}
+	}
+	if netutil.AllowPrivateTargets() {
+		log.Println("WARNING: ALLOW_PRIVATE_TARGETS is enabled; SSRF protection against private, loopback, and metadata IPs is DISABLED (do not use in production)")
 	}
 
 	tokens := parseAuthTokens(os.Getenv("AUTH_TOKENS"), os.Getenv("AUTH_TOKEN"))
@@ -918,10 +1042,11 @@ func main() {
 
 	<-ctx.Done()
 	log.Println("shutting down puremail-pushd...")
-	relaySrv.watchers.StopAll()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("graceful shutdown error: %v", err)
 	}
+	relaySrv.watchers.StopAll()
+	encStore.Close()
 }

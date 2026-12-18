@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Package imap maintains persistent go-imap/v2 sessions (IDLE when supported, or
 // 15-second NOOP+STATUS polling fallback on servers that do not advertise IDLE)
-// and emits zero-knowledge wake-up events whenever new mail arrives in a watched mailbox.
+// and emits content-free wake-up events whenever new mail arrives in a watched mailbox.
 package imap
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"fmt"
@@ -85,7 +86,7 @@ type AccountSpec struct {
 	Email     string
 	Host      string
 	Port      int
-	TLSMode   string // "tls" (default), "starttls", or "none"
+	TLSMode   string // "tls" (default) or "starttls"; plaintext "none" is disallowed
 	Username  string
 	Password  string
 	Mailbox   string // defaults to "INBOX"
@@ -109,17 +110,36 @@ type IDLEWatcher struct {
 	Proxy        ProxyConfig
 }
 
+// validateTLSMode normalizes and validates spec.TLSMode, rejecting plaintext "none".
+func validateTLSMode(mode string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "", "tls":
+		return "tls", nil
+	case "starttls":
+		return "starttls", nil
+	default:
+		return "", fmt.Errorf("plaintext or unsupported IMAP TLS mode %q is disallowed; use \"tls\" or \"starttls\"", mode)
+	}
+}
+
 // Watch connects to the IMAP server, waits for the greeting, logs in, checks post-auth
 // capabilities, enters IDLE (or 15s NOOP+STATUS polling if IDLE is unsupported), and
 // reconnects with exponential backoff until ctx is canceled.
 func (w IDLEWatcher) Watch(ctx context.Context, spec AccountSpec, onWakeup WakeupHandler) error {
+	tlsMode, err := validateTLSMode(spec.TLSMode)
+	if err != nil {
+		log.Printf("imap watcher [%s/%s]: %v", netutil.RedactAccountID(spec.AccountID), spec.Host, err)
+		return err
+	}
+	spec.TLSMode = tlsMode
+
 	mailbox := strings.TrimSpace(spec.Mailbox)
 	if mailbox == "" {
 		mailbox = "INBOX"
 	}
 	port := spec.Port
 	if port <= 0 {
-		if strings.EqualFold(spec.TLSMode, "starttls") {
+		if tlsMode == "starttls" {
 			port = 143
 		} else {
 			port = 993
@@ -134,6 +154,7 @@ func (w IDLEWatcher) Watch(ctx context.Context, spec AccountSpec, onWakeup Wakeu
 		pollInterval = defaultPollInterval
 	}
 
+	accLogID := netutil.RedactAccountID(spec.AccountID)
 	backoff := initialBackoff
 	state := &mailboxState{}
 	for {
@@ -149,7 +170,7 @@ func (w IDLEWatcher) Watch(ctx context.Context, spec AccountSpec, onWakeup Wakeu
 			backoff = initialBackoff
 		}
 		if err != nil {
-			log.Printf("imap watcher [%s/%s]: %v (reconnecting in %s)", spec.AccountID, spec.Host, err, backoff)
+			log.Printf("imap watcher [%s/%s]: %v (reconnecting in %s)", accLogID, spec.Host, err, backoff)
 		}
 
 		timer := time.NewTimer(backoff)
@@ -206,12 +227,92 @@ func runWithWatchdog(ctx context.Context, timeout time.Duration, onTimeout func(
 	}
 }
 
+// redactingDebugWriter scrubs IMAP LOGIN and AUTHENTICATE credentials before
+// writing wire debug output to the underlying writer.
+type redactingDebugWriter struct {
+	mu            sync.Mutex
+	dst           io.Writer
+	buf           bytes.Buffer
+	redactSASLCon bool
+}
+
+func newRedactingDebugWriter(dst io.Writer) io.Writer {
+	if dst == nil {
+		return nil
+	}
+	return &redactingDebugWriter{dst: dst}
+}
+
+func (r *redactingDebugWriter) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	total := len(p)
+	r.buf.Write(p)
+	for {
+		data := r.buf.Bytes()
+		idx := bytes.IndexByte(data, '\n')
+		if idx < 0 {
+			break
+		}
+		line := string(data[:idx+1])
+		r.buf.Next(idx + 1)
+		scrubbed := r.scrubLine(line)
+		if _, err := io.WriteString(r.dst, scrubbed); err != nil {
+			return 0, err
+		}
+	}
+	return total, nil
+}
+
+func (r *redactingDebugWriter) scrubLine(line string) string {
+	ending := "\n"
+	trimmed := strings.TrimSuffix(line, "\n")
+	if strings.HasSuffix(trimmed, "\r") {
+		trimmed = strings.TrimSuffix(trimmed, "\r")
+		ending = "\r\n"
+	}
+
+	prefix := ""
+	rest := trimmed
+	if strings.HasPrefix(rest, "C: ") || strings.HasPrefix(rest, "S: ") {
+		prefix = rest[:3]
+		rest = rest[3:]
+	}
+
+	fields := strings.Fields(rest)
+	if len(fields) >= 2 {
+		cmd := strings.ToUpper(fields[1])
+		if cmd == "LOGIN" || cmd == "AUTHENTICATE" {
+			if cmd == "AUTHENTICATE" {
+				r.redactSASLCon = true
+			}
+			return prefix + fields[0] + " " + fields[1] + " [REDACTED]" + ending
+		}
+	}
+
+	if r.redactSASLCon {
+		if strings.HasPrefix(rest, "+") {
+			// Server continuation request; keep waiting to redact the client response.
+			return line
+		}
+		if len(fields) >= 2 && (strings.EqualFold(fields[1], "OK") || strings.EqualFold(fields[1], "NO") || strings.EqualFold(fields[1], "BAD")) {
+			r.redactSASLCon = false
+			return line
+		}
+		r.redactSASLCon = false
+		return prefix + "[REDACTED]" + ending
+	}
+
+	return line
+}
+
 func (w IDLEWatcher) resolveDebugWriter() io.Writer {
 	if w.DebugWriter != nil {
-		return w.DebugWriter
+		return newRedactingDebugWriter(w.DebugWriter)
 	}
 	if strings.TrimSpace(os.Getenv("IMAP_DEBUG")) == "1" {
-		return os.Stderr
+		return newRedactingDebugWriter(os.Stderr)
 	}
 	return nil
 }
@@ -226,6 +327,11 @@ func (w IDLEWatcher) runSession(
 	state *mailboxState,
 	onWakeup WakeupHandler,
 ) (bool, error) {
+	tlsMode, err := validateTLSMode(spec.TLSMode)
+	if err != nil {
+		return false, err
+	}
+	accLogID := netutil.RedactAccountID(spec.AccountID)
 	addr := net.JoinHostPort(spec.Host, strconv.Itoa(port))
 	updates := make(chan uint32, 16)
 
@@ -254,27 +360,22 @@ func (w IDLEWatcher) runSession(
 		client    *imapclient.Client
 		conn      net.Conn
 		usedProxy bool
-		err       error
 	)
 
-	switch strings.ToLower(strings.TrimSpace(spec.TLSMode)) {
+	switch tlsMode {
 	case "starttls":
 		conn, usedProxy, err = w.Proxy.DialContext(ctx, addr)
 		if err != nil {
 			return false, fmt.Errorf("dial starttls %s: %w", addr, err)
 		}
+		_ = conn.SetDeadline(time.Now().Add(dialTimeout))
 		client, err = imapclient.NewStartTLS(conn, options)
 		if err != nil {
 			_ = conn.Close()
 			return false, fmt.Errorf("starttls handshake %s: %w", addr, err)
 		}
-	case "none":
-		conn, usedProxy, err = w.Proxy.DialContext(ctx, addr)
-		if err != nil {
-			return false, fmt.Errorf("dial tcp %s: %w", addr, err)
-		}
-		client = imapclient.New(conn, options)
-	default:
+		_ = conn.SetDeadline(time.Time{})
+	case "tls":
 		var rawConn net.Conn
 		rawConn, usedProxy, err = w.Proxy.DialContext(ctx, addr)
 		if err != nil {
@@ -290,6 +391,8 @@ func (w IDLEWatcher) runSession(
 		}
 		conn = tlsConn
 		client = imapclient.New(conn, options)
+	default:
+		return false, fmt.Errorf("unsupported IMAP TLS mode %q", tlsMode)
 	}
 	defer client.Close()
 
@@ -305,9 +408,9 @@ func (w IDLEWatcher) runSession(
 		remoteStr = conn.RemoteAddr().String()
 	}
 	if usedProxy {
-		log.Printf("imap watcher [%s/%s]: dialed via proxy (%s)", spec.AccountID, spec.Host, remoteStr)
+		log.Printf("imap watcher [%s/%s]: dialed via proxy (%s)", accLogID, spec.Host, remoteStr)
 	} else {
-		log.Printf("imap watcher [%s/%s]: dialed (%s)", spec.AccountID, spec.Host, remoteStr)
+		log.Printf("imap watcher [%s/%s]: dialed (%s)", accLogID, spec.Host, remoteStr)
 	}
 
 	// CRITICAL: Always wait for the server's initial * OK greeting before sending LOGIN.
@@ -324,7 +427,7 @@ func (w IDLEWatcher) runSession(
 	}); err != nil {
 		return false, fmt.Errorf("login: %w", err)
 	}
-	log.Printf("imap watcher [%s/%s]: logged in", spec.AccountID, spec.Host)
+	log.Printf("imap watcher [%s/%s]: logged in", accLogID, spec.Host)
 
 	// Explicitly request post-auth CAPABILITY because servers like QQ Mail omit IDLE
 	// from the pre-auth greeting banner and only advertise it in CAPABILITY responses.
@@ -334,18 +437,20 @@ func (w IDLEWatcher) runSession(
 		caps, capErr = client.Capability().Wait()
 		return capErr
 	}); err != nil {
-		log.Printf("imap watcher [%s/%s]: capability query failed (%v), falling back to cached caps", spec.AccountID, spec.Host, err)
+		log.Printf("imap watcher [%s/%s]: capability query failed (%v), falling back to cached caps", accLogID, spec.Host, err)
 		caps = client.Caps()
 	}
 	hasIdle := caps != nil && caps.Has(goimap.CapIdle)
 
+	// Use read-only EXAMINE (SelectOptions{ReadOnly: true}) for least privilege so the
+	// watcher never mutates mailbox state or \Seen flags.
 	var selectData *goimap.SelectData
 	if err := runWithWatchdog(ctx, stepTimeout, abortConn, func() error {
 		var selErr error
-		selectData, selErr = client.Select(mailbox, nil).Wait()
+		selectData, selErr = client.Select(mailbox, &goimap.SelectOptions{ReadOnly: true}).Wait()
 		return selErr
 	}); err != nil {
-		return false, fmt.Errorf("select %s: %w", mailbox, err)
+		return false, fmt.Errorf("examine %s: %w", mailbox, err)
 	}
 
 	wakeupSem := make(chan struct{}, maxConcurrentWakeup)
@@ -367,7 +472,7 @@ func (w IDLEWatcher) runSession(
 			wakeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			defer cancel()
 			if err := onWakeup(wakeCtx, p); err != nil {
-				log.Printf("imap watcher [%s]: wakeup delivery error: %v", spec.AccountID, err)
+				log.Printf("imap watcher [%s]: wakeup delivery error: %v", accLogID, netutil.SanitizeError(err))
 			}
 		}(payload)
 	}
@@ -375,8 +480,8 @@ func (w IDLEWatcher) runSession(
 	selCount := selectData.NumMessages
 	missedDuringReconnect := state.observe(&selCount, selectData.UIDNext)
 	log.Printf(
-		"imap watcher [%s/%s]: selected %s (messages=%d, uidnext=%d, idle=%v)",
-		spec.AccountID,
+		"imap watcher [%s/%s]: examined %s (messages=%d, uidnext=%d, idle=%v)",
+		accLogID,
 		spec.Host,
 		mailbox,
 		selectData.NumMessages,
@@ -384,7 +489,7 @@ func (w IDLEWatcher) runSession(
 		hasIdle,
 	)
 	if missedDuringReconnect {
-		log.Printf("imap watcher [%s/%s]: detected new mail on reconnect select; firing wakeup", spec.AccountID, spec.Host)
+		log.Printf("imap watcher [%s/%s]: detected new mail on reconnect examine; firing wakeup", accLogID, spec.Host)
 		fireWakeup(uint32(state.lastUIDNext))
 	}
 
@@ -402,9 +507,9 @@ func (w IDLEWatcher) runSession(
 		if !fallback {
 			return true, err
 		}
-		log.Printf("imap watcher [%s/%s]: IDLE unavailable (%v), falling back to %s NOOP+STATUS polling", spec.AccountID, spec.Host, err, pollInterval)
+		log.Printf("imap watcher [%s/%s]: IDLE unavailable (%v), falling back to %s NOOP+STATUS polling", accLogID, spec.Host, err, pollInterval)
 	} else {
-		log.Printf("imap watcher [%s/%s]: server does not advertise IDLE; using %s NOOP+STATUS polling", spec.AccountID, spec.Host, pollInterval)
+		log.Printf("imap watcher [%s/%s]: server does not advertise IDLE; using %s NOOP+STATUS polling", accLogID, spec.Host, pollInterval)
 	}
 
 	err = w.runPollLoop(
@@ -462,8 +567,11 @@ func (w IDLEWatcher) runIdleLoop(
 			select {
 			case <-ctx.Done():
 				refreshTimer.Stop()
-				_ = idleCmd.Close()
-				<-idleDone
+				_ = runWithWatchdog(context.Background(), 2*time.Second, abortConn, func() error {
+					_ = idleCmd.Close()
+					<-idleDone
+					return nil
+				})
 				return false, nil
 
 			case err := <-idleDone:

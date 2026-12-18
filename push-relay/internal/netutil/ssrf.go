@@ -4,6 +4,8 @@ package netutil
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -16,11 +18,46 @@ import (
 )
 
 var (
-	cgnatPrefix      = netip.MustParsePrefix("100.64.0.0/10")
-	ipv4Reserved     = netip.MustParsePrefix("240.0.0.0/4")
+	blockedPrefixes = []netip.Prefix{
+		netip.MustParsePrefix("0.0.0.0/8"),     // RFC 1122 "this network"
+		netip.MustParsePrefix("100.64.0.0/10"), // RFC 6598 CGNAT
+		netip.MustParsePrefix("198.18.0.0/15"), // RFC 2544 benchmarking
+		netip.MustParsePrefix("240.0.0.0/4"),   // RFC 1112 reserved
+		netip.MustParsePrefix("64:ff9b::/96"),  // RFC 6052 NAT64 well-known prefix
+		netip.MustParsePrefix("64:ff9b:1::/48"), // RFC 8215 NAT64 local-use prefix
+		netip.MustParsePrefix("2002::/16"),     // RFC 3056 6to4
+	}
 	ErrBlockedHost   = errors.New("target host or IP is not allowed")
 	defaultNetDialer = &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 )
+
+// RedactAccountID returns a short, non-reversible SHA-256 hex prefix for safe logging
+// so raw account identifiers (which may contain email addresses) are never written to logs.
+func RedactAccountID(accountID string) string {
+	accountID = strings.TrimSpace(accountID)
+	if accountID == "" {
+		return "<empty>"
+	}
+	sum := sha256.Sum256([]byte(accountID))
+	return hex.EncodeToString(sum[:6])
+}
+
+// SanitizeError strips raw URLs (which may contain credentials, bearer tokens, or secret
+// UnifiedPush topic paths) from *url.Error values before returning or logging them.
+func SanitizeError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		inner := SanitizeError(urlErr.Err)
+		if urlErr.Op != "" {
+			return fmt.Errorf("%s: %w", urlErr.Op, inner)
+		}
+		return inner
+	}
+	return err
+}
 
 // AllowPrivateTargets reports whether SSRF private/loopback IP blocking is explicitly bypassed
 // via ALLOW_PRIVATE_TARGETS=1 (intended only for local test environments).
@@ -46,8 +83,10 @@ func IsBlockedIP(ip netip.Addr) bool {
 		!ip.IsGlobalUnicast() {
 		return true
 	}
-	if cgnatPrefix.Contains(ip) || ipv4Reserved.Contains(ip) {
-		return true
+	for _, pfx := range blockedPrefixes {
+		if pfx.Contains(ip) {
+			return true
+		}
 	}
 	return false
 }
@@ -125,6 +164,69 @@ type SafeDialer struct {
 	PreferIPv4 bool
 }
 
+// ResolveAndValidateHost validates host syntactically, resolves DNS locally via resolver
+// (defaulting to net.DefaultResolver), verifies every resolved IP is public (not blocked by
+// IsBlockedIP), and returns the validated IPs (optionally ordered IPv4-first).
+func ResolveAndValidateHost(ctx context.Context, resolver *net.Resolver, host string, preferIPv4 bool) ([]netip.Addr, error) {
+	if err := ValidatePublicHost(host); err != nil {
+		return nil, err
+	}
+
+	var ips []netip.Addr
+	if ip, err := netip.ParseAddr(host); err == nil {
+		unmapped := ip.Unmap()
+		if !AllowPrivateTargets() && IsBlockedIP(unmapped) {
+			return nil, fmt.Errorf("%w: blocked IP %s", ErrBlockedHost, unmapped)
+		}
+		ips = []netip.Addr{unmapped}
+	} else {
+		if resolver == nil {
+			resolver = net.DefaultResolver
+		}
+		resolved, err := resolver.LookupNetIP(ctx, "ip", host)
+		if err != nil {
+			return nil, fmt.Errorf("resolve %s: %w", host, err)
+		}
+		if len(resolved) == 0 {
+			return nil, fmt.Errorf("resolve %s: no addresses found", host)
+		}
+		ips = make([]netip.Addr, 0, len(resolved))
+		for _, ip := range resolved {
+			unmapped := ip.Unmap()
+			if !AllowPrivateTargets() && IsBlockedIP(unmapped) {
+				return nil, fmt.Errorf("%w: %s resolved to blocked IP %s", ErrBlockedHost, host, unmapped)
+			}
+			ips = append(ips, unmapped)
+		}
+	}
+
+	ordered := ips
+	if preferIPv4 && len(ips) > 1 {
+		hasV4, hasV6 := false, false
+		for _, ip := range ips {
+			if ip.Is4() {
+				hasV4 = true
+			} else {
+				hasV6 = true
+			}
+		}
+		if hasV4 && hasV6 {
+			ordered = make([]netip.Addr, 0, len(ips))
+			for _, ip := range ips {
+				if ip.Is4() {
+					ordered = append(ordered, ip)
+				}
+			}
+			for _, ip := range ips {
+				if !ip.Is4() {
+					ordered = append(ordered, ip)
+				}
+			}
+		}
+	}
+	return ordered, nil
+}
+
 // DialContext resolves addr, rejects any non-public IP (unless AllowPrivateTargets() is true),
 // and dials the validated IP directly.
 func (d SafeDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -147,58 +249,9 @@ func (d SafeDialer) DialContext(ctx context.Context, network, addr string) (net.
 		return dialer.DialContext(ctx, network, addr)
 	}
 
-	if err := ValidatePublicHost(host); err != nil {
+	ordered, err := ResolveAndValidateHost(ctx, d.Resolver, host, d.PreferIPv4)
+	if err != nil {
 		return nil, err
-	}
-
-	var ips []netip.Addr
-	if ip, err := netip.ParseAddr(host); err == nil {
-		ips = []netip.Addr{ip.Unmap()}
-	} else {
-		resolver := d.Resolver
-		if resolver == nil {
-			resolver = net.DefaultResolver
-		}
-		resolved, err := resolver.LookupNetIP(ctx, "ip", host)
-		if err != nil {
-			return nil, fmt.Errorf("resolve %s: %w", host, err)
-		}
-		if len(resolved) == 0 {
-			return nil, fmt.Errorf("resolve %s: no addresses found", host)
-		}
-		ips = make([]netip.Addr, 0, len(resolved))
-		for _, ip := range resolved {
-			unmapped := ip.Unmap()
-			if IsBlockedIP(unmapped) {
-				return nil, fmt.Errorf("%w: %s resolved to blocked IP %s", ErrBlockedHost, host, unmapped)
-			}
-			ips = append(ips, unmapped)
-		}
-	}
-
-	ordered := ips
-	if d.PreferIPv4 && len(ips) > 1 {
-		hasV4, hasV6 := false, false
-		for _, ip := range ips {
-			if ip.Is4() {
-				hasV4 = true
-			} else {
-				hasV6 = true
-			}
-		}
-		if hasV4 && hasV6 {
-			ordered = make([]netip.Addr, 0, len(ips))
-			for _, ip := range ips {
-				if ip.Is4() {
-					ordered = append(ordered, ip)
-				}
-			}
-			for _, ip := range ips {
-				if !ip.Is4() {
-					ordered = append(ordered, ip)
-				}
-			}
-		}
 	}
 
 	var lastErr error

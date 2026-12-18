@@ -41,3 +41,32 @@ services:
       - ./tools/mail-server/dovecot-performance.conf:/etc/dovecot/conf.d/zz-performance.conf:ro
     environment:
       USER_PASSWORD: secret
+
+  # Optional hardened push-relay service (start with: docker compose --profile push-relay up -d)
+  push-relay:
+    build:
+      context: ./push-relay
+    container_name: puremail-push-relay
+    profiles: [ "push-relay" ]
+    user: "65532:65532"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - push-relay-data:/data
+    environment:
+      # Bind inside container behind a host TLS reverse proxy; set TLS_CERT_FILE/TLS_KEY_FILE
+      # instead of ALLOW_INSECURE_HTTP=true if exposing directly.
+      LISTEN_ADDR: ":8080"
+      ALLOW_INSECURE_HTTP: "true"
+      STATE_FILE: "/data/state.enc"
+      # Provide strong secrets via .env or environment (generate with: openssl rand -hex 32):
+      AUTH_TOKENS: "${AUTH_TOKENS:?set AUTH_TOKENS}"
+      STATE_ENCRYPTION_KEY: "${STATE_ENCRYPTION_KEY:?set STATE_ENCRYPTION_KEY}"
+
+volumes:
+  push-relay-data:

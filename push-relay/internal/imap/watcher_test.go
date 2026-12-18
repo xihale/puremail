@@ -2,7 +2,9 @@
 package imap
 
 import (
+	"bytes"
 	"context"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -168,5 +170,57 @@ func TestManagerSyncUserKeepsUnchangedWatchers(t *testing.T) {
 	}
 	if got := tw.active.Load(); got != 2 {
 		t.Fatalf("expected 2 active watchers after update, got %d", got)
+	}
+}
+
+func TestWatcherRejectsPlaintextNoneTLSMode(t *testing.T) {
+	w := IDLEWatcher{}
+	for _, mode := range []string{"none", "NONE", "plaintext", "sslv3"} {
+		err := w.Watch(context.Background(), AccountSpec{
+			AccountID: "acc-plain",
+			Host:      "imap.example.com",
+			Port:      143,
+			TLSMode:   mode,
+			Username:  "alice",
+			Password:  "secret",
+		}, nil)
+		if err == nil {
+			t.Errorf("expected Watch to reject TLSMode=%q", mode)
+		}
+	}
+}
+
+func TestRedactingDebugWriterScrubsCredentials(t *testing.T) {
+	var out bytes.Buffer
+	rw := newRedactingDebugWriter(&out)
+	lines := []string{
+		"S: * OK IMAP4rev1 Service Ready\r\n",
+		"C: A001 LOGIN \"alice@example.com\" \"super-secret-password\"\r\n",
+		"S: A001 OK LOGIN completed\r\n",
+		"C: A002 AUTHENTICATE PLAIN\r\n",
+		"S: + \r\n",
+		"C: AGFsaWNlAHN1cGVyLXNlY3JldA==\r\n",
+		"S: A002 OK AUTHENTICATE completed\r\n",
+		"C: A003 EXAMINE INBOX\r\n",
+	}
+	for _, l := range lines {
+		if _, err := rw.Write([]byte(l)); err != nil {
+			t.Fatalf("Write: %v", err)
+		}
+	}
+	got := out.String()
+	for _, secret := range []string{"super-secret-password", "alice@example.com", "AGFsaWNlAHN1cGVyLXNlY3JldA=="} {
+		if strings.Contains(got, secret) {
+			t.Fatalf("debug output leaked credential %q:\n%s", secret, got)
+		}
+	}
+	if !strings.Contains(got, "C: A001 LOGIN [REDACTED]") {
+		t.Fatalf("expected redacted LOGIN line, got:\n%s", got)
+	}
+	if !strings.Contains(got, "C: A002 AUTHENTICATE [REDACTED]") {
+		t.Fatalf("expected redacted AUTHENTICATE line, got:\n%s", got)
+	}
+	if !strings.Contains(got, "C: A003 EXAMINE INBOX") {
+		t.Fatalf("expected non-sensitive EXAMINE line preserved, got:\n%s", got)
 	}
 }

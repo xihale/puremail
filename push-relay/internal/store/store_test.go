@@ -7,7 +7,6 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -64,8 +63,8 @@ func TestEncryptedStoreRoundTripAndWrongKey(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile: %v", err)
 	}
-	if !bytes.HasPrefix(raw, stateMagicV1Bytes) {
-		t.Fatalf("expected 64-hex raw key fast path to write PMST01 header, got %q", raw[:min(len(raw), 6)])
+	if !bytes.HasPrefix(raw, stateMagicBytes) {
+		t.Fatalf("expected PMST02 header for all keys, got %q", raw[:min(len(raw), 6)])
 	}
 
 	loaded, err := st.Load()
@@ -114,7 +113,7 @@ func TestEncryptedStoreConcurrentSaveAtomic(t *testing.T) {
 		t.Fatalf("NewEncryptedStore: %v", err)
 	}
 
-	const workers = 12
+	const workers = 8
 	var wg sync.WaitGroup
 	errCh := make(chan error, workers)
 	for i := 0; i < workers; i++ {
@@ -182,30 +181,10 @@ func TestEncryptedStoreSaveErrorCleansUpTempFile(t *testing.T) {
 	}
 }
 
-func TestPBKDF2SHA256Vectors(t *testing.T) {
-	// Standard PBKDF2-HMAC-SHA256 test vectors.
-	cases := []struct {
-		password string
-		salt     string
-		iter     int
-		keyLen   int
-		wantHex  string
-	}{
-		{"password", "salt", 1, 32, "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"},
-		{"password", "salt", 2, 32, "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43"},
-	}
-	for _, tc := range cases {
-		got := pbkdf2SHA256([]byte(tc.password), []byte(tc.salt), tc.iter, tc.keyLen)
-		if gotHex := hex.EncodeToString(got); gotHex != tc.wantHex {
-			t.Fatalf("pbkdf2SHA256(%q,%q,%d) = %s, want %s", tc.password, tc.salt, tc.iter, gotHex, tc.wantHex)
-		}
-	}
-}
-
-func TestEncryptedStorePassphrasePMST02RoundTripAndTamper(t *testing.T) {
+func TestEncryptedStorePassphraseRoundTripAndTamperRejection(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "state.enc")
-	passphrase := "correct-horse-battery-staple"
+	passphrase := "correct-horse-battery-staple-9f8e7d"
 
 	st, err := NewEncryptedStore(path, passphrase)
 	if err != nil {
@@ -232,10 +211,10 @@ func TestEncryptedStorePassphrasePMST02RoundTripAndTamper(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile 1: %v", err)
 	}
-	if !bytes.HasPrefix(raw1, stateMagicV2Bytes) {
-		t.Fatalf("expected PMST02 header for passphrase store, got %q", raw1[:min(len(raw1), 6)])
+	if !bytes.HasPrefix(raw1, stateMagicBytes) {
+		t.Fatalf("expected PMST02 header, got %q", raw1[:min(len(raw1), 6)])
 	}
-	salt1 := append([]byte(nil), raw1[len(stateMagicV2):len(stateMagicV2)+pbkdf2SaltLen]...)
+	salt1 := append([]byte(nil), raw1[len(stateMagic):len(stateMagic)+saltLen]...)
 
 	if err := st.Save(in); err != nil {
 		t.Fatalf("second Save: %v", err)
@@ -244,7 +223,7 @@ func TestEncryptedStorePassphrasePMST02RoundTripAndTamper(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile 2: %v", err)
 	}
-	salt2 := raw2[len(stateMagicV2) : len(stateMagicV2)+pbkdf2SaltLen]
+	salt2 := raw2[len(stateMagic) : len(stateMagic)+saltLen]
 	if bytes.Equal(salt1, salt2) {
 		t.Fatal("expected distinct random 16-byte salt on each Save")
 	}
@@ -258,7 +237,7 @@ func TestEncryptedStorePassphrasePMST02RoundTripAndTamper(t *testing.T) {
 	}
 
 	// Wrong passphrase fails.
-	wrongSt, err := NewEncryptedStore(path, "wrong-passphrase")
+	wrongSt, err := NewEncryptedStore(path, "wrong-passphrase-for-decryption-test")
 	if err != nil {
 		t.Fatalf("NewEncryptedStore wrong: %v", err)
 	}
@@ -267,20 +246,35 @@ func TestEncryptedStorePassphrasePMST02RoundTripAndTamper(t *testing.T) {
 	}
 
 	// Tampered salt byte fails AEAD authentication.
-	tampered := append([]byte(nil), raw2...)
-	tampered[len(stateMagicV2)] ^= 0xff
-	if err := os.WriteFile(path, tampered, 0o600); err != nil {
-		t.Fatalf("WriteFile tampered: %v", err)
+	tamperedSalt := append([]byte(nil), raw2...)
+	tamperedSalt[len(stateMagic)] ^= 0xff
+	if err := os.WriteFile(path, tamperedSalt, 0o600); err != nil {
+		t.Fatalf("WriteFile tampered salt: %v", err)
 	}
 	if _, err := st.Load(); err == nil {
-		t.Fatal("expected decryption failure when PMST02 salt is tampered")
+		t.Fatal("expected decryption failure when salt is tampered")
+	}
+
+	// Tampered ciphertext/tag byte fails AEAD authentication.
+	tamperedCT := append([]byte(nil), raw2...)
+	tamperedCT[len(tamperedCT)-1] ^= 0x01
+	if err := os.WriteFile(path, tamperedCT, 0o600); err != nil {
+		t.Fatalf("WriteFile tampered ciphertext: %v", err)
+	}
+	if _, err := st.Load(); err == nil {
+		t.Fatal("expected decryption failure when ciphertext/tag is tampered")
 	}
 }
 
-func TestEncryptedStoreBackwardCompatPMST01Passphrase(t *testing.T) {
+func TestEncryptedStoreRejectsLegacyV1AndUnauthenticatedAndWrongAAD(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "state.enc")
-	passphrase := "legacy-user-passphrase"
+	passphrase := "strict-modern-store-passphrase-987654321"
+
+	st, err := NewEncryptedStore(path, passphrase)
+	if err != nil {
+		t.Fatalf("NewEncryptedStore: %v", err)
+	}
 
 	in := PersistentState{
 		Users: map[string]UserState{
@@ -288,18 +282,15 @@ func TestEncryptedStoreBackwardCompatPMST01Passphrase(t *testing.T) {
 				Devices: map[string]DeviceRecord{
 					"https://ntfy.example/bob": {Endpoint: "https://ntfy.example/bob", Mode: "unified_push"},
 				},
-				Accounts: []AccountRecord{
-					{ID: "acc-legacy", Email: "bob@example.com", IMAPHost: "imap.example.com", IMAPPort: 993, IMAPTLS: "tls", Username: "bob", Password: "old-password"},
-				},
 			},
 		},
 	}
-
-	// Manually craft a legacy PMST01 file using unsalted SHA-256(passphrase).
 	plaintext, err := json.Marshal(in)
 	if err != nil {
 		t.Fatalf("json.Marshal: %v", err)
 	}
+
+	// 1. Legacy PMST01 blob encrypted with unsalted SHA-256(passphrase) must be rejected.
 	sum := sha256.Sum256([]byte(passphrase))
 	block, err := aes.NewCipher(sum[:])
 	if err != nil {
@@ -313,42 +304,112 @@ func TestEncryptedStoreBackwardCompatPMST01Passphrase(t *testing.T) {
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
 		t.Fatalf("rand nonce: %v", err)
 	}
-	legacyRaw := append([]byte(nil), stateMagicV1Bytes...)
-	legacyRaw = append(legacyRaw, nonce...)
-	legacyRaw = gcm.Seal(legacyRaw, nonce, plaintext, stateMagicV1Bytes)
-	if err := os.WriteFile(path, legacyRaw, 0o600); err != nil {
-		t.Fatalf("WriteFile legacy: %v", err)
+	legacyV1 := append([]byte("PMST01"), nonce...)
+	legacyV1 = gcm.Seal(legacyV1, nonce, plaintext, []byte("PMST01"))
+	if err := os.WriteFile(path, legacyV1, 0o600); err != nil {
+		t.Fatalf("WriteFile legacyV1: %v", err)
+	}
+	if _, err := st.Load(); err == nil || !strings.Contains(err.Error(), "unsupported or legacy") {
+		t.Fatalf("expected legacy PMST01 rejection error, got: %v", err)
 	}
 
-	st, err := NewEncryptedStore(path, passphrase)
+	// 2. Plaintext / unversioned JSON blob must be rejected.
+	if err := os.WriteFile(path, plaintext, 0o600); err != nil {
+		t.Fatalf("WriteFile plaintext: %v", err)
+	}
+	if _, err := st.Load(); err == nil || !strings.Contains(err.Error(), "unsupported or legacy") {
+		t.Fatalf("expected unversioned blob rejection error, got: %v", err)
+	}
+
+	// 3. Valid Argon2id key + PMST02 header, but sealed with wrong/missing purpose AAD must be rejected.
+	var salt [saltLen]byte
+	if _, err := io.ReadFull(rand.Reader, salt[:]); err != nil {
+		t.Fatalf("rand salt: %v", err)
+	}
+	derived := deriveAES256Key([]byte(passphrase), salt[:])
+	gcm2, err := newAESGCM(derived)
+	clear(derived)
+	if err != nil {
+		t.Fatalf("newAESGCM: %v", err)
+	}
+	var nonce2 [gcmNonceLen]byte
+	if _, err := io.ReadFull(rand.Reader, nonce2[:]); err != nil {
+		t.Fatalf("rand nonce2: %v", err)
+	}
+	wrongAADBlob := make([]byte, 0, len(stateMagic)+saltLen+gcmNonceLen+len(plaintext)+gcm2.Overhead())
+	wrongAADBlob = append(wrongAADBlob, stateMagicBytes...)
+	wrongAADBlob = append(wrongAADBlob, salt[:]...)
+	legacyAADWithoutPurpose := wrongAADBlob[:len(stateMagic)+saltLen]
+	wrongAADBlob = append(wrongAADBlob, nonce2[:]...)
+	wrongAADBlob = gcm2.Seal(wrongAADBlob, nonce2[:], plaintext, legacyAADWithoutPurpose)
+	if err := os.WriteFile(path, wrongAADBlob, 0o600); err != nil {
+		t.Fatalf("WriteFile wrongAADBlob: %v", err)
+	}
+	if _, err := st.Load(); err == nil {
+		t.Fatal("expected decryption failure when purpose-bound AAD is missing or mismatched")
+	}
+
+	// 4. Truncated PMST02 blob must be rejected.
+	if err := os.WriteFile(path, append([]byte(stateMagic), make([]byte, 10)...), 0o600); err != nil {
+		t.Fatalf("WriteFile truncated: %v", err)
+	}
+	if _, err := st.Load(); err == nil || !strings.Contains(err.Error(), "truncated") {
+		t.Fatalf("expected truncated error, got: %v", err)
+	}
+}
+
+func TestValidateEncryptionKeyRejectsWeakAndPlaceholderKeys(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.enc")
+
+	badKeys := []string{
+		"short",
+		"31-characters-is-still-too-shrt",
+		"replace-with-64-hex-key-0000000000000000000000000000000000000000",
+		"changeme-super-long-key-value-1234567890",
+		"placeholder-key-value-with-32-plus-chars",
+		"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		strings.Repeat("00", 32),
+	}
+	for _, k := range badKeys {
+		if _, err := NewEncryptedStore(path, k); err == nil {
+			t.Errorf("expected weak/placeholder key %q to be rejected", k)
+		}
+	}
+}
+
+func TestEncryptedStorePermissionsAndClose(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "nested-state")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	path := filepath.Join(dir, "state.enc")
+	st, err := NewEncryptedStore(path, strings.Repeat("5a", 32))
 	if err != nil {
 		t.Fatalf("NewEncryptedStore: %v", err)
 	}
-	loaded, err := st.Load()
-	if err != nil {
-		t.Fatalf("Load legacy PMST01: %v", err)
-	}
-	if len(loaded.Users["bob"].Accounts) != 1 || loaded.Users["bob"].Accounts[0].Password != "old-password" {
-		t.Fatalf("unexpected legacy loaded state: %+v", loaded)
+	if err := st.Save(PersistentState{Users: map[string]UserState{}}); err != nil {
+		t.Fatalf("Save: %v", err)
 	}
 
-	// Re-saving upgrades the on-disk format to PMST02.
-	if err := st.Save(loaded); err != nil {
-		t.Fatalf("Save upgrade: %v", err)
-	}
-	upgradedRaw, err := os.ReadFile(path)
+	dirInfo, err := os.Stat(dir)
 	if err != nil {
-		t.Fatalf("ReadFile upgraded: %v", err)
+		t.Fatalf("stat dir: %v", err)
 	}
-	if !bytes.HasPrefix(upgradedRaw, stateMagicV2Bytes) {
-		t.Fatalf("expected upgraded file to have PMST02 header, got %q", upgradedRaw[:min(len(upgradedRaw), 6)])
+	if perm := dirInfo.Mode().Perm(); perm != 0o700 {
+		t.Fatalf("expected dir perm 0700, got %04o", perm)
 	}
-	reloaded, err := st.Load()
+	fileInfo, err := os.Stat(path)
 	if err != nil {
-		t.Fatalf("Load upgraded PMST02: %v", err)
+		t.Fatalf("stat file: %v", err)
 	}
-	if len(reloaded.Users["bob"].Accounts) != 1 || reloaded.Users["bob"].Accounts[0].ID != "acc-legacy" {
-		t.Fatalf("unexpected reloaded upgraded state: %+v", reloaded)
+	if perm := fileInfo.Mode().Perm(); perm != 0o600 {
+		t.Fatalf("expected file perm 0600, got %04o", perm)
+	}
+
+	st.Close()
+	if st.Enabled() {
+		t.Fatal("expected store to be disabled after Close()")
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -162,6 +163,12 @@ func TestHardeningRedactionValidationCapsHeadersAndDebounce(t *testing.T) {
 	}
 	if rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("missing no-store header")
+	}
+	if rec.Header().Get("Referrer-Policy") != "no-referrer" {
+		t.Fatalf("missing Referrer-Policy header")
+	}
+	if rec.Header().Get("Content-Security-Policy") != "default-src 'none'" {
+		t.Fatalf("missing Content-Security-Policy header")
 	}
 
 	// 3. Per-user device cap (20 max)
@@ -426,6 +433,8 @@ func BenchmarkHealthzAuth(b *testing.B) {
 
 	tokens := parseAuthTokens("alice:tok-alice,bob:tok-bob,carol:tok-carol,dave:tok-dave", "tok-legacy")
 	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
+	s.ipLimiter = nil
+	s.userLimiter = nil
 	h := s.routes()
 
 	b.ReportAllocs()
@@ -453,6 +462,9 @@ func TestFailClosedAuthStartupAndMiddleware(t *testing.T) {
 	}
 	if err := validateStartupAuth(parseAuthTokens("alice:tok", ""), false); err != nil {
 		t.Fatalf("expected validateStartupAuth to succeed with configured token, got %v", err)
+	}
+	if err := validateStartupAuth(parseAuthTokens("alice:replace-with-32-hex-token", ""), false); err == nil {
+		t.Fatal("expected validateStartupAuth to reject placeholder token")
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -645,12 +657,12 @@ func TestSyncAccountsIMAPTLSAllowlistAndInputValidation(t *testing.T) {
 		}
 	}
 
-	// imap_tls=none allowed when ALLOW_PLAINTEXT_IMAP=1.
-	t.Run("allow_plaintext_imap", func(t *testing.T) {
+	// imap_tls=none is always rejected (even if ALLOW_PLAINTEXT_IMAP=1 is set).
+	t.Run("reject_plaintext_imap_even_with_env", func(t *testing.T) {
 		t.Setenv("ALLOW_PLAINTEXT_IMAP", "1")
 		body := `{"accounts":[{"id":"a1","email":"a@ex.com","imap_host":"imap.ex.com","imap_port":143,"imap_tls":"none","username":"a","password":"pw"}]}`
-		if rec := postSync(body); rec.Code != http.StatusOK {
-			t.Fatalf("expected 200 for imap_tls=none with ALLOW_PLAINTEXT_IMAP=1, got %d (%s)", rec.Code, rec.Body.String())
+		if rec := postSync(body); rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for imap_tls=none, got %d (%s)", rec.Code, rec.Body.String())
 		}
 	})
 
@@ -680,5 +692,101 @@ func TestSyncAccountsIMAPTLSAllowlistAndInputValidation(t *testing.T) {
 		if rec := postSync(body); rec.Code != http.StatusBadRequest {
 			t.Fatalf("length case %d: expected 400 for oversized field, got %d", i, rec.Code)
 		}
+	}
+}
+
+func TestRateLimitingBodyLimitsAndAccountIDLogRedaction(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	tokens := parseAuthTokens("alice:tok-alice,bob:tok-bob", "")
+	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
+	s.ipLimiter = newKeyRateLimiter(0.01, 2)
+	s.userLimiter = newKeyRateLimiter(100, 100)
+	h := s.routes()
+
+	// 1. Per-IP rate limit triggers 429 on 3rd request from same IP.
+	for i := 0; i < 3; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		req.RemoteAddr = "203.0.113.10:12345"
+		req.Header.Set("Authorization", "Bearer tok-alice")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if i < 2 && rec.Code != http.StatusOK {
+			t.Fatalf("request %d: expected 200, got %d", i, rec.Code)
+		}
+		if i == 2 {
+			if rec.Code != http.StatusTooManyRequests {
+				t.Fatalf("request 3: expected 429, got %d", rec.Code)
+			}
+			if rec.Header().Get("Retry-After") == "" {
+				t.Fatal("expected Retry-After header on 429")
+			}
+			if rec.Header().Get("Content-Security-Policy") != "default-src 'none'" {
+				t.Fatal("expected CSP header on 429")
+			}
+		}
+	}
+
+	// 2. Per-user rate limit triggers 429 even across different IPs.
+	s.ipLimiter = newKeyRateLimiter(100, 100)
+	s.userLimiter = newKeyRateLimiter(0.01, 2)
+	for i := 0; i < 3; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		req.RemoteAddr = fmt.Sprintf("203.0.113.%d:12345", 20+i)
+		req.Header.Set("Authorization", "Bearer tok-bob")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if i < 2 && rec.Code != http.StatusOK {
+			t.Fatalf("user limit request %d: expected 200, got %d", i, rec.Code)
+		}
+		if i == 2 && rec.Code != http.StatusTooManyRequests {
+			t.Fatalf("user limit request 3: expected 429, got %d", rec.Code)
+		}
+	}
+
+	// 3. Oversized JSON request body returns 413 Request Entity Too Large.
+	s.ipLimiter = nil
+	s.userLimiter = nil
+	huge := `{"endpoint":"https://ntfy.example/` + strings.Repeat("a", 20*1024) + `"}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/devices/register", bytes.NewBufferString(huge))
+	req.Header.Set("Authorization", "Bearer tok-alice")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413 for oversized body, got %d", rec.Code)
+	}
+
+	// 4. Wakeup logs never contain raw AccountID.
+	var logBuf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&logBuf)
+	defer log.SetOutput(origOut)
+
+	s.wakeupDebounce = 0
+	rawAccountID := "sensitive-user@example.com-account-42"
+	_ = s.dispatchWakeup(ctx, "alice", relay.WakeupPayload{AccountID: rawAccountID, Mailbox: "INBOX"})
+	if strings.Contains(logBuf.String(), rawAccountID) || strings.Contains(logBuf.String(), "sensitive-user@example.com") {
+		t.Fatalf("wakeup log leaked raw AccountID: %q", logBuf.String())
+	}
+}
+
+func TestLoadAndResumeRejectsLegacyV1StateFile(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	statePath := filepath.Join(t.TempDir(), "state.enc")
+	// Write a legacy PMST01-prefixed blob; server startup must fail closed with a clear error.
+	if err := os.WriteFile(statePath, append([]byte("PMST01"), make([]byte, 48)...), 0o600); err != nil {
+		t.Fatalf("WriteFile legacy state: %v", err)
+	}
+	encStore, err := store.NewEncryptedStore(statePath, strings.Repeat("9a", 32))
+	if err != nil {
+		t.Fatalf("NewEncryptedStore: %v", err)
+	}
+
+	s := newRelayServer(ctx, parseAuthTokens("alice:tok-alice", ""), encStore, imap.NewManager(fakeWatcher{}), &countingProvider{})
+	if err := s.loadAndResume(); err == nil || !strings.Contains(err.Error(), "unsupported or legacy") {
+		t.Fatalf("expected loadAndResume to reject legacy PMST01 state file, got: %v", err)
 	}
 }
