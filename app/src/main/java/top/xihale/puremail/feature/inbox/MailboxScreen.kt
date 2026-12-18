@@ -1,6 +1,6 @@
 package top.xihale.puremail.feature.inbox
 
-import androidx.activity.compose.BackHandler
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -85,11 +85,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -119,6 +123,8 @@ import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
 import top.xihale.puremail.ui.components.displayLabel
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
+import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 
 /**
@@ -151,17 +157,39 @@ fun MailboxScreen(
     val showCategories by viewModel.showCategories.collectAsStateWithLifecycle()
 
     val resources = LocalResources.current
+    val haptics = rememberPureMailHaptics(enabled = settings.hapticsEnabled)
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val listState = rememberLazyListState()
     val pullToRefreshState = rememberPullToRefreshState()
+    var selectionBackProgress by remember { mutableFloatStateOf(0f) }
+    var drawerBackProgress by remember { mutableFloatStateOf(0f) }
 
-    BackHandler(enabled = uiState.isSelectionMode) {
-        viewModel.clearSelection()
+    PredictiveBackHandler(enabled = uiState.isSelectionMode) { progress ->
+        try {
+            progress.collect { backEvent ->
+                selectionBackProgress = backEvent.progress
+            }
+            haptics.segmentTick()
+            viewModel.clearSelection()
+        } catch (_: CancellationException) {
+            // Back gesture cancelled; restore selection chrome cleanly.
+        } finally {
+            selectionBackProgress = 0f
+        }
     }
-    BackHandler(enabled = drawerState.isOpen) {
-        coroutineScope.launch { drawerState.close() }
+    PredictiveBackHandler(enabled = drawerState.isOpen) { progress ->
+        try {
+            progress.collect { backEvent ->
+                drawerBackProgress = backEvent.progress
+            }
+            drawerState.close()
+        } catch (_: CancellationException) {
+            // Back gesture cancelled; keep drawer open.
+        } finally {
+            drawerBackProgress = 0f
+        }
     }
 
     val shouldLoadMore by remember {
@@ -210,31 +238,46 @@ fun MailboxScreen(
     ModalNavigationDrawer(
         drawerState = drawerState,
         gesturesEnabled = !uiState.isSelectionMode,
-        scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.6f),
+        scrimColor = MaterialTheme.colorScheme.scrim.copy(
+            alpha = 0.6f * (1f - drawerBackProgress * 0.45f),
+        ),
         drawerContent = {
-            MailboxDrawerHost(
-                viewModel = viewModel,
-                accounts = accounts,
-                mailboxes = mailboxes,
-                selectedScope = uiState.scope,
-                collapsedAccountIds = settings.collapsedIds,
-                onSelectScope = { scope ->
-                    viewModel.selectScope(scope)
-                    coroutineScope.launch { drawerState.close() }
+            Box(
+                modifier = Modifier.graphicsLayer {
+                    val p = drawerBackProgress
+                    if (p > 0f) {
+                        val s = 1f - p * 0.05f
+                        scaleX = s
+                        scaleY = s
+                        translationX = -p * 48.dp.toPx()
+                        transformOrigin = TransformOrigin(0f, 0.5f)
+                    }
                 },
-                onReconnectAccount = { accountId ->
-                    coroutineScope.launch { drawerState.close() }
-                    onReconnectAccount(accountId)
-                },
-                onAddAccount = {
-                    coroutineScope.launch { drawerState.close() }
-                    onAddAccount()
-                },
-                onOpenSettings = {
-                    coroutineScope.launch { drawerState.close() }
-                    onOpenSettings()
-                },
-            )
+            ) {
+                MailboxDrawerHost(
+                    viewModel = viewModel,
+                    accounts = accounts,
+                    mailboxes = mailboxes,
+                    selectedScope = uiState.scope,
+                    collapsedAccountIds = settings.collapsedIds,
+                    onSelectScope = { scope ->
+                        viewModel.selectScope(scope)
+                        coroutineScope.launch { drawerState.close() }
+                    },
+                    onReconnectAccount = { accountId ->
+                        coroutineScope.launch { drawerState.close() }
+                        onReconnectAccount(accountId)
+                    },
+                    onAddAccount = {
+                        coroutineScope.launch { drawerState.close() }
+                        onAddAccount()
+                    },
+                    onOpenSettings = {
+                        coroutineScope.launch { drawerState.close() }
+                        onOpenSettings()
+                    },
+                )
+            }
         },
         modifier = modifier,
     ) {
@@ -246,7 +289,17 @@ fun MailboxScreen(
                     SelectionTopBar(
                         selectedCount = uiState.selectedThreadKeys.size,
                         onClearSelection = viewModel::clearSelection,
-                        onSelectAll = viewModel::selectAll,
+                        onSelectAll = {
+                            haptics.segmentTick()
+                            viewModel.selectAll()
+                        },
+                        modifier = Modifier.graphicsLayer {
+                            val p = selectionBackProgress
+                            if (p > 0f) {
+                                alpha = 1f - p * 0.45f
+                                translationY = -p * 12.dp.toPx()
+                            }
+                        },
                     )
                 } else {
                     DockedMailboxSearchBar(
@@ -280,7 +333,10 @@ fun MailboxScreen(
                 ) {
                     // Things 3 signature circular Magic Plus (+) Inbox Blue FAB
                     FloatingActionButton(
-                        onClick = { onOpenCompose(activeAccount?.id) },
+                        onClick = {
+                            haptics.confirm()
+                            onOpenCompose(activeAccount?.id)
+                        },
                         shape = CircleShape,
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -311,6 +367,7 @@ fun MailboxScreen(
                             selected = uiState.selectedCategory,
                             onSelect = viewModel::selectCategory,
                             unreadCategories = uiState.unreadCategories,
+                            hapticsEnabled = settings.hapticsEnabled,
                         )
                         Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
                     }
@@ -332,7 +389,10 @@ fun MailboxScreen(
 
                     PullToRefreshBox(
                         isRefreshing = uiState.isRefreshing,
-                        onRefresh = viewModel::refresh,
+                        onRefresh = {
+                            haptics.gestureStart()
+                            viewModel.refresh()
+                        },
                         state = pullToRefreshState,
                         indicator = {
                             PullToRefreshDefaults.LoadingIndicator(
@@ -475,7 +535,17 @@ fun MailboxScreen(
                         slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .padding(bottom = OpenMailboxSpacing.lg),
+                        .padding(bottom = OpenMailboxSpacing.lg)
+                        .graphicsLayer {
+                            val p = selectionBackProgress
+                            if (p > 0f) {
+                                val s = 1f - p * 0.06f
+                                scaleX = s
+                                scaleY = s
+                                translationY = p * 28.dp.toPx()
+                                alpha = 1f - p * 0.5f
+                            }
+                        },
                 ) {
                     val anyUnread = remember(uiState.threads, uiState.selectedThreadKeys) {
                         uiState.threads.any { it.key in uiState.selectedThreadKeys && it.unreadCount > 0 }
@@ -489,6 +559,7 @@ fun MailboxScreen(
                     ) {
                         IconButton(
                             onClick = {
+                                haptics.confirm()
                                 viewModel.batchArchive { count ->
                                     if (count == 1) {
                                         resources.getString(R.string.inbox_undo_archived)
@@ -502,6 +573,7 @@ fun MailboxScreen(
                         }
                         IconButton(
                             onClick = {
+                                haptics.reject()
                                 viewModel.batchDelete { count ->
                                     if (count == 1) {
                                         resources.getString(R.string.inbox_undo_moved_to_trash)
@@ -513,7 +585,12 @@ fun MailboxScreen(
                         ) {
                             Icon(Icons.Outlined.DeleteOutline, contentDescription = stringResource(R.string.inbox_action_delete))
                         }
-                        IconButton(onClick = { viewModel.batchMarkRead(markRead = anyUnread) }) {
+                        IconButton(
+                            onClick = {
+                                haptics.segmentTick()
+                                viewModel.batchMarkRead(markRead = anyUnread)
+                            },
+                        ) {
                             Icon(
                                 imageVector = if (anyUnread) Icons.Outlined.MarkEmailRead else Icons.Outlined.MarkEmailUnread,
                                 contentDescription = stringResource(
@@ -521,10 +598,20 @@ fun MailboxScreen(
                                 ),
                             )
                         }
-                        IconButton(onClick = viewModel::batchToggleFlag) {
+                        IconButton(
+                            onClick = {
+                                haptics.segmentTick()
+                                viewModel.batchToggleFlag()
+                            },
+                        ) {
                             Icon(Icons.Outlined.StarOutline, contentDescription = stringResource(R.string.inbox_action_toggle_flag))
                         }
-                        IconButton(onClick = viewModel::openMoveSheetForSelection) {
+                        IconButton(
+                            onClick = {
+                                haptics.segmentTick()
+                                viewModel.openMoveSheetForSelection()
+                            },
+                        ) {
                             Icon(Icons.AutoMirrored.Outlined.DriveFileMove, contentDescription = stringResource(R.string.inbox_action_move))
                         }
                     }
@@ -730,8 +817,10 @@ private fun SelectionTopBar(
     selectedCount: Int,
     onClearSelection: () -> Unit,
     onSelectAll: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     TopAppBar(
+        modifier = modifier,
         title = {
             Text(
                 text = stringResource(R.string.inbox_selected_count, selectedCount),

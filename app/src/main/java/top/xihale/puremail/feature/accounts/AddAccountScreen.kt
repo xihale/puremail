@@ -3,7 +3,8 @@ package top.xihale.puremail.feature.accounts
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.activity.compose.BackHandler
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.annotation.DrawableRes
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.AnimatedContent
@@ -74,7 +75,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -82,6 +86,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
@@ -109,6 +114,7 @@ import top.xihale.puremail.ui.components.iconRes
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
+import kotlin.coroutines.cancellation.CancellationException
 
 private enum class AddAccountStep {
     PROVIDER_SELECTION,
@@ -162,9 +168,21 @@ fun AddAccountScreen(
     var smtpPasswordVisible by rememberSaveable { mutableStateOf(false) }
     var showGuideSheet by rememberSaveable { mutableStateOf(false) }
     var advancedExpanded by rememberSaveable { mutableStateOf(false) }
+    var backProgress by remember { mutableFloatStateOf(0f) }
+    var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
 
-    BackHandler(enabled = currentStep == AddAccountStep.CREDENTIALS) {
-        currentStep = AddAccountStep.PROVIDER_SELECTION
+    PredictiveBackHandler(enabled = currentStep == AddAccountStep.CREDENTIALS) { progress ->
+        try {
+            progress.collect { backEvent ->
+                backProgress = backEvent.progress
+                backSwipeEdge = backEvent.swipeEdge
+            }
+            currentStep = AddAccountStep.PROVIDER_SELECTION
+        } catch (_: CancellationException) {
+            // Back gesture cancelled; stay on Step 2.
+        } finally {
+            backProgress = 0f
+        }
     }
 
     LaunchedEffect(state.pendingSignInRequest) {
@@ -198,8 +216,12 @@ fun AddAccountScreen(
 
     val stepNumber = if (currentStep == AddAccountStep.PROVIDER_SELECTION) 1 else 2
     val progress by animateFloatAsState(
-        targetValue = if (currentStep == AddAccountStep.PROVIDER_SELECTION) 0.5f else 1f,
-        animationSpec = tween(durationMillis = 280),
+        targetValue = if (currentStep == AddAccountStep.PROVIDER_SELECTION) {
+            0.5f
+        } else {
+            1f - backProgress * 0.5f
+        },
+        animationSpec = tween(durationMillis = if (backProgress > 0f) 0 else 280),
         label = "editorial_step_progress",
     )
 
@@ -276,7 +298,18 @@ fun AddAccountScreen(
                 label = "editorial_add_account_step",
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
+                    .weight(1f)
+                    .graphicsLayer {
+                        val p = backProgress
+                        if (p > 0f && currentStep == AddAccountStep.CREDENTIALS) {
+                            val s = 1f - p * 0.06f
+                            val dir = if (backSwipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                            scaleX = s
+                            scaleY = s
+                            translationX = dir * p * 36.dp.toPx()
+                            alpha = 1f - p * 0.2f
+                        }
+                    },
             ) { step ->
                 when (step) {
                     AddAccountStep.PROVIDER_SELECTION -> EditorialBentoProviderStep(

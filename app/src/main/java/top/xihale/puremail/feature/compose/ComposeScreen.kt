@@ -183,9 +183,13 @@ fun ComposeScreen(
         }
     }
 
-    // Keep BackHandler unconditionally enabled while ComposeScreen is active so Android 14/15
-    // Predictive Back / OnBackInvokedDispatcher always routes system Back through handleClose().
-    BackHandler(enabled = !showDiscardDialog && !showLinkDialog) {
+    // Only intercept system Back when we need to guard an unsaved draft or in-flight send/save,
+    // so empty/clean drafts participate directly in native NavHost predictive back animations.
+    BackHandler(
+        enabled = !showDiscardDialog &&
+            !showLinkDialog &&
+            (state.shouldConfirmDiscard || state.isSending || state.isSavingDraft),
+    ) {
         handleClose()
     }
 

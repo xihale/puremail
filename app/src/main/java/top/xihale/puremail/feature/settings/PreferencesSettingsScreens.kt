@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Inbox
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -59,6 +60,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -80,6 +82,9 @@ import top.xihale.puremail.ui.components.SectionSwitchItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
 import top.xihale.puremail.ui.components.displayLabel
 import top.xihale.puremail.ui.components.thingsPaperBorder
+import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
+import top.xihale.puremail.util.AppLanguage
+import top.xihale.puremail.util.PureMailLocaleManager
 
 /**
  * Appearance settings: Theme mode (System / Light / Dark), Dynamic Color (Android 12+),
@@ -98,7 +103,13 @@ fun AppearanceSettingsScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val settings = state.settings
+    val context = LocalContext.current
+    val haptics = rememberPureMailHaptics(enabled = settings.hapticsEnabled)
     val supportsDynamicColor = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val supportsPerAppLanguage = PureMailLocaleManager.isSupported()
+    var currentLanguage by remember(context) {
+        mutableStateOf(PureMailLocaleManager.getCurrentLanguage(context))
+    }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
@@ -184,6 +195,46 @@ fun AppearanceSettingsScreen(
                     selected = settings.timeFormat == fmt,
                     onClick = { viewModel.setTimeFormat(fmt) },
                 )
+            }
+
+            if (supportsPerAppLanguage) {
+                SectionHeader(stringResource(R.string.settings_appearance_section_language))
+                val languages = listOf(
+                    Triple(
+                        AppLanguage.SYSTEM,
+                        stringResource(R.string.settings_language_system),
+                        stringResource(R.string.settings_language_system_subtitle),
+                    ),
+                    Triple(
+                        AppLanguage.ENGLISH,
+                        stringResource(R.string.settings_language_english),
+                        null,
+                    ),
+                    Triple(
+                        AppLanguage.CHINESE,
+                        stringResource(R.string.settings_language_chinese),
+                        null,
+                    ),
+                )
+                SectionCard(
+                    itemCount = languages.size,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) { index ->
+                    val (lang, label, subtitle) = languages[index]
+                    SectionRadioItem(
+                        title = label,
+                        subtitle = subtitle,
+                        icon = if (lang == AppLanguage.SYSTEM) Icons.Rounded.Language else null,
+                        selected = currentLanguage == lang,
+                        onClick = {
+                            if (lang != currentLanguage) {
+                                haptics.segmentTick()
+                                currentLanguage = lang
+                                PureMailLocaleManager.setLanguage(context, lang)
+                            }
+                        },
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xxl))

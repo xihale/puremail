@@ -71,10 +71,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -90,6 +88,7 @@ import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.thingsTodayYellowColor
+import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
 import top.xihale.puremail.util.VerificationCodeExtractor
 import kotlinx.coroutines.delay
 
@@ -117,7 +116,7 @@ fun ThreadRow(
     onSwipeAction: (SwipeAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
     val dismissState = rememberSwipeToDismissBoxState(
         positionalThreshold = { totalDistance -> totalDistance * 0.25f },
     )
@@ -129,8 +128,8 @@ fun ThreadRow(
         derivedStateOf { dismissState.dismissDirection != SwipeToDismissBoxValue.Settled }
     }
     LaunchedEffect(crossedThreshold) {
-        if (crossedThreshold && hapticsEnabled) {
-            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        if (crossedThreshold) {
+            haptics.gestureStart()
         }
     }
 
@@ -138,14 +137,22 @@ fun ThreadRow(
         when (dismissState.currentValue) {
             SwipeToDismissBoxValue.EndToStart -> {
                 if (swipeLeftAction != SwipeAction.NONE) {
-                    if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (swipeLeftAction == SwipeAction.DELETE) {
+                        haptics.reject()
+                    } else {
+                        haptics.confirm()
+                    }
                     onSwipeAction(swipeLeftAction)
                 }
                 dismissState.reset()
             }
             SwipeToDismissBoxValue.StartToEnd -> {
                 if (swipeRightAction != SwipeAction.NONE) {
-                    if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (swipeRightAction == SwipeAction.DELETE) {
+                        haptics.reject()
+                    } else {
+                        haptics.confirm()
+                    }
                     onSwipeAction(swipeRightAction)
                 }
                 dismissState.reset()
@@ -183,10 +190,13 @@ fun ThreadRow(
             hapticsEnabled = hapticsEnabled,
             onClick = onClick,
             onLongClick = {
-                if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                haptics.longPress()
                 onLongClick()
             },
-            onToggleFlag = onToggleFlag,
+            onToggleFlag = {
+                haptics.segmentTick()
+                onToggleFlag()
+            },
         )
     }
 }
@@ -680,7 +690,7 @@ private fun VerificationCodeChip(
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
     var copied by remember(code) { mutableStateOf(false) }
 
     LaunchedEffect(copied) {
@@ -717,9 +727,7 @@ private fun VerificationCodeChip(
                 }
             }
             clipboard?.setPrimaryClip(clip)
-            if (hapticsEnabled) {
-                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-            }
+            haptics.confirm()
             copied = true
         },
         shape = CircleShape,

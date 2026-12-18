@@ -24,8 +24,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -33,6 +31,7 @@ import androidx.compose.ui.unit.dp
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.theme.OpenMailboxSpacing
+import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
 
 /**
  * Material 3 Expressive connected button group for Inbox categories
@@ -46,8 +45,9 @@ fun CategoryButtonGroup(
     modifier: Modifier = Modifier,
     unreadCategories: Set<Category> = emptySet(),
     categories: List<Category> = Category.entries,
+    hapticsEnabled: Boolean = true,
 ) {
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
     val unselectedBorder = thingsPaperBorder()
     val equalWidth = categories.size <= 4
     val rowModifier = if (equalWidth) {
@@ -80,7 +80,7 @@ fun CategoryButtonGroup(
                 checked = isSelected,
                 onCheckedChange = { checked ->
                     if (checked) {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        haptics.segmentTick()
                         onSelect(category)
                     }
                 },
