@@ -30,7 +30,7 @@ fun ConfirmDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        containerColor = thingsDialogContainerColor(),
         icon = icon?.let { vector ->
             {
                 Icon(

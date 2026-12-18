@@ -3,9 +3,16 @@ package top.xihale.puremail.push
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import top.xihale.puremail.PureMailApp
 
 /**
- * Restores background sync and [PushService] after device reboot or app update.
+ * Restores the single configured background sync / push mode after device reboot or app update.
  */
 class BootReceiver : BroadcastReceiver() {
 
@@ -15,14 +22,23 @@ class BootReceiver : BroadcastReceiver() {
             return
         }
 
-        SyncScheduler(context).schedulePeriodicSync()
-
-        if (PushPreferences.isEnabled(context)) {
+        val app = context.applicationContext as? PureMailApp ?: return
+        val pending = goAsync()
+        scope.launch {
             try {
-                PushService.start(context)
-            } catch (_: IllegalStateException) {
-                PushService.notifyStopped(context)
+                val container = app.container
+                withTimeoutOrNull(SETTINGS_LOAD_TIMEOUT_MS) {
+                    container.settingsRepository.isLoaded.first { it }
+                }
+                container.reconcileBackgroundSync()
+            } finally {
+                pending.finish()
             }
         }
+    }
+
+    companion object {
+        private const val SETTINGS_LOAD_TIMEOUT_MS = 5_000L
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 }

@@ -6,17 +6,19 @@
     android:viewportHeight="108">
 
     <!-- Android 13+ Material You themed monochrome envelope (exact 1:1 silhouette with ic_launcher_foreground) -->
-    <group>
-        <clip-path android:pathData="M37.5,35 L70.5,35 A8.5,8.5 0 0,1 79,43.5 L79,64.5 A8.5,8.5 0 0,1 70.5,73 L37.5,73 A8.5,8.5 0 0,1 29,64.5 L29,43.5 A8.5,8.5 0 0,1 37.5,35 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M39.5,38 L68.5,38 A7.5,7.5 0 0,1 76,45.5 L76,62.5 A7.5,7.5 0 0,1 68.5,70 L39.5,70 A7.5,7.5 0 0,1 32,62.5 L32,45.5 A7.5,7.5 0 0,1 39.5,38 Z"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
 
-        <!-- Upper V-flap -->
-        <path
-            android:fillColor="#FF000000"
-            android:pathData="M29,35 L79,35 L79,39.6 L56.6,53.4 Q54,55.0 51.4,53.4 L29,39.6 Z" />
-
-        <!-- Lower body -->
-        <path
-            android:fillColor="#FF000000"
-            android:pathData="M29,43.2 L49.6,55.9 Q54,58.6 58.4,55.9 L79,43.2 L79,73 L29,73 Z" />
-    </group>
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M34.2,42.2 L51.4,54.4 Q54,56.2 56.6,54.4 L73.8,42.2"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
 </vector>

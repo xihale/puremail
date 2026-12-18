@@ -11,10 +11,59 @@ import top.xihale.puremail.core.NewMessage
 class PushReceiversAndSyncTest {
 
     @Test
-    fun unifiedPushReceiver_validatesTokenEndpointAndRegistration() {
-        assertTrue(UnifiedPushReceiver.isValidInstanceToken(UnifiedPushConnector.DEFAULT_INSTANCE_TOKEN))
-        assertFalse(UnifiedPushReceiver.isValidInstanceToken(null))
-        assertFalse(UnifiedPushReceiver.isValidInstanceToken("spoofed-token"))
+    fun unifiedPushReceiver_validatesTokenSenderEndpointAndRegistration() {
+        val randomToken = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2"
+        assertTrue(UnifiedPushReceiver.isValidInstanceToken(randomToken, randomToken))
+        assertFalse(UnifiedPushReceiver.isValidInstanceToken(null, randomToken))
+        assertFalse(UnifiedPushReceiver.isValidInstanceToken(randomToken, null))
+        assertFalse(UnifiedPushReceiver.isValidInstanceToken("", randomToken))
+        assertFalse(UnifiedPushReceiver.isValidInstanceToken("   ", randomToken))
+        assertFalse(UnifiedPushReceiver.isValidInstanceToken(randomToken, "   "))
+        assertFalse(UnifiedPushReceiver.isValidInstanceToken("spoofed-token", randomToken))
+        // Legacy hardcoded public constant must NEVER be accepted
+        assertFalse(
+            UnifiedPushReceiver.isValidInstanceToken(
+                UnifiedPushConnector.DEFAULT_INSTANCE_TOKEN,
+                UnifiedPushConnector.DEFAULT_INSTANCE_TOKEN,
+            ),
+        )
+
+        // Distributor sender validation
+        assertTrue(
+            UnifiedPushReceiver.isValidDistributorSender(
+                senderPackage = null,
+                expectedDistributorPackage = "io.heckel.ntfy",
+                installedDistributorPackages = setOf("io.heckel.ntfy"),
+            ),
+        )
+        assertTrue(
+            UnifiedPushReceiver.isValidDistributorSender(
+                senderPackage = "io.heckel.ntfy",
+                expectedDistributorPackage = "io.heckel.ntfy",
+                installedDistributorPackages = setOf("io.heckel.ntfy"),
+            ),
+        )
+        assertFalse(
+            UnifiedPushReceiver.isValidDistributorSender(
+                senderPackage = "com.evil.spoof",
+                expectedDistributorPackage = "io.heckel.ntfy",
+                installedDistributorPackages = setOf("io.heckel.ntfy"),
+            ),
+        )
+        assertTrue(
+            UnifiedPushReceiver.isValidDistributorSender(
+                senderPackage = "io.heckel.ntfy",
+                expectedDistributorPackage = "",
+                installedDistributorPackages = setOf("io.heckel.ntfy"),
+            ),
+        )
+        assertFalse(
+            UnifiedPushReceiver.isValidDistributorSender(
+                senderPackage = "com.evil.spoof",
+                expectedDistributorPackage = "",
+                installedDistributorPackages = setOf("io.heckel.ntfy"),
+            ),
+        )
 
         assertTrue(UnifiedPushReceiver.isValidEndpointUrl("https://ntfy.sh/up_abc123"))
         assertFalse(UnifiedPushReceiver.isValidEndpointUrl(""))
@@ -26,18 +75,39 @@ class PushReceiversAndSyncTest {
     }
 
     @Test
-    fun unifiedPushReceiver_wakeupRateLimiterEnforcesCooldown() {
+    fun unifiedPushReceiver_wakeupRateLimiterEnforcesPersistedCooldownAndBudget() {
         var now = 1_000L
-        val limiter = UnifiedPushReceiver.WakeupRateLimiter(
+        val sharedStore = UnifiedPushReceiver.InMemoryWakeupLimiterStore()
+        val limiter1 = UnifiedPushReceiver.WakeupRateLimiter(
             minIntervalMs = 10_000L,
+            maxWakeupsPerWindow = 2,
+            windowDurationMs = 60_000L,
             clock = { now },
+            store = sharedStore,
         )
 
-        assertTrue(limiter.tryAcquire())
+        assertTrue(limiter1.tryAcquire())
         now += 5_000L
-        assertFalse(limiter.tryAcquire())
+        // Simulate process restart with a new WakeupRateLimiter backed by the same persisted store
+        val limiterAfterRestart = UnifiedPushReceiver.WakeupRateLimiter(
+            minIntervalMs = 10_000L,
+            maxWakeupsPerWindow = 2,
+            windowDurationMs = 60_000L,
+            clock = { now },
+            store = sharedStore,
+        )
+        assertFalse(limiterAfterRestart.tryAcquire())
+
         now += 5_000L
-        assertTrue(limiter.tryAcquire())
+        assertTrue(limiterAfterRestart.tryAcquire())
+
+        // Budget of 2 per 60s window is now exhausted even after cooldown elapses
+        now += 15_000L
+        assertFalse(limiterAfterRestart.tryAcquire())
+
+        // Once the window expires, budget resets
+        now += 50_000L
+        assertTrue(limiterAfterRestart.tryAcquire())
     }
 
     @Test

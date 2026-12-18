@@ -1,6 +1,7 @@
 package top.xihale.puremail.feature.accounts
 
 import androidx.annotation.StringRes
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -14,6 +15,8 @@ import top.xihale.puremail.core.ServerConfig
 import top.xihale.puremail.core.ServerEndpoint
 import top.xihale.puremail.core.SignInRequest
 import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.util.isValidEmailAddress
+import top.xihale.puremail.util.runSuspendCatching
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -155,11 +158,19 @@ enum class EmailProvider(
     ),
 }
 
+@Immutable
 data class LocalizedText(
     @StringRes val resId: Int,
     val args: List<Any> = emptyList(),
 )
 
+enum class AccountSetupOp {
+    DISCOVERING,
+    TESTING,
+    CONNECTING,
+}
+
+@Immutable
 data class AddAccountUiState(
     val provider: EmailProvider = EmailProvider.GOOGLE,
     val email: String = "",
@@ -177,16 +188,19 @@ data class AddAccountUiState(
     val smtpSecurity: Security = EmailProvider.GOOGLE.defaultSmtpSecurity,
     val showManualServerFields: Boolean = false,
     val discoveredOAuthIssuer: String? = null,
-    val isDiscovering: Boolean = false,
-    val isTestingConnection: Boolean = false,
-    val isConnecting: Boolean = false,
+    val activeOp: AccountSetupOp? = null,
     val connectionTestMessage: String? = null,
     val connectionTestText: LocalizedText? = null,
     val pendingSignInRequest: SignInRequest? = null,
     val error: String? = null,
     val errorText: LocalizedText? = null,
     val addedAccount: Account? = null,
-)
+) {
+    val isBusy: Boolean get() = activeOp != null
+    val isDiscovering: Boolean get() = activeOp == AccountSetupOp.DISCOVERING
+    val isTestingConnection: Boolean get() = activeOp == AccountSetupOp.TESTING
+    val isConnecting: Boolean get() = activeOp == AccountSetupOp.CONNECTING
+}
 
 class AddAccountViewModel(
     private val mailRepository: MailRepository,
@@ -290,8 +304,9 @@ class AddAccountViewModel(
      * and probes for server-side OAuth support.
      */
     fun discoverServers() {
+        if (_uiState.value.isBusy) return
         val email = _uiState.value.email.trim()
-        if (!isValidEmail(email)) {
+        if (!isValidEmailAddress(email)) {
             _uiState.update {
                 it.copy(
                     error = "Enter a valid email address first.",
@@ -303,23 +318,23 @@ class AddAccountViewModel(
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
-                    isDiscovering = true,
+                    activeOp = AccountSetupOp.DISCOVERING,
                     error = null,
                     errorText = null,
                     connectionTestMessage = null,
                     connectionTestText = null,
                 )
             }
-            runCatching {
+            runSuspendCatching {
                 val config = mailRepository.discover(email)
-                val oauthIssuer = runCatching {
+                val oauthIssuer = runSuspendCatching {
                     mailRepository.probeOAuth(email, config.imap)
                 }.getOrNull()
                 config to oauthIssuer
             }.onSuccess { (config, oauthIssuer) ->
                 _uiState.update { current ->
                     current.copy(
-                        isDiscovering = false,
+                        activeOp = null,
                         imapHost = config.imap.host,
                         imapPort = config.imap.port.toString(),
                         imapSecurity = config.imap.security,
@@ -345,7 +360,7 @@ class AddAccountViewModel(
                 )
                 _uiState.update {
                     it.copy(
-                        isDiscovering = false,
+                        activeOp = null,
                         showManualServerFields = true,
                         error = msg,
                         errorText = loc,
@@ -361,21 +376,25 @@ class AddAccountViewModel(
      */
     fun startOAuthSignIn() {
         val state = _uiState.value
+        if (state.isBusy) return
         val emailHint = state.email.trim().takeIf { it.isNotEmpty() }
 
         val authProvider = state.provider.oauthAuthentication
         if (authProvider != null) {
-            runCatching {
-                mailRepository.beginSignIn(authProvider, loginHint = emailHint)
-            }.onSuccess { request ->
-                _uiState.update { it.copy(pendingSignInRequest = request, error = null, errorText = null) }
-            }.onFailure { err ->
-                val (msg, loc) = friendlyError(
-                    err,
-                    "Unable to start OAuth sign-in.",
-                    R.string.account_error_oauth_start_failed,
-                )
-                _uiState.update { it.copy(error = msg, errorText = loc) }
+            viewModelScope.launch {
+                _uiState.update { it.copy(activeOp = AccountSetupOp.CONNECTING, error = null, errorText = null) }
+                runSuspendCatching {
+                    mailRepository.beginSignIn(authProvider, loginHint = emailHint)
+                }.onSuccess { request ->
+                    _uiState.update { it.copy(activeOp = null, pendingSignInRequest = request, error = null, errorText = null) }
+                }.onFailure { err ->
+                    val (msg, loc) = friendlyError(
+                        err,
+                        "Unable to start OAuth sign-in.",
+                        R.string.account_error_oauth_start_failed,
+                    )
+                    _uiState.update { it.copy(activeOp = null, error = msg, errorText = loc) }
+                }
             }
             return
         }
@@ -384,11 +403,11 @@ class AddAccountViewModel(
         if (state.discoveredOAuthIssuer != null) {
             val serverConfig = buildServerConfig(state) ?: return
             viewModelScope.launch {
-                _uiState.update { it.copy(isConnecting = true, error = null, errorText = null) }
-                runCatching {
+                _uiState.update { it.copy(activeOp = AccountSetupOp.CONNECTING, error = null, errorText = null) }
+                runSuspendCatching {
                     mailRepository.beginServerSignIn(state.email.trim(), serverConfig)
                 }.onSuccess { request ->
-                    _uiState.update { it.copy(isConnecting = false, pendingSignInRequest = request) }
+                    _uiState.update { it.copy(activeOp = null, pendingSignInRequest = request) }
                 }.onFailure { err ->
                     val (msg, loc) = friendlyError(
                         err,
@@ -397,7 +416,7 @@ class AddAccountViewModel(
                     )
                     _uiState.update {
                         it.copy(
-                            isConnecting = false,
+                            activeOp = null,
                             error = msg,
                             errorText = loc,
                         )
@@ -415,16 +434,17 @@ class AddAccountViewModel(
      * Completes an OAuth sign-in after Chrome Custom Tabs redirects back into the app.
      */
     fun completeOAuthCallback(callbackUrl: String) {
+        if (_uiState.value.isBusy) return
         val displayName = _uiState.value.displayName.trim()
         viewModelScope.launch {
-            _uiState.update { it.copy(isConnecting = true, error = null, errorText = null) }
-            runCatching {
+            _uiState.update { it.copy(activeOp = AccountSetupOp.CONNECTING, error = null, errorText = null) }
+            runSuspendCatching {
                 mailRepository.addOAuthAccount(
                     callbackUrl = callbackUrl,
                     displayName = displayName,
                 )
             }.onSuccess { account ->
-                _uiState.update { it.copy(isConnecting = false, addedAccount = account) }
+                _uiState.update { it.copy(activeOp = null, addedAccount = account) }
             }.onFailure { err ->
                 val (msg, loc) = friendlyError(
                     err,
@@ -433,7 +453,7 @@ class AddAccountViewModel(
                 )
                 _uiState.update {
                     it.copy(
-                        isConnecting = false,
+                        activeOp = null,
                         error = msg,
                         errorText = loc,
                     )
@@ -447,8 +467,9 @@ class AddAccountViewModel(
      */
     fun testConnection() {
         val state = _uiState.value
+        if (state.isBusy) return
         val email = state.email.trim()
-        if (!isValidEmail(email)) {
+        if (!isValidEmailAddress(email)) {
             _uiState.update {
                 it.copy(
                     error = "Enter a valid email address.",
@@ -462,14 +483,14 @@ class AddAccountViewModel(
         viewModelScope.launch {
             _uiState.update {
                 it.copy(
-                    isTestingConnection = true,
+                    activeOp = AccountSetupOp.TESTING,
                     error = null,
                     errorText = null,
                     connectionTestMessage = null,
                     connectionTestText = null,
                 )
             }
-            runCatching {
+            runSuspendCatching {
                 mailRepository.probeOAuth(email, servers.imap)
             }.onSuccess { issuer ->
                 val message = if (issuer != null) {
@@ -490,7 +511,7 @@ class AddAccountViewModel(
                 }
                 _uiState.update {
                     it.copy(
-                        isTestingConnection = false,
+                        activeOp = null,
                         discoveredOAuthIssuer = issuer ?: it.discoveredOAuthIssuer,
                         connectionTestMessage = message,
                         connectionTestText = localizedMessage,
@@ -504,7 +525,7 @@ class AddAccountViewModel(
                 )
                 _uiState.update {
                     it.copy(
-                        isTestingConnection = false,
+                        activeOp = null,
                         error = msg,
                         errorText = loc,
                     )
@@ -518,8 +539,9 @@ class AddAccountViewModel(
      */
     fun connectManual() {
         val state = _uiState.value
+        if (state.isBusy) return
         val email = state.email.trim()
-        if (!isValidEmail(email)) {
+        if (!isValidEmailAddress(email)) {
             _uiState.update {
                 it.copy(
                     error = "Enter a valid email address.",
@@ -558,15 +580,15 @@ class AddAccountViewModel(
         )
 
         viewModelScope.launch {
-            _uiState.update { it.copy(isConnecting = true, error = null, errorText = null) }
-            runCatching {
+            _uiState.update { it.copy(activeOp = AccountSetupOp.CONNECTING, error = null, errorText = null) }
+            runSuspendCatching {
                 mailRepository.addAccount(
                     config = config,
                     secret = normalizedPassword,
                     smtpSecret = smtpSecret,
                 )
             }.onSuccess { account ->
-                _uiState.update { it.copy(isConnecting = false, addedAccount = account) }
+                _uiState.update { it.copy(activeOp = null, addedAccount = account) }
             }.onFailure { err ->
                 val (msg, loc) = friendlyError(
                     err,
@@ -575,7 +597,7 @@ class AddAccountViewModel(
                 )
                 _uiState.update {
                     it.copy(
-                        isConnecting = false,
+                        activeOp = null,
                         error = msg,
                         errorText = loc,
                     )
@@ -659,11 +681,6 @@ class AddAccountViewModel(
         } else {
             raw
         }
-
-    private fun isValidEmail(email: String): Boolean {
-        val at = email.indexOf('@')
-        return at > 0 && at < email.lastIndex && email.indexOf('.', at) > at + 1 && !email.contains(' ')
-    }
 
     private fun friendlyError(
         error: Throwable,

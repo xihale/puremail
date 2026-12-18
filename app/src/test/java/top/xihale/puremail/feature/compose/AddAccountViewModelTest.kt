@@ -114,6 +114,7 @@ class AddAccountViewModelTest {
         vm.updateEmail("alex@gmail.com")
         vm.updateDisplayName("Alex")
         vm.startOAuthSignIn()
+        advanceUntilIdle()
 
         val request = vm.uiState.value.pendingSignInRequest
         assertNotNull(request)

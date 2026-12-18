@@ -6,11 +6,14 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import top.xihale.puremail.BuildConfig
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.core.Security
 import top.xihale.puremail.data.SecretStore
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
@@ -63,6 +66,18 @@ sealed class PushRelayResult {
         HTTP_ERROR,
         NETWORK_ERROR,
     }
+}
+
+/**
+ * Outcome of cleaning up credentials and device registration on an old relay server
+ * before disabling Push Relay or switching to a different server URL.
+ */
+data class PushRelayCleanupResult(
+    val accountsCleared: Boolean,
+    val deviceUnregistered: Boolean,
+    val failure: PushRelayResult.Failure? = null,
+) {
+    val isSuccess: Boolean get() = accountsCleared && deviceUnregistered
 }
 
 /**
@@ -208,6 +223,36 @@ class PushRelayClient(
         )
     }
 
+    /**
+     * Attempts to remove synced accounts and unregister any UnifiedPush endpoint from an old
+     * relay server before local credentials/URL are overwritten or cleared.
+     */
+    suspend fun cleanupOldServer(
+        oldServerUrl: String,
+        oldToken: String,
+        unifiedPushEndpoint: String = "",
+    ): PushRelayCleanupResult {
+        val clearRes = clearAccounts(oldServerUrl, oldToken)
+        val accountsCleared = clearRes is PushRelayResult.Success
+        var firstFailure = clearRes as? PushRelayResult.Failure
+
+        val deviceUnregistered = if (unifiedPushEndpoint.isNotBlank()) {
+            val unregRes = unregisterDevice(oldServerUrl, oldToken, unifiedPushEndpoint)
+            if (unregRes is PushRelayResult.Failure && firstFailure == null) {
+                firstFailure = unregRes
+            }
+            unregRes is PushRelayResult.Success
+        } else {
+            true
+        }
+
+        return PushRelayCleanupResult(
+            accountsCleared = accountsCleared,
+            deviceUnregistered = deviceUnregistered,
+            failure = firstFailure,
+        )
+    }
+
     private fun executeRequest(
         method: String,
         urlString: String,
@@ -239,19 +284,19 @@ class PushRelayClient(
 
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText().take(2048) }.orEmpty()
+            val body = stream?.use { readBoundedUtf8(it, MAX_RESPONSE_BYTES) }.orEmpty()
 
             when {
                 code in 200..299 -> PushRelayResult.Success(statusCode = code, body = body)
                 code == 401 || code == 403 -> PushRelayResult.Failure(
                     reason = PushRelayResult.FailureReason.UNAUTHORIZED,
                     statusCode = code,
-                    detail = body.ifBlank { "HTTP $code" },
+                    detail = body.take(MAX_ERROR_DETAIL_CHARS).ifBlank { "HTTP $code" },
                 )
                 else -> PushRelayResult.Failure(
                     reason = PushRelayResult.FailureReason.HTTP_ERROR,
                     statusCode = code,
-                    detail = body.ifBlank { "HTTP $code" },
+                    detail = body.take(MAX_ERROR_DETAIL_CHARS).ifBlank { "HTTP $code" },
                 )
             }
         } catch (e: IOException) {
@@ -271,16 +316,40 @@ class PushRelayClient(
 
     companion object {
         private const val DEFAULT_TIMEOUT_MS = 8_000
+        internal const val MAX_RESPONSE_BYTES = 64 * 1024
+        private const val MAX_ERROR_DETAIL_CHARS = 2048
         private val LOCAL_DEV_HOSTS = setOf("localhost", "127.0.0.1", "10.0.2.2", "::1", "[::1]")
         private val lenientJson = Json { ignoreUnknownKeys = true; isLenient = true }
 
         /**
+         * Reads at most [maxBytes] from [stream] and decodes as UTF-8 to prevent OOM DoS from
+         * oversized responses returned by a malicious or misconfigured relay.
+         */
+        internal fun readBoundedUtf8(stream: InputStream, maxBytes: Int = MAX_RESPONSE_BYTES): String {
+            if (maxBytes <= 0) return ""
+            val out = ByteArrayOutputStream(minOf(maxBytes, 4096))
+            val buffer = ByteArray(4096)
+            var remaining = maxBytes
+            while (remaining > 0) {
+                val read = stream.read(buffer, 0, minOf(buffer.size, remaining))
+                if (read <= 0) break
+                out.write(buffer, 0, read)
+                remaining -= read
+            }
+            return out.toString(Charsets.UTF_8.name())
+        }
+
+        /**
          * Validates and normalizes a push relay base URL (stripping trailing slashes).
          *
-         * Returns `null` if the URL is malformed, missing a host, or uses plain `http://` for a
-         * non-local host.
+         * Returns `null` if the URL is malformed, missing a host, contains userinfo/query/fragment,
+         * or uses plain `http://` (cleartext `http://` for local loopback/emulator hosts is ONLY
+         * permitted when [allowLocalHttp] is true, which defaults to [BuildConfig.DEBUG]).
          */
-        fun validateServerUrl(rawUrl: String): String? {
+        fun validateServerUrl(
+            rawUrl: String,
+            allowLocalHttp: Boolean = BuildConfig.DEBUG,
+        ): String? {
             val trimmed = rawUrl.trim().trimEnd('/')
             if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return null
             val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
@@ -288,10 +357,11 @@ class PushRelayClient(
             val host = uri.host?.lowercase()?.takeIf { it.isNotBlank() } ?: return null
             val allowedScheme = when (scheme) {
                 "https" -> true
-                "http" -> host in LOCAL_DEV_HOSTS
+                "http" -> allowLocalHttp && host in LOCAL_DEV_HOSTS
                 else -> false
             }
             if (!allowedScheme) return null
+            if (!uri.rawUserInfo.isNullOrEmpty()) return null
             if (!uri.rawQuery.isNullOrEmpty() || !uri.rawFragment.isNullOrEmpty()) return null
             return trimmed
         }
@@ -306,14 +376,17 @@ class PushRelayClient(
         }
 
         /**
-         * Builds [PushRelayAccountPayload] entries for all password-based IMAP accounts that have
-         * a stored credential in [secretStore].
+         * Builds [PushRelayAccountPayload] entries ONLY for password-based IMAP accounts that are
+         * explicitly included in [optedInAccountIds] and have a stored credential in [secretStore].
          */
         fun buildAccountPayloads(
             accounts: List<Account>,
             secretStore: SecretStore,
+            optedInAccountIds: Set<String>,
         ): List<PushRelayAccountPayload> {
+            if (optedInAccountIds.isEmpty()) return emptyList()
             return accounts.mapNotNull { account ->
+                if (account.id !in optedInAccountIds) return@mapNotNull null
                 if (account.authentication != Authentication.PASSWORD) return@mapNotNull null
                 val password = secretStore.getAccountSecret(account.id)?.takeIf { it.isNotBlank() }
                     ?: return@mapNotNull null

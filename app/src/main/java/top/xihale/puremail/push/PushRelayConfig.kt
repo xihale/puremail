@@ -24,4 +24,5 @@ data class PushRelayConfig(
     val serverUrl: String = "",
     val mode: PushTransportMode = PushTransportMode.UNIFIED_PUSH,
     val unifiedPushEndpoint: String = "",
+    val syncedAccountIds: Set<String> = emptySet(),
 )

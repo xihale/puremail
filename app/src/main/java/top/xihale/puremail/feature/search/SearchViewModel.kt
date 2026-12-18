@@ -12,6 +12,7 @@ import top.xihale.puremail.core.SearchHit
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.util.runSuspendCatching
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -87,9 +88,7 @@ class SearchViewModel(
         val raw = query.trim()
         if (raw.isEmpty()) return
         _uiState.update { state ->
-            val updatedRecent = (listOf(raw) + state.recentQueries.filterNot { it.equals(raw, ignoreCase = true) })
-                .take(8)
-            state.copy(recentQueries = updatedRecent)
+            state.copy(recentQueries = prependRecentQuery(state.recentQueries, raw))
         }
     }
 
@@ -107,13 +106,12 @@ class SearchViewModel(
     private suspend fun executeSearch(query: String, recordRecent: Boolean) {
         _uiState.update { it.copy(isSearching = true, errorMessage = null, errorMessageResId = null) }
         val mailboxIds = _uiState.value.scopeToMailboxId?.let { listOf(it) } ?: emptyList()
-        runCatching {
+        runSuspendCatching {
             mailRepository.search(query = query, limit = 50, mailboxIds = mailboxIds)
         }.onSuccess { hits ->
             _uiState.update { state ->
                 val updatedRecent = if (recordRecent) {
-                    (listOf(query) + state.recentQueries.filterNot { it.equals(query, ignoreCase = true) })
-                        .take(8)
+                    prependRecentQuery(state.recentQueries, query)
                 } else {
                     state.recentQueries
                 }
@@ -133,6 +131,9 @@ class SearchViewModel(
             }
         }
     }
+
+    private fun prependRecentQuery(existing: List<String>, query: String): List<String> =
+        (listOf(query) + existing.filterNot { it.equals(query, ignoreCase = true) }).take(8)
 
     class Factory(
         private val mailRepository: MailRepository,

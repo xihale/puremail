@@ -1,7 +1,13 @@
 package top.xihale.puremail.navigation
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -11,10 +17,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
-import top.xihale.puremail.R
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -48,9 +56,10 @@ import top.xihale.puremail.feature.settings.ReadingSettingsScreen
 import top.xihale.puremail.feature.settings.SecuritySettingsScreen
 import top.xihale.puremail.feature.settings.ServersSettingsScreen
 import top.xihale.puremail.feature.settings.SettingsScreen
+import top.xihale.puremail.feature.settings.SettingsViewModel
+import top.xihale.puremail.feature.settings.StorageSettingsScreen
 import top.xihale.puremail.feature.thread.MessageFileScreen
 import top.xihale.puremail.feature.thread.ThreadScreen
-import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
 import kotlinx.serialization.Serializable
 
 /**
@@ -145,6 +154,9 @@ sealed interface Route {
     data object SettingsSecurity : Route
 
     @Serializable
+    data object SettingsStorage : Route
+
+    @Serializable
     data object SettingsAbout : Route
 }
 
@@ -158,6 +170,65 @@ sealed interface AppLaunchAction {
     data class OpenMessageFile(val filePath: String) : AppLaunchAction
     data class OpenSearch(val mailboxId: String? = null) : AppLaunchAction
     data object OpenInbox : AppLaunchAction
+}
+
+private enum class NavMotionFamily {
+    SharedAxisX,
+    FadeThrough,
+    ModalRise,
+}
+
+private fun NavDestination.motionFamily(): NavMotionFamily = when {
+    hasRoute<Route.Search>() -> NavMotionFamily.FadeThrough
+    hasRoute<Route.Compose>() ||
+        hasRoute<Route.Attachment>() ||
+        hasRoute<Route.MessageFile>() -> NavMotionFamily.ModalRise
+    else -> NavMotionFamily.SharedAxisX
+}
+
+private fun resolveEnterTransition(
+    target: NavDestination,
+    reduceMotion: Boolean,
+    motionScheme: MotionScheme,
+): EnterTransition = when (target.motionFamily()) {
+    NavMotionFamily.FadeThrough -> NavTransitions.fadeThroughEnter(reduceMotion, motionScheme)
+    NavMotionFamily.ModalRise -> NavTransitions.modalRiseEnter(reduceMotion, motionScheme)
+    NavMotionFamily.SharedAxisX -> NavTransitions.sharedAxisXEnter(reduceMotion, motionScheme)
+}
+
+private fun resolveExitTransition(
+    initial: NavDestination,
+    target: NavDestination,
+    reduceMotion: Boolean,
+    motionScheme: MotionScheme,
+): ExitTransition = when (target.motionFamily()) {
+    NavMotionFamily.FadeThrough -> NavTransitions.fadeThroughExit(reduceMotion, motionScheme)
+    NavMotionFamily.ModalRise -> if (initial.motionFamily() == NavMotionFamily.ModalRise) {
+        NavTransitions.modalForwardExit(reduceMotion, motionScheme)
+    } else {
+        NavTransitions.modalBackgroundExit(reduceMotion, motionScheme)
+    }
+    NavMotionFamily.SharedAxisX -> NavTransitions.sharedAxisXExit(reduceMotion, motionScheme)
+}
+
+private fun resolvePopEnterTransition(
+    initial: NavDestination,
+    reduceMotion: Boolean,
+    motionScheme: MotionScheme,
+): EnterTransition = when (initial.motionFamily()) {
+    NavMotionFamily.FadeThrough -> NavTransitions.fadeThroughPopEnter(reduceMotion, motionScheme)
+    NavMotionFamily.ModalRise -> NavTransitions.modalBackgroundEnter(reduceMotion, motionScheme)
+    NavMotionFamily.SharedAxisX -> NavTransitions.sharedAxisXPopEnter(reduceMotion, motionScheme)
+}
+
+private fun resolvePopExitTransition(
+    initial: NavDestination,
+    reduceMotion: Boolean,
+    motionScheme: MotionScheme,
+): ExitTransition = when (initial.motionFamily()) {
+    NavMotionFamily.FadeThrough -> NavTransitions.fadeThroughPopExit(reduceMotion, motionScheme)
+    NavMotionFamily.ModalRise -> NavTransitions.modalRisePopExit(reduceMotion, motionScheme)
+    NavMotionFamily.SharedAxisX -> NavTransitions.sharedAxisXPopExit(reduceMotion, motionScheme)
 }
 
 /**
@@ -174,18 +245,20 @@ fun PureMailNavGraph(
     modifier: Modifier = Modifier,
     secretStore: SecretStore? = null,
 ) {
-    val appContext = LocalContext.current.applicationContext
-    val resolvedSecretStore = remember(secretStore, appContext) {
-        secretStore
-            ?: (appContext as? PureMailApp)?.container?.secretStore
-            ?: AndroidKeystoreSecretStore(appContext)
+    val resolvedSecretStore = secretStore ?: run {
+        val appContext = LocalContext.current.applicationContext
+        remember(appContext) {
+            (appContext as? PureMailApp)?.container?.secretStore
+                ?: AndroidKeystoreSecretStore(appContext)
+        }
     }
     val isBooted by mailRepository.isBooted.collectAsStateWithLifecycle()
 
     if (!isBooted) {
-        FullScreenExpressiveLoading(
-            message = stringResource(R.string.common_starting_app),
-            modifier = modifier,
+        Box(
+            modifier = modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface),
         )
         return
     }
@@ -281,10 +354,23 @@ fun PureMailNavGraph(
     NavHost(
         navController = navController,
         startDestination = startDestination,
-        enterTransition = { NavTransitions.sharedAxisXEnter(reduceMotion, motionScheme) },
-        exitTransition = { NavTransitions.sharedAxisXExit(reduceMotion, motionScheme) },
-        popEnterTransition = { NavTransitions.sharedAxisXPopEnter(reduceMotion, motionScheme) },
-        popExitTransition = { NavTransitions.sharedAxisXPopExit(reduceMotion, motionScheme) },
+        enterTransition = {
+            resolveEnterTransition(targetState.destination, reduceMotion, motionScheme)
+        },
+        exitTransition = {
+            resolveExitTransition(
+                initial = initialState.destination,
+                target = targetState.destination,
+                reduceMotion = reduceMotion,
+                motionScheme = motionScheme,
+            )
+        },
+        popEnterTransition = {
+            resolvePopEnterTransition(initialState.destination, reduceMotion, motionScheme)
+        },
+        popExitTransition = {
+            resolvePopExitTransition(initialState.destination, reduceMotion, motionScheme)
+        },
         modifier = modifier,
     ) {
         composable<Route.Onboarding> {
@@ -320,26 +406,7 @@ fun PureMailNavGraph(
             )
         }
 
-        composable<Route.Mailbox>(
-            exitTransition = {
-                when {
-                    targetState.destination.hasRoute<Route.Search>() ->
-                        NavTransitions.fadeThroughExit(reduceMotion, motionScheme)
-                    targetState.destination.hasRoute<Route.Compose>() ->
-                        NavTransitions.modalRiseBackgroundExit(reduceMotion, motionScheme)
-                    else -> NavTransitions.sharedAxisXExit(reduceMotion, motionScheme)
-                }
-            },
-            popEnterTransition = {
-                when {
-                    initialState.destination.hasRoute<Route.Search>() ->
-                        NavTransitions.fadeThroughPopEnter(reduceMotion, motionScheme)
-                    initialState.destination.hasRoute<Route.Compose>() ->
-                        NavTransitions.modalRiseBackgroundPopEnter(reduceMotion, motionScheme)
-                    else -> NavTransitions.sharedAxisXPopEnter(reduceMotion, motionScheme)
-                }
-            },
-        ) {
+        composable<Route.Mailbox> {
             MailboxScreen(
                 mailRepository = mailRepository,
                 settingsRepository = settingsRepository,
@@ -362,27 +429,43 @@ fun PureMailNavGraph(
                 onOpenSettings = {
                     navController.navigate(Route.Settings)
                 },
+                onReply = { threadId, mailboxId, emailId, replyAll ->
+                    pendingComposePrefill = null
+                    navController.navigate(
+                        Route.Compose(
+                            mode = if (replyAll) ComposeMode.REPLY_ALL.name else ComposeMode.REPLY.name,
+                            replyToEmailId = emailId,
+                            threadId = threadId,
+                            mailboxId = mailboxId,
+                        ),
+                    )
+                },
+                onForward = { threadId, mailboxId, emailId ->
+                    pendingComposePrefill = null
+                    navController.navigate(
+                        Route.Compose(
+                            mode = ComposeMode.FORWARD.name,
+                            replyToEmailId = emailId,
+                            threadId = threadId,
+                            mailboxId = mailboxId,
+                        ),
+                    )
+                },
+                onOpenAttachment = { emailId, attachment ->
+                    navController.navigate(
+                        Route.Attachment(
+                            emailId = emailId,
+                            attachmentIndex = attachment.index,
+                            filename = attachment.filename,
+                            mimeType = attachment.mimeType,
+                            sizeBytes = attachment.size,
+                        ),
+                    )
+                },
             )
         }
 
-        composable<Route.Search>(
-            enterTransition = { NavTransitions.fadeThroughEnter(reduceMotion, motionScheme) },
-            exitTransition = {
-                if (targetState.destination.hasRoute<Route.Thread>()) {
-                    NavTransitions.sharedAxisXExit(reduceMotion, motionScheme)
-                } else {
-                    NavTransitions.fadeThroughExit(reduceMotion, motionScheme)
-                }
-            },
-            popEnterTransition = {
-                if (initialState.destination.hasRoute<Route.Thread>()) {
-                    NavTransitions.sharedAxisXPopEnter(reduceMotion, motionScheme)
-                } else {
-                    NavTransitions.fadeThroughPopEnter(reduceMotion, motionScheme)
-                }
-            },
-            popExitTransition = { NavTransitions.fadeThroughPopExit(reduceMotion, motionScheme) },
-        ) { entry ->
+        composable<Route.Search> { entry ->
             val route = entry.toRoute<Route.Search>()
             SearchScreen(
                 mailRepository = mailRepository,
@@ -395,22 +478,7 @@ fun PureMailNavGraph(
             )
         }
 
-        composable<Route.Thread>(
-            exitTransition = {
-                if (targetState.destination.hasRoute<Route.Compose>()) {
-                    NavTransitions.modalRiseBackgroundExit(reduceMotion, motionScheme)
-                } else {
-                    NavTransitions.sharedAxisXExit(reduceMotion, motionScheme)
-                }
-            },
-            popEnterTransition = {
-                if (initialState.destination.hasRoute<Route.Compose>()) {
-                    NavTransitions.modalRiseBackgroundPopEnter(reduceMotion, motionScheme)
-                } else {
-                    NavTransitions.sharedAxisXPopEnter(reduceMotion, motionScheme)
-                }
-            },
-        ) { entry ->
+        composable<Route.Thread> { entry ->
             val route = entry.toRoute<Route.Thread>()
             ThreadScreen(
                 mailRepository = mailRepository,
@@ -489,18 +557,14 @@ fun PureMailNavGraph(
             )
         }
 
-        composable<Route.Compose>(
-            enterTransition = { NavTransitions.modalRiseEnter(reduceMotion, motionScheme) },
-            exitTransition = { NavTransitions.modalRisePopExit(reduceMotion, motionScheme) },
-            popEnterTransition = { NavTransitions.modalRiseEnter(reduceMotion, motionScheme) },
-            popExitTransition = { NavTransitions.modalRisePopExit(reduceMotion, motionScheme) },
-        ) { entry ->
+        composable<Route.Compose> { entry ->
             val route = entry.toRoute<Route.Compose>()
             val mode = runCatching { ComposeMode.valueOf(route.mode) }.getOrDefault(ComposeMode.NEW)
-            val richPrefill = remember(route) {
-                val captured = pendingComposePrefill
-                pendingComposePrefill = null
-                captured
+            val richPrefill = remember(entry.id) { pendingComposePrefill }
+            LaunchedEffect(entry.id, richPrefill) {
+                if (richPrefill != null && pendingComposePrefill === richPrefill) {
+                    pendingComposePrefill = null
+                }
             }
             val initialParams = richPrefill ?: ComposeInitialParams(
                 mode = mode,
@@ -521,7 +585,13 @@ fun PureMailNavGraph(
             )
         }
 
-        composable<Route.Settings> {
+        composable<Route.Settings> { entry ->
+            val settingsViewModel = rememberSharedSettingsViewModel(
+                navController = navController,
+                currentEntry = entry,
+                mailRepository = mailRepository,
+                settingsRepository = settingsRepository,
+            )
             SettingsScreen(
                 mailRepository = mailRepository,
                 settingsRepository = settingsRepository,
@@ -534,11 +604,19 @@ fun PureMailNavGraph(
                 onOpenAccessibility = { navController.navigate(Route.SettingsAccessibility) },
                 onOpenBackup = { navController.navigate(Route.SettingsBackup()) },
                 onOpenSecurity = { navController.navigate(Route.SettingsSecurity) },
+                onOpenStorage = { navController.navigate(Route.SettingsStorage) },
                 onOpenAbout = { navController.navigate(Route.SettingsAbout) },
+                viewModel = settingsViewModel,
             )
         }
 
-        composable<Route.SettingsAccounts> {
+        composable<Route.SettingsAccounts> { entry ->
+            val settingsViewModel = rememberSharedSettingsViewModel(
+                navController = navController,
+                currentEntry = entry,
+                mailRepository = mailRepository,
+                settingsRepository = settingsRepository,
+            )
             AccountsSettingsScreen(
                 mailRepository = mailRepository,
                 settingsRepository = settingsRepository,
@@ -549,11 +627,18 @@ fun PureMailNavGraph(
                 onAddAccount = {
                     navController.navigate(Route.AddAccount(EmailProvider.GOOGLE.name))
                 },
+                viewModel = settingsViewModel,
             )
         }
 
         composable<Route.SettingsAccountDetail> { entry ->
             val route = entry.toRoute<Route.SettingsAccountDetail>()
+            val settingsViewModel = rememberSharedSettingsViewModel(
+                navController = navController,
+                currentEntry = entry,
+                mailRepository = mailRepository,
+                settingsRepository = settingsRepository,
+            )
             val matchingReauthUrl = pendingReauthCallback
                 ?.takeIf { it.first == route.accountId }
                 ?.second
@@ -567,51 +652,87 @@ fun PureMailNavGraph(
                 reauthCallbackUrl = matchingReauthUrl,
                 onReauthStarted = { id -> pendingReauthAccountId = id },
                 onReauthCallbackConsumed = { pendingReauthCallback = null },
+                viewModel = settingsViewModel,
             )
         }
 
         composable<Route.SettingsIdentity> { entry ->
             val route = entry.toRoute<Route.SettingsIdentity>()
+            val settingsViewModel = rememberSharedSettingsViewModel(
+                navController = navController,
+                currentEntry = entry,
+                mailRepository = mailRepository,
+                settingsRepository = settingsRepository,
+            )
             IdentitySettingsScreen(
                 accountId = route.accountId,
                 mailRepository = mailRepository,
                 settingsRepository = settingsRepository,
                 onNavigateBack = { navController.popBackStack() },
+                viewModel = settingsViewModel,
             )
         }
 
         composable<Route.SettingsServers> { entry ->
             val route = entry.toRoute<Route.SettingsServers>()
+            val settingsViewModel = rememberSharedSettingsViewModel(
+                navController = navController,
+                currentEntry = entry,
+                mailRepository = mailRepository,
+                settingsRepository = settingsRepository,
+            )
             ServersSettingsScreen(
                 accountId = route.accountId,
                 mailRepository = mailRepository,
                 settingsRepository = settingsRepository,
                 onNavigateBack = { navController.popBackStack() },
+                viewModel = settingsViewModel,
             )
         }
 
-        composable<Route.SettingsAppearance> {
+        composable<Route.SettingsAppearance> { entry ->
+            val settingsViewModel = rememberSharedSettingsViewModel(
+                navController = navController,
+                currentEntry = entry,
+                mailRepository = mailRepository,
+                settingsRepository = settingsRepository,
+            )
             AppearanceSettingsScreen(
                 mailRepository = mailRepository,
                 settingsRepository = settingsRepository,
                 onNavigateBack = { navController.popBackStack() },
+                viewModel = settingsViewModel,
             )
         }
 
-        composable<Route.SettingsReading> {
+        composable<Route.SettingsReading> { entry ->
+            val settingsViewModel = rememberSharedSettingsViewModel(
+                navController = navController,
+                currentEntry = entry,
+                mailRepository = mailRepository,
+                settingsRepository = settingsRepository,
+            )
             ReadingSettingsScreen(
                 mailRepository = mailRepository,
                 settingsRepository = settingsRepository,
                 onNavigateBack = { navController.popBackStack() },
+                viewModel = settingsViewModel,
             )
         }
 
-        composable<Route.SettingsNotifications> {
+        composable<Route.SettingsNotifications> { entry ->
+            val settingsViewModel = rememberSharedSettingsViewModel(
+                navController = navController,
+                currentEntry = entry,
+                mailRepository = mailRepository,
+                settingsRepository = settingsRepository,
+            )
             NotificationsSettingsScreen(
                 mailRepository = mailRepository,
                 settingsRepository = settingsRepository,
                 onNavigateBack = { navController.popBackStack() },
                 onOpenPushRelay = { navController.navigate(Route.SettingsPushRelay) },
+                viewModel = settingsViewModel,
             )
         }
 
@@ -624,11 +745,18 @@ fun PureMailNavGraph(
             )
         }
 
-        composable<Route.SettingsAccessibility> {
+        composable<Route.SettingsAccessibility> { entry ->
+            val settingsViewModel = rememberSharedSettingsViewModel(
+                navController = navController,
+                currentEntry = entry,
+                mailRepository = mailRepository,
+                settingsRepository = settingsRepository,
+            )
             AccessibilitySettingsScreen(
                 mailRepository = mailRepository,
                 settingsRepository = settingsRepository,
                 onNavigateBack = { navController.popBackStack() },
+                viewModel = settingsViewModel,
             )
         }
 
@@ -656,11 +784,33 @@ fun PureMailNavGraph(
             )
         }
 
-        composable<Route.SettingsSecurity> {
+        composable<Route.SettingsSecurity> { entry ->
+            val settingsViewModel = rememberSharedSettingsViewModel(
+                navController = navController,
+                currentEntry = entry,
+                mailRepository = mailRepository,
+                settingsRepository = settingsRepository,
+            )
             SecuritySettingsScreen(
                 mailRepository = mailRepository,
                 settingsRepository = settingsRepository,
                 onNavigateBack = { navController.popBackStack() },
+                viewModel = settingsViewModel,
+            )
+        }
+
+        composable<Route.SettingsStorage> { entry ->
+            val settingsViewModel = rememberSharedSettingsViewModel(
+                navController = navController,
+                currentEntry = entry,
+                mailRepository = mailRepository,
+                settingsRepository = settingsRepository,
+            )
+            StorageSettingsScreen(
+                mailRepository = mailRepository,
+                settingsRepository = settingsRepository,
+                onNavigateBack = { navController.popBackStack() },
+                viewModel = settingsViewModel,
             )
         }
 
@@ -670,4 +820,21 @@ fun PureMailNavGraph(
             )
         }
     }
+}
+
+@Composable
+private fun rememberSharedSettingsViewModel(
+    navController: NavHostController,
+    currentEntry: NavBackStackEntry,
+    mailRepository: MailRepository,
+    settingsRepository: SettingsRepository,
+): SettingsViewModel {
+    val owner = remember(currentEntry) {
+        runCatching { navController.getBackStackEntry<Route.Settings>() }
+            .getOrDefault(currentEntry)
+    }
+    return viewModel(
+        viewModelStoreOwner = owner,
+        factory = SettingsViewModel.factory(mailRepository, settingsRepository),
+    )
 }

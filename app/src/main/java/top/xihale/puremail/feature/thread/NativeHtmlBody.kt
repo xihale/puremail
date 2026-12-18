@@ -5,11 +5,13 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -128,7 +130,14 @@ internal fun SuspiciousLinkDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Suspicious link") },
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = thingsDialogContainerColor(),
+        title = {
+            Text(
+                text = "Suspicious link",
+                style = MaterialTheme.typography.headlineSmall,
+            )
+        },
         text = {
             Text(
                 text = buildString {
@@ -145,12 +154,12 @@ internal fun SuspiciousLinkDialog(
             )
         },
         confirmButton = {
-            TextButton(onClick = onConfirm) {
+            TextButton(onClick = onConfirm, shape = CircleShape) {
                 Text("Open anyway")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, shape = CircleShape) {
                 Text("Cancel")
             }
         },

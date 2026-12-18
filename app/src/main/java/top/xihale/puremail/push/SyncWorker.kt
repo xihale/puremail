@@ -19,6 +19,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import top.xihale.puremail.PureMailApp
 import top.xihale.puremail.core.NewMessage
+import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.util.runSuspendCatching
 import top.xihale.puremail.widget.PureMailWidgetUpdater
 import java.util.concurrent.TimeUnit
 
@@ -35,10 +38,10 @@ class SyncWorker(
         val app = applicationContext as? PureMailApp ?: return Result.failure()
         val container = app.container
         return syncMutex.withLock {
-            runCatching {
+            runSuspendCatching {
                 val startMs = System.currentTimeMillis()
                 if (!container.mailRepository.isBooted.value) {
-                    container.mailRepository.boot()
+                    container.mailRepository.boot(prefetchUi = false)
                 }
                 val newMessages = container.mailRepository.checkNewMail(budgetMs = 15_000)
                 val elapsedMs = System.currentTimeMillis() - startMs
@@ -120,11 +123,68 @@ class SyncWorker(
 }
 
 class SyncScheduler(private val context: Context) {
+    private val appContext: Context = context.applicationContext
+
     private val workManager: WorkManager
-        get() = WorkManager.getInstance(context.applicationContext)
+        get() = WorkManager.getInstance(appContext)
+
+    /**
+     * Single source of truth for background mail delivery mode.
+     * Ensures at most one active wakeup mechanism is scheduled so Doze/battery aren't drained:
+     * - Notifications disabled -> stop FGS, disable IDLE watch, cancel periodic sync.
+     * - UnifiedPush / PushRelay active -> stop FGS, disable IDLE watch, 6h safety fallback only.
+     * - Instant Push (IMAP IDLE FGS) -> sync PushPreferences, start FGS, enable IDLE watch, cancel periodic sync.
+     * - Polling mode -> stop FGS, disable IDLE watch, 30m battery-friendly periodic sync.
+     */
+    fun reconcile(
+        settings: UserSettings,
+        mailRepository: MailRepository? = null,
+    ) {
+        PushAlarmReceiver.cancel(appContext)
+
+        if (!settings.notificationsEnabled) {
+            PushPreferences.setEnabled(appContext, false)
+            PushService.stop(appContext)
+            mailRepository?.setBackgroundWatch(false)
+            cancelPeriodicSync()
+            return
+        }
+
+        val pushRelayActive = settings.pushRelayEnabled && settings.unifiedPushEndpoint.isNotBlank()
+        when {
+            pushRelayActive -> {
+                PushPreferences.setEnabled(appContext, false)
+                PushService.stop(appContext)
+                mailRepository?.setBackgroundWatch(false)
+                schedulePeriodicSync(
+                    intervalMinutes = PUSH_RELAY_FALLBACK_INTERVAL_MINUTES,
+                    forceUpdate = true,
+                )
+            }
+            settings.pushEnabled -> {
+                PushPreferences.setEnabled(appContext, true)
+                try {
+                    PushService.start(appContext)
+                } catch (_: IllegalStateException) {
+                    PushService.notifyStopped(appContext)
+                }
+                mailRepository?.setBackgroundWatch(true)
+                cancelPeriodicSync()
+            }
+            else -> {
+                PushPreferences.setEnabled(appContext, false)
+                PushService.stop(appContext)
+                mailRepository?.setBackgroundWatch(false)
+                schedulePeriodicSync(
+                    intervalMinutes = DEFAULT_POLLING_INTERVAL_MINUTES,
+                    forceUpdate = true,
+                )
+            }
+        }
+    }
 
     fun schedulePeriodicSync(
-        intervalMinutes: Long = 15L,
+        intervalMinutes: Long = DEFAULT_POLLING_INTERVAL_MINUTES,
         forceUpdate: Boolean = false,
     ) {
         val constraints = Constraints.Builder()
@@ -172,5 +232,21 @@ class SyncScheduler(private val context: Context) {
             ExistingWorkPolicy.APPEND_OR_REPLACE,
             request,
         )
+    }
+
+    companion object {
+        const val DEFAULT_POLLING_INTERVAL_MINUTES = 30L
+        const val PUSH_RELAY_FALLBACK_INTERVAL_MINUTES = 360L
+
+        fun reconcile(
+            context: Context,
+            settings: UserSettings,
+            mailRepository: MailRepository? = null,
+        ) {
+            SyncScheduler(context.applicationContext).reconcile(
+                settings = settings,
+                mailRepository = mailRepository,
+            )
+        }
     }
 }

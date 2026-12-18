@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import top.xihale.puremail.R
+import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.PureMailSealBadge
 
@@ -88,6 +89,7 @@ fun AppLockOverlay(
                     PureMailSealBadge(
                         badgeSize = 84.dp,
                         logoSize = 62.dp,
+                        animate = !LocalReduceMotion.current,
                     )
                     Surface(
                         shape = CircleShape,

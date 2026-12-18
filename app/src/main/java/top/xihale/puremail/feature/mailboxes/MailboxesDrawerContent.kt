@@ -1,5 +1,6 @@
 package top.xihale.puremail.feature.mailboxes
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
@@ -17,7 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -46,12 +46,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -65,13 +67,12 @@ import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.theme.OpenMailboxSpacing
-import top.xihale.puremail.theme.accountColorFromArgb
+import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.EditorialHairline
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
-import top.xihale.puremail.ui.components.ProviderEmblemBadge
 import top.xihale.puremail.ui.components.PureMailLogo
 import top.xihale.puremail.ui.components.StationeryInputShape
-import top.xihale.puremail.ui.components.providerIconResForHostOrEmail
+import top.xihale.puremail.ui.motion.PureMailMotion
 
 /**
  * Material 3 Expressive Navigation Drawer listing Unified Inbox, collapsible
@@ -93,6 +94,8 @@ fun MailboxesDrawerContent(
     onAddAccount: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    accountAvatars: Map<String, String> = emptyMap(),
+    isDrawerVisible: Boolean = true,
 ) {
     val unifiedUnreadCount = remember(mailboxes) {
         mailboxes
@@ -121,6 +124,7 @@ fun MailboxesDrawerContent(
         Column(modifier = Modifier.fillMaxHeight()) {
             DrawerHeader(
                 syncStates = syncStates,
+                animateSyncIndicator = isDrawerVisible,
                 modifier = Modifier.padding(
                     start = OpenMailboxSpacing.lg,
                     end = OpenMailboxSpacing.lg,
@@ -173,6 +177,7 @@ fun MailboxesDrawerContent(
                     item(key = "acc_header_${account.id}", contentType = "account_header") {
                         AccountSectionHeader(
                             account = account,
+                            avatarUrl = accountAvatars[account.id],
                             isCollapsed = isCollapsed,
                             onToggle = { onToggleAccountCollapsed(account.id) },
                         )
@@ -190,33 +195,31 @@ fun MailboxesDrawerContent(
                         }
                     }
 
-                    if (!isCollapsed) {
-                        items(
-                            items = accountMailboxes,
-                            key = { "mb_${it.id}" },
-                            contentType = { "mailbox" },
-                        ) { mailbox ->
-                            val indentDp = (mailbox.depth.coerceIn(0, 3) * 16).dp
-                            val isSelected = selectedScope is ThreadScope.Mailbox &&
-                                selectedScope.mailboxId == mailbox.id
-                            DrawerRowItem(
-                                label = mailboxDisplayName(mailbox),
-                                icon = mailboxIconFor(mailbox.role),
-                                selected = isSelected,
-                                unreadCount = mailbox.unreadCount,
-                                onClick = {
-                                    if (mailbox.selectable) {
-                                        onSelectScope(ThreadScope.Mailbox(mailbox.id))
-                                    }
-                                },
-                                modifier = Modifier
-                                    .padding(start = indentDp)
-                                    .animateItem(
-                                        fadeInSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-                                        placementSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-                                        fadeOutSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-                                    ),
-                            )
+                    item(key = "acc_mailboxes_${account.id}", contentType = "account_mailboxes") {
+                        AnimatedVisibility(
+                            visible = !isCollapsed,
+                            enter = PureMailMotion.expandEnter(),
+                            exit = PureMailMotion.shrinkExit(),
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                accountMailboxes.forEach { mailbox ->
+                                    val indentDp = (mailbox.depth.coerceIn(0, 3) * 16).dp
+                                    val isSelected = selectedScope is ThreadScope.Mailbox &&
+                                        selectedScope.mailboxId == mailbox.id
+                                    DrawerRowItem(
+                                        label = mailboxDisplayName(mailbox),
+                                        icon = mailboxIconFor(mailbox.role),
+                                        selected = isSelected,
+                                        unreadCount = mailbox.unreadCount,
+                                        onClick = {
+                                            if (mailbox.selectable) {
+                                                onSelectScope(ThreadScope.Mailbox(mailbox.id))
+                                            }
+                                        },
+                                        modifier = Modifier.padding(start = indentDp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -250,6 +253,7 @@ fun MailboxesDrawerContent(
 @Composable
 private fun DrawerHeader(
     syncStates: Map<String, SyncStatus>,
+    animateSyncIndicator: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val aggregateStatus = remember(syncStates) {
@@ -260,6 +264,11 @@ private fun DrawerHeader(
                 AggregateSyncState.OFFLINE
             else -> AggregateSyncState.IDLE
         }
+    }
+
+    var lastVisibleStatus by remember { mutableStateOf(AggregateSyncState.SYNCING) }
+    if (aggregateStatus != AggregateSyncState.IDLE) {
+        lastVisibleStatus = aggregateStatus
     }
 
     Row(
@@ -281,8 +290,12 @@ private fun DrawerHeader(
                 color = MaterialTheme.colorScheme.onSurface,
             )
         }
-        if (aggregateStatus != AggregateSyncState.IDLE) {
-            SyncStatusPill(state = aggregateStatus)
+        AnimatedVisibility(
+            visible = animateSyncIndicator && aggregateStatus != AggregateSyncState.IDLE,
+            enter = PureMailMotion.fadeEnter(),
+            exit = PureMailMotion.fadeExit(),
+        ) {
+            SyncStatusPill(state = lastVisibleStatus)
         }
     }
 }
@@ -295,7 +308,10 @@ private enum class AggregateSyncState {
 }
 
 @Composable
-private fun SyncStatusPill(state: AggregateSyncState) {
+private fun SyncStatusPill(
+    state: AggregateSyncState,
+    modifier: Modifier = Modifier,
+) {
     val containerColor = when (state) {
         AggregateSyncState.FAILED -> MaterialTheme.colorScheme.errorContainer
         else -> MaterialTheme.colorScheme.surfaceContainer
@@ -308,6 +324,7 @@ private fun SyncStatusPill(state: AggregateSyncState) {
     Surface(
         shape = CircleShape,
         color = containerColor,
+        modifier = modifier,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -374,16 +391,13 @@ private fun SyncStatusPill(state: AggregateSyncState) {
 @Composable
 private fun AccountSectionHeader(
     account: Account,
+    avatarUrl: String?,
     isCollapsed: Boolean,
     onToggle: () -> Unit,
 ) {
-    val dotColor = remember(account.color) { accountColorFromArgb(account.color) }
-    val providerIcon = remember(account.imap.host, account.email) {
-        providerIconResForHostOrEmail(account.imap.host, account.email)
-    }
-    val chevronRotation by animateFloatAsState(
+    val chevronRotation = animateFloatAsState(
         targetValue = if (isCollapsed) 0f else 180f,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        animationSpec = PureMailMotion.noBounceSpatialSpec(),
         label = "accountChevronRotation",
     )
     Row(
@@ -396,24 +410,13 @@ private fun AccountSectionHeader(
             ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(contentAlignment = Alignment.BottomEnd) {
-            ProviderEmblemBadge(
-                iconRes = providerIcon,
-                size = 34.dp,
-                iconSize = 17.dp,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-            )
-            Box(
-                modifier = Modifier
-                    .size(9.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                    .padding(1.5.dp)
-                    .clip(CircleShape)
-                    .background(dotColor),
-            )
-        }
+        AccountAvatar(
+            name = account.displayName,
+            email = account.email,
+            size = 34.dp,
+            avatarUrl = avatarUrl,
+            showContactPicture = true,
+        )
         Spacer(modifier = Modifier.width(OpenMailboxSpacing.md))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -439,7 +442,7 @@ private fun AccountSectionHeader(
                 if (isCollapsed) R.string.drawer_cd_expand_folders else R.string.drawer_cd_collapse_folders,
             ),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.rotate(chevronRotation),
+            modifier = Modifier.graphicsLayer { rotationZ = chevronRotation.value },
         )
     }
 }
@@ -487,24 +490,36 @@ private fun DrawerRowItem(
 ) {
     val containerColor by animateColorAsState(
         targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        animationSpec = PureMailMotion.fastEffectsSpec(),
         label = "drawerItemBg",
     )
-    val iconColor = if (selected) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    val textColor = if (selected) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurface
-    }
-    val badgeColor = if (selected) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    }
+    val iconColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = PureMailMotion.fastEffectsSpec(),
+        label = "drawerItemIcon",
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        },
+        animationSpec = PureMailMotion.fastEffectsSpec(),
+        label = "drawerItemText",
+    )
+    val badgeColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = PureMailMotion.fastEffectsSpec(),
+        label = "drawerItemBadge",
+    )
 
     Surface(
         onClick = onClick,

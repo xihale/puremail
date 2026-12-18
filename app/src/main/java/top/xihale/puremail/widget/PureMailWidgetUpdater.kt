@@ -6,7 +6,9 @@ import android.util.Log
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.glance.appwidget.GlanceAppWidgetManager
+import androidx.glance.appwidget.state.getAppWidgetState
 import androidx.glance.appwidget.state.updateAppWidgetState
+import androidx.glance.state.PreferencesGlanceStateDefinition
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
@@ -18,6 +20,7 @@ import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.util.runSuspendCatching
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -92,7 +95,7 @@ object PureMailWidgetUpdater {
         }
 
         if (!container.mailRepository.isBooted.value) {
-            runCatching { container.mailRepository.boot() }
+            runSuspendCatching { container.mailRepository.boot(prefetchUi = false) }
                 .onFailure { err -> Log.w(TAG, "Failed to boot MailRepository for widget", err) }
         }
 
@@ -114,7 +117,7 @@ object PureMailWidgetUpdater {
             .filter { it.role == MailboxRole.INBOX }
             .sumOf { it.unreadCount.coerceAtLeast(0) }
 
-        val threads = runCatching {
+        val threads = runSuspendCatching {
             container.mailRepository.listThreads(
                 scope = ThreadScope.Unified,
                 limit = MAX_WIDGET_THREADS,
@@ -162,7 +165,7 @@ object PureMailWidgetUpdater {
      */
     suspend fun requestUpdate(context: Context) {
         val appContext = context.applicationContext
-        runCatching {
+        runSuspendCatching {
             val manager = GlanceAppWidgetManager(appContext)
             val glanceIds = manager.getGlanceIds(PureMailInboxWidget::class.java)
             if (glanceIds.isEmpty()) return
@@ -172,6 +175,11 @@ object PureMailWidgetUpdater {
             val widget = PureMailInboxWidget()
 
             for (glanceId in glanceIds) {
+                val currentEncoded = runSuspendCatching {
+                    getAppWidgetState(appContext, PreferencesGlanceStateDefinition, glanceId)[KEY_SNAPSHOT_JSON]
+                }.getOrNull()
+                if (currentEncoded == encoded) continue
+
                 updateAppWidgetState(appContext, glanceId) { prefs ->
                     prefs[KEY_SNAPSHOT_JSON] = encoded
                     prefs[KEY_REVISION] = (prefs[KEY_REVISION] ?: 0) + 1

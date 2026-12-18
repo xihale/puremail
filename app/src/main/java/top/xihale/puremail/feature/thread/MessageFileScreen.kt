@@ -1,5 +1,6 @@
 package top.xihale.puremail.feature.thread
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +55,13 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
+import top.xihale.puremail.ui.motion.PureMailMotion
+
+private sealed interface MessageFileUiState {
+    data object Loading : MessageFileUiState
+    data class Error(val message: String?) : MessageFileUiState
+    data class Content(val message: SavedMessage) : MessageFileUiState
+}
 
 /**
  * Standalone `.eml` message viewer reusing the sandboxed [HtmlBodyWebView] and
@@ -87,6 +95,12 @@ fun MessageFileScreen(
                 error = err.message ?: resources.getString(R.string.thread_error_read_eml)
                 isLoading = false
             }
+    }
+
+    val screenState: MessageFileUiState = when {
+        isLoading -> MessageFileUiState.Loading
+        message == null -> MessageFileUiState.Error(error)
+        else -> MessageFileUiState.Content(message!!)
     }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -123,18 +137,27 @@ fun MessageFileScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            when {
-                isLoading -> FullScreenExpressiveLoading(message = stringResource(R.string.thread_opening_message))
-                message == null -> EmptyState(
-                    icon = Icons.Outlined.Description,
-                    title = stringResource(R.string.thread_cannot_open_message),
-                    subtitle = error,
-                    actionLabel = stringResource(R.string.thread_go_back),
-                    onAction = onBack,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                else -> {
-                    val saved = message!!
+            Crossfade(
+                targetState = screenState,
+                animationSpec = PureMailMotion.fastEffectsSpec(),
+                label = "message_file_state",
+            ) { fileState ->
+                when (fileState) {
+                    MessageFileUiState.Loading -> {
+                        FullScreenExpressiveLoading(message = stringResource(R.string.thread_opening_message))
+                    }
+                    is MessageFileUiState.Error -> {
+                        EmptyState(
+                            icon = Icons.Outlined.Description,
+                            title = stringResource(R.string.thread_cannot_open_message),
+                            subtitle = fileState.message,
+                            actionLabel = stringResource(R.string.thread_go_back),
+                            onAction = onBack,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    is MessageFileUiState.Content -> {
+                        val saved = fileState.message
                     val unknownSender = stringResource(R.string.inbox_unknown_sender)
                     val senderName = primarySenderLabel(saved.from, unknownLabel = unknownSender)
                     val senderEmail = primarySenderEmail(saved.from)
@@ -264,6 +287,7 @@ fun MessageFileScreen(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }

@@ -13,88 +13,106 @@ object VerificationCodeExtractor {
     private const val MAX_BEFORE_KEYWORD_CHARS = 50
     private const val MAX_NEXT_LINE_CHARS = 36
 
-    private val HTML_HEAD_STYLE_SCRIPT_COMMENT_REGEX = Regex(
-        pattern = """<(?:head|style|script)\b[^>]*>[\s\S]*?</(?:head|style|script)>|<!--[\s\S]*?-->""",
-        option = RegexOption.IGNORE_CASE,
-    )
+    private val HTML_HEAD_STYLE_SCRIPT_COMMENT_REGEX by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        Regex(
+            pattern = """<(?:head|style|script)\b[^>]*>[\s\S]*?</(?:head|style|script)>|<!--[\s\S]*?-->""",
+            option = RegexOption.IGNORE_CASE,
+        )
+    }
 
-    private val HTML_BLOCK_TAG_REGEX = Regex(
-        pattern = """<br\s*/?>|</(?:p|div|tr|td|th|li|h[1-6]|section|article|header|footer|table|blockquote)>""",
-        option = RegexOption.IGNORE_CASE,
-    )
+    private val HTML_BLOCK_TAG_REGEX by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        Regex(
+            pattern = """<br\s*/?>|</(?:p|div|tr|td|th|li|h[1-6]|section|article|header|footer|table|blockquote)>""",
+            option = RegexOption.IGNORE_CASE,
+        )
+    }
 
-    private val HTML_TAG_REGEX = Regex("""<[^>]+>""")
+    private val HTML_TAG_REGEX by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        Regex("""<[^>]+>""")
+    }
 
-    private val HTML_NUMERIC_ENTITY_REGEX = Regex("""&#(?:x([0-9a-fA-F]{1,6})|(\d{1,7}));""")
+    private val HTML_NUMERIC_ENTITY_REGEX by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        Regex("""&#(?:x([0-9a-fA-F]{1,6})|(\d{1,7}));""")
+    }
 
     // Keywords that strongly indicate an OTP / verification code context.
     // English keywords use word boundaries to prevent substring matches (e.g. "footpath" matching "otp").
-    private val KEYWORD_REGEX = Regex(
-        pattern = buildString {
-            // Chinese keywords
-            append("""验证码|校验码|动态码|安全码|确认码|授权码|登录码|一次性密码|动态密码|短信码|认证码""")
-            append('|')
-            // English keywords
-            append("""\b(?:""")
-            append("""verification\s+code|verify\s+code|security\s+code|""")
-            append("""login\s+code|log[\s-]in\s+code|sign[\s-]?in\s+code|""")
-            append("""one[\s-]time(?:\s+(?:password|passcode|code))?|""")
-            append("""otp|passcode|2fa(?:\s+code)?|""")
-            append("""auth(?:entication)?\s+code|confirm(?:ation)?\s+code|""")
-            append("""pin\s+code|access\s+code|activation\s+code|guard\s+code""")
-            append(""")\b""")
-        },
-        option = RegexOption.IGNORE_CASE,
-    )
+    private val KEYWORD_REGEX by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        Regex(
+            pattern = buildString {
+                // Chinese keywords
+                append("""验证码|校验码|动态码|安全码|确认码|授权码|登录码|一次性密码|动态密码|短信码|认证码""")
+                append('|')
+                // English keywords
+                append("""\b(?:""")
+                append("""verification\s+code|verify\s+code|security\s+code|""")
+                append("""login\s+code|log[\s-]in\s+code|sign[\s-]?in\s+code|""")
+                append("""one[\s-]time(?:\s+(?:password|passcode|code))?|""")
+                append("""otp|passcode|2fa(?:\s+code)?|""")
+                append("""auth(?:entication)?\s+code|confirm(?:ation)?\s+code|""")
+                append("""pin\s+code|access\s+code|activation\s+code|guard\s+code""")
+                append(""")\b""")
+            },
+            option = RegexOption.IGNORE_CASE,
+        )
+    }
 
     // Noise patterns masked out before scanning for codes so dates, URLs, hex colors, phones,
     // times, CSS units, and copyright years are never misidentified as verification codes.
-    private val NOISE_REGEXES = listOf(
-        // URLs
-        Regex("""https?://[^\s<>"'）】\]]+""", RegexOption.IGNORE_CASE),
-        Regex("""\bwww\.[^\s<>"'）】\]]+""", RegexOption.IGNORE_CASE),
-        // Email addresses
-        Regex("""[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"""),
-        // Hex colors (#109BE6, #FFF, #12345678)
-        Regex("""#[0-9a-fA-F]{3,8}\b"""),
-        // ISO / slashed / dotted dates (2026-12-16, 2026/12/16, 12/16/2026)
-        Regex("""\b(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2}\b"""),
-        Regex("""\b\d{1,2}[-/.]\d{1,2}[-/.](?:19|20)\d{2}\b"""),
-        // Chinese dates / years (2026年12月16日, 2026年)
-        Regex("""(?:19|20)\d{2}\s*年(?:\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*日)?)?"""),
-        // Times (13:35, 13:35:00)
-        Regex("""\b\d{1,2}:\d{2}(?::\d{2})?\b"""),
-        // Phone numbers (+86 138-0013-8000, 400-800-1234, 010-12345678, 11-digit CN mobile)
-        Regex("""\+\d{1,3}[\s-]?\d{2,4}[\s-]?\d{3,4}[\s-]?\d{3,4}"""),
-        Regex("""\b\d{3,4}[-\s]\d{3,4}[-\s]\d{3,4}\b"""),
-        Regex("""\b\d{3,4}-\d{7,8}\b"""),
-        Regex("""\b1[3-9]\d{9}\b"""),
-        // CSS / size / duration units
-        Regex("""\b\d+(?:\.\d+)?\s*(?:px|em|rem|pt|vh|vw|ms|kb|mb|gb|tb|%)\b""", RegexOption.IGNORE_CASE),
-        // Currency amounts
-        Regex("""[$¥￥€£]\s*\d[\d,]*(?:\.\d+)?"""),
-        Regex("""\b\d[\d,]*(?:\.\d+)?\s*(?:元|块|USD|EUR|CNY|RMB|GBP)\b""", RegexOption.IGNORE_CASE),
-        // Copyright years
-        Regex("""(?:©|\(c\)|copyright)\s*(?:19|20)\d{2}(?:\s*[-–]\s*(?:19|20)\d{2})?""", RegexOption.IGNORE_CASE),
-    )
+    private val NOISE_REGEXES by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        listOf(
+            // URLs
+            Regex("""https?://[^\s<>"'）】\]]+""", RegexOption.IGNORE_CASE),
+            Regex("""\bwww\.[^\s<>"'）】\]]+""", RegexOption.IGNORE_CASE),
+            // Email addresses
+            Regex("""[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"""),
+            // Hex colors (#109BE6, #FFF, #12345678)
+            Regex("""#[0-9a-fA-F]{3,8}\b"""),
+            // ISO / slashed / dotted dates (2026-12-16, 2026/12/16, 12/16/2026)
+            Regex("""\b(?:19|20)\d{2}[-/.]\d{1,2}[-/.]\d{1,2}\b"""),
+            Regex("""\b\d{1,2}[-/.]\d{1,2}[-/.](?:19|20)\d{2}\b"""),
+            // Chinese dates / years (2026年12月16日, 2026年)
+            Regex("""(?:19|20)\d{2}\s*年(?:\s*\d{1,2}\s*月(?:\s*\d{1,2}\s*日)?)?"""),
+            // Times (13:35, 13:35:00)
+            Regex("""\b\d{1,2}:\d{2}(?::\d{2})?\b"""),
+            // Phone numbers (+86 138-0013-8000, 400-800-1234, 010-12345678, 11-digit CN mobile)
+            Regex("""\+\d{1,3}[\s-]?\d{2,4}[\s-]?\d{3,4}[\s-]?\d{3,4}"""),
+            Regex("""\b\d{3,4}[-\s]\d{3,4}[-\s]\d{3,4}\b"""),
+            Regex("""\b\d{3,4}-\d{7,8}\b"""),
+            Regex("""\b1[3-9]\d{9}\b"""),
+            // CSS / size / duration units
+            Regex("""\b\d+(?:\.\d+)?\s*(?:px|em|rem|pt|vh|vw|ms|kb|mb|gb|tb|%)\b""", RegexOption.IGNORE_CASE),
+            // Currency amounts
+            Regex("""[$¥￥€£]\s*\d[\d,]*(?:\.\d+)?"""),
+            Regex("""\b\d[\d,]*(?:\.\d+)?\s*(?:元|块|USD|EUR|CNY|RMB|GBP)\b""", RegexOption.IGNORE_CASE),
+            // Copyright years
+            Regex("""(?:©|\(c\)|copyright)\s*(?:19|20)\d{2}(?:\s*[-–]\s*(?:19|20)\d{2})?""", RegexOption.IGNORE_CASE),
+        )
+    }
 
     // Numeric codes:
     // - 4..8 contiguous digits (not part of a longer number/word/hash, not preceded by multi-letter prefix like order-123456)
     // - OR spaced/hyphenated pairs/triples totaling 4..8 digits (e.g. 482 910, 482-910, 12 34 56, 1234-5678)
-    private val NUMERIC_CODE_REGEX = Regex(
-        """(?<![A-Za-z0-9#])(\d{3}[\s-]\d{3}|\d{4}[\s-]\d{4}|\d{2}[\s-]\d{2}[\s-]\d{2}|\d{4,8})(?![A-Za-z0-9])""",
-    )
+    private val NUMERIC_CODE_REGEX by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        Regex(
+            """(?<![A-Za-z0-9#])(\d{3}[\s-]\d{3}|\d{4}[\s-]\d{4}|\d{2}[\s-]\d{2}[\s-]\d{2}|\d{4,8})(?![A-Za-z0-9])""",
+        )
+    }
 
     // Uppercase alphanumeric codes: 5..8 chars containing at least one uppercase letter and one digit.
-    private val ALPHANUMERIC_CODE_REGEX = Regex(
-        """(?<![A-Za-z0-9#\-/])([A-Z0-9]{5,8})(?![A-Za-z0-9\-/])""",
-    )
+    private val ALPHANUMERIC_CODE_REGEX by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        Regex(
+            """(?<![A-Za-z0-9#\-/])([A-Z0-9]{5,8})(?![A-Za-z0-9\-/])""",
+        )
+    }
 
     // Strong immediate delimiter between keyword and code (e.g. "验证码：482910", "code is 482910", "验证码【482910】")
-    private val STRONG_DELIMITER_REGEX = Regex(
-        """^\s*(?:(?:为|是|[:：]|is|as)\s*)*[【\[「"'(\*]*\s*$""",
-        RegexOption.IGNORE_CASE,
-    )
+    private val STRONG_DELIMITER_REGEX by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        Regex(
+            """^\s*(?:(?:为|是|[:：]|is|as)\s*)*[【\[「"'(\*]*\s*$""",
+            RegexOption.IGNORE_CASE,
+        )
+    }
 
     private val STANDALONE_WRAPPERS = setOf(
         ' ', '\t', '[', ']', '【', '】', '「', '」', '(', ')', '（', '）',
@@ -108,16 +126,35 @@ object VerificationCodeExtractor {
         "ES2022", "ES2024", "PKCS7", "PKCS8", "X509V3",
     )
 
-    private val EXPIRY_ZH_REGEX = Regex("""(\d{1,3}\s*(?:分钟|小时|秒钟|秒))""")
-    private val EXPIRY_EN_REGEX = Regex(
-        """\b(\d{1,3}\s*(?:minutes?|mins?|hours?|hrs?|seconds?|secs?))\b""",
-        RegexOption.IGNORE_CASE,
-    )
+    private val EXPIRY_ZH_REGEX by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        Regex("""(\d{1,3}\s*(?:分钟|小时|秒钟|秒))""")
+    }
+    private val EXPIRY_EN_REGEX by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        Regex(
+            """\b(\d{1,3}\s*(?:minutes?|mins?|hours?|hrs?|seconds?|secs?))\b""",
+            RegexOption.IGNORE_CASE,
+        )
+    }
 
-    private val EXPIRY_CONTEXT_REGEX = Regex(
-        """(?:有效|过期|失效|内|expir|valid|lasts|within|for)""",
-        RegexOption.IGNORE_CASE,
-    )
+    private val EXPIRY_CONTEXT_REGEX by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        Regex(
+            """(?:有效|过期|失效|内|expir|valid|lasts|within|for)""",
+            RegexOption.IGNORE_CASE,
+        )
+    }
+
+    /**
+     * Fast zero-regex pre-filter that rejects ~99% of non-OTP emails without compiling
+     * or running any [Regex] on the Main thread. Every keyword in [KEYWORD_REGEX]
+     * contains at least one of these tokens.
+     */
+    private fun mightContainOtpKeyword(raw: String): Boolean =
+        raw.contains('码') ||
+            raw.contains("code", ignoreCase = true) ||
+            raw.contains("otp", ignoreCase = true) ||
+            raw.contains("2fa", ignoreCase = true) ||
+            raw.contains("one-time", ignoreCase = true) ||
+            raw.contains("one time", ignoreCase = true)
 
     fun extract(
         subject: String? = null,
@@ -148,7 +185,7 @@ object VerificationCodeExtractor {
                 return fromText
             }
             // If subject carried the OTP keyword (e.g. "登录验证码") and body starts with the bare code
-            if (cleanSubject.isNotEmpty() && KEYWORD_REGEX.containsMatchIn(cleanSubject)) {
+            if (cleanSubject.isNotEmpty() && mightContainOtpKeyword(cleanSubject) && KEYWORD_REGEX.containsMatchIn(cleanSubject)) {
                 val combined = "$cleanSubject\n$cleanText".take(MAX_SCAN_CHARS)
                 val fromCombined = extractFromPlainText(combined)
                 if (fromCombined != null) {
@@ -163,7 +200,7 @@ object VerificationCodeExtractor {
             if (fromHtml != null) {
                 return fromHtml
             }
-            if (cleanSubject.isNotEmpty() && KEYWORD_REGEX.containsMatchIn(cleanSubject)) {
+            if (cleanSubject.isNotEmpty() && mightContainOtpKeyword(cleanSubject) && KEYWORD_REGEX.containsMatchIn(cleanSubject)) {
                 val combined = "$cleanSubject\n$strippedHtml".take(MAX_SCAN_CHARS)
                 val fromCombined = extractFromPlainText(combined)
                 if (fromCombined != null) {
@@ -176,6 +213,7 @@ object VerificationCodeExtractor {
     }
 
     private fun extractFromPlainText(raw: String): ExtractedVerificationCode? {
+        if (!mightContainOtpKeyword(raw)) return null
         if (!KEYWORD_REGEX.containsMatchIn(raw)) return null
 
         val sanitized = maskNoise(raw)

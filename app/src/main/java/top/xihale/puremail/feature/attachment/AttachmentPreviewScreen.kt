@@ -10,8 +10,8 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -78,16 +78,28 @@ import coil3.compose.AsyncImage
 import top.xihale.puremail.R
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.feature.inbox.formatFileSize
+import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
 import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
+import top.xihale.puremail.ui.motion.PureMailMotion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+
+private sealed interface AttachmentPreviewUiState {
+    data object Loading : AttachmentPreviewUiState
+    data class Error(val message: String?) : AttachmentPreviewUiState
+    data class Content(
+        val savedPath: String,
+        val imagePath: String?,
+        val textPreview: String?,
+    ) : AttachmentPreviewUiState
+}
 
 /**
  * Attachment download, inline preview (images & text), and Android `FileProvider`
@@ -135,6 +147,10 @@ fun AttachmentPreviewScreen(
                 )
                 else -> error(resources.getString(R.string.attach_error_missing_source))
             }
+            (context.applicationContext as? top.xihale.puremail.PureMailApp)
+                ?.container
+                ?.cacheManager
+                ?.touchAttachmentFile(path)
             val file = File(path)
             val resolvedImage = if (mimeType.startsWith("image/", ignoreCase = true)) {
                 mailRepository.readableImage(path) ?: path
@@ -162,6 +178,16 @@ fun AttachmentPreviewScreen(
             errorMessage = err.message ?: resources.getString(R.string.attach_error_download_failed)
             isLoading = false
         }
+    }
+
+    val previewState: AttachmentPreviewUiState = when {
+        isLoading -> AttachmentPreviewUiState.Loading
+        errorMessage != null || savedFilePath == null -> AttachmentPreviewUiState.Error(errorMessage)
+        else -> AttachmentPreviewUiState.Content(
+            savedPath = savedFilePath!!,
+            imagePath = imagePreviewPath,
+            textPreview = textPreview,
+        )
     }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -253,100 +279,120 @@ fun AttachmentPreviewScreen(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            when {
-                isLoading -> {
-                    FullScreenExpressiveLoading(message = stringResource(R.string.attach_downloading))
-                }
+            Crossfade(
+                targetState = previewState,
+                animationSpec = PureMailMotion.fastEffectsSpec(),
+                label = "attachment_preview_state",
+            ) { screenState ->
+                when (screenState) {
+                    AttachmentPreviewUiState.Loading -> {
+                        FullScreenExpressiveLoading(message = stringResource(R.string.attach_downloading))
+                    }
 
-                errorMessage != null || savedFilePath == null -> {
-                    EmptyState(
-                        icon = Icons.Outlined.ErrorOutline,
-                        title = stringResource(R.string.attach_error_open_title),
-                        subtitle = errorMessage,
-                        actionLabel = stringResource(R.string.attach_go_back),
-                        onAction = onBack,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
+                    is AttachmentPreviewUiState.Error -> {
+                        EmptyState(
+                            icon = Icons.Outlined.ErrorOutline,
+                            title = stringResource(R.string.attach_error_open_title),
+                            subtitle = screenState.message,
+                            actionLabel = stringResource(R.string.attach_go_back),
+                            onAction = onBack,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
 
-                else -> {
-                    val path = savedFilePath!!
-                    if (imagePreviewPath != null) {
-                        // Free edge-to-edge zoomable image canvas (no outer box/card)
-                        var scale by remember(imagePreviewPath) { mutableStateOf(1f) }
-                        var offset by remember(imagePreviewPath) { mutableStateOf(Offset.Zero) }
-                        var containerSize by remember { mutableStateOf(IntSize.Zero) }
-                        var showOverlayActions by remember(imagePreviewPath) { mutableStateOf(true) }
+                    is AttachmentPreviewUiState.Content -> {
+                        val path = screenState.savedPath
+                        val imagePath = screenState.imagePath
+                        if (imagePath != null) {
+                            // Free edge-to-edge zoomable image canvas (no outer box/card)
+                            val scale = remember(imagePath) { Animatable(1f) }
+                            var offset by remember(imagePath) { mutableStateOf(Offset.Zero) }
+                            var containerSize by remember { mutableStateOf(IntSize.Zero) }
+                            var showOverlayActions by remember(imagePath) { mutableStateOf(true) }
+                            val reduceMotion = LocalReduceMotion.current
+                            val zoomSpec = PureMailMotion.fastSpatialSpec<Float>()
 
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clipToBounds()
-                                .onSizeChanged { containerSize = it }
-                                .pointerInput(imagePreviewPath) {
-                                    detectTapGestures(
-                                        onTap = { showOverlayActions = !showOverlayActions },
-                                        onDoubleTap = { tapOffset ->
-                                            if (scale > 1.05f) {
-                                                scale = 1f
-                                                offset = Offset.Zero
-                                            } else {
-                                                val targetScale = 2.5f
-                                                val centerX = containerSize.width / 2f
-                                                val centerY = containerSize.height / 2f
-                                                val rawX = (centerX - tapOffset.x) * (targetScale - 1f)
-                                                val rawY = (centerY - tapOffset.y) * (targetScale - 1f)
-                                                val maxX = (containerSize.width * (targetScale - 1f)) / 2f
-                                                val maxY = (containerSize.height * (targetScale - 1f)) / 2f
-                                                scale = targetScale
-                                                offset = Offset(
-                                                    x = rawX.coerceIn(-maxX, maxX),
-                                                    y = rawY.coerceIn(-maxY, maxY),
-                                                )
-                                            }
-                                        },
-                                    )
-                                }
-                                .pointerInput(imagePreviewPath) {
-                                    detectTransformGestures { _, pan, zoom, _ ->
-                                        val newScale = (scale * zoom).coerceIn(1f, 5f)
-                                        if (newScale <= 1.01f) {
-                                            scale = 1f
-                                            offset = Offset.Zero
-                                        } else {
-                                            val maxX = (containerSize.width * (newScale - 1f)) / 2f
-                                            val maxY = (containerSize.height * (newScale - 1f)) / 2f
-                                            scale = newScale
-                                            offset = Offset(
-                                                x = (offset.x + pan.x).coerceIn(-maxX, maxX),
-                                                y = (offset.y + pan.y).coerceIn(-maxY, maxY),
-                                            )
-                                        }
-                                    }
-                                },
-                        ) {
-                            AsyncImage(
-                                model = File(imagePreviewPath!!),
-                                contentDescription = filename,
-                                contentScale = ContentScale.Fit,
+                            Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .graphicsLayer {
-                                        scaleX = scale
-                                        scaleY = scale
-                                        translationX = offset.x
-                                        translationY = offset.y
+                                    .clipToBounds()
+                                    .onSizeChanged { containerSize = it }
+                                    .pointerInput(imagePath, reduceMotion) {
+                                        detectTapGestures(
+                                            onTap = { showOverlayActions = !showOverlayActions },
+                                            onDoubleTap = { tapOffset ->
+                                                if (scale.value > 1.05f) {
+                                                    offset = Offset.Zero
+                                                    coroutineScope.launch {
+                                                        if (reduceMotion) {
+                                                            scale.snapTo(1f)
+                                                        } else {
+                                                            scale.animateTo(1f, animationSpec = zoomSpec)
+                                                        }
+                                                    }
+                                                } else {
+                                                    val targetScale = 2.5f
+                                                    val centerX = containerSize.width / 2f
+                                                    val centerY = containerSize.height / 2f
+                                                    val rawX = (centerX - tapOffset.x) * (targetScale - 1f)
+                                                    val rawY = (centerY - tapOffset.y) * (targetScale - 1f)
+                                                    val maxX = (containerSize.width * (targetScale - 1f)) / 2f
+                                                    val maxY = (containerSize.height * (targetScale - 1f)) / 2f
+                                                    offset = Offset(
+                                                        x = rawX.coerceIn(-maxX, maxX),
+                                                        y = rawY.coerceIn(-maxY, maxY),
+                                                    )
+                                                    coroutineScope.launch {
+                                                        if (reduceMotion) {
+                                                            scale.snapTo(targetScale)
+                                                        } else {
+                                                            scale.animateTo(targetScale, animationSpec = zoomSpec)
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                        )
+                                    }
+                                    .pointerInput(imagePath) {
+                                        detectTransformGestures { _, pan, zoom, _ ->
+                                            val newScale = (scale.value * zoom).coerceIn(1f, 5f)
+                                            if (newScale <= 1.01f) {
+                                                offset = Offset.Zero
+                                                coroutineScope.launch { scale.snapTo(1f) }
+                                            } else {
+                                                val maxX = (containerSize.width * (newScale - 1f)) / 2f
+                                                val maxY = (containerSize.height * (newScale - 1f)) / 2f
+                                                offset = Offset(
+                                                    x = (offset.x + pan.x).coerceIn(-maxX, maxX),
+                                                    y = (offset.y + pan.y).coerceIn(-maxY, maxY),
+                                                )
+                                                coroutineScope.launch { scale.snapTo(newScale) }
+                                            }
+                                        }
                                     },
-                            )
-
-                            AnimatedVisibility(
-                                visible = showOverlayActions,
-                                enter = fadeIn(),
-                                exit = fadeOut(),
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth(),
                             ) {
+                                AsyncImage(
+                                    model = File(imagePath),
+                                    contentDescription = filename,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            scaleX = scale.value
+                                            scaleY = scale.value
+                                            translationX = offset.x
+                                            translationY = offset.y
+                                        },
+                                )
+
+                                AnimatedVisibility(
+                                    visible = showOverlayActions,
+                                    enter = PureMailMotion.fadeEnter(),
+                                    exit = PureMailMotion.fadeExit(),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth(),
+                                ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -414,7 +460,7 @@ fun AttachmentPreviewScreen(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 when {
-                                    textPreview != null -> {
+                                    screenState.textPreview != null -> {
                                         Surface(
                                             shape = StationeryTileShape,
                                             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -429,7 +475,7 @@ fun AttachmentPreviewScreen(
                                                     .padding(OpenMailboxSpacing.lg),
                                             ) {
                                                 Text(
-                                                    text = textPreview!!,
+                                                    text = screenState.textPreview!!,
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     color = MaterialTheme.colorScheme.onSurface,
                                                 )
@@ -534,6 +580,7 @@ fun AttachmentPreviewScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

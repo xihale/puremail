@@ -63,6 +63,7 @@ import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.SectionSwitchItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
+import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import kotlinx.coroutines.launch
 
 /**
@@ -215,7 +216,7 @@ private fun LockTimeoutPickerDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        containerColor = thingsDialogContainerColor(),
         title = { Text(stringResource(R.string.security_auto_lock_timeout_title), style = MaterialTheme.typography.headlineSmall) },
         text = {
             Column {

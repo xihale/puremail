@@ -9,8 +9,9 @@ import androidx.annotation.DrawableRes
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -71,14 +72,15 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -97,6 +99,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -109,11 +112,15 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.StationeryFeaturedTileShape
 import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.StationerySheetShape
 import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.iconRes
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
+import top.xihale.puremail.ui.components.thingsSheetContainerColor
+import top.xihale.puremail.ui.motion.PureMailMotion
+import kotlinx.coroutines.launch
 import kotlin.coroutines.cancellation.CancellationException
 
 private enum class AddAccountStep {
@@ -168,20 +175,21 @@ fun AddAccountScreen(
     var smtpPasswordVisible by rememberSaveable { mutableStateOf(false) }
     var showGuideSheet by rememberSaveable { mutableStateOf(false) }
     var advancedExpanded by rememberSaveable { mutableStateOf(false) }
-    var backProgress by remember { mutableFloatStateOf(0f) }
+    val backProgress = remember { Animatable(0f) }
     var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+    val backProgressSpec = PureMailMotion.fastSpatialSpec<Float>()
 
     PredictiveBackHandler(enabled = currentStep == AddAccountStep.CREDENTIALS) { progress ->
         try {
             progress.collect { backEvent ->
-                backProgress = backEvent.progress
+                backProgress.snapTo(backEvent.progress)
                 backSwipeEdge = backEvent.swipeEdge
             }
+            backProgress.snapTo(0f)
             currentStep = AddAccountStep.PROVIDER_SELECTION
         } catch (_: CancellationException) {
-            // Back gesture cancelled; stay on Step 2.
-        } finally {
-            backProgress = 0f
+            // Back gesture cancelled; smoothly settle back to rest on Step 2.
+            backProgress.animateTo(0f, animationSpec = backProgressSpec)
         }
     }
 
@@ -219,11 +227,17 @@ fun AddAccountScreen(
         targetValue = if (currentStep == AddAccountStep.PROVIDER_SELECTION) {
             0.5f
         } else {
-            1f - backProgress * 0.5f
+            1f - backProgress.value * 0.5f
         },
-        animationSpec = tween(durationMillis = if (backProgress > 0f) 0 else 280),
+        animationSpec = if (backProgress.value > 0f) {
+            snap<Float>()
+        } else {
+            PureMailMotion.fastSpatialSpec<Float>()
+        },
         label = "editorial_step_progress",
     )
+    val stepSpatialSpec = PureMailMotion.fastSpatialSpec<IntOffset>()
+    val stepEffectsSpec = PureMailMotion.fastEffectsSpec<Float>()
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -288,11 +302,11 @@ fun AddAccountScreen(
                 targetState = currentStep,
                 transitionSpec = {
                     if (targetState == AddAccountStep.CREDENTIALS) {
-                        (slideInHorizontally(tween(260)) { it / 3 } + fadeIn(tween(220))) togetherWith
-                            (slideOutHorizontally(tween(220)) { -it / 4 } + fadeOut(tween(180)))
+                        (slideInHorizontally(stepSpatialSpec) { it / 3 } + fadeIn(stepEffectsSpec)) togetherWith
+                            (slideOutHorizontally(stepSpatialSpec) { -it / 4 } + fadeOut(stepEffectsSpec))
                     } else {
-                        (slideInHorizontally(tween(260)) { -it / 3 } + fadeIn(tween(220))) togetherWith
-                            (slideOutHorizontally(tween(220)) { it / 4 } + fadeOut(tween(180)))
+                        (slideInHorizontally(stepSpatialSpec) { -it / 3 } + fadeIn(stepEffectsSpec)) togetherWith
+                            (slideOutHorizontally(stepSpatialSpec) { it / 4 } + fadeOut(stepEffectsSpec))
                     }
                 },
                 label = "editorial_add_account_step",
@@ -300,7 +314,7 @@ fun AddAccountScreen(
                     .fillMaxWidth()
                     .weight(1f)
                     .graphicsLayer {
-                        val p = backProgress
+                        val p = backProgress.value
                         if (p > 0f && currentStep == AddAccountStep.CREDENTIALS) {
                             val s = 1f - p * 0.06f
                             val dir = if (backSwipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
@@ -660,7 +674,11 @@ private fun EditorialCredentialsStep(
         }
 
         // Error Banner (only when present)
-        AnimatedVisibility(visible = resolvedError != null) {
+        AnimatedVisibility(
+            visible = resolvedError != null,
+            enter = PureMailMotion.expandEnter(),
+            exit = PureMailMotion.shrinkExit(),
+        ) {
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.errorContainer,
@@ -687,7 +705,11 @@ private fun EditorialCredentialsStep(
         }
 
         // Connection Test Success Banner (only when present)
-        AnimatedVisibility(visible = resolvedConnectionTest != null) {
+        AnimatedVisibility(
+            visible = resolvedConnectionTest != null,
+            enter = PureMailMotion.expandEnter(),
+            exit = PureMailMotion.shrinkExit(),
+        ) {
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
@@ -735,7 +757,7 @@ private fun EditorialCredentialsStep(
         if (showPrimaryOAuth) {
             Button(
                 onClick = viewModel::startOAuthSignIn,
-                enabled = !state.isConnecting,
+                enabled = !state.isBusy,
                 shape = CircleShape,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -781,12 +803,16 @@ private fun EditorialCredentialsStep(
             }
         }
 
-        AnimatedVisibility(visible = state.showManualServerFields) {
+        AnimatedVisibility(
+            visible = state.showManualServerFields,
+            enter = PureMailMotion.expandEnter(),
+            exit = PureMailMotion.shrinkExit(),
+        ) {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (state.provider == EmailProvider.CUSTOM) {
                     FilledTonalButton(
                         onClick = viewModel::discoverServers,
-                        enabled = !state.isDiscovering && state.email.isNotBlank(),
+                        enabled = !state.isBusy && state.email.isNotBlank(),
                         shape = CircleShape,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
@@ -892,7 +918,11 @@ private fun EditorialCredentialsStep(
                             )
                         }
 
-                        AnimatedVisibility(visible = advancedExpanded) {
+                        AnimatedVisibility(
+                            visible = advancedExpanded,
+                            enter = PureMailMotion.expandEnter(),
+                            exit = PureMailMotion.shrinkExit(),
+                        ) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1005,7 +1035,11 @@ private fun EditorialCredentialsStep(
                                     )
                                 }
 
-                                AnimatedVisibility(visible = state.useSeparateSmtpCredentials) {
+                                AnimatedVisibility(
+                                    visible = state.useSeparateSmtpCredentials,
+                                    enter = PureMailMotion.expandEnter(),
+                                    exit = PureMailMotion.shrinkExit(),
+                                ) {
                                     Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm)) {
                                         OutlinedTextField(
                                             value = state.smtpUsername,
@@ -1046,7 +1080,7 @@ private fun EditorialCredentialsStep(
 
                                 OutlinedButton(
                                     onClick = viewModel::testConnection,
-                                    enabled = !state.isTestingConnection && !state.isConnecting,
+                                    enabled = !state.isBusy,
                                     shape = CircleShape,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
@@ -1066,7 +1100,7 @@ private fun EditorialCredentialsStep(
                 // Prominent 56.dp pill Connect CTA
                 Button(
                     onClick = viewModel::connectManual,
-                    enabled = !state.isConnecting && !state.isTestingConnection,
+                    enabled = !state.isBusy,
                     shape = CircleShape,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary,
@@ -1095,7 +1129,7 @@ private fun EditorialCredentialsStep(
                 if (state.provider.supportsOAuth && state.provider.defaultToAppPassword) {
                     TextButton(
                         onClick = viewModel::startOAuthSignIn,
-                        enabled = !state.isConnecting && !state.isTestingConnection,
+                        enabled = !state.isBusy,
                         modifier = Modifier.align(Alignment.CenterHorizontally),
                     ) {
                         Text(
@@ -1126,9 +1160,26 @@ private fun ProviderHelpBottomSheet(
         else -> null
     }
 
+    val scope = rememberCoroutineScope()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var isDismissing by remember { mutableStateOf(false) }
+    val hideSheet: (() -> Unit) -> Unit = { onHidden ->
+        if (!isDismissing) {
+            isDismissing = true
+            scope.launch { sheetState.hide() }.invokeOnCompletion {
+                if (!sheetState.isVisible) {
+                    onHidden()
+                } else {
+                    isDismissing = false
+                }
+            }
+        }
+    }
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        onDismissRequest = { if (!isDismissing) hideSheet(onDismiss) },
+        sheetState = sheetState,
+        shape = StationerySheetShape,
+        containerColor = thingsSheetContainerColor(),
     ) {
         Column(
             modifier = Modifier

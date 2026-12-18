@@ -33,10 +33,10 @@ object ComposeRichText {
 
     internal const val CJK_ITALIC_SKEW_X = -0.22f
 
-    private val BOLD_ITALIC_REGEX = Regex("""\*\*\*([^\n*]+?)\*\*\*""")
-    private val BOLD_REGEX = Regex("""(?<!\*)\*\*([^\n*]+?)\*\*(?!\*)""")
-    private val ITALIC_REGEX = Regex("""(?<!\*)\*([^\n*]+?)\*(?!\*)""")
-    private val LINK_REGEX = Regex("""\[([^\]]+)\]\((https?://[^\s)]+)\)""")
+    internal val BOLD_ITALIC_REGEX = Regex("""\*\*\*([^\n*]+?)\*\*\*""")
+    internal val BOLD_REGEX = Regex("""(?<!\*)\*\*([^\n*]+?)\*\*(?!\*)""")
+    internal val ITALIC_REGEX = Regex("""(?<!\*)\*([^\n*]+?)\*(?!\*)""")
+    internal val LINK_REGEX = Regex("""\[([^\]]+)\]\((https?://[^\s)]+)\)""")
 
     fun activeFormats(value: TextFieldValue): ActiveFormatState {
         val text = value.text
@@ -499,10 +499,10 @@ class ComposeMarkdownVisualTransformation(
             return TransformedText(text, OffsetMapping.Identity)
         }
 
-        val boldItalicMatches = Regex("""\*\*\*([^\n*]+?)\*\*\*""").findAll(raw).toList()
-        val boldMatches = Regex("""(?<!\*)\*\*([^\n*]+?)\*\*(?!\*)""").findAll(raw).toList()
-        val italicMatches = Regex("""(?<!\*)\*([^\n*]+?)\*(?!\*)""").findAll(raw).toList()
-        val linkMatches = Regex("""\[([^\]]+)\]\((https?://[^\s)]+)\)""").findAll(raw).toList()
+        val boldItalicMatches = ComposeRichText.BOLD_ITALIC_REGEX.findAll(raw).toList()
+        val boldMatches = ComposeRichText.BOLD_REGEX.findAll(raw).toList()
+        val italicMatches = ComposeRichText.ITALIC_REGEX.findAll(raw).toList()
+        val linkMatches = ComposeRichText.LINK_REGEX.findAll(raw).toList()
 
         val hidden = BooleanArray(raw.length)
         val spans = mutableListOf<Triple<Int, Int, SpanStyle>>()

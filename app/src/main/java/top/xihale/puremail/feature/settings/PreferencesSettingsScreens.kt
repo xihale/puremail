@@ -81,6 +81,7 @@ import top.xihale.puremail.ui.components.SectionRadioItem
 import top.xihale.puremail.ui.components.SectionSwitchItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
 import top.xihale.puremail.ui.components.displayLabel
+import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
 import top.xihale.puremail.util.AppLanguage
@@ -373,7 +374,7 @@ private fun SwipeActionPickerDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        containerColor = thingsDialogContainerColor(),
         title = { Text(title, style = MaterialTheme.typography.headlineSmall) },
         text = {
             Column {
@@ -648,7 +649,7 @@ private fun HourPickerDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        containerColor = thingsDialogContainerColor(),
         title = { Text(title, style = MaterialTheme.typography.headlineSmall) },
         text = {
             Column(
@@ -670,7 +671,7 @@ private fun HourPickerDialog(
                         )
                         Text(
                             text = NotificationPolicy.formatHour(hour),
-                            style = MaterialTheme.typography.bodyLarge,
+                            style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(start = OpenMailboxSpacing.sm),
                         )

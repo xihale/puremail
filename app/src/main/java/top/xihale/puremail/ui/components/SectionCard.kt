@@ -1,6 +1,7 @@
 package top.xihale.puremail.ui.components
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -33,11 +34,14 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -48,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import top.xihale.puremail.R
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.segmentedItemShape
+import top.xihale.puremail.ui.motion.PureMailMotion
 
 /**
  * Unified top app bar for Settings subpages so typography, back button, and scrolled
@@ -171,13 +176,27 @@ fun SectionItem(
     onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
+    val rowAlpha = animateFloatAsState(
+        targetValue = if (enabled) 1f else 0.42f,
+        animationSpec = PureMailMotion.fastEffectsSpec(),
+        label = "sectionItemAlpha",
+    )
+    val needsAlphaLayer by remember(enabled) {
+        derivedStateOf { !enabled || rowAlpha.value < 1f }
+    }
     val rowModifier = modifier
         .fillMaxWidth()
         .defaultMinSize(minHeight = 56.dp)
         .let { base ->
             if (onClick != null && enabled) base.clickable(onClick = onClick) else base
         }
-        .alpha(if (enabled) 1f else 0.42f)
+        .then(
+            if (needsAlphaLayer) {
+                Modifier.graphicsLayer { alpha = rowAlpha.value }
+            } else {
+                Modifier
+            },
+        )
         .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md)
 
     Row(

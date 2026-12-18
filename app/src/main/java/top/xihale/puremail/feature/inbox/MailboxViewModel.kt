@@ -23,6 +23,8 @@ import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.UndoEntry
 import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.data.cache.CacheManager
+import top.xihale.puremail.util.runSuspendCatching
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -51,6 +53,21 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 @Immutable
+sealed interface PaginationState {
+    data object Idle : PaginationState
+    data object LoadingLocalPage : PaginationState
+    data object LoadingOlderFromServer : PaginationState
+    data object ReachedServerEnd : PaginationState
+}
+
+@Immutable
+sealed interface MailboxSheet {
+    data object Filters : MailboxSheet
+    data class Remind(val thread: ThreadSummary) : MailboxSheet
+    data class Move(val threads: List<ThreadSummary>) : MailboxSheet
+}
+
+@Immutable
 data class MailboxUiState(
     val scope: ThreadScope = ThreadScope.Unified,
     val selectedCategory: Category = Category.PRIMARY,
@@ -58,18 +75,21 @@ data class MailboxUiState(
     val nextCursor: String? = null,
     val isLoading: Boolean = true,
     val isRefreshing: Boolean = false,
-    val isLoadingMore: Boolean = false,
-    val isLoadingOlderFromServer: Boolean = false,
-    val hasReachedServerEnd: Boolean = false,
+    val pagination: PaginationState = PaginationState.Idle,
     val errorMessage: String? = null,
     @StringRes val errorMessageRes: Int? = null,
     val selectedThreadKeys: Set<String> = emptySet(),
     val unreadCategories: Set<Category> = emptySet(),
-    val showFiltersSheet: Boolean = false,
-    val remindTargetThread: ThreadSummary? = null,
-    val moveTargetThreads: List<ThreadSummary>? = null,
+    val activeSheet: MailboxSheet? = null,
 ) {
     val isSelectionMode: Boolean get() = selectedThreadKeys.isNotEmpty()
+    val isLoadingMore: Boolean
+        get() = pagination is PaginationState.LoadingLocalPage ||
+            pagination is PaginationState.LoadingOlderFromServer
+    val isLoadingOlderFromServer: Boolean
+        get() = pagination is PaginationState.LoadingOlderFromServer
+    val hasReachedServerEnd: Boolean
+        get() = pagination is PaginationState.ReachedServerEnd
 }
 
 @OptIn(FlowPreview::class)
@@ -78,6 +98,7 @@ class MailboxViewModel(
     private val settingsRepository: SettingsRepository,
     initialScope: ThreadScope = ThreadScope.Unified,
     private val ioDispatcher: CoroutineDispatcher = mailRepository.ioDispatcher,
+    private val cacheManager: CacheManager? = null,
 ) : ViewModel() {
 
     private data class UnreadCategoriesCacheKey(
@@ -91,6 +112,7 @@ class MailboxViewModel(
     val uiState: StateFlow<MailboxUiState> = _uiState.asStateFlow()
 
     val accounts: StateFlow<List<Account>> = mailRepository.accounts
+    val accountAvatars: StateFlow<Map<String, String>> = mailRepository.accountAvatars
     val mailboxes: StateFlow<List<Mailbox>> = mailRepository.mailboxes
     val syncStates: StateFlow<Map<String, SyncStatus>> = mailRepository.syncStates
     val authRequiredAccountIds: StateFlow<Set<String>> = mailRepository.authRequiredAccountIds
@@ -113,8 +135,10 @@ class MailboxViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
     private var loadJob: Job? = null
+    private var unreadCategoriesJob: Job? = null
     private var loadMoreJob: Job? = null
     private var refreshJob: Job? = null
+    private var prefetchJob: Job? = null
     private var scopeGeneration: Long = 0L
     private var consecutiveEmptyOlderFetches: Int = 0
     private val softReloadRequests = MutableSharedFlow<Unit>(
@@ -136,7 +160,9 @@ class MailboxViewModel(
             )
                 .debounce(RELOAD_DEBOUNCE_MS)
                 .collect {
-                    loadThreads(showLoading = false)
+                    if (_uiState.value.pagination !is PaginationState.LoadingOlderFromServer) {
+                        loadThreads(showLoading = false)
+                    }
                 }
         }
         viewModelScope.launch {
@@ -148,7 +174,35 @@ class MailboxViewModel(
                     loadThreads(showLoading = false)
                 }
         }
-        loadThreads(showLoading = true)
+        val initialFilter = currentThreadFilter()
+        val initialCategory = activeCategoryOrNull()
+        val cachedInitial = mailRepository.getCachedThreadPage(
+            scope = initialScope,
+            filter = initialFilter,
+            category = initialCategory,
+        )
+        if (cachedInitial != null) {
+            _uiState.update { current ->
+                current.copy(
+                    threads = cachedInitial.threads,
+                    nextCursor = cachedInitial.nextCursor,
+                    isLoading = false,
+                    errorMessage = null,
+                    errorMessageRes = null,
+                )
+            }
+            if (initialCategory != null) {
+                refreshUnreadCategoriesAsync(
+                    scope = initialScope,
+                    filter = initialFilter,
+                    currentCategory = initialCategory,
+                    currentPage = cachedInitial,
+                    expectedGeneration = scopeGeneration,
+                )
+            }
+        } else {
+            loadThreads(showLoading = true)
+        }
     }
 
     private fun affectsCurrentScope(changedIds: Set<String>): Boolean {
@@ -179,66 +233,70 @@ class MailboxViewModel(
     }
 
     fun selectScope(scope: ThreadScope) {
-        if (_uiState.value.scope == scope) return
-        scopeGeneration += 1L
-        consecutiveEmptyOlderFetches = 0
-        loadMoreJob?.cancel()
-        loadMoreJob = null
-        refreshJob?.cancel()
-        refreshJob = null
-        _uiState.update {
-            it.copy(
-                scope = scope,
-                nextCursor = null,
-                isLoadingMore = false,
-                isLoadingOlderFromServer = false,
-                hasReachedServerEnd = false,
-                isRefreshing = false,
-                selectedThreadKeys = emptySet(),
-                errorMessage = null,
-                errorMessageRes = null,
-            )
-        }
+        val current = _uiState.value
+        if (current.scope == scope) return
+        switchView(scope = scope, category = current.selectedCategory, clearError = true)
         if (scope is ThreadScope.Mailbox) {
-            viewModelScope.launch(ioDispatcher) {
-                runCatching { mailRepository.openMailbox(scope.mailboxId) }
+            viewModelScope.launch {
+                runSuspendCatching { mailRepository.openMailbox(scope.mailboxId) }
             }
         }
-        loadThreads(showLoading = true)
     }
 
     fun selectCategory(category: Category) {
-        if (_uiState.value.selectedCategory == category) return
+        val current = _uiState.value
+        if (current.selectedCategory == category) return
+        switchView(scope = current.scope, category = category, clearError = false)
+    }
+
+    private fun switchView(scope: ThreadScope, category: Category, clearError: Boolean) {
         scopeGeneration += 1L
         consecutiveEmptyOlderFetches = 0
+        unreadCategoriesJob?.cancel()
+        unreadCategoriesJob = null
         loadMoreJob?.cancel()
         loadMoreJob = null
         refreshJob?.cancel()
         refreshJob = null
+        prefetchJob?.cancel()
+        prefetchJob = null
+        val nextCategory = activeCategoryFor(scope, category)
+        val cached = mailRepository.getCachedThreadPage(
+            scope = scope,
+            filter = currentThreadFilter(),
+            category = nextCategory,
+        )
         _uiState.update {
             it.copy(
+                scope = scope,
                 selectedCategory = category,
-                nextCursor = null,
-                isLoadingMore = false,
-                isLoadingOlderFromServer = false,
-                hasReachedServerEnd = false,
+                threads = cached?.threads ?: it.threads,
+                nextCursor = cached?.nextCursor,
+                isLoading = cached == null,
+                pagination = PaginationState.Idle,
                 isRefreshing = false,
                 selectedThreadKeys = emptySet(),
+                errorMessage = if (clearError) null else it.errorMessage,
+                errorMessageRes = if (clearError) null else it.errorMessageRes,
             )
         }
-        loadThreads(showLoading = true)
+        loadThreads(showLoading = cached == null)
     }
 
     fun refresh() {
         val expectedGeneration = scopeGeneration
         val targetScope = _uiState.value.scope
         consecutiveEmptyOlderFetches = 0
+        loadJob?.cancel()
+        loadJob = null
+        loadMoreJob?.cancel()
+        loadMoreJob = null
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isRefreshing = true,
-                    hasReachedServerEnd = false,
+                    pagination = PaginationState.Idle,
                     errorMessage = null,
                     errorMessageRes = null,
                 )
@@ -249,7 +307,7 @@ class MailboxViewModel(
                     is ThreadScope.Mailbox -> mailboxes.value.firstOrNull { it.id == targetScope.mailboxId }?.accountId
                 }
                 invalidateUnreadCategoriesCache()
-                runCatching { mailRepository.syncNow(accountId) }
+                runSuspendCatching { mailRepository.syncNow(accountId) }
                 if (scopeGeneration == expectedGeneration) {
                     loadThreadsSuspend(showLoading = false, expectedGeneration = expectedGeneration)
                 }
@@ -263,13 +321,13 @@ class MailboxViewModel(
 
     fun loadOlderExplicitly() {
         consecutiveEmptyOlderFetches = 0
-        _uiState.update { it.copy(hasReachedServerEnd = false) }
+        _uiState.update { it.copy(pagination = PaginationState.Idle) }
         loadMore()
     }
 
     fun loadMore() {
         val current = _uiState.value
-        if (current.isLoadingMore || current.isLoadingOlderFromServer || current.isLoading) return
+        if (current.isLoading || current.isLoadingMore) return
         val cursor = current.nextCursor
         if (cursor == null) {
             if (!current.hasReachedServerEnd) {
@@ -282,19 +340,17 @@ class MailboxViewModel(
         val targetCategory = current.selectedCategory
         loadMoreJob?.cancel()
         loadMoreJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingMore = true) }
+            _uiState.update { it.copy(pagination = PaginationState.LoadingLocalPage) }
             try {
                 val filter = currentThreadFilter()
                 val category = activeCategoryOrNull()
-                val result = runCatching {
-                    withContext(ioDispatcher) {
-                        mailRepository.listThreads(
-                            scope = targetScope,
-                            filter = filter,
-                            category = category,
-                            cursor = cursor,
-                        )
-                    }
+                val result = runSuspendCatching {
+                    mailRepository.listThreads(
+                        scope = targetScope,
+                        filter = filter,
+                        category = category,
+                        cursor = cursor,
+                    )
                 }
                 if (scopeGeneration != expectedGeneration) return@launch
                 result.onSuccess { page ->
@@ -310,18 +366,24 @@ class MailboxViewModel(
                         state.copy(
                             threads = state.threads + appended,
                             nextCursor = page.nextCursor,
-                            isLoadingMore = false,
+                            pagination = PaginationState.Idle,
                         )
                     }
                 }.onFailure { err ->
                     _uiState.update { state ->
                         if (scopeGeneration != expectedGeneration) return@update state
-                        state.copy(isLoadingMore = false, errorMessage = err.message)
+                        state.copy(pagination = PaginationState.Idle, errorMessage = err.message)
                     }
                 }
             } finally {
                 if (scopeGeneration == expectedGeneration) {
-                    _uiState.update { it.copy(isLoadingMore = false) }
+                    _uiState.update { state ->
+                        if (state.pagination is PaginationState.LoadingLocalPage) {
+                            state.copy(pagination = PaginationState.Idle)
+                        } else {
+                            state
+                        }
+                    }
                 }
             }
         }
@@ -329,7 +391,7 @@ class MailboxViewModel(
 
     private fun loadOlderFromServer() {
         val current = _uiState.value
-        if (current.isLoading || current.isLoadingMore || current.isLoadingOlderFromServer) return
+        if (current.isLoading || current.isLoadingMore) return
         val targetScope = current.scope
         val targetMailboxes = when (targetScope) {
             is ThreadScope.Mailbox -> mailboxes.value.filter { it.id == targetScope.mailboxId }
@@ -340,11 +402,11 @@ class MailboxViewModel(
             is ThreadScope.Unified -> targetMailboxes.map { it.id }
         }
         if (targetMailboxIds.isEmpty()) {
-            _uiState.update { it.copy(hasReachedServerEnd = true) }
+            _uiState.update { it.copy(pagination = PaginationState.ReachedServerEnd) }
             return
         }
         if (targetMailboxes.isNotEmpty() && targetMailboxes.all { it.totalCount == 0 }) {
-            _uiState.update { it.copy(hasReachedServerEnd = true) }
+            _uiState.update { it.copy(pagination = PaginationState.ReachedServerEnd) }
             return
         }
 
@@ -353,12 +415,12 @@ class MailboxViewModel(
         val beforeCount = current.threads.size
         loadMoreJob?.cancel()
         loadMoreJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingMore = true, isLoadingOlderFromServer = true) }
+            _uiState.update { it.copy(pagination = PaginationState.LoadingOlderFromServer) }
             try {
-                val dispatchResult = runCatching {
+                val dispatchResult = runSuspendCatching {
                     coroutineScope {
                         targetMailboxIds.map { mailboxId ->
-                            async(ioDispatcher) { mailRepository.loadOlder(mailboxId) }
+                            async { mailRepository.loadOlder(mailboxId) }
                         }.awaitAll()
                     }
                 }
@@ -367,9 +429,7 @@ class MailboxViewModel(
                     _uiState.update { state ->
                         if (scopeGeneration != expectedGeneration) return@update state
                         state.copy(
-                            isLoadingMore = false,
-                            isLoadingOlderFromServer = false,
-                            hasReachedServerEnd = true,
+                            pagination = PaginationState.ReachedServerEnd,
                             errorMessage = dispatchResult.exceptionOrNull()?.message,
                         )
                     }
@@ -406,20 +466,24 @@ class MailboxViewModel(
                 val grew = afterState.threads.size > beforeCount || afterState.nextCursor != null
                 if (grew) {
                     consecutiveEmptyOlderFetches = 0
-                    _uiState.update { it.copy(hasReachedServerEnd = false) }
+                    _uiState.update { it.copy(pagination = PaginationState.Idle) }
                 } else {
                     consecutiveEmptyOlderFetches += 1
-                    if (consecutiveEmptyOlderFetches >= MAX_EMPTY_OLDER_WINDOWS) {
-                        _uiState.update { it.copy(hasReachedServerEnd = true) }
+                    val nextPagination = if (consecutiveEmptyOlderFetches >= MAX_EMPTY_OLDER_WINDOWS) {
+                        PaginationState.ReachedServerEnd
+                    } else {
+                        PaginationState.Idle
                     }
+                    _uiState.update { it.copy(pagination = nextPagination) }
                 }
             } finally {
                 if (scopeGeneration == expectedGeneration) {
-                    _uiState.update {
-                        it.copy(
-                            isLoadingMore = false,
-                            isLoadingOlderFromServer = false,
-                        )
+                    _uiState.update { state ->
+                        if (state.pagination is PaginationState.LoadingOlderFromServer) {
+                            state.copy(pagination = PaginationState.Idle)
+                        } else {
+                            state
+                        }
                     }
                 }
             }
@@ -428,8 +492,10 @@ class MailboxViewModel(
 
     fun loadThreads(showLoading: Boolean = false) {
         val expectedGeneration = scopeGeneration
-        loadMoreJob?.cancel()
-        loadMoreJob = null
+        if (_uiState.value.pagination !is PaginationState.LoadingOlderFromServer) {
+            loadMoreJob?.cancel()
+            loadMoreJob = null
+        }
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             loadThreadsSuspend(showLoading, expectedGeneration)
@@ -455,25 +521,17 @@ class MailboxViewModel(
             maxOf(DEFAULT_PAGE_SIZE, state.threads.size, minLimit).coerceAtMost(MAX_SOFT_RELOAD_LIMIT)
         }
         try {
-            val result = runCatching {
-                val page = withContext(ioDispatcher) {
-                    mailRepository.listThreads(
-                        scope = targetScope,
-                        filter = filter,
-                        category = category,
-                        cursor = null,
-                        limit = effectiveLimit,
-                    )
-                }
-                val unreadCats = if (category != null) {
-                    computeUnreadCategories(targetScope, filter, category, page)
-                } else {
-                    emptySet()
-                }
-                page to unreadCats
+            val result = runSuspendCatching {
+                mailRepository.listThreads(
+                    scope = targetScope,
+                    filter = filter,
+                    category = category,
+                    cursor = null,
+                    limit = effectiveLimit,
+                )
             }
             if (scopeGeneration != expectedGeneration) return
-            result.onSuccess { (page, unreadCats) ->
+            result.onSuccess { page ->
                 _uiState.update { current ->
                     if (scopeGeneration != expectedGeneration ||
                         current.scope != targetScope ||
@@ -485,13 +543,32 @@ class MailboxViewModel(
                     current.copy(
                         threads = page.threads,
                         nextCursor = page.nextCursor,
-                        unreadCategories = unreadCats,
                         selectedThreadKeys = current.selectedThreadKeys.intersect(validKeys),
                         isLoading = false,
                         errorMessage = null,
                         errorMessageRes = null,
                     )
                 }
+                if (category != null) {
+                    refreshUnreadCategoriesAsync(
+                        scope = targetScope,
+                        filter = filter,
+                        currentCategory = category,
+                        currentPage = page,
+                        expectedGeneration = expectedGeneration,
+                    )
+                } else {
+                    unreadCategoriesJob?.cancel()
+                    unreadCategoriesJob = null
+                    _uiState.update { current ->
+                        if (scopeGeneration != expectedGeneration || current.unreadCategories.isEmpty()) {
+                            current
+                        } else {
+                            current.copy(unreadCategories = emptySet())
+                        }
+                    }
+                }
+                scheduleBodyPrefetch(page.threads, expectedGeneration)
             }.onFailure { err ->
                 _uiState.update { current ->
                     if (scopeGeneration != expectedGeneration) return@update current
@@ -505,6 +582,31 @@ class MailboxViewModel(
         } finally {
             if (scopeGeneration == expectedGeneration) {
                 _uiState.update { it.copy(isLoading = false) }
+            }
+        }
+    }
+
+    private fun refreshUnreadCategoriesAsync(
+        scope: ThreadScope,
+        filter: ThreadFilter,
+        currentCategory: Category,
+        currentPage: ThreadPage,
+        expectedGeneration: Long,
+    ) {
+        unreadCategoriesJob?.cancel()
+        unreadCategoriesJob = viewModelScope.launch {
+            val unreadCats = runSuspendCatching {
+                computeUnreadCategories(scope, filter, currentCategory, currentPage)
+            }.getOrNull() ?: return@launch
+            if (scopeGeneration != expectedGeneration) return@launch
+            _uiState.update { current ->
+                if (scopeGeneration != expectedGeneration ||
+                    current.scope != scope ||
+                    current.unreadCategories == unreadCats
+                ) {
+                    return@update current
+                }
+                current.copy(unreadCategories = unreadCats)
             }
         }
     }
@@ -550,8 +652,8 @@ class MailboxViewModel(
             val unreadFilter = filter.copy(unread = true)
             coroutineScope {
                 categoriesToCheck.map { cat ->
-                    async(ioDispatcher) {
-                        val page = runCatching {
+                    async {
+                        val page = runSuspendCatching {
                             mailRepository.listThreads(
                                 scope = scope,
                                 filter = unreadFilter,
@@ -597,10 +699,8 @@ class MailboxViewModel(
             ThreadFilter()
         }
 
-    private fun activeCategoryOrNull(): Category? {
-        if (!settingsRepository.settings.value.categoriesEnabled) return null
-        return if (isInboxScope(_uiState.value.scope)) _uiState.value.selectedCategory else null
-    }
+    private fun activeCategoryOrNull(): Category? =
+        activeCategoryFor(_uiState.value.scope, _uiState.value.selectedCategory)
 
     // --- Single-Thread Actions ---
 
@@ -625,15 +725,13 @@ class MailboxViewModel(
         undoMessage: String = "Conversation archived",
     ) {
         viewModelScope.launch {
-            runCatching {
-                withContext(ioDispatcher) {
-                    mailRepository.moveThreadWithUndo(
-                        mailboxId = thread.mailboxId,
-                        threadId = thread.threadId,
-                        destination = Destination.Archive,
-                        undoMessage = undoMessage,
-                    )
-                }
+            runSuspendCatching {
+                mailRepository.moveThreadWithUndo(
+                    mailboxId = thread.mailboxId,
+                    threadId = thread.threadId,
+                    destination = Destination.Archive,
+                    undoMessage = undoMessage,
+                )
             }.onSuccess { requestSoftReload() }
                 .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
         }
@@ -644,15 +742,13 @@ class MailboxViewModel(
         undoMessage: String = "Moved to Trash",
     ) {
         viewModelScope.launch {
-            runCatching {
-                withContext(ioDispatcher) {
-                    mailRepository.moveThreadWithUndo(
-                        mailboxId = thread.mailboxId,
-                        threadId = thread.threadId,
-                        destination = Destination.Trash,
-                        undoMessage = undoMessage,
-                    )
-                }
+            runSuspendCatching {
+                mailRepository.moveThreadWithUndo(
+                    mailboxId = thread.mailboxId,
+                    threadId = thread.threadId,
+                    destination = Destination.Trash,
+                    undoMessage = undoMessage,
+                )
             }.onSuccess { requestSoftReload() }
                 .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
         }
@@ -660,20 +756,18 @@ class MailboxViewModel(
 
     fun markThreadRead(thread: ThreadSummary, markRead: Boolean) {
         viewModelScope.launch {
-            runCatching {
-                withContext(ioDispatcher) {
-                    if (markRead) {
-                        mailRepository.setThreadKeywords(
-                            mailboxId = thread.mailboxId,
-                            threadId = thread.threadId,
-                            add = listOf(Keyword.SEEN),
-                        )
-                    } else {
-                        mailRepository.markThreadUnreadWithUndo(
-                            mailboxId = thread.mailboxId,
-                            threadId = thread.threadId,
-                        )
-                    }
+            runSuspendCatching {
+                if (markRead) {
+                    mailRepository.setThreadKeywords(
+                        mailboxId = thread.mailboxId,
+                        threadId = thread.threadId,
+                        add = listOf(Keyword.SEEN),
+                    )
+                } else {
+                    mailRepository.markThreadUnreadWithUndo(
+                        mailboxId = thread.mailboxId,
+                        threadId = thread.threadId,
+                    )
                 }
             }.onSuccess { requestSoftReload() }
                 .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
@@ -682,21 +776,19 @@ class MailboxViewModel(
 
     fun toggleFlag(thread: ThreadSummary) {
         viewModelScope.launch {
-            runCatching {
-                withContext(ioDispatcher) {
-                    if (thread.isFlagged) {
-                        mailRepository.setThreadKeywords(
-                            mailboxId = thread.mailboxId,
-                            threadId = thread.threadId,
-                            remove = listOf(Keyword.FLAGGED),
-                        )
-                    } else {
-                        mailRepository.setThreadKeywords(
-                            mailboxId = thread.mailboxId,
-                            threadId = thread.threadId,
-                            add = listOf(Keyword.FLAGGED),
-                        )
-                    }
+            runSuspendCatching {
+                if (thread.isFlagged) {
+                    mailRepository.setThreadKeywords(
+                        mailboxId = thread.mailboxId,
+                        threadId = thread.threadId,
+                        remove = listOf(Keyword.FLAGGED),
+                    )
+                } else {
+                    mailRepository.setThreadKeywords(
+                        mailboxId = thread.mailboxId,
+                        threadId = thread.threadId,
+                        add = listOf(Keyword.FLAGGED),
+                    )
                 }
             }.onSuccess { requestSoftReload() }
                 .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
@@ -732,17 +824,12 @@ class MailboxViewModel(
             ?: if (selected.size == 1) "Conversation archived" else "${selected.size} archived"
         clearSelection()
         viewModelScope.launch {
-            runCatching {
-                withContext(ioDispatcher) {
-                    selected.forEach { thread ->
-                        mailRepository.moveThreadWithUndo(
-                            mailboxId = thread.mailboxId,
-                            threadId = thread.threadId,
-                            destination = Destination.Archive,
-                            undoMessage = resolvedUndoMessage,
-                        )
-                    }
-                }
+            runSuspendCatching {
+                mailRepository.moveThreadsWithUndo(
+                    threads = selected,
+                    destination = Destination.Archive,
+                    undoMessage = resolvedUndoMessage,
+                )
             }.onSuccess { requestSoftReload() }
                 .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
         }
@@ -757,17 +844,12 @@ class MailboxViewModel(
             ?: if (selected.size == 1) "Moved to Trash" else "${selected.size} moved to Trash"
         clearSelection()
         viewModelScope.launch {
-            runCatching {
-                withContext(ioDispatcher) {
-                    selected.forEach { thread ->
-                        mailRepository.moveThreadWithUndo(
-                            mailboxId = thread.mailboxId,
-                            threadId = thread.threadId,
-                            destination = Destination.Trash,
-                            undoMessage = resolvedUndoMessage,
-                        )
-                    }
-                }
+            runSuspendCatching {
+                mailRepository.moveThreadsWithUndo(
+                    threads = selected,
+                    destination = Destination.Trash,
+                    undoMessage = resolvedUndoMessage,
+                )
             }.onSuccess { requestSoftReload() }
                 .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
         }
@@ -778,16 +860,14 @@ class MailboxViewModel(
         if (selected.isEmpty()) return
         clearSelection()
         viewModelScope.launch {
-            runCatching {
-                withContext(ioDispatcher) {
-                    selected.forEach { thread ->
-                        mailRepository.setThreadKeywords(
-                            mailboxId = thread.mailboxId,
-                            threadId = thread.threadId,
-                            add = if (markRead) listOf(Keyword.SEEN) else emptyList(),
-                            remove = if (markRead) emptyList() else listOf(Keyword.SEEN),
-                        )
-                    }
+            runSuspendCatching {
+                selected.forEach { thread ->
+                    mailRepository.setThreadKeywords(
+                        mailboxId = thread.mailboxId,
+                        threadId = thread.threadId,
+                        add = if (markRead) listOf(Keyword.SEEN) else emptyList(),
+                        remove = if (markRead) emptyList() else listOf(Keyword.SEEN),
+                    )
                 }
             }.onSuccess { requestSoftReload() }
                 .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
@@ -800,16 +880,14 @@ class MailboxViewModel(
         val shouldFlag = selected.any { !it.isFlagged }
         clearSelection()
         viewModelScope.launch {
-            runCatching {
-                withContext(ioDispatcher) {
-                    selected.forEach { thread ->
-                        mailRepository.setThreadKeywords(
-                            mailboxId = thread.mailboxId,
-                            threadId = thread.threadId,
-                            add = if (shouldFlag) listOf(Keyword.FLAGGED) else emptyList(),
-                            remove = if (shouldFlag) emptyList() else listOf(Keyword.FLAGGED),
-                        )
-                    }
+            runSuspendCatching {
+                selected.forEach { thread ->
+                    mailRepository.setThreadKeywords(
+                        mailboxId = thread.mailboxId,
+                        threadId = thread.threadId,
+                        add = if (shouldFlag) listOf(Keyword.FLAGGED) else emptyList(),
+                        remove = if (shouldFlag) emptyList() else listOf(Keyword.FLAGGED),
+                    )
                 }
             }.onSuccess { requestSoftReload() }
                 .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
@@ -819,28 +897,23 @@ class MailboxViewModel(
     fun openMoveSheetForSelection() {
         val selected = selectedThreads()
         if (selected.isEmpty()) return
-        _uiState.update { it.copy(moveTargetThreads = selected) }
+        _uiState.update { it.copy(activeSheet = MailboxSheet.Move(selected)) }
     }
 
-    fun dismissMoveSheet() {
-        _uiState.update { it.copy(moveTargetThreads = null) }
+    fun dismissSheet() {
+        _uiState.update { it.copy(activeSheet = null) }
     }
 
     fun moveTargetsTo(destination: Destination) {
-        val targets = _uiState.value.moveTargetThreads.orEmpty()
-        _uiState.update { it.copy(moveTargetThreads = null, selectedThreadKeys = emptySet()) }
+        val targets = (_uiState.value.activeSheet as? MailboxSheet.Move)?.threads.orEmpty()
+        _uiState.update { it.copy(activeSheet = null, selectedThreadKeys = emptySet()) }
         if (targets.isEmpty()) return
         viewModelScope.launch {
-            runCatching {
-                withContext(ioDispatcher) {
-                    targets.forEach { thread ->
-                        mailRepository.moveThreadWithUndo(
-                            mailboxId = thread.mailboxId,
-                            threadId = thread.threadId,
-                            destination = destination,
-                        )
-                    }
-                }
+            runSuspendCatching {
+                mailRepository.moveThreadsWithUndo(
+                    threads = targets,
+                    destination = destination,
+                )
             }.onSuccess { requestSoftReload() }
                 .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
         }
@@ -848,52 +921,43 @@ class MailboxViewModel(
 
     // --- Filters, Reminders, Drawer, Undo ---
 
-    fun openFiltersSheet() = _uiState.update { it.copy(showFiltersSheet = true) }
-    fun dismissFiltersSheet() = _uiState.update { it.copy(showFiltersSheet = false) }
+    fun openFiltersSheet() = _uiState.update { it.copy(activeSheet = MailboxSheet.Filters) }
 
     fun applyFilter(criteria: FilterCriteria) {
         viewModelScope.launch {
             settingsRepository.setFilter(criteria)
-            _uiState.update { it.copy(showFiltersSheet = false) }
+            _uiState.update { it.copy(activeSheet = null) }
         }
     }
 
     fun clearFilter() {
         viewModelScope.launch {
             settingsRepository.clearFilter()
-            _uiState.update { it.copy(showFiltersSheet = false) }
+            _uiState.update { it.copy(activeSheet = null) }
         }
     }
 
     fun openRemindSheet(thread: ThreadSummary) {
-        _uiState.update { it.copy(remindTargetThread = thread) }
-    }
-
-    fun dismissRemindSheet() {
-        _uiState.update { it.copy(remindTargetThread = null) }
+        _uiState.update { it.copy(activeSheet = MailboxSheet.Remind(thread)) }
     }
 
     fun setReminder(remindAtEpochMillis: Double) {
-        val target = _uiState.value.remindTargetThread ?: return
-        _uiState.update { it.copy(remindTargetThread = null) }
+        val target = (_uiState.value.activeSheet as? MailboxSheet.Remind)?.thread ?: return
+        _uiState.update { it.copy(activeSheet = null) }
         viewModelScope.launch {
-            runCatching {
-                withContext(ioDispatcher) {
-                    mailRepository.setReminder(target.latest.id, remindAtEpochMillis)
-                }
+            runSuspendCatching {
+                mailRepository.setReminder(target.latest.id, remindAtEpochMillis)
             }.onSuccess { requestSoftReload() }
                 .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
         }
     }
 
     fun clearReminder() {
-        val target = _uiState.value.remindTargetThread ?: return
-        _uiState.update { it.copy(remindTargetThread = null) }
+        val target = (_uiState.value.activeSheet as? MailboxSheet.Remind)?.thread ?: return
+        _uiState.update { it.copy(activeSheet = null) }
         viewModelScope.launch {
-            runCatching {
-                withContext(ioDispatcher) {
-                    mailRepository.clearThreadReminders(target.threadId)
-                }
+            runSuspendCatching {
+                mailRepository.clearThreadReminders(target.threadId)
             }.onSuccess { requestSoftReload() }
                 .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
         }
@@ -907,7 +971,7 @@ class MailboxViewModel(
 
     fun undoLastAction() {
         viewModelScope.launch {
-            runCatching {
+            runSuspendCatching {
                 withContext(ioDispatcher) { mailRepository.undoManager.undo() }
             }
             requestSoftReload()
@@ -927,14 +991,42 @@ class MailboxViewModel(
         return _uiState.value.threads.filter { it.key in keys }
     }
 
+    private fun activeCategoryFor(scope: ThreadScope, selectedCategory: Category): Category? {
+        if (!settingsRepository.settings.value.categoriesEnabled) return null
+        return if (isInboxScope(scope)) selectedCategory else null
+    }
+
+    private fun scheduleBodyPrefetch(threads: List<ThreadSummary>, expectedGeneration: Long) {
+        val manager = cacheManager ?: return
+        if (threads.isEmpty() || !manager.canPrefetchBodies()) return
+        val emailIds = threads
+            .asSequence()
+            .take(PREFETCH_TOP_THREADS)
+            .map { it.latest.id }
+            .filter { it.isNotBlank() }
+            .toList()
+        if (emailIds.isEmpty()) return
+        prefetchJob?.cancel()
+        prefetchJob = viewModelScope.launch {
+            if (scopeGeneration != expectedGeneration) return@launch
+            runSuspendCatching { mailRepository.prefetchBodies(emailIds) }
+        }
+    }
+
     class Factory(
         private val mailRepository: MailRepository,
         private val settingsRepository: SettingsRepository,
         private val initialScope: ThreadScope = ThreadScope.Unified,
+        private val cacheManager: CacheManager? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            MailboxViewModel(mailRepository, settingsRepository, initialScope) as T
+            MailboxViewModel(
+                mailRepository = mailRepository,
+                settingsRepository = settingsRepository,
+                initialScope = initialScope,
+                cacheManager = cacheManager,
+            ) as T
     }
 
     private companion object {
@@ -944,5 +1036,6 @@ class MailboxViewModel(
         const val MAX_EMPTY_OLDER_WINDOWS = 2
         const val OLDER_SYNC_START_TIMEOUT_MS = 600L
         const val OLDER_SYNC_FINISH_TIMEOUT_MS = 15_000L
+        const val PREFETCH_TOP_THREADS = 6
     }
 }

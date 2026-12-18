@@ -14,6 +14,7 @@ import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.UndoManager
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -174,11 +175,16 @@ class MailboxViewModelTest {
         // Unrelated non-Inbox folder change (Sent = "2") must not reload Unified Inbox.
         // runCurrent() flushes the backgroundScope event collector before advanceUntilIdle()
         // advances past the debounce window.
-        val tickBefore = repo.mailboxChangeTick.value
+        val observedChanges = mutableListOf<Set<String>>()
+        val changeCollector = backgroundScope.launch {
+            repo.mailboxChanges.collect { observedChanges += it }
+        }
+        runCurrent()
         delegate.emitEvent(CoreEvent.MailboxesChanged(listOf("2")))
         runCurrent()
         advanceUntilIdle()
-        assertEquals(tickBefore + 1L, repo.mailboxChangeTick.value)
+        changeCollector.cancel()
+        assertEquals(listOf(setOf("2")), observedChanges)
         assertEquals(2, pageCalls.get())
         assertEquals(3, unreadProbeCalls.get())
 

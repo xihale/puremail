@@ -1,10 +1,40 @@
 import java.io.File
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
 }
+
+val signingProps = Properties().apply {
+    val homeProps = File(System.getProperty("user.home"), ".ssh/puremail-signing.properties")
+    val localProps = rootProject.file("local.properties")
+    listOf(localProps, homeProps).forEach { propsFile ->
+        if (propsFile.isFile) {
+            propsFile.inputStream().use { load(it) }
+        }
+    }
+}
+
+fun signingProp(primary: String, fallback: String): String? =
+    providers.environmentVariable(primary).orNull?.takeIf { it.isNotBlank() }
+        ?: providers.environmentVariable(fallback).orNull?.takeIf { it.isNotBlank() }
+        ?: signingProps.getProperty(primary)?.takeIf { it.isNotBlank() }
+        ?: signingProps.getProperty(fallback)?.takeIf { it.isNotBlank() }
+
+val releaseKeystorePath = signingProp("PUREMAIL_KEYSTORE_FILE", "OPENMAILBOX_KEYSTORE_FILE")
+val releaseStorePassword = signingProp("PUREMAIL_KEYSTORE_PASSWORD", "OPENMAILBOX_KEYSTORE_PASSWORD")
+val releaseKeyAlias = signingProp("PUREMAIL_KEY_ALIAS", "OPENMAILBOX_KEY_ALIAS")
+val releaseKeyPassword = signingProp("PUREMAIL_KEY_PASSWORD", "OPENMAILBOX_KEY_PASSWORD")
+val releaseKeystoreFile = releaseKeystorePath?.let { path ->
+    val f = File(path)
+    if (f.isAbsolute) f else rootProject.file(path)
+}
+val isReleaseSigningConfigured = releaseKeystoreFile?.isFile == true &&
+    !releaseStorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank()
 
 android {
     namespace = "top.xihale.puremail"
@@ -15,7 +45,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "0.0.1-beta.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -25,28 +55,10 @@ android {
         }
     }
 
-    val releaseKeystorePath = System.getenv("PUREMAIL_KEYSTORE_FILE")
-        ?.takeIf { it.isNotBlank() }
-        ?: System.getenv("OPENMAILBOX_KEYSTORE_FILE")
-    val releaseStorePassword = System.getenv("PUREMAIL_KEYSTORE_PASSWORD")
-        ?.takeIf { it.isNotBlank() }
-        ?: System.getenv("OPENMAILBOX_KEYSTORE_PASSWORD")
-    val releaseKeyAlias = System.getenv("PUREMAIL_KEY_ALIAS")
-        ?.takeIf { it.isNotBlank() }
-        ?: System.getenv("OPENMAILBOX_KEY_ALIAS")
-    val releaseKeyPassword = System.getenv("PUREMAIL_KEY_PASSWORD")
-        ?.takeIf { it.isNotBlank() }
-        ?: System.getenv("OPENMAILBOX_KEY_PASSWORD")
-    val hasReleaseSigning = !releaseKeystorePath.isNullOrBlank() &&
-        file(releaseKeystorePath).exists() &&
-        !releaseStorePassword.isNullOrBlank() &&
-        !releaseKeyAlias.isNullOrBlank() &&
-        !releaseKeyPassword.isNullOrBlank()
-
     signingConfigs {
-        if (hasReleaseSigning) {
+        if (isReleaseSigningConfigured) {
             create("release") {
-                storeFile = file(releaseKeystorePath!!)
+                storeFile = releaseKeystoreFile!!
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
@@ -63,6 +75,13 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+        create("benchmark") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+            isDebuggable = false
+            isProfileable = true
         }
     }
 
@@ -104,21 +123,6 @@ android {
     }
 }
 
-val releaseKeystoreFileEnv = providers.environmentVariable("PUREMAIL_KEYSTORE_FILE")
-    .orElse(providers.environmentVariable("OPENMAILBOX_KEYSTORE_FILE"))
-val releaseStorePasswordEnv = providers.environmentVariable("PUREMAIL_KEYSTORE_PASSWORD")
-    .orElse(providers.environmentVariable("OPENMAILBOX_KEYSTORE_PASSWORD"))
-val releaseKeyAliasEnv = providers.environmentVariable("PUREMAIL_KEY_ALIAS")
-    .orElse(providers.environmentVariable("OPENMAILBOX_KEY_ALIAS"))
-val releaseKeyPasswordEnv = providers.environmentVariable("PUREMAIL_KEY_PASSWORD")
-    .orElse(providers.environmentVariable("OPENMAILBOX_KEY_PASSWORD"))
-val isReleaseSigningConfigured = releaseKeystoreFileEnv.orNull
-    ?.takeIf { it.isNotBlank() }
-    ?.let { File(it).exists() } == true &&
-    !releaseStorePasswordEnv.orNull.isNullOrBlank() &&
-    !releaseKeyAliasEnv.orNull.isNullOrBlank() &&
-    !releaseKeyPasswordEnv.orNull.isNullOrBlank()
-
 tasks.matching { task ->
     val name = task.name
     (name.startsWith("assemble") || name.startsWith("bundle") || name.startsWith("package")) &&
@@ -129,7 +133,8 @@ tasks.matching { task ->
         if (!configured) {
             throw GradleException(
                 "Release signing is not configured. Set PUREMAIL_KEYSTORE_FILE (existing file), " +
-                    "PUREMAIL_KEYSTORE_PASSWORD, PUREMAIL_KEY_ALIAS, and PUREMAIL_KEY_PASSWORD."
+                    "PUREMAIL_KEYSTORE_PASSWORD, PUREMAIL_KEY_ALIAS, and PUREMAIL_KEY_PASSWORD " +
+                    "in environment variables, ~/.ssh/puremail-signing.properties, or local.properties."
             )
         }
     }

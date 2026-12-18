@@ -1,29 +1,63 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
 
     <!--
-        High-contrast 2-tone paper envelope (50x38dp, r=8.5dp) centered inside the 66dp adaptive
-        safe zone on #1858C7 Inbox Blue canvas:
-          - Upper V-flap:  #FFFFFF (6.44:1 WCAG AA contrast vs #1858C7)
-          - Lower body:    #D6E7FF (5.13:1 WCAG AA contrast vs #1858C7)
-        Zero gradients, zero drop shadows; crisp negative-space V-seam matches
-        ic_launcher_monochrome, ic_stat_puremail, and dynamic PureMailLogo 1:1.
+        Minimalist rounded-stroke envelope (44x32dp, r=7.5dp) centered with generous breathing room
+        inside the 66dp adaptive safe zone, rendered in a luminous blue-green gradient.
     -->
     <group>
-        <clip-path android:pathData="M37.5,35 L70.5,35 A8.5,8.5 0 0,1 79,43.5 L79,64.5 A8.5,8.5 0 0,1 70.5,73 L37.5,73 A8.5,8.5 0 0,1 29,64.5 L29,43.5 A8.5,8.5 0 0,1 37.5,35 Z" />
+        <clip-path android:pathData="M39.5,38 L68.5,38 A7.5,7.5 0 0,1 76,45.5 L76,62.5 A7.5,7.5 0 0,1 68.5,70 L39.5,70 A7.5,7.5 0 0,1 32,62.5 L32,45.5 A7.5,7.5 0 0,1 39.5,38 Z" />
 
-        <!-- Upper V-flap -->
+        <!-- Subtle translucent seafoam wash inside upper V-flap -->
         <path
-            android:fillColor="#FFFFFFFF"
-            android:pathData="M29,35 L79,35 L79,39.6 L56.6,53.4 Q54,55.0 51.4,53.4 L29,39.6 Z" />
-
-        <!-- Lower body -->
-        <path
-            android:fillColor="#FFD6E7FF"
-            android:pathData="M29,43.2 L49.6,55.9 Q54,58.6 58.4,55.9 L79,43.2 L79,73 L29,73 Z" />
+            android:fillColor="#1F14B8A6"
+            android:pathData="M32,38 L76,38 L76,42.5 L54,56.2 L32,42.5 Z" />
     </group>
+
+    <!-- Outer rounded envelope frame -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M39.5,38 L68.5,38 A7.5,7.5 0 0,1 76,45.5 L76,62.5 A7.5,7.5 0 0,1 68.5,70 L39.5,70 A7.5,7.5 0 0,1 32,62.5 L32,45.5 A7.5,7.5 0 0,1 39.5,38 Z"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="32"
+                android:startY="38"
+                android:endX="76"
+                android:endY="70"
+                android:type="linear">
+                <item android:offset="0" android:color="#FF0284C7" />
+                <item android:offset="0.55" android:color="#FF0D9488" />
+                <item android:offset="1" android:color="#FF14B8A6" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Inner rounded V-flap -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M34.2,42.2 L51.4,54.4 Q54,56.2 56.6,54.4 L73.8,42.2"
+        android:strokeWidth="4.2"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:startX="32"
+                android:startY="38"
+                android:endX="76"
+                android:endY="70"
+                android:type="linear">
+                <item android:offset="0" android:color="#FF0284C7" />
+                <item android:offset="0.55" android:color="#FF0D9488" />
+                <item android:offset="1" android:color="#FF14B8A6" />
+            </gradient>
+        </aapt:attr>
+    </path>
 </vector>

@@ -1,21 +1,30 @@
 package top.xihale.puremail.push
 
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import top.xihale.puremail.PureMailApp
-import java.util.concurrent.atomic.AtomicLong
+import java.security.MessageDigest
 
 /**
  * Standard UnifiedPush broadcast receiver (zero external connector library required).
  *
  * Handles UnifiedPush distributor lifecycle intents and triggers an immediate background
  * [SyncWorker] run upon receiving a valid zero-knowledge wake-up payload.
+ *
+ * Hardened against local app spoofing and wake-up DoS via:
+ * - Per-install cryptographically random instance token persisted in [top.xihale.puremail.data.SecretStore]
+ * - Distributor sender package validation on Android 14+ ([BroadcastReceiver.getSentFromPackage])
+ * - Persisted cooldown and hourly wake-up budget surviving process restarts
  */
 class UnifiedPushReceiver : BroadcastReceiver() {
 
@@ -23,25 +32,56 @@ class UnifiedPushReceiver : BroadcastReceiver() {
         val action = intent.action ?: return
         val app = context.applicationContext as? PureMailApp ?: return
         val token = intent.getStringExtra(UnifiedPushConnector.EXTRA_TOKEN)
-
-        if (!isValidInstanceToken(token)) {
-            Log.w(TAG, "Ignoring UnifiedPush broadcast ($action) with invalid instance token")
-            return
+        val senderPackage = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            sentFromPackage
+        } else {
+            null
         }
 
-        when (action) {
-            ACTION_NEW_ENDPOINT -> {
-                val endpoint = intent.getStringExtra(EXTRA_ENDPOINT)?.trim().orEmpty()
-                if (!isValidEndpointUrl(endpoint)) {
-                    Log.w(TAG, "Ignoring UnifiedPush NEW_ENDPOINT with invalid URL")
-                    return
+        val pending = goAsync()
+        scope.launch {
+            try {
+                val settingsRepo = app.container.settingsRepository
+                withTimeoutOrNull(5_000L) {
+                    settingsRepo.isLoaded.first { it }
                 }
-                val pending = goAsync()
-                scope.launch {
-                    try {
-                        val settingsRepo = app.container.settingsRepository
+                val settings = settingsRepo.settings.value
+                val expectedToken = app.container.secretStore.getUnifiedPushInstanceToken()
+
+                if (!isValidInstanceToken(token, expectedToken)) {
+                    Log.w(TAG, "Ignoring UnifiedPush broadcast ($action) with invalid instance token")
+                    return@launch
+                }
+
+                val installedDistributors = if (senderPackage != null) {
+                    UnifiedPushConnector.discoverDistributors(context.applicationContext)
+                        .map { it.packageName }
+                        .toSet()
+                } else {
+                    emptySet()
+                }
+                if (!isValidDistributorSender(
+                        senderPackage = senderPackage,
+                        expectedDistributorPackage = settings.unifiedPushDistributorPackage,
+                        installedDistributorPackages = installedDistributors,
+                    )
+                ) {
+                    Log.w(TAG, "Ignoring UnifiedPush broadcast ($action) from untrusted sender: $senderPackage")
+                    return@launch
+                }
+
+                when (action) {
+                    ACTION_NEW_ENDPOINT -> {
+                        val endpoint = intent.getStringExtra(EXTRA_ENDPOINT)?.trim().orEmpty()
+                        if (!isValidEndpointUrl(endpoint)) {
+                            Log.w(TAG, "Ignoring UnifiedPush NEW_ENDPOINT with invalid URL")
+                            return@launch
+                        }
+                        if (senderPackage != null && settings.unifiedPushDistributorPackage.isBlank()) {
+                            settingsRepo.setUnifiedPushDistributorPackage(senderPackage)
+                        }
                         settingsRepo.setUnifiedPushEndpoint(endpoint)
-                        val settings = settingsRepo.settings.value
+                        app.container.reconcileBackgroundSync(settingsRepo.settings.value)
                         if (settings.pushRelayEnabled && settings.pushRelayUrl.isNotBlank()) {
                             val relayToken = app.container.secretStore.getPushRelayToken().orEmpty()
                             PushRelayClient().registerDevice(
@@ -51,36 +91,25 @@ class UnifiedPushReceiver : BroadcastReceiver() {
                                 mode = settings.pushRelayMode,
                             )
                         }
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Failed handling UnifiedPush NEW_ENDPOINT", e)
-                    } finally {
-                        pending.finish()
                     }
-                }
-            }
 
-            ACTION_MESSAGE -> {
-                val settings = app.container.settingsRepository.settings.value
-                if (!isRegisteredForWakeups(settings.pushRelayEnabled, settings.unifiedPushEndpoint)) {
-                    Log.w(TAG, "Ignoring UnifiedPush MESSAGE: UnifiedPush not enabled/registered")
-                    return
-                }
-                val bytes = intent.getByteArrayExtra(EXTRA_BYTES_MESSAGE)
-                val parsed = PushWakeupParser.parse(bytes)
-                    ?: intent.getStringExtra(EXTRA_MESSAGE)?.let { PushWakeupParser.parse(it) }
-                if (parsed != null && wakeupRateLimiter.tryAcquire()) {
-                    SyncWorker.enqueueImmediate(context.applicationContext)
-                }
-            }
+                    ACTION_MESSAGE -> {
+                        if (!isRegisteredForWakeups(settings.pushRelayEnabled, settings.unifiedPushEndpoint)) {
+                            Log.w(TAG, "Ignoring UnifiedPush MESSAGE: UnifiedPush not enabled/registered")
+                            return@launch
+                        }
+                        val bytes = intent.getByteArrayExtra(EXTRA_BYTES_MESSAGE)
+                        val parsed = PushWakeupParser.parse(bytes)
+                            ?: intent.getStringExtra(EXTRA_MESSAGE)?.let { PushWakeupParser.parse(it) }
+                        if (parsed != null && getWakeupRateLimiter(context.applicationContext).tryAcquire()) {
+                            SyncWorker.enqueueImmediate(context.applicationContext)
+                        }
+                    }
 
-            ACTION_UNREGISTERED -> {
-                val pending = goAsync()
-                scope.launch {
-                    try {
-                        val settingsRepo = app.container.settingsRepository
-                        val settings = settingsRepo.settings.value
+                    ACTION_UNREGISTERED -> {
                         val prevEndpoint = settings.unifiedPushEndpoint
                         settingsRepo.setUnifiedPushEndpoint("")
+                        app.container.reconcileBackgroundSync(settingsRepo.settings.value)
                         if (settings.pushRelayUrl.isNotBlank() && prevEndpoint.isNotBlank()) {
                             val relayToken = app.container.secretStore.getPushRelayToken().orEmpty()
                             PushRelayClient().unregisterDevice(
@@ -89,43 +118,120 @@ class UnifiedPushReceiver : BroadcastReceiver() {
                                 endpoint = prevEndpoint,
                             )
                         }
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Failed handling UnifiedPush UNREGISTERED", e)
-                    } finally {
-                        pending.finish()
+                    }
+
+                    ACTION_REGISTRATION_FAILED -> {
+                        // Distributor reported failure; keep existing state and let user retry from settings.
                     }
                 }
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed handling UnifiedPush broadcast ($action)", e)
+            } finally {
+                pending.finish()
             }
+        }
+    }
 
-            ACTION_REGISTRATION_FAILED -> {
-                // Distributor reported failure; keep existing state and let user retry from settings.
-            }
+    internal data class WakeupLimiterState(
+        val lastAcceptedAtMs: Long = Long.MIN_VALUE,
+        val windowStartMs: Long = Long.MIN_VALUE,
+        val windowCount: Int = 0,
+    )
+
+    internal interface WakeupLimiterStore {
+        fun load(): WakeupLimiterState
+        fun save(state: WakeupLimiterState)
+    }
+
+    internal class InMemoryWakeupLimiterStore(
+        initial: WakeupLimiterState = WakeupLimiterState(),
+    ) : WakeupLimiterStore {
+        private var state = initial
+
+        override fun load(): WakeupLimiterState = state
+
+        override fun save(state: WakeupLimiterState) {
+            this.state = state
+        }
+    }
+
+    internal class SharedPreferencesWakeupLimiterStore(
+        context: Context,
+        prefsName: String = WAKEUP_LIMITER_PREFS,
+    ) : WakeupLimiterStore {
+        private val prefs by lazy {
+            context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+        }
+
+        override fun load(): WakeupLimiterState = WakeupLimiterState(
+            lastAcceptedAtMs = prefs.getLong(KEY_LAST_ACCEPTED_AT_MS, Long.MIN_VALUE),
+            windowStartMs = prefs.getLong(KEY_WINDOW_START_MS, Long.MIN_VALUE),
+            windowCount = prefs.getInt(KEY_WINDOW_COUNT, 0),
+        )
+
+        override fun save(state: WakeupLimiterState) {
+            prefs.edit()
+                .putLong(KEY_LAST_ACCEPTED_AT_MS, state.lastAcceptedAtMs)
+                .putLong(KEY_WINDOW_START_MS, state.windowStartMs)
+                .putInt(KEY_WINDOW_COUNT, state.windowCount)
+                .apply()
+        }
+
+        companion object {
+            private const val WAKEUP_LIMITER_PREFS = "puremail_push_wakeup_limiter"
+            private const val KEY_LAST_ACCEPTED_AT_MS = "last_accepted_at_ms"
+            private const val KEY_WINDOW_START_MS = "window_start_ms"
+            private const val KEY_WINDOW_COUNT = "window_count"
         }
     }
 
     internal class WakeupRateLimiter(
         private val minIntervalMs: Long = MIN_WAKEUP_INTERVAL_MS,
+        private val maxWakeupsPerWindow: Int = MAX_WAKEUPS_PER_WINDOW,
+        private val windowDurationMs: Long = WAKEUP_WINDOW_MS,
         private val clock: () -> Long = { System.currentTimeMillis() },
+        private val store: WakeupLimiterStore = InMemoryWakeupLimiterStore(),
     ) {
-        private val lastAcceptedAtMs = AtomicLong(Long.MIN_VALUE)
+        private val lock = Any()
 
-        fun tryAcquire(): Boolean {
+        fun tryAcquire(): Boolean = synchronized(lock) {
             val now = clock()
-            while (true) {
-                val prev = lastAcceptedAtMs.get()
-                if (prev != Long.MIN_VALUE && now - prev < minIntervalMs) {
-                    return false
-                }
-                if (lastAcceptedAtMs.compareAndSet(prev, now)) {
-                    return true
-                }
+            val current = store.load()
+
+            if (current.lastAcceptedAtMs != Long.MIN_VALUE &&
+                now >= current.lastAcceptedAtMs &&
+                now - current.lastAcceptedAtMs < minIntervalMs
+            ) {
+                return false
             }
+
+            val resetWindow = current.windowStartMs == Long.MIN_VALUE ||
+                now < current.windowStartMs ||
+                now - current.windowStartMs >= windowDurationMs
+
+            val windowStart = if (resetWindow) now else current.windowStartMs
+            val windowCount = if (resetWindow) 0 else current.windowCount
+
+            if (windowCount >= maxWakeupsPerWindow) {
+                return false
+            }
+
+            store.save(
+                WakeupLimiterState(
+                    lastAcceptedAtMs = now,
+                    windowStartMs = windowStart,
+                    windowCount = windowCount + 1,
+                ),
+            )
+            true
         }
     }
 
     companion object {
         private const val TAG = "UnifiedPushReceiver"
         const val MIN_WAKEUP_INTERVAL_MS = 10_000L
+        const val MAX_WAKEUPS_PER_WINDOW = 30
+        const val WAKEUP_WINDOW_MS = 60 * 60 * 1_000L
 
         const val ACTION_NEW_ENDPOINT = "org.unifiedpush.android.connector.NEW_ENDPOINT"
         const val ACTION_MESSAGE = "org.unifiedpush.android.connector.MESSAGE"
@@ -137,10 +243,100 @@ class UnifiedPushReceiver : BroadcastReceiver() {
         const val EXTRA_MESSAGE = "message"
 
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        private val wakeupRateLimiter = WakeupRateLimiter()
 
-        internal fun isValidInstanceToken(token: String?): Boolean =
-            token == UnifiedPushConnector.DEFAULT_INSTANCE_TOKEN
+        @Volatile
+        private var persistedRateLimiter: WakeupRateLimiter? = null
+
+        private fun getWakeupRateLimiter(context: Context): WakeupRateLimiter {
+            persistedRateLimiter?.let { return it }
+            return synchronized(this) {
+                persistedRateLimiter ?: WakeupRateLimiter(
+                    store = SharedPreferencesWakeupLimiterStore(context.applicationContext),
+                ).also { persistedRateLimiter = it }
+            }
+        }
+
+        /**
+         * Registers PureMail with a UnifiedPush distributor using the per-install random
+         * [instanceToken] instead of a public hardcoded constant.
+         */
+        fun registerDistributor(
+            context: Context,
+            instanceToken: String,
+            distributorPackage: String? = null,
+        ): String? {
+            if (instanceToken.isBlank() || instanceToken == UnifiedPushConnector.DEFAULT_INSTANCE_TOKEN) {
+                return null
+            }
+            val targetPkg = distributorPackage?.takeIf { it.isNotBlank() }
+                ?: UnifiedPushConnector.discoverDistributors(context).firstOrNull()?.packageName
+                ?: return null
+
+            val dummyPending = PendingIntent.getBroadcast(
+                context.applicationContext,
+                0,
+                Intent("top.xihale.puremail.UNIFIEDPUSH_AUTH").setPackage(context.packageName),
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+
+            val registerIntent = Intent(UnifiedPushConnector.ACTION_REGISTER).apply {
+                setPackage(targetPkg)
+                putExtra(UnifiedPushConnector.EXTRA_APPLICATION, context.packageName)
+                putExtra(UnifiedPushConnector.EXTRA_TOKEN, instanceToken)
+                putExtra(UnifiedPushConnector.EXTRA_PI, dummyPending)
+            }
+            context.applicationContext.sendBroadcast(registerIntent)
+            return targetPkg
+        }
+
+        /**
+         * Unregisters PureMail from the UnifiedPush distributor using the per-install random
+         * [instanceToken].
+         */
+        fun unregisterDistributor(
+            context: Context,
+            instanceToken: String,
+            distributorPackage: String? = null,
+        ) {
+            if (instanceToken.isBlank() || instanceToken == UnifiedPushConnector.DEFAULT_INSTANCE_TOKEN) return
+            val targets = if (!distributorPackage.isNullOrBlank()) {
+                listOf(distributorPackage)
+            } else {
+                UnifiedPushConnector.discoverDistributors(context).map { it.packageName }
+            }
+            for (pkg in targets) {
+                val unregisterIntent = Intent(UnifiedPushConnector.ACTION_UNREGISTER).apply {
+                    setPackage(pkg)
+                    putExtra(UnifiedPushConnector.EXTRA_TOKEN, instanceToken)
+                }
+                context.applicationContext.sendBroadcast(unregisterIntent)
+            }
+        }
+
+        internal fun isValidInstanceToken(
+            receivedToken: String?,
+            expectedToken: String?,
+        ): Boolean {
+            if (receivedToken.isNullOrBlank() || expectedToken.isNullOrBlank()) return false
+            if (receivedToken == UnifiedPushConnector.DEFAULT_INSTANCE_TOKEN) return false
+            if (expectedToken == UnifiedPushConnector.DEFAULT_INSTANCE_TOKEN) return false
+            return MessageDigest.isEqual(
+                receivedToken.toByteArray(Charsets.UTF_8),
+                expectedToken.toByteArray(Charsets.UTF_8),
+            )
+        }
+
+        internal fun isValidDistributorSender(
+            senderPackage: String?,
+            expectedDistributorPackage: String,
+            installedDistributorPackages: Set<String>,
+        ): Boolean {
+            if (senderPackage == null) return true
+            if (expectedDistributorPackage.isNotBlank()) {
+                return senderPackage == expectedDistributorPackage
+            }
+            return senderPackage in installedDistributorPackages
+        }
 
         internal fun isValidEndpointUrl(endpoint: String): Boolean =
             endpoint.isNotBlank() && PushRelayClient.validateServerUrl(endpoint) != null

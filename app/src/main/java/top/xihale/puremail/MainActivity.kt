@@ -1,5 +1,6 @@
 package top.xihale.puremail
 
+import android.animation.ValueAnimator
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
@@ -11,17 +12,24 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import top.xihale.puremail.core.OutgoingAttachment
@@ -34,7 +42,9 @@ import top.xihale.puremail.push.NotificationHelper
 import top.xihale.puremail.security.AppLockOverlay
 import top.xihale.puremail.system.PureMailShortcuts
 import top.xihale.puremail.theme.PureMailTheme
+import top.xihale.puremail.util.runSuspendCatching
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -46,12 +56,15 @@ import java.util.UUID
 class MainActivity : FragmentActivity() {
 
     private val pendingAction = MutableStateFlow<AppLaunchAction?>(null)
+    private var isForegrounded = false
 
     private val container get() = (application as PureMailApp).container
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
-        splashScreen.setKeepOnScreenCondition { !container.settingsRepository.isLoaded.value }
+        splashScreen.setOnExitAnimationListener { splashScreenView ->
+            splashScreenView.remove()
+        }
         super.onCreate(savedInstanceState)
         // Fail-closed window security before first frame until persisted settings confirm otherwise.
         applyWindowSecurityFlag(
@@ -63,7 +76,10 @@ class MainActivity : FragmentActivity() {
         )
         enableEdgeToEdge()
 
-        // PureMailApp.onCreate() boots mailRepository asynchronously on Dispatchers.IO.
+        // Boot native mail core with UI prefetch off the Main thread immediately.
+        container.applicationScope.launch(Dispatchers.IO) {
+            runSuspendCatching { container.mailRepository.boot(prefetchUi = true) }
+        }
         intent?.let(::handleIncomingIntent)
 
         setContent {
@@ -82,6 +98,18 @@ class MainActivity : FragmentActivity() {
             val action by pendingAction.collectAsStateWithLifecycle()
             val isLocked by container.appLockManager.isLocked.collectAsStateWithLifecycle()
             val isBooted by container.mailRepository.isBooted.collectAsStateWithLifecycle()
+
+            var systemAnimatorsEnabled by remember { mutableStateOf(ValueAnimator.areAnimatorsEnabled()) }
+            val lifecycleOwner = LocalLifecycleOwner.current
+            DisposableEffect(lifecycleOwner) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        systemAnimatorsEnabled = ValueAnimator.areAnimatorsEnabled()
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
 
             val systemInDarkTheme = isSystemInDarkTheme()
             val darkTheme = when (windowSettings.themePreference) {
@@ -106,6 +134,13 @@ class MainActivity : FragmentActivity() {
 
             ReportDrawnWhen { isBooted && settingsLoaded }
 
+            LaunchedEffect(isBooted) {
+                if (!isBooted) return@LaunchedEffect
+                // Let the first inbox frames settle before kicking off background IMAP sync.
+                delay(350L)
+                dispatchForegroundIfStarted()
+            }
+
             LaunchedEffect(settingsLoaded, windowSettings.appLockEnabled) {
                 if (!settingsLoaded) return@LaunchedEffect
                 container.appLockManager.onAppForegrounded(
@@ -127,15 +162,20 @@ class MainActivity : FragmentActivity() {
                 themePreference = windowSettings.themePreference,
                 dynamicColor = windowSettings.dynamicColor,
                 pureDark = windowSettings.pureDark,
-                reduceMotion = windowSettings.reduceMotion,
+                reduceMotion = windowSettings.reduceMotion || !systemAnimatorsEnabled,
             ) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    if (settingsLoaded) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.surface),
+                ) {
+                    if (settingsLoaded && !(isLocked && windowSettings.appLockEnabled)) {
                         PureMailNavGraph(
                             mailRepository = container.mailRepository,
                             settingsRepository = container.settingsRepository,
                             pendingAction = action,
                             onActionConsumed = { pendingAction.value = null },
+                            secretStore = container.secretStore,
                         )
                     }
                     if (settingsLoaded && isLocked && windowSettings.appLockEnabled) {
@@ -179,15 +219,14 @@ class MainActivity : FragmentActivity() {
             )
         }
         if (container.mailRepository.isBooted.value) {
-            container.applicationScope.launch(Dispatchers.IO) {
-                runCatching { container.mailRepository.onForeground() }
-            }
+            dispatchForegroundIfStarted()
         }
     }
 
     override fun onStop() {
         super.onStop()
         if (!isChangingConfigurations) {
+            isForegrounded = false
             val settings = container.settingsRepository.settings.value
             if (settings.appLockEnabled && settings.appLockTimeoutSeconds <= 0) {
                 container.appLockManager.lockNow()
@@ -195,12 +234,15 @@ class MainActivity : FragmentActivity() {
                 container.appLockManager.onAppBackgrounded()
             }
             container.secretStore.clearCache()
+            container.mailRepository.onBackground()
         }
-        if (container.mailRepository.isBooted.value) {
-            container.applicationScope.launch(Dispatchers.IO) {
-                runCatching { container.mailRepository.onBackground() }
-            }
-        }
+    }
+
+    private fun dispatchForegroundIfStarted() {
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        if (!container.mailRepository.isBooted.value || isForegrounded) return
+        isForegrounded = true
+        container.mailRepository.onForeground()
     }
 
     private fun applyWindowSecurityFlag(secure: Boolean) {
@@ -339,9 +381,10 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun copyUriToTempFile(uri: Uri, fallbackName: String): String? {
-        val name = resolveDisplayName(uri) ?: fallbackName
+        val rawName = resolveDisplayName(uri) ?: fallbackName
+        val safeName = File(rawName).name.takeIf { it.isNotBlank() && it != "." && it != ".." } ?: "shared_file"
         val dir = File(cacheDir, "shared_intents").apply { mkdirs() }
-        val target = File(dir, "${UUID.randomUUID()}_$name")
+        val target = File(dir, "${UUID.randomUUID()}_$safeName")
         return runCatching {
             contentResolver.openInputStream(uri)?.use { input ->
                 target.outputStream().use { output -> input.copyTo(output) }
@@ -354,7 +397,13 @@ class MainActivity : FragmentActivity() {
         return contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) {
                 val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0) cursor.getString(idx)?.takeIf { it.isNotBlank() } else null
+                if (idx >= 0) {
+                    cursor.getString(idx)
+                        ?.let { File(it).name }
+                        ?.takeIf { it.isNotBlank() && it != "." && it != ".." }
+                } else {
+                    null
+                }
             } else {
                 null
             }

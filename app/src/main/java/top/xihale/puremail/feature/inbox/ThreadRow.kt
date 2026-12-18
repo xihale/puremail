@@ -6,8 +6,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
+import android.util.LruCache
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -52,6 +52,7 @@ import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
@@ -60,19 +61,23 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
@@ -82,7 +87,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.text.HtmlCompat
 import top.xihale.puremail.R
 import top.xihale.puremail.core.ThreadAttachmentPreview
 import top.xihale.puremail.core.ThreadSummary
@@ -92,8 +96,42 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.thingsTodayYellowColor
 import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
+import top.xihale.puremail.ui.motion.PureMailMotion
 import top.xihale.puremail.util.VerificationCodeExtractor
+import kotlin.math.abs
 import kotlinx.coroutines.delay
+
+internal data class ThreadRowComputed(
+    val senderName: String,
+    val senderEmail: String,
+    val preview: String,
+    val extractedCode: top.xihale.puremail.util.ExtractedVerificationCode?,
+)
+
+internal object ThreadRowDisplayCache {
+    private val cache = LruCache<String, ThreadRowComputed>(512)
+
+    private fun cacheKey(thread: ThreadSummary, unknownSender: String): String =
+        "${thread.key}|${thread.lastReceivedAt}|${thread.latest.id}|$unknownSender"
+
+    fun getOrCompute(thread: ThreadSummary, unknownSender: String): ThreadRowComputed {
+        val key = cacheKey(thread, unknownSender)
+        cache.get(key)?.let { return it }
+        val senderName = primarySenderLabel(thread.latest.from, unknownLabel = unknownSender)
+        val senderEmail = primarySenderEmail(thread.latest.from)
+        val preview = cleanPreviewSnippet(thread.latest.preview)
+        val extractedCode = VerificationCodeExtractor.extract(
+            subject = thread.latest.subject,
+            text = preview,
+        )
+        return ThreadRowComputed(
+            senderName = senderName,
+            senderEmail = senderEmail,
+            preview = preview,
+            extractedCode = extractedCode,
+        ).also { cache.put(key, it) }
+    }
+}
 
 /**
  * Swipeable conversation row matching `stitch_design_spec.md` §5.1:
@@ -118,49 +156,55 @@ fun ThreadRow(
     onToggleFlag: () -> Unit,
     onSwipeAction: (SwipeAction) -> Unit,
     modifier: Modifier = Modifier,
+    isActiveDetail: Boolean = false,
 ) {
     val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
+    val currentOnSwipeAction by rememberUpdatedState(onSwipeAction)
+    val currentHaptics by rememberUpdatedState(haptics)
+    val currentSwipeLeftAction by rememberUpdatedState(swipeLeftAction)
+    val currentSwipeRightAction by rememberUpdatedState(swipeRightAction)
     val dismissState = rememberSwipeToDismissBoxState(
-        positionalThreshold = { totalDistance -> totalDistance * 0.25f },
+        confirmValueChange = { value ->
+            val action = when (value) {
+                SwipeToDismissBoxValue.EndToStart -> currentSwipeLeftAction
+                SwipeToDismissBoxValue.StartToEnd -> currentSwipeRightAction
+                SwipeToDismissBoxValue.Settled -> SwipeAction.NONE
+            }
+            if (action != SwipeAction.NONE) {
+                if (action == SwipeAction.DELETE) {
+                    currentHaptics.reject()
+                } else {
+                    currentHaptics.confirm()
+                }
+                currentOnSwipeAction(action)
+            }
+            // Reject the dismissed anchor so the row settles back to Settled and
+            // can be restored via Undo without a stale dismissed state.
+            false
+        },
+        positionalThreshold = { totalDistance -> totalDistance * 0.40f },
     )
 
     val crossedThreshold by remember(dismissState) {
         derivedStateOf { dismissState.targetValue != SwipeToDismissBoxValue.Settled }
     }
-    val isSwiping by remember(dismissState) {
-        derivedStateOf { dismissState.dismissDirection != SwipeToDismissBoxValue.Settled }
-    }
-    LaunchedEffect(crossedThreshold) {
-        if (crossedThreshold) {
+    if (crossedThreshold) {
+        LaunchedEffect(Unit) {
             haptics.gestureStart()
         }
     }
 
-    LaunchedEffect(dismissState.currentValue) {
-        when (dismissState.currentValue) {
-            SwipeToDismissBoxValue.EndToStart -> {
-                if (swipeLeftAction != SwipeAction.NONE) {
-                    if (swipeLeftAction == SwipeAction.DELETE) {
-                        haptics.reject()
-                    } else {
-                        haptics.confirm()
-                    }
-                    onSwipeAction(swipeLeftAction)
-                }
-                dismissState.reset()
+    if (isSelectionMode) {
+        LaunchedEffect(Unit) {
+            val anchorsReady = try {
+                dismissState.requireOffset()
+                true
+            } catch (_: IllegalStateException) {
+                false
             }
-            SwipeToDismissBoxValue.StartToEnd -> {
-                if (swipeRightAction != SwipeAction.NONE) {
-                    if (swipeRightAction == SwipeAction.DELETE) {
-                        haptics.reject()
-                    } else {
-                        haptics.confirm()
-                    }
-                    onSwipeAction(swipeRightAction)
-                }
-                dismissState.reset()
+            if (anchorsReady) {
+                dismissState.snapTo(SwipeToDismissBoxValue.Settled)
             }
-            SwipeToDismissBoxValue.Settled -> Unit
         }
     }
 
@@ -172,21 +216,24 @@ fun ThreadRow(
         enableDismissFromStartToEnd = enableStartToEnd,
         enableDismissFromEndToStart = enableEndToStart,
         backgroundContent = {
-            SwipeBackground(
-                direction = dismissState.dismissDirection,
-                crossedThreshold = crossedThreshold,
-                startToEndAction = swipeRightAction,
-                endToStartAction = swipeLeftAction,
-                isUnread = thread.unreadCount > 0,
-            )
+            val direction = dismissState.dismissDirection
+            if (direction != SwipeToDismissBoxValue.Settled) {
+                SwipeBackground(
+                    dismissState = dismissState,
+                    direction = direction,
+                    startToEndAction = swipeRightAction,
+                    endToStartAction = swipeLeftAction,
+                    isUnread = thread.unreadCount > 0,
+                )
+            }
         },
         modifier = modifier,
     ) {
         ThreadRowContent(
             thread = thread,
             isSelected = isSelected,
+            isActiveDetail = isActiveDetail,
             isSelectionMode = isSelectionMode,
-            isSwiping = isSwiping,
             accountDotColor = accountDotColor,
             showContactPicture = showContactPicture,
             timeFormat = timeFormat,
@@ -213,8 +260,8 @@ fun ThreadRow(
 private fun ThreadRowContent(
     thread: ThreadSummary,
     isSelected: Boolean,
+    isActiveDetail: Boolean,
     isSelectionMode: Boolean,
-    isSwiping: Boolean,
     accountDotColor: Color?,
     showContactPicture: Boolean,
     timeFormat: TimeFormatPreference,
@@ -226,14 +273,14 @@ private fun ThreadRowContent(
     val isUnread = thread.unreadCount > 0
     val targetContainerColor = when {
         isSelected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+        isActiveDetail -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
         isUnread -> MaterialTheme.colorScheme.surfaceContainerLow
-        isSwiping -> MaterialTheme.colorScheme.surface
         else -> Color.Transparent
     }
     val containerColor = if (isSelectionMode) {
         animateColorAsState(
             targetValue = targetContainerColor,
-            animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+            animationSpec = PureMailMotion.fastEffectsSpec(),
             label = "threadRowBg",
         ).value
     } else {
@@ -243,10 +290,11 @@ private fun ThreadRowContent(
 
     val unknownSender = stringResource(R.string.inbox_unknown_sender)
     val yesterdayLabel = stringResource(R.string.inbox_yesterday)
-    val senderName = remember(thread.latest.from, unknownSender) {
-        primarySenderLabel(thread.latest.from, unknownLabel = unknownSender)
+    val computed = remember(thread.key, thread.lastReceivedAt, thread.latest.id, unknownSender) {
+        ThreadRowDisplayCache.getOrCompute(thread, unknownSender)
     }
-    val senderEmail = remember(thread.latest.from) { primarySenderEmail(thread.latest.from) }
+    val senderName = computed.senderName
+    val senderEmail = computed.senderEmail
     val timestamp = remember(thread.lastReceivedAt, timeFormat, yesterdayLabel) {
         formatThreadTimestamp(
             thread.lastReceivedAt,
@@ -255,47 +303,38 @@ private fun ThreadRowContent(
         )
     }
     val subject = thread.latest.subject?.takeIf { it.isNotBlank() } ?: stringResource(R.string.inbox_no_subject)
-    val preview = remember(thread.latest.preview) { cleanPreviewSnippet(thread.latest.preview) }
-    val extractedCode = remember(thread.latest.subject, preview) {
-        VerificationCodeExtractor.extract(
-            subject = thread.latest.subject,
-            text = preview,
-        )
-    }
+    val preview = computed.preview
+    val extractedCode = computed.extractedCode
 
-    Surface(
-        color = containerColor,
-        shape = if (isSelected) MaterialTheme.shapes.medium else MaterialTheme.shapes.extraSmall,
+    val rowShape = if (isSelected) MaterialTheme.shapes.medium else MaterialTheme.shapes.extraSmall
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = if (isSelected) OpenMailboxSpacing.sm else 0.dp)
+            .then(if (isSelected) Modifier.clip(rowShape) else Modifier)
+            .background(containerColor)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick,
-            ),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .drawBehind {
-                    if (isUnread && !isSelected) {
-                        val pillWidth = 3.dp.toPx()
-                        val verticalInset = 8.dp.toPx()
-                        val pillHeight = (size.height - verticalInset * 2).coerceAtLeast(0f)
-                        drawRoundRect(
-                            color = unreadAccentColor,
-                            topLeft = Offset(0f, verticalInset),
-                            size = Size(pillWidth, pillHeight),
-                            cornerRadius = CornerRadius(pillWidth, pillWidth),
-                        )
-                    }
+            )
+            .drawBehind {
+                if (isUnread && !isSelected) {
+                    val pillWidth = 3.dp.toPx()
+                    val verticalInset = 8.dp.toPx()
+                    val pillHeight = (size.height - verticalInset * 2).coerceAtLeast(0f)
+                    drawRoundRect(
+                        color = unreadAccentColor,
+                        topLeft = Offset(0f, verticalInset),
+                        size = Size(pillWidth, pillHeight),
+                        cornerRadius = CornerRadius(pillWidth, pillWidth),
+                    )
                 }
-                .padding(
-                    horizontal = OpenMailboxSpacing.lg,
-                    vertical = OpenMailboxSpacing.md,
-                ),
-            verticalAlignment = Alignment.Top,
-        ) {
+            }
+            .padding(
+                horizontal = OpenMailboxSpacing.lg,
+                vertical = OpenMailboxSpacing.md,
+            ),
+        verticalAlignment = Alignment.Top,
+    ) {
             if (isSelected) {
                 Box(
                     modifier = Modifier
@@ -507,14 +546,13 @@ private fun ThreadRowContent(
                 }
             }
         }
-    }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SwipeBackground(
+    dismissState: SwipeToDismissBoxState,
     direction: SwipeToDismissBoxValue,
-    crossedThreshold: Boolean,
     startToEndAction: SwipeAction,
     endToStartAction: SwipeAction,
     isUnread: Boolean,
@@ -530,25 +568,32 @@ private fun SwipeBackground(
     }
 
     val (bgColor, tintColor, icon) = swipeActionStyle(action, isUnread)
-    val animatedBg by animateColorAsState(
-        targetValue = if (crossedThreshold) bgColor else bgColor.copy(alpha = 0.45f),
-        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-        label = "swipeBg",
-    )
-    val iconScale by animateFloatAsState(
-        targetValue = if (crossedThreshold) 1.16f else 0.84f,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-        label = "swipeIconScale",
-    )
     val alignment = when (direction) {
         SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
         else -> Alignment.CenterEnd
+    }
+    var containerWidth by remember { mutableIntStateOf(0) }
+    val readProgress = {
+        if (containerWidth > 0) {
+            val offset = try {
+                dismissState.requireOffset()
+            } catch (_: IllegalStateException) {
+                0f
+            }
+            (abs(offset) / containerWidth).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(animatedBg)
+            .onSizeChanged { containerWidth = it.width }
+            .drawBehind {
+                val p = readProgress()
+                drawRect(color = lerp(bgColor.copy(alpha = 0.45f), bgColor, p))
+            }
             .padding(horizontal = OpenMailboxSpacing.xl),
         contentAlignment = alignment,
     ) {
@@ -558,7 +603,13 @@ private fun SwipeBackground(
             tint = tintColor,
             modifier = Modifier
                 .size(24.dp)
-                .scale(iconScale),
+                .graphicsLayer {
+                    val p = readProgress()
+                    val s = 0.84f + (1.16f - 0.84f) * p
+                    scaleX = s
+                    scaleY = s
+                    alpha = 0.55f + 0.45f * p
+                },
         )
     }
 }
@@ -659,13 +710,80 @@ private fun collapsePreviewWhitespace(input: String): String {
     return sb.toString()
 }
 
+private val NAMED_HTML_ENTITIES = mapOf(
+    "amp" to "&",
+    "lt" to "<",
+    "gt" to ">",
+    "quot" to "\"",
+    "apos" to "'",
+    "nbsp" to " ",
+    "mdash" to "—",
+    "ndash" to "–",
+    "hellip" to "…",
+    "copy" to "©",
+    "reg" to "®",
+    "trade" to "™",
+    "lsquo" to "‘",
+    "rsquo" to "’",
+    "ldquo" to "“",
+    "rdquo" to "”",
+    "bull" to "•",
+    "middot" to "·",
+    "laquo" to "«",
+    "raquo" to "»",
+    "euro" to "€",
+    "pound" to "£",
+    "yen" to "¥",
+    "cent" to "¢",
+    "zwj" to "",
+    "zwnj" to "",
+)
+
 /**
- * Decodes HTML entities via [HtmlCompat.fromHtml] (escaping literal `<` first so
- * angle-bracketed text isn't stripped as tags) and collapses runs of whitespace /
- * invisible characters so inbox & search preview snippets stay clean.
- *
- * Fast-paths previews without `&` to avoid instantiating TagSoup's HTML parser on
- * the Main thread during LazyColumn scroll, and caches recent results.
+ * Single-pass zero-TagSoup HTML entity decoder for inbox preview snippets.
+ * Avoids initializing Android's heavy TagSoup HTML parser on the Main thread.
+ */
+private fun decodeHtmlEntitiesFast(input: String): String {
+    val len = input.length
+    val sb = StringBuilder(len)
+    var i = 0
+    while (i < len) {
+        val ch = input[i]
+        if (ch == '&') {
+            val semi = input.indexOf(';', startIndex = i + 1)
+            if (semi > i + 1 && semi - i <= 12) {
+                val entity = input.substring(i + 1, semi)
+                val decoded = if (entity[0] == '#') {
+                    val codePoint = if (entity.length > 1 && (entity[1] == 'x' || entity[1] == 'X')) {
+                        entity.substring(2).toIntOrNull(16)
+                    } else {
+                        entity.substring(1).toIntOrNull(10)
+                    }
+                    if (codePoint != null && Character.isValidCodePoint(codePoint)) {
+                        String(Character.toChars(codePoint))
+                    } else {
+                        null
+                    }
+                } else {
+                    NAMED_HTML_ENTITIES[entity] ?: NAMED_HTML_ENTITIES[entity.lowercase()]
+                }
+                if (decoded != null) {
+                    sb.append(decoded)
+                    i = semi + 1
+                    continue
+                }
+            }
+        }
+        sb.append(ch)
+        i++
+    }
+    return sb.toString()
+}
+
+/**
+ * Decodes HTML entities in a single linear pass (zero TagSoup / [HtmlCompat.fromHtml]
+ * overhead on the Main thread) and collapses runs of whitespace / invisible characters
+ * so inbox & search preview snippets stay clean and scroll at 120fps.
  */
 internal fun cleanPreviewSnippet(raw: String?): String {
     if (raw.isNullOrBlank()) return ""
@@ -675,9 +793,7 @@ internal fun cleanPreviewSnippet(raw: String?): String {
     val cleaned = if ('&' !in raw) {
         collapsePreviewWhitespace(raw)
     } else {
-        val escaped = raw.replace("<", "&lt;")
-        val decoded = HtmlCompat.fromHtml(escaped, HtmlCompat.FROM_HTML_MODE_LEGACY).toString()
-        collapsePreviewWhitespace(decoded)
+        collapsePreviewWhitespace(decodeHtmlEntitiesFast(raw))
     }
     synchronized(previewSnippetCacheLock) {
         previewSnippetCache[raw] = cleaned
@@ -709,6 +825,7 @@ private fun VerificationCodeChip(
         } else {
             MaterialTheme.colorScheme.tertiaryContainer
         },
+        animationSpec = PureMailMotion.fastEffectsSpec(),
         label = "otp_chip_container",
     )
     val contentColor by animateColorAsState(
@@ -717,6 +834,7 @@ private fun VerificationCodeChip(
         } else {
             MaterialTheme.colorScheme.onTertiaryContainer
         },
+        animationSpec = PureMailMotion.fastEffectsSpec(),
         label = "otp_chip_content",
     )
 

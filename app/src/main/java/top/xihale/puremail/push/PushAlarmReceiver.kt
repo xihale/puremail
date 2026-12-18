@@ -5,45 +5,24 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.os.SystemClock
 
 /**
- * 15-minute watchdog alarm that restarts [PushService] if the OS terminated it,
- * or notifies the user if Android background foreground-service restrictions block restart.
+ * Legacy broadcast receiver retained only to cancel any pre-existing 15-minute Doze-breaking
+ * alarms left over from older app versions. Periodic background sync is now managed solely by
+ * [SyncScheduler.reconcile] via WorkManager or UnifiedPush.
  */
 class PushAlarmReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (!PushPreferences.isEnabled(context)) {
-            cancel(context)
-            return
-        }
-        try {
-            PushService.start(context)
-        } catch (_: IllegalStateException) {
-            PushService.notifyStopped(context)
-        }
-        schedule(context)
+        cancel(context)
     }
 
     companion object {
-        private const val INTERVAL_MS = 15L * 60L * 1000L
         private const val REQUEST_CODE = 1003
-
-        fun schedule(context: Context) {
-            val appContext = context.applicationContext
-            val alarmManager = appContext.getSystemService(AlarmManager::class.java)
-            val triggerAt = SystemClock.elapsedRealtime() + INTERVAL_MS
-            alarmManager.setAndAllowWhileIdle(
-                AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                triggerAt,
-                pendingIntent(appContext),
-            )
-        }
 
         fun cancel(context: Context) {
             val appContext = context.applicationContext
-            val alarmManager = appContext.getSystemService(AlarmManager::class.java)
+            val alarmManager = appContext.getSystemService(AlarmManager::class.java) ?: return
             alarmManager.cancel(pendingIntent(appContext))
         }
 

@@ -7,10 +7,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -102,17 +98,20 @@ import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.feature.inbox.attachmentIconFor
 import top.xihale.puremail.feature.inbox.formatAttachmentChipDisplay
 import top.xihale.puremail.theme.OpenMailboxSpacing
-import top.xihale.puremail.theme.accountColorFromArgb
+import top.xihale.puremail.ui.components.AdaptiveCenteredBox
+import top.xihale.puremail.ui.components.AdaptiveReaderMaxWidth
+import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.ConfirmDialog
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
-import top.xihale.puremail.ui.components.ProviderEmblemBadge
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryTileShape
-import top.xihale.puremail.ui.components.providerIconResForHostOrEmail
+import top.xihale.puremail.ui.components.horizontalCutoutPadding
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
+import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
+import top.xihale.puremail.ui.motion.PureMailMotion
 import java.io.File
 import java.util.UUID
 
@@ -143,6 +142,7 @@ fun ComposeScreen(
     ),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val accountAvatars by viewModel.accountAvatars.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
@@ -165,15 +165,15 @@ fun ComposeScreen(
         }
     }
 
-    LaunchedEffect(state.sentSuccess, state.draftSaved) {
-        if (state.sentSuccess || state.draftSaved) {
+    LaunchedEffect(state.status) {
+        if (state.status is ComposeStatus.Sent || state.status is ComposeStatus.DraftSaved) {
             onNavigateBack()
         }
     }
 
     val handleClose: () -> Unit = {
         when {
-            state.isSending || state.isSavingDraft -> Unit
+            state.isSubmitting -> Unit
             state.shouldConfirmDiscard -> {
                 showDiscardDialog = true
             }
@@ -188,7 +188,7 @@ fun ComposeScreen(
     BackHandler(
         enabled = !showDiscardDialog &&
             !showLinkDialog &&
-            (state.shouldConfirmDiscard || state.isSending || state.isSavingDraft),
+            (state.shouldConfirmDiscard || state.isSubmitting),
     ) {
         handleClose()
     }
@@ -196,7 +196,14 @@ fun ComposeScreen(
     if (showLinkDialog) {
         AlertDialog(
             onDismissRequest = { showLinkDialog = false },
-            title = { Text(stringResource(R.string.compose_link_dialog_title)) },
+            shape = MaterialTheme.shapes.extraLarge,
+            containerColor = thingsDialogContainerColor(),
+            title = {
+                Text(
+                    text = stringResource(R.string.compose_link_dialog_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedTextField(
@@ -237,7 +244,7 @@ fun ComposeScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showLinkDialog = false }) {
+                TextButton(onClick = { showLinkDialog = false }, shape = CircleShape) {
                     Text(stringResource(R.string.compose_close))
                 }
             },
@@ -286,6 +293,7 @@ fun ComposeScreen(
     Scaffold(
         modifier = modifier
             .fillMaxSize()
+            .horizontalCutoutPadding()
             .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
@@ -298,7 +306,7 @@ fun ComposeScreen(
                 navigationIcon = {
                     IconButton(
                         onClick = handleClose,
-                        enabled = !state.isSending && !state.isSavingDraft,
+                        enabled = !state.isSubmitting,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
@@ -318,7 +326,7 @@ fun ComposeScreen(
                 actions = {
                     IconButton(
                         onClick = viewModel::saveDraft,
-                        enabled = !state.isSending && !state.isSavingDraft,
+                        enabled = !state.isSubmitting && !state.isLoading,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.BookmarkBorder,
@@ -329,7 +337,7 @@ fun ComposeScreen(
                     Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
                     Button(
                         onClick = viewModel::send,
-                        enabled = !state.isSending && !state.isLoading,
+                        enabled = !state.isSubmitting && !state.isLoading,
                         shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -399,10 +407,13 @@ fun ComposeScreen(
             return@Scaffold
         }
 
+        AdaptiveCenteredBox(
+            maxWidth = AdaptiveReaderMaxWidth,
+            modifier = Modifier.padding(innerPadding),
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = OpenMailboxSpacing.sm),
         ) {
@@ -416,10 +427,8 @@ fun ComposeScreen(
             }
             AnimatedVisibility(
                 visible = resolvedError != null,
-                enter = expandVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
-                    fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
-                exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
-                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+                enter = PureMailMotion.expandEnter(),
+                exit = PureMailMotion.shrinkExit(),
             ) {
                 Surface(
                     shape = StationeryInputShape,
@@ -487,16 +496,12 @@ fun ComposeScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             if (selectedAccount != null) {
-                                ProviderEmblemBadge(
-                                    iconRes = providerIconResForHostOrEmail(
-                                        selectedAccount.imap.host,
-                                        selectedAccount.email,
-                                    ),
+                                AccountAvatar(
+                                    name = selectedAccount.displayName,
+                                    email = selectedAccount.email,
                                     size = 26.dp,
-                                    iconSize = 14.dp,
-                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                    contentColor = MaterialTheme.colorScheme.onSurface,
-                                    shape = RoundedCornerShape(8.dp),
+                                    avatarUrl = accountAvatars[selectedAccount.id],
+                                    showContactPicture = true,
                                 )
                             }
                             Text(
@@ -521,6 +526,7 @@ fun ComposeScreen(
                         FromIdentityDropdownMenu(
                             expanded = showFromMenu,
                             accounts = state.accounts,
+                            accountAvatars = accountAvatars,
                             selectedAccountId = state.selectedAccountId,
                             identities = state.availableFromIdentities,
                             onDismiss = { showFromMenu = false },
@@ -581,10 +587,8 @@ fun ComposeScreen(
                 // Collapsible Cc & Bcc rows
                 AnimatedVisibility(
                     visible = state.showCcBcc,
-                    enter = expandVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
-                        fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
-                    exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
-                        fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+                    enter = PureMailMotion.expandEnter(),
+                    exit = PureMailMotion.shrinkExit(),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         RecipientChipRow(
@@ -610,10 +614,8 @@ fun ComposeScreen(
             // Autocomplete address suggestions
             AnimatedVisibility(
                 visible = state.suggestions.isNotEmpty(),
-                enter = expandVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
-                    fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
-                exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
-                    fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+                enter = PureMailMotion.fadeEnter(),
+                exit = PureMailMotion.fadeExit(),
             ) {
                 Surface(
                     shape = StationeryInputShape,
@@ -797,10 +799,8 @@ fun ComposeScreen(
                         }
                         AnimatedVisibility(
                             visible = showQuoted,
-                            enter = expandVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
-                                fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
-                            exit = shrinkVertically(MaterialTheme.motionScheme.fastSpatialSpec()) +
-                                fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+                            enter = PureMailMotion.expandEnter(),
+                            exit = PureMailMotion.shrinkExit(),
                         ) {
                             Text(
                                 text = state.quotedText.orEmpty(),
@@ -815,6 +815,7 @@ fun ComposeScreen(
 
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xl))
         }
+        }
     }
 }
 
@@ -822,6 +823,7 @@ fun ComposeScreen(
 private fun FromIdentityDropdownMenu(
     expanded: Boolean,
     accounts: List<Account>,
+    accountAvatars: Map<String, String>,
     selectedAccountId: String?,
     identities: List<Address>,
     onDismiss: () -> Unit,
@@ -848,13 +850,12 @@ private fun FromIdentityDropdownMenu(
                     }
                 },
                 leadingIcon = {
-                    ProviderEmblemBadge(
-                        iconRes = providerIconResForHostOrEmail(account.imap.host, account.email),
+                    AccountAvatar(
+                        name = account.displayName,
+                        email = account.email,
                         size = 28.dp,
-                        iconSize = 15.dp,
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                        shape = RoundedCornerShape(8.dp),
+                        avatarUrl = accountAvatars[account.id],
+                        showContactPicture = true,
                     )
                 },
                 onClick = { onSelectAccount(account.id) },

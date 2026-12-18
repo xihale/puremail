@@ -5,6 +5,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
+import top.xihale.puremail.ui.motion.PureMailMotion
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
@@ -52,8 +53,10 @@ fun PureMailTheme(
                 background = Color(0xFF000000),
                 surface = Color(0xFF000000),
                 surfaceContainerLowest = Color(0xFF000000),
-                surfaceContainerLow = Color(0xFF0D0F10),
-                surfaceContainer = Color(0xFF141719),
+                surfaceContainerLow = Color(0xFF111214),
+                surfaceContainer = Color(0xFF191B1E),
+                surfaceContainerHigh = Color(0xFF212428),
+                surfaceContainerHighest = Color(0xFF2A2D32),
             )
             darkTheme -> {
                 // dynamicDarkColorScheme() on Android 12+ maps surfaceContainerLowest to #000000,
@@ -71,7 +74,7 @@ fun PureMailTheme(
 
     val motionScheme = remember(reduceMotion) {
         if (reduceMotion) {
-            MotionScheme.standard()
+            PureMailMotion.ReducedMotionScheme
         } else {
             MotionScheme.expressive()
         }

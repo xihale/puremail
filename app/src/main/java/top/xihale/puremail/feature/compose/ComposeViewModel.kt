@@ -1,6 +1,7 @@
 package top.xihale.puremail.feature.compose
 
 import androidx.annotation.StringRes
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.ViewModel
@@ -15,6 +16,8 @@ import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
+import top.xihale.puremail.util.isValidEmailAddress
+import top.xihale.puremail.util.runSuspendCatching
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -54,6 +57,16 @@ data class ComposeInitialParams(
     val sharedAttachments: List<OutgoingAttachment> = emptyList(),
 )
 
+sealed interface ComposeStatus {
+    data object Loading : ComposeStatus
+    data object Editing : ComposeStatus
+    data object Sending : ComposeStatus
+    data object SavingDraft : ComposeStatus
+    data object Sent : ComposeStatus
+    data object DraftSaved : ComposeStatus
+}
+
+@Immutable
 data class ComposeUiState(
     val mode: ComposeMode = ComposeMode.NEW,
     val accounts: List<Account> = emptyList(),
@@ -77,18 +90,20 @@ data class ComposeUiState(
     val quotedText: String? = null,
     val attachments: List<OutgoingAttachment> = emptyList(),
     val inReplyToEmailId: String? = null,
-    val draftEmailId: String? = null,
     val canUndoBody: Boolean = false,
-    val isLoading: Boolean = false,
-    val isSending: Boolean = false,
-    val isSavingDraft: Boolean = false,
+    val status: ComposeStatus = ComposeStatus.Editing,
     val error: String? = null,
     @StringRes val errorResId: Int? = null,
     val errorArg: String? = null,
-    val sentSuccess: Boolean = false,
-    val draftSaved: Boolean = false,
     val hasUnsavedChanges: Boolean = false,
 ) {
+    val isLoading: Boolean get() = status is ComposeStatus.Loading
+    val isSending: Boolean get() = status is ComposeStatus.Sending
+    val isSavingDraft: Boolean get() = status is ComposeStatus.SavingDraft
+    val isSubmitting: Boolean get() = status is ComposeStatus.Sending || status is ComposeStatus.SavingDraft
+    val sentSuccess: Boolean get() = status is ComposeStatus.Sent
+    val draftSaved: Boolean get() = status is ComposeStatus.DraftSaved
+
     /**
      * Returns true whenever the user has entered or modified any draft content that would be
      * lost by leaving Compose without saving.
@@ -114,6 +129,7 @@ class ComposeViewModel(
         ),
     )
     val uiState: StateFlow<ComposeUiState> = _uiState.asStateFlow()
+    val accountAvatars: StateFlow<Map<String, String>> = mailRepository.accountAvatars
 
     private val bodyHistory = ArrayDeque<TextFieldValue>()
     private var suggestionJob: Job? = null
@@ -124,11 +140,12 @@ class ComposeViewModel(
 
     private fun initialize() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true) }
+            _uiState.update { it.copy(status = ComposeStatus.Loading) }
 
-            val accounts = mailRepository.accounts.value.ifEmpty {
-                runCatching { mailRepository.gateway.listAccounts() }.getOrDefault(emptyList())
+            if (mailRepository.accounts.value.isEmpty()) {
+                runSuspendCatching { mailRepository.refreshAccountsAndMailboxes() }
             }
+            val accounts = mailRepository.accounts.value
             val settings = settingsRepository.settings.value
 
             // Determine initial account
@@ -152,7 +169,6 @@ class ComposeViewModel(
             var body = initialParams.prefillBody.ifBlank { parsedMailto?.body.orEmpty() }
             var quotedText: String? = null
             var inReplyToId: String? = null
-            var draftEmailId: String? = null
 
             // Load reference email for Reply / ReplyAll / Forward / Draft
             val refEmailId = initialParams.replyToEmailId
@@ -162,7 +178,7 @@ class ComposeViewModel(
                     threadId = initialParams.threadId,
                     mailboxId = initialParams.mailboxId,
                 )
-                val refBody = runCatching { mailRepository.body(refEmailId) }.getOrNull()
+                val refBody = runSuspendCatching { mailRepository.body(refEmailId) }.getOrNull()
 
                 if (refEmail != null) {
                     chosenAccount = accounts.firstOrNull { it.id == refEmail.accountId } ?: chosenAccount
@@ -222,8 +238,7 @@ class ComposeViewModel(
                     includeSentFromFooter = settings.sentFromFooter,
                     quotedText = quotedText,
                     inReplyToEmailId = inReplyToId,
-                    draftEmailId = draftEmailId,
-                    isLoading = false,
+                    status = ComposeStatus.Editing,
                 )
             }
         }
@@ -235,7 +250,7 @@ class ComposeViewModel(
         mailboxId: String?,
     ): EmailSummary? {
         if (threadId != null) {
-            val emails = runCatching { mailRepository.threadEmails(threadId, mailboxId) }
+            val emails = runSuspendCatching { mailRepository.threadEmails(threadId, mailboxId) }
                 .getOrDefault(emptyList())
             return emails.firstOrNull { it.id == emailId } ?: emails.lastOrNull()
         }
@@ -385,7 +400,7 @@ class ComposeViewModel(
         }
         suggestionJob = viewModelScope.launch {
             delay(150)
-            val results = runCatching { mailRepository.suggestAddresses(query, limit = 6) }
+            val results = runSuspendCatching { mailRepository.suggestAddresses(query, limit = 6) }
                 .getOrDefault(emptyList())
             _uiState.update { it.copy(suggestions = results) }
         }
@@ -514,7 +529,7 @@ class ComposeViewModel(
     }
 
     fun send() {
-        if (_uiState.value.isSending || _uiState.value.isSavingDraft) return
+        if (_uiState.value.isSubmitting || _uiState.value.isLoading) return
         if (!commitPendingInputs()) return
         val state = _uiState.value
         val accountId = state.selectedAccountId
@@ -540,14 +555,13 @@ class ComposeViewModel(
         }
 
         val draft = buildDraft(state, accountId)
-        _uiState.update { it.copy(isSending = true, error = null, errorResId = null, errorArg = null) }
+        _uiState.update { it.copy(status = ComposeStatus.Sending, error = null, errorResId = null, errorArg = null) }
         operationScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            runCatching { mailRepository.send(draft) }
+            runSuspendCatching { mailRepository.send(draft) }
                 .onSuccess {
                     _uiState.update {
                         it.copy(
-                            isSending = false,
-                            sentSuccess = true,
+                            status = ComposeStatus.Sent,
                             hasUnsavedChanges = false,
                         )
                     }
@@ -556,7 +570,7 @@ class ComposeViewModel(
                     val info = friendlyError(err, R.string.compose_error_send_failed, "Failed to send message.")
                     _uiState.update {
                         it.copy(
-                            isSending = false,
+                            status = ComposeStatus.Editing,
                             error = info.message,
                             errorResId = info.resId,
                             errorArg = info.arg,
@@ -567,7 +581,7 @@ class ComposeViewModel(
     }
 
     fun saveDraft() {
-        if (_uiState.value.isSending || _uiState.value.isSavingDraft) return
+        if (_uiState.value.isSubmitting || _uiState.value.isLoading) return
         if (!commitPendingInputs()) return
         val state = _uiState.value
         val accountId = state.selectedAccountId
@@ -583,14 +597,13 @@ class ComposeViewModel(
         }
 
         val draft = buildDraft(state, accountId)
-        _uiState.update { it.copy(isSavingDraft = true, error = null, errorResId = null, errorArg = null) }
+        _uiState.update { it.copy(status = ComposeStatus.SavingDraft, error = null, errorResId = null, errorArg = null) }
         operationScope.launch(start = CoroutineStart.UNDISPATCHED) {
-            runCatching { mailRepository.saveDraft(draft) }
+            runSuspendCatching { mailRepository.saveDraft(draft) }
                 .onSuccess {
                     _uiState.update {
                         it.copy(
-                            isSavingDraft = false,
-                            draftSaved = true,
+                            status = ComposeStatus.DraftSaved,
                             hasUnsavedChanges = false,
                         )
                     }
@@ -599,7 +612,7 @@ class ComposeViewModel(
                     val info = friendlyError(err, R.string.compose_error_save_draft_failed, "Failed to save draft.")
                     _uiState.update {
                         it.copy(
-                            isSavingDraft = false,
+                            status = ComposeStatus.Editing,
                             error = info.message,
                             errorResId = info.resId,
                             errorArg = info.arg,
@@ -663,7 +676,7 @@ class ComposeViewModel(
             bodyText = fullBody,
             bodyHtml = htmlBody,
             inReplyToEmailId = state.inReplyToEmailId,
-            draftEmailId = state.draftEmailId,
+            draftEmailId = null,
             attachments = state.attachments,
             from = state.selectedFrom,
         )
@@ -782,14 +795,9 @@ internal fun parseAddress(raw: String): Address? {
     if (angleStart >= 0 && angleEnd > angleStart) {
         val name = trimmed.substring(0, angleStart).trim().trim('"').takeIf { it.isNotEmpty() }
         val email = trimmed.substring(angleStart + 1, angleEnd).trim()
-        return if (isLikelyEmail(email)) Address(name = name, email = email) else null
+        return if (isValidEmailAddress(email)) Address(name = name, email = email) else null
     }
-    return if (isLikelyEmail(trimmed)) Address(name = null, email = trimmed) else null
-}
-
-private fun isLikelyEmail(email: String): Boolean {
-    val at = email.indexOf('@')
-    return at > 0 && at < email.lastIndex && email.indexOf('.', at) > at + 1 && !email.contains(' ')
+    return if (isValidEmailAddress(trimmed)) Address(name = null, email = trimmed) else null
 }
 
 private fun prefixSubject(subject: String, prefix: String): String {

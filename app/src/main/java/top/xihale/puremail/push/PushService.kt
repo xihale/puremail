@@ -50,7 +50,7 @@ class PushService : Service() {
 
         val nm = getSystemService(NotificationManager::class.java)
         nm.cancel(STOPPED_NOTIFICATION_ID)
-        PushAlarmReceiver.schedule(this)
+        PushAlarmReceiver.cancel(this)
 
         startNativeMailWatch()
         return START_STICKY
@@ -71,7 +71,7 @@ class PushService : Service() {
 
         collectorJob = serviceScope.launch {
             if (!container.mailRepository.isBooted.value) {
-                container.mailRepository.boot()
+                container.mailRepository.boot(prefetchUi = false)
             }
             container.mailRepository.setBackgroundWatch(true)
             container.mailRepository.newMailEvents.collect { messages ->

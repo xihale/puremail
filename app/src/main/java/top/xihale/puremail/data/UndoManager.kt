@@ -7,6 +7,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import top.xihale.puremail.util.runSuspendCatching
 import java.util.concurrent.atomic.AtomicLong
 
 data class UndoEntry(
@@ -25,6 +28,7 @@ class UndoManager(
     private val defaultHoldMs: Long = DEFAULT_HOLD_MS,
 ) {
     private val idGenerator = AtomicLong(1L)
+    private val mutex = Mutex()
 
     private val _activeEntry = MutableStateFlow<UndoEntry?>(null)
     val activeEntry: StateFlow<UndoEntry?> = _activeEntry.asStateFlow()
@@ -33,66 +37,86 @@ class UndoManager(
     private var pendingCommit: (suspend () -> Unit)? = null
     private var timerJob: Job? = null
 
-    fun enqueue(
+    suspend fun enqueue(
         message: String,
         actionLabel: String = "Undo",
         holdMs: Long = defaultHoldMs,
         onCommit: (suspend () -> Unit)? = null,
         onUndo: suspend () -> Unit,
     ): UndoEntry {
-        // Commit any previously active entry before replacing it.
-        val previousCommit = pendingCommit
-        timerJob?.cancel()
-        if (previousCommit != null) {
-            scope.launch { runCatching { previousCommit() } }
-        }
-
         val entry = UndoEntry(
             id = idGenerator.getAndIncrement(),
             message = message,
             actionLabel = actionLabel,
             holdMs = holdMs,
         )
-        pendingUndo = onUndo
-        pendingCommit = onCommit
-        _activeEntry.value = entry
 
-        timerJob = scope.launch {
-            delay(holdMs)
-            if (_activeEntry.value?.id == entry.id) {
-                val commitAction = pendingCommit
-                clearInternal()
+        val previousCommit = mutex.withLock {
+            // Commit any previously active entry before replacing it.
+            val prev = pendingCommit
+            timerJob?.cancel()
+            pendingUndo = onUndo
+            pendingCommit = onCommit
+            _activeEntry.value = entry
+
+            timerJob = scope.launch {
+                delay(holdMs)
+                val commitAction = mutex.withLock {
+                    if (_activeEntry.value?.id == entry.id) {
+                        val action = pendingCommit
+                        clearInternal()
+                        action
+                    } else {
+                        null
+                    }
+                }
                 if (commitAction != null) {
-                    runCatching { commitAction() }
+                    runSuspendCatching { commitAction() }
                 }
             }
+            prev
+        }
+
+        if (previousCommit != null) {
+            scope.launch { runSuspendCatching { previousCommit() } }
         }
         return entry
     }
 
     suspend fun undo(): Boolean {
-        val undoAction = pendingUndo ?: return false
-        timerJob?.cancel()
-        clearInternal()
+        val undoAction = mutex.withLock {
+            val action = pendingUndo ?: return false
+            timerJob?.cancel()
+            clearInternal()
+            action
+        }
         undoAction()
         return true
     }
 
     suspend fun commitNow() {
-        val commitAction = pendingCommit
-        timerJob?.cancel()
-        clearInternal()
+        val commitAction = mutex.withLock {
+            val action = pendingCommit
+            timerJob?.cancel()
+            clearInternal()
+            action
+        }
         if (commitAction != null) {
             commitAction()
         }
     }
 
     fun dismiss() {
-        val commitAction = pendingCommit
-        timerJob?.cancel()
-        clearInternal()
-        if (commitAction != null) {
-            scope.launch { runCatching { commitAction() } }
+        scope.launch {
+            val commitAction = mutex.withLock {
+                val action = pendingCommit
+                timerJob?.cancel()
+                clearInternal()
+                action
+            }
+            if (commitAction != null) {
+                runSuspendCatching { commitAction() }
+            }
         }
     }
 

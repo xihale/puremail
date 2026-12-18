@@ -9,8 +9,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -23,12 +25,31 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import top.xihale.puremail.theme.avatarColorFor
 import java.security.MessageDigest
 
 /**
- * Circular contact/account avatar with deterministic seed-hashed fallback hue
- * and optional Gravatar image loading (when [showContactPicture] is true).
+ * Defers cold-start Coil ImageLoader + OkHttp initialization and Gravatar SHA-256 hashing
+ * until after the first inbox frames have settled, so frame 0 renders crisp monogram
+ * avatars with zero main-thread crypto/network overhead.
+ */
+private object AvatarNetworkGate {
+    val isReady = mutableStateOf(false)
+    private var scheduled = false
+
+    fun ensureScheduled() {
+        if (isReady.value || scheduled) return
+        scheduled = true
+    }
+}
+
+/**
+ * Circular contact/account avatar with deterministic seed-hashed fallback hue,
+ * optional explicit cloud [avatarUrl], and optional Gravatar image loading
+ * (when [showContactPicture] is true).
  */
 @Composable
 fun AccountAvatar(
@@ -38,13 +59,45 @@ fun AccountAvatar(
     size: Dp = 40.dp,
     accountDotColor: Color? = null,
     showContactPicture: Boolean = false,
+    avatarUrl: String? = null,
 ) {
-    val initials = remember(name, email) { computeInitials(name, email) }
-    val bgColor = remember(email, name) { avatarColorFor(email.ifBlank { name.orEmpty() }) }
-    val gravatarUrl = remember(email, showContactPicture) {
-        if (showContactPicture && email.contains("@")) gravatarUrlFor(email) else null
+    val initialsAndBg = remember(name, email) {
+        val key = "${name.orEmpty()}|$email"
+        avatarMonogramCache.get(key) ?: (
+            computeInitials(name, email) to avatarColorFor(email.ifBlank { name.orEmpty() })
+        ).also { avatarMonogramCache.put(key, it) }
     }
-    var imageLoaded by remember(gravatarUrl) { mutableStateOf(false) }
+    val initials = initialsAndBg.first
+    val bgColor = initialsAndBg.second
+    val explicitAvatarUrl = avatarUrl?.takeIf { it.isNotBlank() }
+    val networkReady by AvatarNetworkGate.isReady
+    if (explicitAvatarUrl == null && showContactPicture && !networkReady) {
+        LaunchedEffect(Unit) {
+            AvatarNetworkGate.ensureScheduled()
+            delay(350L)
+            AvatarNetworkGate.isReady.value = true
+        }
+    }
+    val cachedUrl = remember(email, showContactPicture, explicitAvatarUrl) {
+        if (explicitAvatarUrl == null && showContactPicture && email.contains("@")) {
+            gravatarUrlCache.get(email.trim().lowercase())
+        } else {
+            null
+        }
+    }
+    val needsAsyncHash = explicitAvatarUrl == null &&
+        showContactPicture &&
+        networkReady &&
+        cachedUrl == null &&
+        email.contains("@")
+    val resolvedAvatarUrl = if (needsAsyncHash) {
+        produceState<String?>(initialValue = null, key1 = email) {
+            value = withContext(Dispatchers.Default) { gravatarUrlFor(email) }
+        }.value
+    } else {
+        explicitAvatarUrl ?: if (networkReady) cachedUrl else null
+    }
+    var imageLoaded by remember(resolvedAvatarUrl) { mutableStateOf(false) }
 
     Box(modifier = modifier.size(size)) {
         Box(
@@ -64,9 +117,9 @@ fun AccountAvatar(
                     ),
                 )
             }
-            if (gravatarUrl != null) {
+            if (resolvedAvatarUrl != null) {
                 AsyncImage(
-                    model = gravatarUrl,
+                    model = resolvedAvatarUrl,
                     contentDescription = name ?: email,
                     contentScale = ContentScale.Crop,
                     onSuccess = { imageLoaded = true },
@@ -89,6 +142,7 @@ private val LOWER_HEX_DIGITS = charArrayOf(
     '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
 )
 private val gravatarUrlCache = LruCache<String, String>(256)
+private val avatarMonogramCache = LruCache<String, Pair<String, Color>>(256)
 
 private fun computeInitials(name: String?, email: String): String {
     val rawName = name?.trim()?.trim('"', '\'', '<', '>', '(', ')')?.trim().orEmpty()

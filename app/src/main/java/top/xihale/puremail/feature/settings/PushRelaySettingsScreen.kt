@@ -28,6 +28,8 @@ import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -73,6 +75,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.xihale.puremail.R
+import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SecretStore
 import top.xihale.puremail.data.SettingsRepository
@@ -81,6 +84,7 @@ import top.xihale.puremail.push.PushRelayResult
 import top.xihale.puremail.push.PushTransportMode
 import top.xihale.puremail.push.RelayHealthInfo
 import top.xihale.puremail.push.UnifiedPushConnector
+import top.xihale.puremail.push.UnifiedPushReceiver
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
@@ -107,6 +111,7 @@ fun PushRelaySettingsScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val settings by settingsRepository.settings.collectAsStateWithLifecycle()
+    val settingsLoaded by settingsRepository.isLoaded.collectAsStateWithLifecycle()
     val accounts by mailRepository.accounts.collectAsStateWithLifecycle()
     val relayClient = remember { PushRelayClient() }
 
@@ -115,9 +120,15 @@ fun PushRelaySettingsScreen(
     var enabled by rememberSaveable { mutableStateOf(settings.pushRelayEnabled) }
     var serverUrl by rememberSaveable { mutableStateOf(settings.pushRelayUrl) }
     var bearerToken by remember { mutableStateOf("") }
+    var savedBearerToken by remember { mutableStateOf("") }
     var showToken by remember { mutableStateOf(false) }
     var mode by rememberSaveable { mutableStateOf(settings.pushRelayMode) }
+    var optedInAccountIds by remember { mutableStateOf(settings.pushRelayAccountIds) }
+    var accountsInitialized by remember { mutableStateOf(false) }
     var tokenLoaded by remember { mutableStateOf(false) }
+
+    var showEnableConsentDialog by remember { mutableStateOf(false) }
+    var pendingCleanupFailure by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     var isTesting by remember { mutableStateOf(false) }
     var isSyncing by remember { mutableStateOf(false) }
@@ -127,8 +138,17 @@ fun PushRelaySettingsScreen(
 
     LaunchedEffect(Unit) {
         if (!tokenLoaded) {
-            bearerToken = secretStore.getAsync(SecretStore.PUSH_RELAY_TOKEN_KEY).orEmpty()
+            val loaded = secretStore.getAsync(SecretStore.PUSH_RELAY_TOKEN_KEY).orEmpty().trim()
+            bearerToken = loaded
+            savedBearerToken = loaded
             tokenLoaded = true
+        }
+    }
+
+    LaunchedEffect(settingsLoaded, settings.pushRelayAccountIds) {
+        if (settingsLoaded && !accountsInitialized) {
+            optedInAccountIds = settings.pushRelayAccountIds
+            accountsInitialized = true
         }
     }
 
@@ -150,14 +170,29 @@ fun PushRelaySettingsScreen(
         }
     }
 
-    suspend fun syncAccountsToRelay(url: String, tok: String): Pair<Boolean, String> {
+    suspend fun syncAccountsToRelay(
+        url: String,
+        tok: String,
+        selectedIds: Set<String>,
+        previouslySyncedIds: Set<String> = emptySet(),
+    ): Pair<Boolean, String> {
         val currentAccounts = accounts.ifEmpty {
             withContext(Dispatchers.IO) { mailRepository.gateway.listAccounts() }
         }
         val payloads = withContext(Dispatchers.IO) {
-            PushRelayClient.buildAccountPayloads(currentAccounts, secretStore)
+            PushRelayClient.buildAccountPayloads(currentAccounts, secretStore, selectedIds)
         }
         if (payloads.isEmpty()) {
+            if (previouslySyncedIds.isNotEmpty()) {
+                val clearRes = relayClient.clearAccounts(url, tok)
+                return when (clearRes) {
+                    is PushRelayResult.Success -> {
+                        refreshHealth(url, tok)
+                        true to resources.getString(R.string.settings_push_relay_sync_no_accounts)
+                    }
+                    is PushRelayResult.Failure -> false to formatFailure(clearRes)
+                }
+            }
             return true to resources.getString(R.string.settings_push_relay_sync_no_accounts)
         }
         val res = relayClient.syncAccounts(url, tok, payloads)
@@ -171,8 +206,193 @@ fun PushRelaySettingsScreen(
     }
 
     val isUrlInvalid = serverUrl.isNotBlank() && PushRelayClient.validateServerUrl(serverUrl) == null
+    val normalizedCurrentUrl = PushRelayClient.validateServerUrl(serverUrl) ?: serverUrl.trim()
+    val savedUrl = PushRelayClient.validateServerUrl(settings.pushRelayUrl) ?: settings.pushRelayUrl.trim()
+    val isSavedUrlValid = savedUrl.isNotBlank() && PushRelayClient.validateServerUrl(savedUrl) != null
+    val hasUnsavedConnectionChanges =
+        normalizedCurrentUrl != savedUrl || bearerToken.trim() != savedBearerToken
     val isBusy = isTesting || isSyncing || isClearing
+    val canCallSavedServer = tokenLoaded && !isBusy && isSavedUrlValid && !hasUnsavedConnectionChanges
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
+    suspend fun commitSaveLocallyAndSync() {
+        val prevOptedIn = settings.pushRelayAccountIds
+        val prevEndpoint = settings.unifiedPushEndpoint
+        val trimmedToken = bearerToken.trim()
+        settingsRepository.updatePushRelayConfig(
+            enabled = enabled,
+            url = normalizedCurrentUrl,
+            mode = mode,
+            accountIds = optedInAccountIds,
+        )
+        if (trimmedToken.isBlank()) {
+            secretStore.deleteAsync(SecretStore.PUSH_RELAY_TOKEN_KEY)
+        } else {
+            secretStore.putAsync(SecretStore.PUSH_RELAY_TOKEN_KEY, trimmedToken)
+        }
+        savedBearerToken = trimmedToken
+
+        if (!enabled) {
+            if (prevEndpoint.isNotBlank()) {
+                val instanceToken = withContext(Dispatchers.IO) {
+                    secretStore.getUnifiedPushInstanceToken()
+                }
+                if (!instanceToken.isNullOrBlank()) {
+                    UnifiedPushReceiver.unregisterDistributor(
+                        context = context,
+                        instanceToken = instanceToken,
+                        distributorPackage = settings.unifiedPushDistributorPackage.ifBlank { null },
+                    )
+                }
+                settingsRepository.setUnifiedPushEndpoint("")
+            }
+            healthInfo = null
+            snackbarHostState.showSnackbar(
+                resources.getString(R.string.settings_push_relay_saved),
+            )
+            return
+        }
+
+        if (PushRelayClient.validateServerUrl(normalizedCurrentUrl) != null) {
+            isSyncing = true
+            if (mode == PushTransportMode.UNIFIED_PUSH) {
+                if (prevEndpoint.isNotBlank()) {
+                    relayClient.registerDevice(
+                        serverUrl = normalizedCurrentUrl,
+                        token = trimmedToken,
+                        endpoint = prevEndpoint,
+                        mode = mode,
+                    )
+                } else if (distributors.isNotEmpty()) {
+                    val instanceToken = withContext(Dispatchers.IO) {
+                        secretStore.getOrCreateUnifiedPushInstanceToken()
+                    }
+                    val pkg = UnifiedPushReceiver.registerDistributor(context, instanceToken)
+                    if (!pkg.isNullOrBlank()) {
+                        settingsRepository.setUnifiedPushDistributorPackage(pkg)
+                    }
+                }
+            }
+            val syncOutcome = syncAccountsToRelay(
+                url = normalizedCurrentUrl,
+                tok = trimmedToken,
+                selectedIds = optedInAccountIds,
+                previouslySyncedIds = prevOptedIn,
+            )
+            isSyncing = false
+            testStatus = syncOutcome
+            snackbarHostState.showSnackbar(syncOutcome.second)
+        } else {
+            snackbarHostState.showSnackbar(
+                resources.getString(R.string.settings_push_relay_saved),
+            )
+        }
+    }
+
+    suspend fun attemptCleanupAndSave() {
+        val isDisabling = settings.pushRelayEnabled && !enabled
+        val isChangingUrl = savedUrl.isNotBlank() && savedUrl != normalizedCurrentUrl
+        val needsOldServerCleanup =
+            isSavedUrlValid && (isDisabling || isChangingUrl)
+
+        if (needsOldServerCleanup) {
+            isClearing = true
+            val cleanup = relayClient.cleanupOldServer(
+                oldServerUrl = savedUrl,
+                oldToken = savedBearerToken,
+                unifiedPushEndpoint = settings.unifiedPushEndpoint,
+            )
+            isClearing = false
+            if (!cleanup.isSuccess) {
+                val errDetail = cleanup.failure?.let { formatFailure(it) }
+                    ?: resources.getString(R.string.settings_push_relay_status_network_error, "cleanup failed")
+                pendingCleanupFailure = savedUrl to errDetail
+                return
+            }
+        }
+        commitSaveLocallyAndSync()
+    }
+
+    if (showEnableConsentDialog) {
+        AlertDialog(
+            onDismissRequest = { showEnableConsentDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.WarningAmber,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            },
+            title = { Text(stringResource(R.string.settings_push_relay_consent_title)) },
+            text = { Text(stringResource(R.string.settings_push_relay_consent_body)) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        enabled = true
+                        showEnableConsentDialog = false
+                    },
+                ) {
+                    Text(stringResource(R.string.settings_push_relay_consent_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEnableConsentDialog = false }) {
+                    Text(stringResource(R.string.settings_push_relay_consent_cancel))
+                }
+            },
+        )
+    }
+
+    pendingCleanupFailure?.let { (failedOldUrl, errorDetail) ->
+        AlertDialog(
+            onDismissRequest = { pendingCleanupFailure = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.ErrorOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            },
+            title = { Text(stringResource(R.string.settings_push_relay_cleanup_failed_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.settings_push_relay_cleanup_failed_body,
+                        failedOldUrl,
+                        errorDetail,
+                    ),
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingCleanupFailure = null
+                        scope.launch { attemptCleanupAndSave() }
+                    },
+                ) {
+                    Text(stringResource(R.string.settings_push_relay_cleanup_retry))
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs)) {
+                    TextButton(onClick = { pendingCleanupFailure = null }) {
+                        Text(stringResource(R.string.settings_push_relay_consent_cancel))
+                    }
+                    TextButton(
+                        onClick = {
+                            pendingCleanupFailure = null
+                            scope.launch { commitSaveLocallyAndSync() }
+                        },
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_push_relay_cleanup_force),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            },
+        )
+    }
 
     Scaffold(
         modifier = modifier
@@ -225,10 +445,10 @@ fun PushRelaySettingsScreen(
                 }
             }
 
-            // Explicit credential-sync privacy note
+            // Prominent security risk warning banner
             Surface(
                 shape = StationeryInputShape,
-                color = MaterialTheme.colorScheme.tertiaryContainer,
+                color = MaterialTheme.colorScheme.errorContainer,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.xs),
@@ -238,17 +458,25 @@ fun PushRelaySettingsScreen(
                     verticalAlignment = Alignment.Top,
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.PrivacyTip,
+                        imageVector = Icons.Rounded.WarningAmber,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier.size(20.dp),
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.size(22.dp),
                     )
                     Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                    Text(
-                        text = stringResource(R.string.settings_push_relay_privacy_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = stringResource(R.string.settings_push_relay_risk_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                        Text(
+                            text = stringResource(R.string.settings_push_relay_risk_body),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
                 }
             }
 
@@ -265,7 +493,13 @@ fun PushRelaySettingsScreen(
                         trailing = {
                             Switch(
                                 checked = enabled,
-                                onCheckedChange = { enabled = it },
+                                onCheckedChange = { target ->
+                                    if (target && !enabled) {
+                                        showEnableConsentDialog = true
+                                    } else {
+                                        enabled = false
+                                    }
+                                },
                             )
                         },
                     )
@@ -395,6 +629,54 @@ fun PushRelaySettingsScreen(
                 }
             }
 
+            SectionHeader(stringResource(R.string.settings_push_relay_section_accounts))
+            Text(
+                text = stringResource(R.string.settings_push_relay_accounts_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(
+                    start = OpenMailboxSpacing.lg,
+                    end = OpenMailboxSpacing.lg,
+                    bottom = OpenMailboxSpacing.xs,
+                ),
+            )
+            SectionCard(
+                itemCount = maxOf(accounts.size, 1),
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { index ->
+                if (accounts.isEmpty()) {
+                    SectionItem(
+                        title = stringResource(R.string.settings_push_relay_accounts_empty),
+                    )
+                } else {
+                    val account = accounts[index]
+                    val isPasswordAuth = account.authentication == Authentication.PASSWORD
+                    val isOptedIn = isPasswordAuth && account.id in optedInAccountIds
+                    val statusLabel = when {
+                        !isPasswordAuth -> stringResource(R.string.settings_push_relay_account_oauth_unsupported)
+                        isOptedIn -> stringResource(R.string.settings_push_relay_account_opt_in_enabled)
+                        else -> stringResource(R.string.settings_push_relay_account_opt_in_disabled)
+                    }
+                    SectionItem(
+                        title = account.displayName.ifBlank { account.email },
+                        subtitle = "${account.email}\n$statusLabel",
+                        trailing = {
+                            Switch(
+                                checked = isOptedIn,
+                                enabled = isPasswordAuth,
+                                onCheckedChange = { checked ->
+                                    optedInAccountIds = if (checked) {
+                                        optedInAccountIds + account.id
+                                    } else {
+                                        optedInAccountIds - account.id
+                                    }
+                                },
+                            )
+                        },
+                    )
+                }
+            }
+
             SectionHeader(stringResource(R.string.settings_push_relay_section_transport))
             SectionCard(
                 itemCount = 2,
@@ -463,9 +745,13 @@ fun PushRelaySettingsScreen(
                                 {
                                     TextButton(
                                         onClick = {
-                                            val pkg = UnifiedPushConnector.register(context)
-                                            if (pkg != null) {
-                                                scope.launch {
+                                            scope.launch {
+                                                val instanceToken = withContext(Dispatchers.IO) {
+                                                    secretStore.getOrCreateUnifiedPushInstanceToken()
+                                                }
+                                                val pkg = UnifiedPushReceiver.registerDistributor(context, instanceToken)
+                                                if (pkg != null) {
+                                                    settingsRepository.setUnifiedPushDistributorPackage(pkg)
                                                     snackbarHostState.showSnackbar(
                                                         resources.getString(
                                                             R.string.settings_push_relay_register_sent,
@@ -493,6 +779,19 @@ fun PushRelaySettingsScreen(
                 }
             }
 
+            if (hasUnsavedConnectionChanges && serverUrl.isNotBlank() && !isUrlInvalid) {
+                Text(
+                    text = stringResource(R.string.settings_push_relay_unsaved_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(
+                        start = OpenMailboxSpacing.lg,
+                        end = OpenMailboxSpacing.lg,
+                        top = OpenMailboxSpacing.sm,
+                    ),
+                )
+            }
+
             // Primary actions: Test Connection + Save
             Row(
                 modifier = Modifier
@@ -501,13 +800,14 @@ fun PushRelaySettingsScreen(
                 horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
             ) {
                 FilledTonalButton(
-                    enabled = tokenLoaded && !isBusy && serverUrl.isNotBlank(),
+                    enabled = canCallSavedServer,
                     shape = CircleShape,
                     onClick = {
                         isTesting = true
                         testStatus = null
                         scope.launch {
-                            val result = relayClient.testConnection(serverUrl, bearerToken)
+                            // Only tests GET /healthz against the saved, validated HTTPS URL (never sends IMAP credentials).
+                            val result = relayClient.testConnection(savedUrl, savedBearerToken)
                             isTesting = false
                             when (result) {
                                 is PushRelayResult.Success -> {
@@ -545,41 +845,7 @@ fun PushRelaySettingsScreen(
                     shape = CircleShape,
                     onClick = {
                         scope.launch {
-                            val normalizedUrl = PushRelayClient.validateServerUrl(serverUrl) ?: serverUrl.trim()
-                            settingsRepository.updatePushRelayConfig(
-                                enabled = enabled,
-                                url = normalizedUrl,
-                                mode = mode,
-                            )
-                            if (bearerToken.isBlank()) {
-                                secretStore.deleteAsync(SecretStore.PUSH_RELAY_TOKEN_KEY)
-                            } else {
-                                secretStore.putAsync(SecretStore.PUSH_RELAY_TOKEN_KEY, bearerToken.trim())
-                            }
-
-                            if (enabled && PushRelayClient.validateServerUrl(normalizedUrl) != null) {
-                                isSyncing = true
-                                if (mode == PushTransportMode.UNIFIED_PUSH) {
-                                    if (settings.unifiedPushEndpoint.isNotBlank()) {
-                                        relayClient.registerDevice(
-                                            serverUrl = normalizedUrl,
-                                            token = bearerToken,
-                                            endpoint = settings.unifiedPushEndpoint,
-                                            mode = mode,
-                                        )
-                                    } else if (distributors.isNotEmpty()) {
-                                        UnifiedPushConnector.register(context)
-                                    }
-                                }
-                                val syncOutcome = syncAccountsToRelay(normalizedUrl, bearerToken)
-                                isSyncing = false
-                                testStatus = syncOutcome
-                                snackbarHostState.showSnackbar(syncOutcome.second)
-                            } else {
-                                snackbarHostState.showSnackbar(
-                                    resources.getString(R.string.settings_push_relay_saved),
-                                )
-                            }
+                            attemptCleanupAndSave()
                         }
                     },
                     modifier = Modifier
@@ -598,11 +864,16 @@ fun PushRelaySettingsScreen(
                 horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
             ) {
                 FilledTonalButton(
-                    enabled = tokenLoaded && !isBusy && serverUrl.isNotBlank() && !isUrlInvalid,
+                    enabled = canCallSavedServer && settings.pushRelayEnabled && optedInAccountIds == settings.pushRelayAccountIds,
                     onClick = {
                         isSyncing = true
                         scope.launch {
-                            val outcome = syncAccountsToRelay(serverUrl, bearerToken)
+                            val outcome = syncAccountsToRelay(
+                                url = savedUrl,
+                                tok = savedBearerToken,
+                                selectedIds = settings.pushRelayAccountIds,
+                                previouslySyncedIds = settings.pushRelayAccountIds,
+                            )
                             isSyncing = false
                             testStatus = outcome
                             snackbarHostState.showSnackbar(outcome.second)
@@ -626,15 +897,15 @@ fun PushRelaySettingsScreen(
                 }
 
                 OutlinedButton(
-                    enabled = tokenLoaded && !isBusy && serverUrl.isNotBlank() && !isUrlInvalid,
+                    enabled = canCallSavedServer,
                     onClick = {
                         isClearing = true
                         scope.launch {
-                            val res = relayClient.clearAccounts(serverUrl, bearerToken)
+                            val res = relayClient.clearAccounts(savedUrl, savedBearerToken)
                             isClearing = false
                             when (res) {
                                 is PushRelayResult.Success -> {
-                                    refreshHealth(serverUrl, bearerToken)
+                                    refreshHealth(savedUrl, savedBearerToken)
                                     val msg = resources.getString(R.string.settings_push_relay_clear_success)
                                     testStatus = true to msg
                                     snackbarHostState.showSnackbar(msg)

@@ -6,7 +6,9 @@ import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.AccountConfig
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Authentication
+import top.xihale.puremail.core.BodyCacheStats
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.data.cache.CacheManager
 import top.xihale.puremail.core.CoreEvent
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.Draft
@@ -56,10 +58,15 @@ interface AppContainer {
     val secretStore: SecretStore
     val settingsRepository: SettingsRepository
     val undoManager: UndoManager
+    val accountAvatarRepository: AccountAvatarRepository
     val mailRepository: MailRepository
+    val cacheManager: CacheManager
     val notificationHelper: NotificationHelper
     val syncScheduler: SyncScheduler
     val appLockManager: AppLockManager
+
+    suspend fun setInstantPushEnabled(enabled: Boolean)
+    fun reconcileBackgroundSync(settings: UserSettings = settingsRepository.settings.value)
 }
 
 class DefaultAppContainer(context: Context) : AppContainer {
@@ -100,6 +107,14 @@ class DefaultAppContainer(context: Context) : AppContainer {
         UndoManager(applicationScope)
     }
 
+    override val accountAvatarRepository: AccountAvatarRepository by lazy {
+        AccountAvatarRepository(
+            cacheDir = appContext.cacheDir,
+            secretStore = secretStore,
+            scope = applicationScope,
+        )
+    }
+
     override val mailRepository: MailRepository by lazy {
         MailRepository(
             gateway = gateway,
@@ -107,6 +122,17 @@ class DefaultAppContainer(context: Context) : AppContainer {
             settingsRepository = settingsRepository,
             undoManager = undoManager,
             scope = applicationScope,
+            accountAvatarRepository = accountAvatarRepository,
+            onSyncReconcileRequested = { reconcileBackgroundSync() },
+        )
+    }
+
+    override val cacheManager: CacheManager by lazy {
+        CacheManager(
+            context = appContext,
+            mailRepository = mailRepository,
+            settingsRepository = settingsRepository,
+            accountAvatarRepository = accountAvatarRepository,
         )
     }
 
@@ -120,6 +146,17 @@ class DefaultAppContainer(context: Context) : AppContainer {
 
     override val appLockManager: AppLockManager by lazy {
         AppLockManager(onLocked = { secretStore.clearCache() })
+    }
+
+    override suspend fun setInstantPushEnabled(enabled: Boolean) {
+        mailRepository.setInstantPushEnabled(enabled)
+    }
+
+    override fun reconcileBackgroundSync(settings: UserSettings) {
+        syncScheduler.reconcile(
+            settings = settings,
+            mailRepository = mailRepository,
+        )
     }
 }
 
@@ -280,6 +317,21 @@ internal class LazyMailCoreGateway(
         directory: String,
     ): String = awaitGateway().saveSource(emailId, directory)
 
+    override suspend fun bodyCacheStats(): BodyCacheStats =
+        awaitGateway().bodyCacheStats()
+
+    override suspend fun evictBodies(
+        maxBytes: Long?,
+        maxAgeDays: Int?,
+        preserveFlaggedAndUnread: Boolean,
+    ): Long = awaitGateway().evictBodies(maxBytes, maxAgeDays, preserveFlaggedAndUnread)
+
+    override suspend fun clearAllBodies(): Long =
+        awaitGateway().clearAllBodies()
+
+    override suspend fun compactDatabase(): Long =
+        awaitGateway().compactDatabase()
+
     override suspend fun suggestAddresses(
         query: String,
         limit: Int,
@@ -371,12 +423,7 @@ internal class LazyMailCoreGateway(
     }
 
     override fun onBackground() {
-        val gw = getCompletedOrNull()
-        if (gw != null) {
-            gw.onBackground()
-        } else {
-            scope.launch(Dispatchers.IO) { deferred.await().onBackground() }
-        }
+        getCompletedOrNull()?.onBackground()
     }
 
     override fun setBackgroundWatch(enabled: Boolean) {

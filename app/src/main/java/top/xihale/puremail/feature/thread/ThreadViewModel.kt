@@ -19,6 +19,7 @@ import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.util.ExtractedVerificationCode
 import top.xihale.puremail.util.VerificationCodeExtractor
+import top.xihale.puremail.util.runSuspendCatching
 import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
@@ -45,6 +46,12 @@ sealed interface ThreadEvent {
     data class ShareSourceFile(val path: String) : ThreadEvent
 }
 
+enum class ThreadSheet {
+    REMIND,
+    MOVE,
+    CATEGORY,
+}
+
 @Immutable
 data class PreparedBodyMeta(
     val canRenderNatively: Boolean,
@@ -67,9 +74,7 @@ data class ThreadUiState(
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
     @StringRes val errorMessageRes: Int? = null,
-    val showRemindSheet: Boolean = false,
-    val showMoveSheet: Boolean = false,
-    val showCategorySheet: Boolean = false,
+    val activeSheet: ThreadSheet? = null,
 ) {
     val latestEmail: EmailSummary? get() = emails.lastOrNull()
     val subject: String get() = latestEmail?.subject?.takeIf { it.isNotBlank() } ?: "(No subject)"
@@ -105,7 +110,7 @@ class ThreadViewModel(
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null, errorMessageRes = null) }
-            runCatching {
+            runSuspendCatching {
                 withContext(ioDispatcher) {
                     coroutineScope {
                         val emailsDeferred = async {
@@ -113,18 +118,29 @@ class ThreadViewModel(
                                 .sortedBy { it.receivedAt }
                         }
                         val reminderDeferred = async {
-                            runCatching {
+                            runSuspendCatching {
                                 mailRepository.threadReminder(mailboxId, threadId)
                             }.getOrDefault(ThreadReminder())
                         }
-                        emailsDeferred.await() to reminderDeferred.await()
+                        val emails = emailsDeferred.await()
+                        val latest = emails.lastOrNull()
+                        val initialBodyResult = latest?.let { email ->
+                            runSuspendCatching {
+                                email.id to fetchPreparedBody(email.id, email.subject)
+                            }.getOrNull()
+                        }
+                        Triple(emails, reminderDeferred.await(), initialBodyResult)
                     }
                 }
-            }.onSuccess { (emails, reminder) ->
+            }.onSuccess { (emails, reminder, initialBodyResult) ->
                 val defaultExpanded = emails.lastOrNull()?.id?.let { setOf(it) }.orEmpty()
+                val initialBodies = initialBodyResult?.let { (id, pair) -> mapOf(id to pair.first) }.orEmpty()
+                val initialMeta = initialBodyResult?.let { (id, pair) -> mapOf(id to pair.second) }.orEmpty()
                 _uiState.update {
                     it.copy(
                         emails = emails,
+                        bodies = it.bodies + initialBodies,
+                        bodyMeta = it.bodyMeta + initialMeta,
                         expandedEmailIds = defaultExpanded,
                         reminder = reminder,
                         isLoading = false,
@@ -132,17 +148,19 @@ class ThreadViewModel(
                         errorMessageRes = null,
                     )
                 }
-                // Mark unseen messages as read on IO
+                // Mark unseen messages as read
                 val unseenIds = emails.filter { !it.isSeen }.map { it.id }
                 if (unseenIds.isNotEmpty()) {
-                    viewModelScope.launch(ioDispatcher) {
-                        runCatching {
+                    viewModelScope.launch {
+                        runSuspendCatching {
                             mailRepository.setKeywords(unseenIds, add = listOf(Keyword.SEEN))
                         }
                     }
                 }
-                // Load bodies for expanded emails
-                defaultExpanded.forEach { emailId -> loadBody(emailId) }
+                // Fallback: load any expanded email whose body wasn't already pipelined
+                defaultExpanded
+                    .filter { it !in initialBodies }
+                    .forEach { emailId -> loadBody(emailId) }
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
@@ -167,6 +185,25 @@ class ThreadViewModel(
         }
     }
 
+    private suspend fun fetchPreparedBody(
+        emailId: String,
+        emailSubject: String?,
+    ): Pair<RenderedBody, PreparedBodyMeta> {
+        val body = mailRepository.body(emailId)
+        val html = body.html
+        val canRenderNatively = html.isNullOrBlank() ||
+            HtmlComplexityClassifier.canRenderNatively(html)
+        val verificationCode = VerificationCodeExtractor.extract(
+            subject = emailSubject,
+            text = body.text,
+            html = html,
+        )
+        return body to PreparedBodyMeta(
+            canRenderNatively = canRenderNatively,
+            verificationCode = verificationCode,
+        )
+    }
+
     private fun loadBody(emailId: String) {
         if (emailId in _uiState.value.loadingBodyIds || emailId in _uiState.value.bodies) return
         val emailSubject = _uiState.value.emails.firstOrNull { it.id == emailId }?.subject
@@ -174,21 +211,9 @@ class ThreadViewModel(
             ?: _uiState.value.latestEmail?.subject
         viewModelScope.launch {
             _uiState.update { it.copy(loadingBodyIds = it.loadingBodyIds + emailId) }
-            runCatching {
+            runSuspendCatching {
                 withContext(ioDispatcher) {
-                    val body = mailRepository.body(emailId)
-                    val html = body.html
-                    val canRenderNatively = html.isNullOrBlank() ||
-                        HtmlComplexityClassifier.canRenderNatively(html)
-                    val verificationCode = VerificationCodeExtractor.extract(
-                        subject = emailSubject,
-                        text = body.text,
-                        html = html,
-                    )
-                    body to PreparedBodyMeta(
-                        canRenderNatively = canRenderNatively,
-                        verificationCode = verificationCode,
-                    )
+                    fetchPreparedBody(emailId, emailSubject)
                 }
             }
                 .onSuccess { (body, meta) ->
@@ -226,15 +251,13 @@ class ThreadViewModel(
 
     fun archive(undoMessage: String = "Conversation archived") {
         viewModelScope.launch {
-            runCatching {
-                withContext(ioDispatcher) {
-                    mailRepository.moveThreadWithUndo(
-                        mailboxId = mailboxId,
-                        threadId = threadId,
-                        destination = Destination.Archive,
-                        undoMessage = undoMessage,
-                    )
-                }
+            runSuspendCatching {
+                mailRepository.moveThreadWithUndo(
+                    mailboxId = mailboxId,
+                    threadId = threadId,
+                    destination = Destination.Archive,
+                    undoMessage = undoMessage,
+                )
             }.onSuccess {
                 _events.tryEmit(ThreadEvent.NavigateBack)
             }.onFailure { err ->
@@ -245,15 +268,13 @@ class ThreadViewModel(
 
     fun delete(undoMessage: String = "Moved to Trash") {
         viewModelScope.launch {
-            runCatching {
-                withContext(ioDispatcher) {
-                    mailRepository.moveThreadWithUndo(
-                        mailboxId = mailboxId,
-                        threadId = threadId,
-                        destination = Destination.Trash,
-                        undoMessage = undoMessage,
-                    )
-                }
+            runSuspendCatching {
+                mailRepository.moveThreadWithUndo(
+                    mailboxId = mailboxId,
+                    threadId = threadId,
+                    destination = Destination.Trash,
+                    undoMessage = undoMessage,
+                )
             }.onSuccess {
                 _events.tryEmit(ThreadEvent.NavigateBack)
             }.onFailure { err ->
@@ -264,10 +285,8 @@ class ThreadViewModel(
 
     fun markUnread() {
         viewModelScope.launch {
-            runCatching {
-                withContext(ioDispatcher) {
-                    mailRepository.markThreadUnreadWithUndo(mailboxId, threadId)
-                }
+            runSuspendCatching {
+                mailRepository.markThreadUnreadWithUndo(mailboxId, threadId)
             }.onSuccess {
                 _events.tryEmit(ThreadEvent.NavigateBack)
             }.onFailure { err ->
@@ -279,15 +298,13 @@ class ThreadViewModel(
     fun toggleFlag() {
         val currentlyFlagged = _uiState.value.isFlagged
         viewModelScope.launch {
-            runCatching {
-                withContext(ioDispatcher) {
-                    mailRepository.setThreadKeywords(
-                        mailboxId = mailboxId,
-                        threadId = threadId,
-                        add = if (!currentlyFlagged) listOf(Keyword.FLAGGED) else emptyList(),
-                        remove = if (currentlyFlagged) listOf(Keyword.FLAGGED) else emptyList(),
-                    )
-                }
+            runSuspendCatching {
+                mailRepository.setThreadKeywords(
+                    mailboxId = mailboxId,
+                    threadId = threadId,
+                    add = if (!currentlyFlagged) listOf(Keyword.FLAGGED) else emptyList(),
+                    remove = if (currentlyFlagged) listOf(Keyword.FLAGGED) else emptyList(),
+                )
             }.onSuccess {
                 _uiState.update { state ->
                     state.copy(
@@ -304,7 +321,7 @@ class ThreadViewModel(
         if (_uiState.value.unsubscribingEmailId != null) return
         viewModelScope.launch {
             _uiState.update { it.copy(unsubscribingEmailId = emailId) }
-            runCatching { withContext(ioDispatcher) { mailRepository.unsubscribe(emailId) } }
+            runSuspendCatching { mailRepository.unsubscribe(emailId) }
                 .onSuccess { outcome ->
                     _uiState.update {
                         it.copy(
@@ -343,16 +360,16 @@ class ThreadViewModel(
         }
     }
 
-    fun openMoveSheet() = _uiState.update { it.copy(showMoveSheet = true) }
-    fun dismissMoveSheet() = _uiState.update { it.copy(showMoveSheet = false) }
+    fun openMoveSheet() = _uiState.update { it.copy(activeSheet = ThreadSheet.MOVE) }
+    fun openCategorySheet() = _uiState.update { it.copy(activeSheet = ThreadSheet.CATEGORY) }
+    fun openRemindSheet() = _uiState.update { it.copy(activeSheet = ThreadSheet.REMIND) }
+    fun dismissSheet() = _uiState.update { it.copy(activeSheet = null) }
 
     fun moveThread(destination: Destination) {
-        _uiState.update { it.copy(showMoveSheet = false) }
+        _uiState.update { it.copy(activeSheet = null) }
         viewModelScope.launch {
-            runCatching {
-                withContext(ioDispatcher) {
-                    mailRepository.moveThreadWithUndo(mailboxId, threadId, destination)
-                }
+            runSuspendCatching {
+                mailRepository.moveThreadWithUndo(mailboxId, threadId, destination)
             }.onSuccess {
                 _events.tryEmit(ThreadEvent.NavigateBack)
             }.onFailure { err ->
@@ -361,17 +378,12 @@ class ThreadViewModel(
         }
     }
 
-    fun openCategorySheet() = _uiState.update { it.copy(showCategorySheet = true) }
-    fun dismissCategorySheet() = _uiState.update { it.copy(showCategorySheet = false) }
-
     fun setSenderCategory(category: Category) {
-        _uiState.update { it.copy(showCategorySheet = false) }
+        _uiState.update { it.copy(activeSheet = null) }
         val sender = _uiState.value.latestEmail?.from?.firstOrNull()?.email ?: return
         viewModelScope.launch {
-            runCatching {
-                withContext(ioDispatcher) {
-                    mailRepository.setSenderCategory(sender, category)
-                }
+            runSuspendCatching {
+                mailRepository.setSenderCategory(sender, category)
             }.onSuccess {
                 _events.tryEmit(
                     ThreadEvent.ShowMessageRes(
@@ -385,17 +397,12 @@ class ThreadViewModel(
         }
     }
 
-    fun openRemindSheet() = _uiState.update { it.copy(showRemindSheet = true) }
-    fun dismissRemindSheet() = _uiState.update { it.copy(showRemindSheet = false) }
-
     fun setReminder(remindAtEpochMillis: Double) {
-        _uiState.update { it.copy(showRemindSheet = false) }
+        _uiState.update { it.copy(activeSheet = null) }
         val targetId = _uiState.value.latestEmail?.id ?: return
         viewModelScope.launch {
-            runCatching {
-                withContext(ioDispatcher) {
-                    mailRepository.setReminder(targetId, remindAtEpochMillis)
-                }
+            runSuspendCatching {
+                mailRepository.setReminder(targetId, remindAtEpochMillis)
             }.onSuccess {
                 _uiState.update {
                     it.copy(reminder = ThreadReminder(remindAt = remindAtEpochMillis, reminded = false))
@@ -408,12 +415,10 @@ class ThreadViewModel(
     }
 
     fun clearReminder() {
-        _uiState.update { it.copy(showRemindSheet = false) }
+        _uiState.update { it.copy(activeSheet = null) }
         viewModelScope.launch {
-            runCatching {
-                withContext(ioDispatcher) {
-                    mailRepository.clearThreadReminders(threadId)
-                }
+            runSuspendCatching {
+                mailRepository.clearThreadReminders(threadId)
             }.onSuccess {
                 _uiState.update { it.copy(reminder = ThreadReminder()) }
                 _events.tryEmit(ThreadEvent.ShowMessageRes(R.string.thread_reminder_cleared))
@@ -426,7 +431,7 @@ class ThreadViewModel(
     fun exportSource(directory: String) {
         val targetId = _uiState.value.latestEmail?.id ?: return
         viewModelScope.launch {
-            runCatching {
+            runSuspendCatching {
                 withContext(ioDispatcher) {
                     File(directory).mkdirs()
                     mailRepository.saveSource(targetId, directory)

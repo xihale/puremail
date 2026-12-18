@@ -68,6 +68,9 @@ import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
+import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.stationeryTextFieldColors
+import top.xihale.puremail.ui.components.thingsDialogContainerColor
 
 /**
  * Identity & Signature settings screen for a specific account:
@@ -255,7 +258,7 @@ private fun AddAliasDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = MaterialTheme.shapes.extraLarge,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        containerColor = thingsDialogContainerColor(),
         title = { Text(stringResource(R.string.account_add_alias_dialog_title), style = MaterialTheme.typography.headlineSmall) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md)) {
@@ -264,7 +267,8 @@ private fun AddAliasDialog(
                     onValueChange = { name = it },
                     label = { Text(stringResource(R.string.account_display_name_label)) },
                     singleLine = true,
-                    shape = MaterialTheme.shapes.small,
+                    shape = StationeryInputShape,
+                    colors = stationeryTextFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -273,7 +277,8 @@ private fun AddAliasDialog(
                     label = { Text(stringResource(R.string.account_alias_email_label)) },
                     placeholder = { Text(stringResource(R.string.account_alias_email_placeholder)) },
                     singleLine = true,
-                    shape = MaterialTheme.shapes.small,
+                    shape = StationeryInputShape,
+                    colors = stationeryTextFieldColors(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -352,7 +357,7 @@ fun ServersSettingsScreen(
         }
 
         val resolvedError = state.errorRes?.let { stringResource(it) } ?: state.error
-        val resolvedStatus = state.statusMessageRes?.let { stringResource(it) } ?: state.statusMessage
+        val resolvedStatus = state.statusMessageRes?.let { stringResource(it) }
 
         Column(
             modifier = Modifier

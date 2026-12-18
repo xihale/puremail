@@ -21,6 +21,7 @@ import top.xihale.puremail.R
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.push.SyncWorker
+import top.xihale.puremail.util.runSuspendCatching
 
 /**
  * Quick Settings tile for PureMail:
@@ -114,10 +115,10 @@ class PureMailSyncTileService : TileService() {
 
             val unreadCount = if (!isSyncing && settingsLoaded && !appLockEnabled && !deviceLocked) {
                 withContext(Dispatchers.IO) {
-                    runCatching {
+                    runSuspendCatching {
                         if (!container.mailRepository.isBooted.value) {
                             withTimeoutOrNull(BOOT_TIMEOUT_MS) {
-                                container.mailRepository.boot()
+                                container.mailRepository.boot(prefetchUi = false)
                             }
                         }
                         countInboxUnread(container.mailRepository.mailboxes.value)

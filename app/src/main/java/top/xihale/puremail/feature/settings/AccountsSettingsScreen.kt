@@ -72,12 +72,10 @@ import top.xihale.puremail.theme.accountColorFromArgb
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.ConfirmDialog
 import top.xihale.puremail.ui.components.EmptyState
-import top.xihale.puremail.ui.components.ProviderEmblemBadge
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
-import top.xihale.puremail.ui.components.providerIconResForHostOrEmail
 
 /**
  * Accounts list settings screen showing all connected accounts, default badge,
@@ -97,6 +95,7 @@ fun AccountsSettingsScreen(
     ),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val accountAvatars by viewModel.accountAvatars.collectAsStateWithLifecycle()
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
@@ -145,24 +144,13 @@ fun AccountsSettingsScreen(
                             .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Box(contentAlignment = Alignment.BottomEnd) {
-                            ProviderEmblemBadge(
-                                iconRes = providerIconResForHostOrEmail(account.imap.host, account.email),
-                                size = 42.dp,
-                                iconSize = 21.dp,
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .size(11.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
-                                    .padding(2.dp)
-                                    .clip(CircleShape)
-                                    .background(accountColorFromArgb(account.color)),
-                            )
-                        }
+                        AccountAvatar(
+                            name = account.displayName,
+                            email = account.email,
+                            size = 42.dp,
+                            avatarUrl = accountAvatars[account.id],
+                            showContactPicture = true,
+                        )
                         Spacer(modifier = Modifier.width(OpenMailboxSpacing.lg))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -247,6 +235,7 @@ fun AccountDetailSettingsScreen(
     ),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val accountAvatars by viewModel.accountAvatars.collectAsStateWithLifecycle()
     val account = state.accounts.firstOrNull { it.id == accountId }
     val context = LocalContext.current
 
@@ -383,7 +372,8 @@ fun AccountDetailSettingsScreen(
                             name = displayName.ifBlank { account.displayName },
                             email = account.email,
                             size = 48.dp,
-                            accountDotColor = accountColorFromArgb(account.color),
+                            avatarUrl = accountAvatars[account.id],
+                            showContactPicture = true,
                         )
                         Spacer(modifier = Modifier.width(OpenMailboxSpacing.md))
                         Column {

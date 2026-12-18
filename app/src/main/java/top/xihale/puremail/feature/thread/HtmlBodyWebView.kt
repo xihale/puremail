@@ -12,7 +12,6 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -40,6 +40,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import top.xihale.puremail.ui.motion.PureMailMotion
 import kotlinx.coroutines.delay
 import java.io.ByteArrayInputStream
 import java.util.Locale
@@ -50,9 +54,8 @@ internal const val MAX_MEASURED_HEIGHT_CSS_PX = 20_000
 private val MIN_MEASURED_HEIGHT_DP = MIN_MEASURED_HEIGHT_CSS_PX.dp
 private val MAX_MEASURED_HEIGHT_DP = MAX_MEASURED_HEIGHT_CSS_PX.dp
 private const val READY_FALLBACK_DELAY_MS = 350L
-private const val FADE_IN_DURATION_MS = 120
-private const val MAX_MOBILE_HORIZONTAL_PADDING_PX = 20
-private const val CLAMPED_HORIZONTAL_PADDING_PX = 12
+private const val MAX_MOBILE_HORIZONTAL_PADDING_PX = 8
+private const val CLAMPED_HORIZONTAL_PADDING_PX = 0
 
 /**
  * Rendering mode for HTML email bodies.
@@ -84,6 +87,8 @@ fun HtmlBodyWebView(
     plainText: String,
     allowRemoteImages: Boolean,
     renderMode: HtmlRenderMode = HtmlRenderMode.CLEAN,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+    isParentScrolling: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     if (html.isNullOrBlank()) {
@@ -106,14 +111,19 @@ fun HtmlBodyWebView(
 
     val context = LocalContext.current
     val colorScheme = MaterialTheme.colorScheme
-    val surfaceColor = colorScheme.surface
+    val surfaceColor = containerColor
     val isDarkTheme = surfaceColor.luminance() < 0.5f
+    val innerWellColor = if (containerColor == colorScheme.surfaceContainerLow) {
+        colorScheme.surfaceContainer
+    } else {
+        colorScheme.surfaceContainerLow
+    }
 
     val isOriginalMode = renderMode == HtmlRenderMode.ORIGINAL
     val themePalette = remember(
         isDarkTheme,
-        colorScheme.surface,
-        colorScheme.surfaceContainerLow,
+        surfaceColor,
+        innerWellColor,
         colorScheme.onSurface,
         colorScheme.onSurfaceVariant,
         colorScheme.primary,
@@ -124,8 +134,8 @@ fun HtmlBodyWebView(
     ) {
         HtmlThemePalette(
             isDark = isDarkTheme,
-            surfaceHex = colorToCssHex(colorScheme.surface.toArgb()),
-            surfaceContainerLowHex = colorToCssHex(colorScheme.surfaceContainerLow.toArgb()),
+            surfaceHex = colorToCssHex(surfaceColor.toArgb()),
+            surfaceContainerLowHex = colorToCssHex(innerWellColor.toArgb()),
             onSurfaceHex = colorToCssHex(colorScheme.onSurface.toArgb()),
             onSurfaceVariantHex = colorToCssHex(colorScheme.onSurfaceVariant.toArgb()),
             primaryHex = colorToCssHex(colorScheme.primary.toArgb()),
@@ -169,7 +179,7 @@ fun HtmlBodyWebView(
 
     val contentAlphaState = animateFloatAsState(
         targetValue = if (isReady) 1f else 0f,
-        animationSpec = tween(durationMillis = FADE_IN_DURATION_MS),
+        animationSpec = PureMailMotion.fastEffectsSpec(),
         label = "htmlWebViewFadeIn",
     )
 
@@ -193,6 +203,27 @@ fun HtmlBodyWebView(
         )
     }
 
+    var webViewRef by remember { mutableStateOf<AutoSizingWebView?>(null) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, webViewRef) {
+        val webView = webViewRef
+        if (webView == null) {
+            onDispose {}
+        } else {
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_PAUSE -> webView.onPause()
+                    Lifecycle.Event.ON_RESUME -> webView.onResume()
+                    else -> Unit
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+            }
+        }
+    }
+
     val webViewContent: @Composable (Modifier) -> Unit = { viewModifier ->
         Box(
             modifier = viewModifier
@@ -206,10 +237,12 @@ fun HtmlBodyWebView(
                     .graphicsLayer { alpha = contentAlphaState.value },
                 factory = { ctx ->
                     AutoSizingWebView(ctx).apply {
+                        webViewRef = this
                         layoutParams = ViewGroup.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT,
                         )
+                        setParentScrolling(isParentScrolling)
                         setBackgroundColor(webViewBgColorArgb)
                         isVerticalScrollBarEnabled = false
                         isHorizontalScrollBarEnabled = true
@@ -323,6 +356,7 @@ fun HtmlBodyWebView(
                     }
                 },
                 update = { webView ->
+                    webView.setParentScrolling(isParentScrolling)
                     if (webView.tag != renderKey) {
                         webView.setBackgroundColor(webViewBgColorArgb)
                         webView.settings.apply {
@@ -343,6 +377,9 @@ fun HtmlBodyWebView(
                     }
                 },
                 onRelease = { webView ->
+                    if (webViewRef === webView) {
+                        webViewRef = null
+                    }
                     webView.cleanup()
                 },
             )
@@ -400,6 +437,9 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
     private var lastReportedContentHeight: Int = 0
     private var downX: Float = 0f
     private var downY: Float = 0f
+    private var isParentScrolling: Boolean = false
+    private var pendingRecheckAfterScroll: Boolean = false
+    private var deferredRecheckRunnable: Runnable? = null
     private val delayedRunnables = mutableListOf<Runnable>()
 
     init {
@@ -424,7 +464,9 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
                     val dy = event.y - downY
                     if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
                         val scrollDir = if (dx > 0f) -1 else 1
-                        if (canScrollHorizontally(scrollDir) || canScrollHorizontally(-scrollDir)) {
+                        val isClearHorizontalSwipe = kotlin.math.abs(dx) > 12f &&
+                            kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.2f
+                        if (isClearHorizontalSwipe || canScrollHorizontally(scrollDir) || canScrollHorizontally(-scrollDir)) {
                             parent?.requestDisallowInterceptTouchEvent(true)
                         }
                     }
@@ -446,10 +488,40 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
     fun loadHtmlDocument(html: String) {
         if (!isInitialized || isDestroyed) return
         cancelPendingChecks()
+        pendingRecheckAfterScroll = false
         loadGeneration += 1L
         lastReportedContentHeight = 0
         loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
         scheduleDelayedHeightChecks()
+    }
+
+    fun setParentScrolling(scrolling: Boolean) {
+        if (!isInitialized || isDestroyed) return
+        if (isParentScrolling == scrolling) return
+        isParentScrolling = scrolling
+        if (scrolling) {
+            pendingRecheckAfterScroll = true
+        } else if (pendingRecheckAfterScroll) {
+            scheduleDeferredRecheck()
+        }
+    }
+
+    private fun scheduleDeferredRecheck() {
+        if (!isInitialized || isDestroyed) return
+        deferredRecheckRunnable?.let { removeCallbacks(it) }
+        val generation = loadGeneration
+        val runnable = Runnable {
+            deferredRecheckRunnable = null
+            if (isDestroyed || generation != loadGeneration) return@Runnable
+            if (isParentScrolling) {
+                pendingRecheckAfterScroll = true
+            } else {
+                pendingRecheckAfterScroll = false
+                syncContentHeight()
+            }
+        }
+        deferredRecheckRunnable = runnable
+        postDelayed(runnable, SCROLL_IDLE_RECHECK_DELAY_MS)
     }
 
     fun currentGeneration(): Long = loadGeneration
@@ -512,6 +584,10 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
 
     fun syncContentHeight() {
         if (!isInitialized || isDestroyed) return
+        if (isParentScrolling) {
+            pendingRecheckAfterScroll = true
+            return
+        }
         val expectedGen = loadGeneration
         evaluateJavascript(LAYOUT_NORMALIZE_AND_MEASURE_JS) { rawResult ->
             if (isDestroyed || expectedGen != loadGeneration) return@evaluateJavascript
@@ -524,6 +600,10 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
 
     private fun reportHeightIfMeaningful(measuredCssPx: Int) {
         if (measuredCssPx <= 0) return
+        if (isParentScrolling) {
+            pendingRecheckAfterScroll = true
+            return
+        }
         // Ignore 1-2px subpixel rounding jitter once initial height is settled.
         if (lastReportedContentHeight > 0 && kotlin.math.abs(measuredCssPx - lastReportedContentHeight) <= 2) {
             return
@@ -537,6 +617,8 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
             removeCallbacks(runnable)
         }
         delayedRunnables.clear()
+        deferredRecheckRunnable?.let { removeCallbacks(it) }
+        deferredRecheckRunnable = null
     }
 
     fun cleanup() {
@@ -551,7 +633,8 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
     }
 
     companion object {
-        private val HEIGHT_RECHECK_DELAYS_MS = longArrayOf(60L, 220L, 600L, 1200L)
+        private const val SCROLL_IDLE_RECHECK_DELAY_MS = 80L
+        private val HEIGHT_RECHECK_DELAYS_MS = longArrayOf(60L, 220L, 600L, 1200L, 2400L)
         private val TAP_RECHECK_DELAYS_MS = longArrayOf(80L, 240L)
     }
 }
@@ -718,6 +801,38 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
         if (/rgba\([^)]*,\s*0(?:\.0+)?\s*\)/.test(v)) return false;
         return true;
       };
+      var isMutedGrayColor = function(val) {
+        if (!val) return false;
+        var v = String(val).trim().toLowerCase();
+        if (v === 'gray' || v === 'grey' || v === 'darkgray' || v === 'darkgrey' || v === 'silver' || v === 'dimgray' || v === 'dimgrey') {
+          return true;
+        }
+        var r = -1, g = -1, b = -1, a = 1;
+        var hex3 = v.match(/^#([0-9a-f])([0-9a-f])([0-9a-f])${'$'}/);
+        var hex6 = v.match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})${'$'}/);
+        var rgbm = v.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)${'$'}/);
+        if (hex3) {
+          r = parseInt(hex3[1] + hex3[1], 16);
+          g = parseInt(hex3[2] + hex3[2], 16);
+          b = parseInt(hex3[3] + hex3[3], 16);
+        } else if (hex6) {
+          r = parseInt(hex6[1], 16);
+          g = parseInt(hex6[2], 16);
+          b = parseInt(hex6[3], 16);
+        } else if (rgbm) {
+          r = parseInt(rgbm[1], 10);
+          g = parseInt(rgbm[2], 10);
+          b = parseInt(rgbm[3], 10);
+          if (rgbm[4] !== undefined) a = parseFloat(rgbm[4]);
+        } else {
+          return false;
+        }
+        if (a < 0.72) return true;
+        var maxC = Math.max(r, g, b);
+        var minC = Math.min(r, g, b);
+        var luma = 0.299 * r + 0.587 * g + 0.114 * b;
+        return (maxC - minC) <= 34 && luma >= 128 && luma <= 205;
+      };
       var isRemoteSrc = function(src) {
         return /^(?:https?:)?\/\//i.test((src || '').trim());
       };
@@ -732,23 +847,60 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
         if ((w > 0 && w <= 2) || (h > 0 && h <= 2)) return false;
         return true;
       };
+      var isLinkHeavyBar = function(el, minLinks, maxChars, minRatio) {
+        var txt = cleanText(el.textContent);
+        if (!txt || txt.length > maxChars) return false;
+        if (el.querySelector('h1, h2, table.om-data-table, table.om-kv-table, a.om-cta-btn')) return false;
+        var barLinks = el.querySelectorAll('a[href]');
+        if (barLinks.length < minLinks) return false;
+        var linkChars = 0;
+        for (var li = 0; li < barLinks.length; li++) {
+          linkChars += compactTextLen(barLinks[li].textContent);
+        }
+        var totalCompact = compactTextLen(txt);
+        return totalCompact > 0 && (linkChars / totalCompact) >= minRatio;
+      };
 
       // 1. Strip hidden preheaders, zero-height spacers, and 1x1 tracking pixels;
-      //    classify small inline icons (<= 28px).
+      //    classify small inline icons (<= 28px) and preserve originally muted ink.
+      var monoFontRe = /(?:mono|courier|consolas|menlo|monaco|fira\s*code|jetbrains|sfmono|inconsolata|source\s*code)/i;
       var allEls = root.querySelectorAll('*');
       for (var p = 0; p < allEls.length; p++) {
         var pe = allEls[p];
         var tag = pe.tagName;
         if (tag === 'STYLE' || tag === 'SCRIPT' || tag === 'META' || tag === 'LINK') continue;
         if (tag === 'IMG') {
-          var iw = pe.naturalWidth || pe.width || parseInt(pe.getAttribute('width') || '0', 10) || 0;
-          var ih = pe.naturalHeight || pe.height || parseInt(pe.getAttribute('height') || '0', 10) || 0;
-          if ((iw > 0 && iw <= 2) || (ih > 0 && ih <= 2)) {
-            pe.style.setProperty('display', 'none', 'important');
-          } else if (iw > 2 && iw <= 28 && ih > 2 && ih <= 28) {
-            pe.classList.add('om-inline-icon');
+          var classifyImg = function(imgEl) {
+            var iw = imgEl.naturalWidth || imgEl.width || parseInt(imgEl.getAttribute('width') || '0', 10) || 0;
+            var ih = imgEl.naturalHeight || imgEl.height || parseInt(imgEl.getAttribute('height') || '0', 10) || 0;
+            if ((iw > 0 && iw <= 2) || (ih > 0 && ih <= 2)) {
+              imgEl.style.setProperty('display', 'none', 'important');
+            } else if (iw > 2 && iw <= 28 && ih > 2 && ih <= 28) {
+              imgEl.classList.add('om-inline-icon');
+            }
+          };
+          classifyImg(pe);
+          if (allowRemote && !pe.complete) {
+            pe.addEventListener('load', function() { classifyImg(this); }, { once: true });
           }
           continue;
+        }
+        if (tag !== 'PRE' && tag !== 'CODE' && tag !== 'KBD' && tag !== 'SAMP') {
+          var inlineFf = (pe.style && pe.style.fontFamily) || pe.getAttribute('face') || '';
+          if (inlineFf && monoFontRe.test(inlineFf) && !pe.querySelector('table')) {
+            var monoTxt = cleanText(pe.textContent);
+            if (monoTxt.length > 0 && monoTxt.length <= 240) {
+              pe.classList.add('om-mono');
+            }
+          }
+        }
+        if (tag !== 'A' && !/^H[1-6]${'$'}/.test(tag)) {
+          var origColor = (pe.style && pe.style.color) || pe.getAttribute('color') || '';
+          var isLeafishMutedCandidate = !pe.querySelector('h1, h2, h3, h4, h5, h6, table, b, strong, a[href]') &&
+            cleanText(pe.textContent).length <= 220;
+          if (origColor && isLeafishMutedCandidate && isMutedGrayColor(origColor)) {
+            pe.classList.add('om-muted');
+          }
         }
         var pcs = window.getComputedStyle(pe);
         if (!pcs) continue;
@@ -794,21 +946,27 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
       //    Remove inline background/color/border so inline !important never breaks contrast.
       var harmonizeCta = function(anchor, wrapper) {
         anchor.classList.add('om-cta-btn');
+        anchor.classList.remove('om-muted');
         anchor.style.removeProperty('background');
         anchor.style.removeProperty('background-color');
         anchor.style.removeProperty('background-image');
         anchor.style.removeProperty('color');
+        anchor.style.removeProperty('-webkit-text-fill-color');
         anchor.style.removeProperty('border');
         anchor.style.removeProperty('border-color');
         anchor.style.setProperty('background-color', 'var(--om-primary)', 'important');
         anchor.style.setProperty('color', 'var(--om-on-primary)', 'important');
+        anchor.style.setProperty('-webkit-text-fill-color', 'var(--om-on-primary)', 'important');
         var innerNodes = anchor.querySelectorAll('*');
         for (var q = 0; q < innerNodes.length; q++) {
           var child = innerNodes[q];
+          child.classList.remove('om-muted');
           child.style.removeProperty('background');
           child.style.removeProperty('background-color');
           child.style.removeProperty('color');
+          child.style.removeProperty('-webkit-text-fill-color');
           child.style.setProperty('color', 'var(--om-on-primary)', 'important');
+          child.style.setProperty('-webkit-text-fill-color', 'var(--om-on-primary)', 'important');
         }
         if (wrapper) {
           wrapper.classList.add('om-cta-wrap');
@@ -866,8 +1024,8 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
         }
       }
 
-      // 3. Classify tables into layout tables (flattened to full-width block flow)
-      //    vs compact data tables (hairline horizontal rules + empty-column pruning).
+      // 3. Classify tables into compact data tables, 2-column key-value summary cards,
+      //    or layout tables (flattened to full-width block flow).
       var getDirectRows = function(table) {
         var out = [];
         for (var c = 0; c < table.children.length; c++) {
@@ -895,13 +1053,17 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
         var hasVeryLongCell = false;
         var nonEmptyCellCount = 0;
         var totalCellChars = 0;
+        var kvValidRows = 0;
+        var kvKeyTotal = 0;
+        var kvValTotal = 0;
+        var kvDisqualified = false;
         for (var rIdx = 0; rIdx < rows.length; rIdx++) {
           var row = rows[rIdx];
-          var colCount = 0;
+          var rowCells = [];
           for (var cIdx = 0; cIdx < row.children.length; cIdx++) {
             var cell = row.children[cIdx];
             if (cell.tagName !== 'TD' && cell.tagName !== 'TH') continue;
-            colCount++;
+            rowCells.push(cell);
             if (cell.tagName === 'TH') hasTh = true;
             if (cell.querySelector('h1, h2, ul, ol, blockquote, hr')) {
               hasSevereBlockCell = true;
@@ -917,7 +1079,24 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
               totalCellChars += cLen;
             }
           }
-          if (colCount > maxCols) maxCols = colCount;
+          if (rowCells.length > maxCols) maxCols = rowCells.length;
+          var nonEmptyRowCells = [];
+          for (var nec = 0; nec < rowCells.length; nec++) {
+            if (compactTextLen(rowCells[nec].textContent) > 0) nonEmptyRowCells.push(rowCells[nec]);
+          }
+          if (nonEmptyRowCells.length === 2) {
+            var kLen = cleanText(nonEmptyRowCells[0].textContent).length;
+            var vLen = cleanText(nonEmptyRowCells[1].textContent).length;
+            if (kLen > 55 || vLen > 140) {
+              kvDisqualified = true;
+            } else if (kLen >= 2 && vLen >= 1) {
+              kvValidRows++;
+              kvKeyTotal += kLen;
+              kvValTotal += vLen;
+            }
+          } else if (nonEmptyRowCells.length > 0) {
+            kvDisqualified = true;
+          }
         }
         var avgCellLen = nonEmptyCellCount > 0 ? (totalCellChars / nonEmptyCellCount) : 0;
         var isThDataTable = hasTh &&
@@ -934,6 +1113,17 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
           maxCols >= 2 &&
           maxCols <= 4 &&
           (isThDataTable || isPlainDataTable);
+        var isKeyValueTable = !isCompactData &&
+          !hasNestedTable &&
+          !hasTh &&
+          !hasSevereBlockCell &&
+          !kvDisqualified &&
+          maxCols === 2 &&
+          kvValidRows >= 2 &&
+          rows.length <= 14 &&
+          (kvKeyTotal / kvValidRows) <= 34 &&
+          (kvValTotal / kvValidRows) <= 85 &&
+          !tbl.querySelector('a.om-cta-btn');
         if (isCompactData) {
           tbl.classList.add('om-data-table');
           // Auto-hide completely empty columns (e.g. GitHub CI empty status icon column).
@@ -966,65 +1156,224 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
               }
             }
           }
+          // Count remaining visible columns; wrap >= 3-column data tables in a horizontal
+          // scroll container so multi-column tables (e.g. pricing grids) never split words mid-syllable.
+          var visibleCols = 0;
+          if (rows.length > 0) {
+            for (var vcIdx = 0; vcIdx < rows[0].children.length; vcIdx++) {
+              var vcCell = rows[0].children[vcIdx];
+              if (vcCell.tagName !== 'TD' && vcCell.tagName !== 'TH') continue;
+              if (vcCell.style.display !== 'none') visibleCols++;
+            }
+          }
+          if (visibleCols >= 3 && tbl.parentElement && !tbl.parentElement.classList.contains('om-table-scroll')) {
+            var scrollWrap = document.createElement('div');
+            scrollWrap.className = 'om-table-scroll';
+            tbl.classList.add('om-data-table-wide');
+            tbl.parentElement.insertBefore(scrollWrap, tbl);
+            scrollWrap.appendChild(tbl);
+          }
+        } else if (isKeyValueTable) {
+          tbl.classList.add('om-kv-table');
         } else {
           tbl.classList.add('om-layout-table');
-        }
-      }
-
-      // 4. Unified typography hierarchy & alignment normalization.
-      var typoEls = root.querySelectorAll('h1, h2, h3, h4, h5, h6, p, div, span, td, th, li, font, center, a');
-      for (var u = 0; u < typoEls.length; u++) {
-        var te = typoEls[u];
-        if (te.closest('pre, code, summary, .om-cta-btn')) continue;
-        var tcs = window.getComputedStyle(te);
-        if (!tcs || tcs.display === 'none') continue;
-        var hasExplicitSize = (te.style && te.style.fontSize) ||
-          te.tagName === 'FONT' ||
-          /^H[1-6]${'$'}/.test(te.tagName);
-        if (hasExplicitSize) {
-          var fs = parseFloat(tcs.fontSize);
-          if (!isNaN(fs) && fs >= 1.5) {
-            if (fs >= 22 || te.tagName === 'H1') {
-              te.style.setProperty('font-size', '20px', 'important');
-              te.style.setProperty('font-weight', '600', 'important');
-              te.style.setProperty('line-height', '1.32', 'important');
-              te.style.setProperty('letter-spacing', '-0.015em', 'important');
-            } else if (fs >= 18 || te.tagName === 'H2') {
-              te.style.setProperty('font-size', '17.5px', 'important');
-              te.style.setProperty('font-weight', '600', 'important');
-              te.style.setProperty('line-height', '1.36', 'important');
-            } else if (fs >= 16 || te.tagName === 'H3') {
-              te.style.setProperty('font-size', '16px', 'important');
-              te.style.setProperty('font-weight', '600', 'important');
-              te.style.setProperty('line-height', '1.4', 'important');
-            } else if (fs <= 12.5) {
-              te.style.setProperty('font-size', '13px', 'important');
-              te.style.setProperty('line-height', '1.5', 'important');
-              if (te.tagName !== 'A') {
-                te.style.setProperty('color', 'var(--om-on-surface-variant)', 'important');
+          // Preserve side-by-side 2-column receipt/summary rows (e.g. Stripe 1-row-per-table items
+          // like "Total | $8.00" or "Amount paid | $8.00") instead of stacking onto two lines.
+          var priceOrValRe = /(?:^[\s+\-]*[$€£¥₺₹]\s*[\d,.]+|[\d,.]+\s*(?:USD|EUR|GBP|CNY|TRY|JPY|HKD|CAD|AUD)${'$'}|^[\d,.]+%?${'$'})/i;
+          for (var lr = 0; lr < rows.length; lr++) {
+            var lRow = rows[lr];
+            var lCells = [];
+            for (var lc = 0; lc < lRow.children.length; lc++) {
+              var lCell = lRow.children[lc];
+              if (lCell.tagName !== 'TD' && lCell.tagName !== 'TH') continue;
+              if (compactTextLen(lCell.textContent) > 0) lCells.push(lCell);
+            }
+            if (lCells.length === 2 &&
+                !lCells[0].querySelector('h1, h2, a.om-cta-btn, table.om-data-table') &&
+                !lCells[1].querySelector('h1, h2, a.om-cta-btn, table.om-data-table')) {
+              var lkTxt = cleanText(lCells[0].textContent);
+              var lvTxt = cleanText(lCells[1].textContent);
+              var lvCs = window.getComputedStyle(lCells[1]);
+              var lvAlign = ((lCells[1].getAttribute('align') || '') + ' ' +
+                ((lCells[1].style && lCells[1].style.textAlign) || '') + ' ' +
+                ((lvCs && lvCs.textAlign) || '')).toLowerCase();
+              var lvIsRightOrVal = lvAlign.indexOf('right') >= 0 || lvAlign.indexOf('end') >= 0 || priceOrValRe.test(lvTxt);
+              if (lkTxt.length >= 1 && lkTxt.length <= 56 && lvTxt.length >= 1 && lvTxt.length <= 36 && lvIsRightOrVal) {
+                lRow.classList.add('om-kv-inline-row');
+                lCells[0].classList.add('om-kv-inline-key');
+                lCells[1].classList.add('om-kv-inline-val');
+                for (var sc = 0; sc < lRow.children.length; sc++) {
+                  var sCell = lRow.children[sc];
+                  if (sCell !== lCells[0] && sCell !== lCells[1]) {
+                    sCell.style.setProperty('display', 'none', 'important');
+                  }
+                }
               }
-            } else {
-              te.style.setProperty('font-size', '15.5px', 'important');
-              te.style.setProperty('line-height', '1.62', 'important');
             }
           }
         }
-        // Left-align centered long paragraphs (> 60 chars) for calm reading rhythm.
+      }
+
+      // 3b. Promote self-contained callout / summary / alert boxes to elevated paper cards
+      //     so key information stands out visually instead of flattening into text soup,
+      //     while preventing uniform-background marketing template rows from fragmenting into boxes.
+      var footerRe = /(unsubscribe|manage\s+(?:your\s+)?(?:email\s+)?preferences|email\s+preferences|notification\s+settings|opt[\s-]?out|view\s+(?:this\s+email\s+)?in\s+(?:your\s+)?browser|privacy\s+policy|terms\s+of\s+(?:service|use)|all\s+rights\s+reserved|©|copyright\s+\d{4}|you\s+are\s+receiving\s+this|sent\s+to\s+\S+@\S+|do\s+not\s+reply|automated\s+(?:message|email)|confidential(?:ity)?\s+notice|intended\s+recipient|powered\s+by|download\s+(?:our|the)\s+app|follow\s+us|退订|取消订阅|管理邮件偏好|通知设置|版权所有|隐私政策|隐私条款|服务条款|使用条款|请勿(?:直接)?回复|系统自动发送|保密声明)/i;
+      var docTextTotal = cleanText(root.textContent).length;
+      if (docTextTotal >= 80) {
+        var cardCandidates = root.querySelectorAll('div, section, td');
+        var eligibleCards = [];
+        var bgFreq = {};
+        for (var cc = 0; cc < cardCandidates.length; cc++) {
+          var card = cardCandidates[cc];
+          if (card.closest('blockquote, pre, code, details, .om-data-table, .om-kv-table, .om-kv-inline-row, .om-cta-wrap')) continue;
+          if (card.querySelector('table.om-layout-table')) continue;
+          var cardBgAttr = (card.getAttribute('bgcolor') || '').trim().toLowerCase();
+          var cardInlineBg = ((card.style && (card.style.backgroundColor || card.style.background)) || '').trim().toLowerCase();
+          var normBg = isNonNeutralBg(cardInlineBg) ? cardInlineBg : (isNonNeutralBg(cardBgAttr) ? cardBgAttr : '');
+          var hasCardBg = normBg.length > 0;
+          var cBorderL = parseFloat(card.style && card.style.borderLeftWidth) || 0;
+          var cBorderAll = parseFloat(card.style && card.style.borderWidth) || 0;
+          var cRadius = parseFloat(card.style && card.style.borderRadius) || 0;
+          var hasExplicitBorder = cBorderL >= 2 || (cBorderAll >= 1 && cRadius >= 4);
+          if (!hasCardBg && !hasExplicitBorder) continue;
+          var cardTxt = cleanText(card.textContent);
+          if (cardTxt.length < 24 || cardTxt.length > 520) continue;
+          if (cardTxt.length >= docTextTotal * 0.65) continue;
+          if (footerRe.test(cardTxt) && !card.querySelector('h1, h2, h3, a.om-cta-btn')) continue;
+          if (normBg) {
+            bgFreq[normBg] = (bgFreq[normBg] || 0) + 1;
+          }
+          eligibleCards.push({ el: card, bg: normBg, hasExplicitBorder: hasExplicitBorder });
+        }
+        var promotedCardCount = 0;
+        for (var ec = 0; ec < eligibleCards.length && promotedCardCount < 3; ec++) {
+          var item = eligibleCards[ec];
+          // If 3+ blocks share the same background color without explicit callout borders,
+          // they are marketing template rows rather than standalone callouts.
+          if (!item.hasExplicitBorder && item.bg && (bgFreq[item.bg] || 0) >= 3) continue;
+          if (item.el.closest('.om-callout-card') || item.el.querySelector('.om-callout-card')) continue;
+          item.el.classList.add('om-callout-card');
+          promotedCardCount++;
+        }
+      }
+
+      // 4. Unified editorial typography hierarchy, alignment normalization & raw URL tidying.
+      var typoEls = root.querySelectorAll('h1, h2, h3, h4, h5, h6, p, div, span, td, th, li, font, center, a');
+      for (var u = 0; u < typoEls.length; u++) {
+        var te = typoEls[u];
+        if (te.closest('pre, code, summary, .om-cta-btn, .om-data-table, .om-kv-table')) continue;
+        var tcs = window.getComputedStyle(te);
+        if (!tcs || tcs.display === 'none') continue;
+        var isSemanticHeading = /^H[1-6]${'$'}/.test(te.tagName);
+        var hasExplicitSize = (te.style && te.style.fontSize) ||
+          te.tagName === 'FONT' ||
+          isSemanticHeading;
+        var teText = cleanText(te.textContent);
+        var teLen = teText.length;
+        var fs = parseFloat(tcs.fontSize);
+        var fw = parseInt(tcs.fontWeight, 10) || 400;
+        var isShortStandalone = teLen > 0 && teLen <= 120 && !te.querySelector('p, div, table, ul, ol, blockquote');
+        if (!isNaN(fs) && fs >= 1.5 && (hasExplicitSize || fs >= 19 || fs <= 12.5)) {
+          if (te.tagName === 'H1' || (isShortStandalone && fs >= 22)) {
+            te.classList.remove('om-muted');
+            te.style.setProperty('font-size', '21px', 'important');
+            te.style.setProperty('font-weight', '700', 'important');
+            te.style.setProperty('line-height', '1.28', 'important');
+            te.style.setProperty('letter-spacing', '-0.02em', 'important');
+          } else if (te.tagName === 'H2' || (isShortStandalone && fs >= 19)) {
+            te.classList.remove('om-muted');
+            te.style.setProperty('font-size', '18px', 'important');
+            te.style.setProperty('font-weight', '600', 'important');
+            te.style.setProperty('line-height', '1.35', 'important');
+            te.style.setProperty('letter-spacing', '-0.012em', 'important');
+          } else if (isSemanticHeading || (isShortStandalone && fs >= 17 && fw >= 600)) {
+            te.classList.remove('om-muted');
+            te.style.setProperty('font-size', '16px', 'important');
+            te.style.setProperty('font-weight', '600', 'important');
+            te.style.setProperty('line-height', '1.4', 'important');
+          } else if (fs <= 12.5) {
+            te.style.setProperty('font-size', '13px', 'important');
+            te.style.setProperty('line-height', '1.5', 'important');
+            if (te.tagName !== 'A' && fs <= 11.5 && fw < 600 && !te.querySelector('b, strong, h1, h2, h3, a[href]')) {
+              te.style.setProperty('color', 'var(--om-on-surface-variant)', 'important');
+            }
+          } else {
+            te.style.setProperty('font-size', '15px', 'important');
+            te.style.setProperty('line-height', '1.65', 'important');
+          }
+        }
+        // Shorten verbose raw tracking URLs displayed directly as link text (preserving orig text for phishing check).
+        if (te.tagName === 'A' && te.hasAttribute('href') && /^https?:\/\/\S{48,}${'$'}/i.test(teText)) {
+          try {
+            var parsedUrl = new URL(teText);
+            var shortPath = parsedUrl.pathname && parsedUrl.pathname.length > 1
+              ? parsedUrl.pathname.slice(0, 18) + (parsedUrl.pathname.length > 18 || parsedUrl.search ? '…' : '')
+              : (parsedUrl.search ? '/…' : '');
+            te.dataset.omOrigText = teText;
+            te.textContent = parsedUrl.hostname.replace(/^www\./i, '') + shortPath;
+          } catch (e) {}
+        }
+        // Left-align centered long paragraphs (> 50 chars) for calm reading rhythm.
         if (te.tagName === 'P' || te.tagName === 'DIV' || te.tagName === 'TD' || te.tagName === 'LI' || te.tagName === 'CENTER') {
           var alignAttr = (te.getAttribute('align') || '').toLowerCase();
           if ((tcs.textAlign === 'center' || alignAttr === 'center' || te.tagName === 'CENTER') &&
               !te.classList.contains('om-cta-wrap') &&
-              cleanText(te.textContent).length > 60) {
+              teLen > 50) {
             te.style.setProperty('text-align', 'left', 'important');
           }
         }
       }
 
-      // 5. Clamp excessive desktop padding/margins and strip harsh outer card borders.
-      var containers = root.querySelectorAll('div, section, article, center, p');
+      // 4b. Auto-linkify bare https?:// URLs inside <pre> blocks (e.g. legacy license/plain emails)
+      //     so URLs become clickable and pass through standard phishing/scheme checks.
+      var preBlocks = root.querySelectorAll('pre');
+      var bareUrlRe = /https?:\/\/[^\s<>"'`]+/gi;
+      for (var prIdx = 0; prIdx < preBlocks.length; prIdx++) {
+        var preEl = preBlocks[prIdx];
+        var walker = document.createTreeWalker(preEl, NodeFilter.SHOW_TEXT, null, false);
+        var textNodes = [];
+        var curNode;
+        while ((curNode = walker.nextNode())) {
+          if (!curNode.parentElement || curNode.parentElement.closest('a')) continue;
+          if (curNode.nodeValue && curNode.nodeValue.indexOf('http') >= 0) {
+            textNodes.push(curNode);
+          }
+        }
+        for (var tn = 0; tn < textNodes.length; tn++) {
+          var tNode = textNodes[tn];
+          var val = tNode.nodeValue;
+          bareUrlRe.lastIndex = 0;
+          var match;
+          var lastIdx = 0;
+          var frag = null;
+          while ((match = bareUrlRe.exec(val)) !== null) {
+            var rawUrl = match[0];
+            var cleanUrl = rawUrl.replace(/[.,;:!?)\]]+${'$'}/, '');
+            if (cleanUrl.length < 10) continue;
+            if (!frag) frag = document.createDocumentFragment();
+            if (match.index > lastIdx) {
+              frag.appendChild(document.createTextNode(val.slice(lastIdx, match.index)));
+            }
+            var linkEl = document.createElement('a');
+            linkEl.setAttribute('href', cleanUrl);
+            linkEl.textContent = cleanUrl;
+            frag.appendChild(linkEl);
+            lastIdx = match.index + cleanUrl.length;
+          }
+          if (frag) {
+            if (lastIdx < val.length) {
+              frag.appendChild(document.createTextNode(val.slice(lastIdx)));
+            }
+            tNode.parentNode.replaceChild(frag, tNode);
+          }
+        }
+      }
+
+      // 5. Clamp excessive desktop padding/margins, remap harsh light-mode borders, and strip outer card borders.
+      var containers = root.querySelectorAll('div, section, article, center, p, td, th');
       for (var k = 0; k < containers.length; k++) {
         var el = containers[k];
-        if (el.closest('blockquote, pre, code, details, .om-data-table')) continue;
+        if (el.closest('blockquote, pre, code, details, ul, ol, .om-data-table, .om-kv-table, .om-kv-inline-row, .om-callout-card')) continue;
         var cs = window.getComputedStyle(el);
         if (!cs || cs.display === 'none') continue;
         var pl = parseFloat(cs.paddingLeft) || 0;
@@ -1044,25 +1393,28 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
         var isAutoCentered = inlineMl === 'auto' || inlineMr === 'auto';
         var ml = parseFloat(cs.marginLeft) || 0;
         var mr = parseFloat(cs.marginRight) || 0;
-        var isSymmetricCenter = ml > 24 && mr > 24 && Math.abs(ml - mr) <= 2;
-        if (!isAutoCentered && !isSymmetricCenter) {
-          if (ml > 24) el.style.setProperty('margin-left', '0px', 'important');
-          if (mr > 24) el.style.setProperty('margin-right', '0px', 'important');
+        if (!isAutoCentered) {
+          if (ml > $MAX_MOBILE_HORIZONTAL_PADDING_PX) el.style.setProperty('margin-left', '0px', 'important');
+          if (mr > $MAX_MOBILE_HORIZONTAL_PADDING_PX) el.style.setProperty('margin-right', '0px', 'important');
         }
         var mt = parseFloat(cs.marginTop) || 0;
         var mb = parseFloat(cs.marginBottom) || 0;
         if (mt > 24) el.style.setProperty('margin-top', '12px', 'important');
         if (mb > 24) el.style.setProperty('margin-bottom', '12px', 'important');
+        var btW = parseFloat(cs.borderTopWidth) || 0;
+        var bbW = parseFloat(cs.borderBottomWidth) || 0;
+        if (btW > 0) el.style.setProperty('border-top-color', 'var(--om-outline-variant)', 'important');
+        if (bbW > 0) el.style.setProperty('border-bottom-color', 'var(--om-outline-variant)', 'important');
         if (el.tagName === 'DIV' || el.tagName === 'SECTION' || el.tagName === 'CENTER') {
           el.style.setProperty('border', 'none', 'important');
         }
       }
 
-      // 6. Recursive bottom-up empty-void pruning after remote-image blocking & <br> collapsing.
+      // 6. Recursive bottom-up empty-void pruning, <br> collapsing, and redundant <hr> cleanup.
       var prunable = root.querySelectorAll('td, th, tr, thead, tbody, tfoot, table, div, p, center, a, section, span');
       for (var b = prunable.length - 1; b >= 0; b--) {
         var node = prunable[b];
-        if (node.closest('pre, code, summary, .om-data-table')) continue;
+        if (node.closest('pre, code, summary, .om-data-table, .om-kv-table')) continue;
         var ncs = window.getComputedStyle(node);
         if (ncs && ncs.display === 'none') continue;
         if (compactTextLen(node.textContent) > 0) continue;
@@ -1091,15 +1443,50 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
             (prev.nodeType === 1 && window.getComputedStyle(prev).display === 'none'))) {
           prev = prev.previousSibling;
         }
-        if (!prev || (prev.nodeType === 1 && prev.tagName === 'BR')) {
+        if (!prev) {
           br.style.setProperty('display', 'none', 'important');
+        } else if (prev.nodeType === 1 && prev.tagName === 'BR') {
+          // Keep up to 2 consecutive <br>s (intentional paragraph breaks); hide 3rd+.
+          var prev2 = prev.previousSibling;
+          while (prev2 && ((prev2.nodeType === 3 && compactTextLen(prev2.nodeValue) === 0) ||
+              (prev2.nodeType === 1 && window.getComputedStyle(prev2).display === 'none'))) {
+            prev2 = prev2.previousSibling;
+          }
+          if (prev2 && prev2.nodeType === 1 && prev2.tagName === 'BR') {
+            br.style.setProperty('display', 'none', 'important');
+          }
         }
       }
 
-      // 7. Auto-collapse trailing unsubscribe/legal/social boilerplate footers.
-      //    Guard strictly against collapsing the main email body or inserting <details>
-      //    inside table structural containers (TABLE/TBODY/THEAD/TFOOT/TR).
-      var footerRe = /(unsubscribe|manage\s+(?:your\s+)?(?:email\s+)?preferences|email\s+preferences|notification\s+settings|opt[\s-]?out|view\s+(?:this\s+email\s+)?in\s+(?:your\s+)?browser|privacy\s+policy|terms\s+of\s+(?:service|use)|all\s+rights\s+reserved|©|copyright\s+\d{4}|you\s+are\s+receiving\s+this|sent\s+to\s+\S+@\S+|退订|取消订阅|管理邮件偏好|通知设置|版权所有|隐私政策)/i;
+      var hrs = root.querySelectorAll('hr');
+      for (var hi = 0; hi < hrs.length; hi++) {
+        var hr = hrs[hi];
+        hr.style.removeProperty('background');
+        hr.style.removeProperty('background-color');
+        hr.style.removeProperty('border');
+        hr.style.removeProperty('border-color');
+        hr.style.removeProperty('border-top');
+        hr.style.removeProperty('border-bottom');
+        hr.style.setProperty('border', 'none', 'important');
+        hr.style.setProperty('border-top', '1px solid var(--om-outline-variant)', 'important');
+        hr.style.setProperty('background-color', 'transparent', 'important');
+        hr.style.setProperty('height', '0', 'important');
+        var hPrev = hr.previousElementSibling;
+        while (hPrev && window.getComputedStyle(hPrev).display === 'none') {
+          hPrev = hPrev.previousElementSibling;
+        }
+        var hNext = hr.nextElementSibling;
+        while (hNext && window.getComputedStyle(hNext).display === 'none') {
+          hNext = hNext.nextElementSibling;
+        }
+        if (!hPrev || !hNext || hPrev.tagName === 'HR') {
+          hr.style.setProperty('display', 'none', 'important');
+        }
+      }
+
+      // 7. Prune leading "view in browser" / top-nav clutter and auto-collapse trailing
+      //    unsubscribe/legal/social boilerplate footers (supporting both div- and table-based layouts).
+      //    Never insert <details> directly inside TABLE/TBODY/THEAD/TFOOT/TR structural containers.
       var isTableStructTag = function(tagName) {
         return tagName === 'TABLE' || tagName === 'TBODY' || tagName === 'THEAD' ||
           tagName === 'TFOOT' || tagName === 'TR';
@@ -1115,30 +1502,58 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
         return list;
       };
       var hostContainer = root;
-      for (var depth = 0; depth < 6; depth++) {
+      for (var depth = 0; depth < 8; depth++) {
         var vChildren = getVisibleChildren(hostContainer);
         if (vChildren.length === 1 &&
             vChildren[0].tagName !== 'DETAILS' &&
-            !vChildren[0].classList.contains('om-data-table')) {
+            !vChildren[0].classList.contains('om-data-table') &&
+            !vChildren[0].classList.contains('om-kv-table')) {
           hostContainer = vChildren[0];
         } else {
           break;
         }
       }
-      var topBlocks = isTableStructTag(hostContainer.tagName) ? [] : getVisibleChildren(hostContainer);
+      var isTableHost = isTableStructTag(hostContainer.tagName);
+      var topBlocks = getVisibleChildren(hostContainer);
       var totalDocTextLen = cleanText(root.textContent).length;
-      if (topBlocks.length >= 2 && totalDocTextLen >= 120) {
+
+      // 7a. Prune leading "view in browser" utility line or top navigation link bar.
+      var leadingChromeRe = /(?:view\s+(?:this\s+email\s+)?(?:in\s+(?:your\s+)?browser|online)|can'?t\s+(?:see|read|view)\s+this\s+email|trouble\s+viewing|open\s+in\s+browser|displaying\s+correctly|在浏览器中查看|网页版查看|无法正常(?:查看|显示)|如无法正常)/i;
+      if (topBlocks.length >= 2 && totalDocTextLen >= 100) {
+        var prunedTop = 0;
+        for (var ti = 0; ti < Math.min(2, topBlocks.length - 1); ti++) {
+          var tBlk = topBlocks[ti];
+          if (tBlk.querySelector('h1, h2, table.om-data-table, table.om-kv-table, a.om-cta-btn, .om-callout-card')) break;
+          var tTxt = cleanText(tBlk.textContent);
+          var isViewInBrowser = tTxt.length > 0 && tTxt.length <= 140 && leadingChromeRe.test(tTxt);
+          var isTopNavBar = isLinkHeavyBar(tBlk, 3, 160, 0.8);
+          if ((isViewInBrowser || isTopNavBar) && (totalDocTextLen - tTxt.length) >= 60) {
+            tBlk.style.setProperty('display', 'none', 'important');
+            prunedTop++;
+          } else {
+            break;
+          }
+        }
+        if (prunedTop > 0) {
+          topBlocks = getVisibleChildren(hostContainer);
+          totalDocTextLen = cleanText(root.textContent).length;
+        }
+      }
+
+      // 7b. Collapse trailing unsubscribe / legal / social boilerplate footers.
+      if (topBlocks.length >= 2 && totalDocTextLen >= 80) {
         var trailingFooters = [];
         var footerTextLen = 0;
-        for (var fi = topBlocks.length - 1; fi >= 1 && trailingFooters.length < 3; fi--) {
+        for (var fi = topBlocks.length - 1; fi >= 1 && trailingFooters.length < 6; fi--) {
           var blk = topBlocks[fi];
           if (blk.tagName === 'DETAILS' ||
-              isTableStructTag(blk.tagName) ||
-              blk.querySelector('h1, h2, table.om-data-table, a.om-cta-btn, details.om-quote, details.om-footer-collapse')) {
+              blk.querySelector('h1, h2, table.om-data-table, table.om-kv-table, a.om-cta-btn, details.om-quote, details.om-footer-collapse')) {
             break;
           }
           var bText = cleanText(blk.textContent);
-          if (bText.length >= 15 && bText.length <= 360 && footerRe.test(bText)) {
+          var isFooterBlock = bText.length >= 10 && bText.length <= 600 &&
+            (footerRe.test(bText) || isLinkHeavyBar(blk, 2, 180, 0.75));
+          if (isFooterBlock) {
             trailingFooters.unshift(blk);
             footerTextLen += bText.length;
           } else {
@@ -1146,24 +1561,61 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
           }
         }
         var precedingTextLen = 0;
+        var hasKeyPreceding = false;
         var splitIdx = topBlocks.length - trailingFooters.length;
         for (var pi = 0; pi < splitIdx; pi++) {
           precedingTextLen += cleanText(topBlocks[pi].textContent).length;
+          if (topBlocks[pi].querySelector('h1, h2, a.om-cta-btn, table.om-data-table, table.om-kv-table, .om-callout-card')) {
+            hasKeyPreceding = true;
+          }
         }
         if (trailingFooters.length > 0 &&
             trailingFooters.length < topBlocks.length &&
-            precedingTextLen >= 80 &&
-            footerTextLen <= 420 &&
-            footerTextLen < totalDocTextLen * 0.35) {
+            (precedingTextLen >= 40 || hasKeyPreceding) &&
+            footerTextLen <= 1200) {
           var footerDetails = document.createElement('details');
           footerDetails.className = 'om-footer-collapse';
           var footerSummary = document.createElement('summary');
           footerSummary.className = 'om-footer-btn';
           footerSummary.textContent = '···';
           footerDetails.appendChild(footerSummary);
-          hostContainer.insertBefore(footerDetails, trailingFooters[0]);
-          for (var tf = 0; tf < trailingFooters.length; tf++) {
-            footerDetails.appendChild(trailingFooters[tf]);
+          if (!isTableHost && !isTableStructTag(hostContainer.tagName)) {
+            hostContainer.insertBefore(footerDetails, trailingFooters[0]);
+            for (var tf = 0; tf < trailingFooters.length; tf++) {
+              footerDetails.appendChild(trailingFooters[tf]);
+            }
+          } else {
+            // Safely lift trailing layout-table footer rows outside any TABLE/TBODY/TR container.
+            var anchor = hostContainer;
+            while (anchor && anchor.parentElement && isTableStructTag(anchor.parentElement.tagName)) {
+              anchor = anchor.parentElement;
+            }
+            if (anchor && anchor.parentElement && !isTableStructTag(anchor.parentElement.tagName)) {
+              for (var tfr = 0; tfr < trailingFooters.length; tfr++) {
+                var fRow = trailingFooters[tfr];
+                var rowWrap = document.createElement('div');
+                rowWrap.className = 'om-footer-row';
+                var fCells = fRow.querySelectorAll('td, th');
+                if (fCells.length > 0) {
+                  for (var fc = 0; fc < fCells.length; fc++) {
+                    while (fCells[fc].firstChild) {
+                      rowWrap.appendChild(fCells[fc].firstChild);
+                    }
+                  }
+                } else {
+                  while (fRow.firstChild) {
+                    rowWrap.appendChild(fRow.firstChild);
+                  }
+                }
+                footerDetails.appendChild(rowWrap);
+                fRow.style.setProperty('display', 'none', 'important');
+              }
+              if (anchor.nextSibling) {
+                anchor.parentElement.insertBefore(footerDetails, anchor.nextSibling);
+              } else {
+                anchor.parentElement.appendChild(footerDetails);
+              }
+            }
           }
         }
       }
@@ -1175,7 +1627,8 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
       var el = ev.target;
       while (el && el !== root && el.nodeType === 1) {
         if (el.tagName === 'A' && el.hasAttribute('href')) {
-          var txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+          var rawTxt = (el.dataset && el.dataset.omOrigText) ? el.dataset.omOrigText : (el.textContent || '');
+          var txt = rawTxt.replace(/\s+/g, ' ').trim();
           window.__omLastClickedLink = {
             href: el.href || '',
             text: txt.length > 512 ? txt.slice(0, 512) : txt
@@ -1271,6 +1724,11 @@ private val QQ_ORIGINAL_QUOTE_REGEX = Regex(
     options = setOf(RegexOption.IGNORE_CASE),
 )
 
+private val QQ_MODERN_ORIGINAL_QUOTE_REGEX = Regex(
+    pattern = """(?:<(?:div|p|blockquote)\b[^>]*>\s*)*(?:<hr\b[^>]*>\s*)?(?:<(?:b|strong|span|font)\b[^>]*>\s*)*(?:原始邮件|Original\s+Message)(?:\s|&nbsp;|<[^>]+>)+(?:发件人|发送人|From)(?:\s|&nbsp;|<[^>]+>)*[：:]""",
+    options = setOf(RegexOption.IGNORE_CASE),
+)
+
 private val EN_ON_WROTE_QUOTE_REGEX = Regex(
     pattern = """(?:<(?:div|p)\b[^>]*>\s*)?On\s+[^<\n]{8,140}\bwrote\s*:""",
     options = setOf(RegexOption.IGNORE_CASE),
@@ -1307,6 +1765,7 @@ internal fun collapseQuotedReplies(bodyHtml: String): String {
         APPLE_MAIL_QUOTE_REGEX,
         OUTLOOK_QUOTE_REGEX,
         QQ_ORIGINAL_QUOTE_REGEX,
+        QQ_MODERN_ORIGINAL_QUOTE_REGEX,
         EN_ON_WROTE_QUOTE_REGEX,
         ZH_ON_WROTE_QUOTE_REGEX,
     ).mapNotNull { regex ->
@@ -1401,8 +1860,8 @@ internal fun buildStyledHtmlDocument(
             box-sizing: border-box !important;
             background-color: ${palette.surfaceHex} !important;
             color: ${palette.onSurfaceHex} !important;
-            font-size: 15.5px;
-            line-height: 1.62;
+            font-size: 15px;
+            line-height: 1.65;
           }
           #puremail-body-root {
             display: flow-root !important;
@@ -1420,8 +1879,19 @@ internal fun buildStyledHtmlDocument(
           #puremail-body-root pre *,
           #puremail-body-root code *,
           #puremail-body-root kbd,
-          #puremail-body-root samp {
+          #puremail-body-root samp,
+          #puremail-body-root .om-mono,
+          #puremail-body-root .om-mono * {
             font-family: ui-monospace, 'Roboto Mono', SFMono-Regular, Menlo, Consolas, monospace !important;
+          }
+          #puremail-body-root span.om-mono {
+            background-color: ${palette.surfaceContainerLowHex} !important;
+            border-radius: 6px !important;
+            padding: 1px 5px !important;
+            font-size: 13px !important;
+          }
+          #puremail-body-root > :first-child {
+            margin-top: 0 !important;
           }
           table, thead, tbody, tfoot, tr, td, th,
           div, section, article, header, footer, main, center,
@@ -1433,24 +1903,24 @@ internal fun buildStyledHtmlDocument(
             box-shadow: none !important;
           }
           h1 {
-            font-size: 20px !important;
-            font-weight: 600 !important;
-            line-height: 1.32 !important;
-            letter-spacing: -0.015em !important;
-            margin: 16px 0 8px 0 !important;
+            font-size: 21px !important;
+            font-weight: 700 !important;
+            line-height: 1.28 !important;
+            letter-spacing: -0.02em !important;
+            margin: 18px 0 8px 0 !important;
           }
           h2 {
-            font-size: 17.5px !important;
+            font-size: 18px !important;
             font-weight: 600 !important;
-            line-height: 1.36 !important;
-            letter-spacing: -0.01em !important;
-            margin: 14px 0 6px 0 !important;
+            line-height: 1.35 !important;
+            letter-spacing: -0.012em !important;
+            margin: 16px 0 6px 0 !important;
           }
           h3, h4, h5, h6 {
             font-size: 16px !important;
             font-weight: 600 !important;
             line-height: 1.4 !important;
-            margin: 12px 0 6px 0 !important;
+            margin: 12px 0 4px 0 !important;
           }
           p {
             margin: 0 0 12px 0;
@@ -1478,33 +1948,171 @@ internal fun buildStyledHtmlDocument(
             margin: 0 !important;
             border: none !important;
           }
+          table.om-layout-table > tbody > tr + tr > td:not(:empty),
+          table.om-layout-table > tr + tr > td:not(:empty) {
+            margin-top: 6px !important;
+          }
+          table.om-layout-table > tbody > tr > td + td:not(:empty),
+          table.om-layout-table > tr > td + td:not(:empty) {
+            margin-top: 4px !important;
+          }
+          table.om-layout-table > tbody > tr.om-kv-inline-row,
+          table.om-layout-table > tr.om-kv-inline-row,
+          table.om-layout-table tr.om-kv-inline-row {
+            display: flex !important;
+            flex-direction: row !important;
+            justify-content: space-between !important;
+            align-items: baseline !important;
+            gap: 12px !important;
+            width: 100% !important;
+            padding: 6px 0 !important;
+          }
+          table.om-layout-table > tbody > tr.om-kv-inline-row > td.om-kv-inline-key,
+          table.om-layout-table > tr.om-kv-inline-row > td.om-kv-inline-key,
+          table.om-layout-table tr.om-kv-inline-row > td.om-kv-inline-key {
+            display: block !important;
+            width: auto !important;
+            max-width: none !important;
+            flex: 1 1 auto !important;
+            text-align: left !important;
+            margin-top: 0 !important;
+          }
+          table.om-layout-table > tbody > tr.om-kv-inline-row > td.om-kv-inline-val,
+          table.om-layout-table > tr.om-kv-inline-row > td.om-kv-inline-val,
+          table.om-layout-table tr.om-kv-inline-row > td.om-kv-inline-val {
+            display: block !important;
+            width: auto !important;
+            max-width: none !important;
+            flex: 0 0 auto !important;
+            text-align: right !important;
+            margin-top: 0 !important;
+            white-space: nowrap !important;
+            font-variant-numeric: tabular-nums !important;
+          }
+          table.om-layout-table tr.om-kv-inline-row > td:not(.om-kv-inline-key):not(.om-kv-inline-val),
+          table.om-layout-table tr.om-kv-inline-row > th:not(.om-kv-inline-key):not(.om-kv-inline-val) {
+            display: none !important;
+          }
+          #puremail-body-root .om-muted {
+            color: ${palette.onSurfaceVariantHex} !important;
+          }
+          #puremail-body-root .om-callout-card {
+            display: block !important;
+            background-color: ${palette.surfaceContainerLowHex} !important;
+            border: 0.5px solid ${palette.outlineVariantHex} !important;
+            border-radius: 14px !important;
+            padding: 14px 16px !important;
+            margin: 14px 0 !important;
+          }
           table.om-data-table {
             display: table !important;
             width: 100% !important;
-            border-collapse: collapse !important;
-            margin: 12px 0 !important;
+            border-collapse: separate !important;
+            border-spacing: 0 !important;
+            margin: 14px 0 !important;
+            background-color: ${palette.surfaceContainerLowHex} !important;
+            border: 0.5px solid ${palette.outlineVariantHex} !important;
+            border-radius: 14px !important;
+            overflow: hidden !important;
             font-variant-numeric: tabular-nums !important;
-            border: none !important;
           }
           table.om-data-table th,
           table.om-data-table td {
-            padding: 8px 10px !important;
+            padding: 9px 12px !important;
             border-top: none !important;
             border-left: none !important;
             border-right: none !important;
             border-bottom: 0.5px solid ${palette.outlineVariantHex} !important;
             text-align: left !important;
             vertical-align: top !important;
+            font-size: 14px !important;
+            line-height: 1.45 !important;
           }
           table.om-data-table th,
           table.om-data-table thead td {
             background-color: ${palette.surfaceContainerLowHex} !important;
             color: ${palette.onSurfaceVariantHex} !important;
             font-weight: 600 !important;
-            font-size: 13px !important;
+            font-size: 12.5px !important;
           }
           table.om-data-table tr:last-child td {
             border-bottom: none !important;
+          }
+          #puremail-body-root .om-table-scroll {
+            display: block !important;
+            width: 100% !important;
+            max-width: 100% !important;
+            overflow-x: auto !important;
+            -webkit-overflow-scrolling: touch !important;
+            margin: 14px 0 !important;
+            background-color: ${palette.surfaceContainerLowHex} !important;
+            border: 0.5px solid ${palette.outlineVariantHex} !important;
+            border-radius: 14px !important;
+          }
+          #puremail-body-root .om-table-scroll > table.om-data-table {
+            display: table !important;
+            width: max-content !important;
+            min-width: 100% !important;
+            max-width: none !important;
+            margin: 0 !important;
+            border: none !important;
+            border-radius: 0 !important;
+            overflow: visible !important;
+          }
+          #puremail-body-root .om-table-scroll > table.om-data-table th,
+          #puremail-body-root .om-table-scroll > table.om-data-table td {
+            min-width: 96px !important;
+            max-width: 220px !important;
+            font-size: 13px !important;
+            line-height: 1.45 !important;
+            word-break: normal !important;
+            overflow-wrap: break-word !important;
+          }
+          table.om-kv-table {
+            display: table !important;
+            width: 100% !important;
+            border-collapse: separate !important;
+            border-spacing: 0 !important;
+            margin: 14px 0 !important;
+            background-color: ${palette.surfaceContainerLowHex} !important;
+            border: 0.5px solid ${palette.outlineVariantHex} !important;
+            border-radius: 14px !important;
+            overflow: hidden !important;
+            font-variant-numeric: tabular-nums !important;
+          }
+          table.om-kv-table td,
+          table.om-kv-table th {
+            padding: 10px 14px !important;
+            border: none !important;
+            border-bottom: 0.5px solid ${palette.outlineVariantHex} !important;
+            vertical-align: top !important;
+            font-size: 14px !important;
+            line-height: 1.45 !important;
+          }
+          table.om-kv-table tr:last-child td,
+          table.om-kv-table tr:last-child th {
+            border-bottom: none !important;
+          }
+          table.om-kv-table td:first-child,
+          table.om-kv-table th:first-child {
+            color: ${palette.onSurfaceVariantHex} !important;
+            width: 38% !important;
+            text-align: left !important;
+            font-weight: 500 !important;
+          }
+          table.om-kv-table td:last-child,
+          table.om-kv-table th:last-child {
+            color: ${palette.onSurfaceHex} !important;
+            text-align: right !important;
+            font-weight: 500 !important;
+          }
+          #puremail-body-root a[href]:not(.om-cta-btn),
+          #puremail-body-root a[href]:not(.om-cta-btn) * {
+            color: ${palette.primaryHex} !important;
+            -webkit-text-fill-color: ${palette.primaryHex} !important;
+            text-decoration: underline !important;
+            text-underline-offset: 2px !important;
+            text-decoration-thickness: 1px !important;
           }
           a {
             color: ${palette.primaryHex} !important;
@@ -1514,10 +2122,12 @@ internal fun buildStyledHtmlDocument(
             overflow-wrap: anywhere;
             word-break: break-word;
           }
+          #puremail-body-root a.om-cta-btn,
           a.om-cta-btn {
             display: inline-block !important;
             background-color: ${palette.primaryHex} !important;
             color: ${palette.onPrimaryHex} !important;
+            -webkit-text-fill-color: ${palette.onPrimaryHex} !important;
             border: none !important;
             border-radius: 12px !important;
             padding: 10px 20px !important;
@@ -1525,10 +2135,12 @@ internal fun buildStyledHtmlDocument(
             font-weight: 600 !important;
             line-height: 1.3 !important;
             text-decoration: none !important;
-            margin: 6px 0 !important;
+            margin: 8px 0 !important;
           }
+          #puremail-body-root a.om-cta-btn *,
           a.om-cta-btn * {
             color: ${palette.onPrimaryHex} !important;
+            -webkit-text-fill-color: ${palette.onPrimaryHex} !important;
             font-weight: 600 !important;
             text-decoration: none !important;
           }
@@ -1536,6 +2148,9 @@ internal fun buildStyledHtmlDocument(
             padding: 6px 0 !important;
             border: none !important;
             background: transparent !important;
+          }
+          .om-footer-row {
+            margin: 4px 0 !important;
           }
           details:not(.om-quote):not(.om-footer-collapse) {
             margin: 10px 0 !important;
@@ -1592,8 +2207,9 @@ internal fun buildStyledHtmlDocument(
             font-size: 13px !important;
             line-height: 1.5 !important;
             overflow-x: auto !important;
-            white-space: pre !important;
-            word-break: normal !important;
+            white-space: pre-wrap !important;
+            overflow-wrap: break-word !important;
+            word-break: break-word !important;
           }
           code {
             background-color: ${palette.surfaceContainerLowHex} !important;
@@ -1606,11 +2222,14 @@ internal fun buildStyledHtmlDocument(
             background-color: transparent !important;
             padding: 0 !important;
             border-radius: 0 !important;
-            white-space: pre !important;
+            white-space: pre-wrap !important;
           }
           hr {
-            border: none;
-            border-top: 0.5px solid ${palette.outlineVariantHex} !important;
+            border: none !important;
+            border-top: 1px solid ${palette.outlineVariantHex} !important;
+            background: transparent !important;
+            background-color: transparent !important;
+            height: 0 !important;
             margin: 14px 0 !important;
           }
           summary.om-quote-btn,

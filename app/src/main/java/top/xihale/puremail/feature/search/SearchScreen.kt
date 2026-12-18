@@ -73,11 +73,18 @@ import top.xihale.puremail.feature.inbox.cleanPreviewSnippet
 import top.xihale.puremail.feature.inbox.formatThreadTimestamp
 import top.xihale.puremail.feature.inbox.primarySenderEmail
 import top.xihale.puremail.feature.inbox.primarySenderLabel
+import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
 import top.xihale.puremail.ui.components.AccountAvatar
+import top.xihale.puremail.ui.components.AdaptiveCenteredBox
+import top.xihale.puremail.ui.components.AdaptiveCenteredRowContainer
+import top.xihale.puremail.ui.components.AdaptiveReaderMaxWidth
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
+import top.xihale.puremail.ui.components.thingsPaperBorder
+import top.xihale.puremail.ui.components.thingsPaperShadowElevation
+import top.xihale.puremail.ui.motion.PureMailMotion
 
 /**
  * Full-screen offline SQLite FTS5 search screen with instant results,
@@ -115,6 +122,7 @@ fun SearchScreen(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
+            AdaptiveCenteredRowContainer(maxWidth = AdaptiveReaderMaxWidth) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -123,7 +131,9 @@ fun SearchScreen(
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = thingsPaperBorder(),
+                    shadowElevation = thingsPaperShadowElevation(),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(56.dp),
@@ -203,13 +213,13 @@ fun SearchScreen(
                     }
                 }
             }
+            }
         },
         modifier = modifier,
     ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
+        AdaptiveCenteredBox(
+            maxWidth = AdaptiveReaderMaxWidth,
+            modifier = Modifier.padding(innerPadding),
         ) {
             when {
                 uiState.isSearching -> {
@@ -298,6 +308,8 @@ fun SearchScreen(
 
                 else -> {
                     val showAccountDot = accounts.size > 1
+                    val reduceMotion = LocalReduceMotion.current
+                    val resultFadeSpec = PureMailMotion.fastEffectsSpec<Float>()
                     LazyColumn(
                         contentPadding = PaddingValues(bottom = OpenMailboxSpacing.xl),
                         modifier = Modifier.fillMaxSize(),
@@ -322,7 +334,15 @@ fun SearchScreen(
                                     viewModel.recordRecentQuery(uiState.query)
                                     onOpenThread(hit.email.threadId, hit.mailboxId)
                                 },
-                                modifier = Modifier.animateItem(),
+                                modifier = if (reduceMotion) {
+                                    Modifier
+                                } else {
+                                    Modifier.animateItem(
+                                        fadeInSpec = resultFadeSpec,
+                                        placementSpec = null,
+                                        fadeOutSpec = resultFadeSpec,
+                                    )
+                                },
                             )
                         }
                     }

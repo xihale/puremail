@@ -19,6 +19,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MarkEmailRead
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,10 +41,13 @@ import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.ThemePreference
 import top.xihale.puremail.theme.OpenMailboxSpacing
+import top.xihale.puremail.ui.components.AdaptiveCenteredBox
+import top.xihale.puremail.ui.components.AdaptiveFormMaxWidth
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.editorialTitleStyle
+import top.xihale.puremail.ui.components.horizontalCutoutPadding
 
 /**
  * Settings Hub screen with collapsing `LargeTopAppBar` and M3 Expressive grouped segmented
@@ -63,6 +67,7 @@ fun SettingsScreen(
     onOpenAbout: () -> Unit,
     onOpenBackup: () -> Unit = {},
     onOpenSecurity: () -> Unit = {},
+    onOpenStorage: () -> Unit = {},
     onOpenPushRelay: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = viewModel(
@@ -96,6 +101,7 @@ fun SettingsScreen(
     Scaffold(
         modifier = modifier
             .fillMaxSize()
+            .horizontalCutoutPadding()
             .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
@@ -122,10 +128,13 @@ fun SettingsScreen(
             )
         },
     ) { innerPadding ->
+        AdaptiveCenteredBox(
+            maxWidth = AdaptiveFormMaxWidth,
+            modifier = Modifier.padding(innerPadding),
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
                 .verticalScroll(rememberScrollState()),
         ) {
             SectionHeader(stringResource(R.string.settings_section_mail))
@@ -204,7 +213,7 @@ fun SettingsScreen(
 
             SectionHeader(stringResource(R.string.settings_section_system))
             SectionCard(
-                itemCount = 3,
+                itemCount = 4,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
@@ -222,6 +231,13 @@ fun SettingsScreen(
                         onClick = onOpenSecurity,
                     )
                     1 -> SectionItem(
+                        title = stringResource(R.string.settings_storage_title),
+                        subtitle = stringResource(R.string.settings_storage_subtitle),
+                        icon = Icons.Rounded.Storage,
+                        showIconBadge = true,
+                        onClick = onOpenStorage,
+                    )
+                    2 -> SectionItem(
                         title = stringResource(R.string.settings_backup_title),
                         subtitle = stringResource(R.string.settings_backup_subtitle),
                         icon = Icons.Rounded.Backup,
@@ -239,6 +255,7 @@ fun SettingsScreen(
             }
 
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xxl))
+        }
         }
     }
 }

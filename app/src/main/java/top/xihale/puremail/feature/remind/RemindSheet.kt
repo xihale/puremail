@@ -37,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +46,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import top.xihale.puremail.R
 import top.xihale.puremail.theme.OpenMailboxSpacing
+import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.StationerySheetShape
+import top.xihale.puremail.ui.components.thingsDialogContainerColor
+import top.xihale.puremail.ui.components.thingsPaperBorder
+import top.xihale.puremail.ui.components.thingsPaperShadowElevation
+import top.xihale.puremail.ui.components.thingsSheetContainerColor
+import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
+import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -76,6 +85,20 @@ fun RemindSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    var isDismissing by remember { mutableStateOf(false) }
+    val hideSheet: (() -> Unit) -> Unit = { onHidden ->
+        if (!isDismissing) {
+            isDismissing = true
+            scope.launch { sheetState.hide() }.invokeOnCompletion {
+                if (!sheetState.isVisible) {
+                    onHidden()
+                } else {
+                    isDismissing = false
+                }
+            }
+        }
+    }
     val presets = remember { buildRemindPresets() }
 
     var showDatePicker by remember { mutableStateOf(false) }
@@ -83,10 +106,10 @@ fun RemindSheet(
     var pickedDate by remember { mutableStateOf(LocalDate.now().plusDays(1)) }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isDismissing) hideSheet(onDismiss) },
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = StationerySheetShape,
+        containerColor = thingsSheetContainerColor(),
     ) {
         Column(
             modifier = Modifier
@@ -107,7 +130,7 @@ fun RemindSheet(
                     icon = preset.icon,
                     title = stringResource(preset.titleRes),
                     subtitle = preset.subtitle,
-                    onClick = { onSelectRemindAt(preset.targetEpochMillis) },
+                    onClick = { hideSheet { onSelectRemindAt(preset.targetEpochMillis) } },
                 )
             }
 
@@ -121,7 +144,7 @@ fun RemindSheet(
             if (hasExistingReminder) {
                 Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
                 Surface(
-                    onClick = onClearReminder,
+                    onClick = { hideSheet { onClearReminder() } },
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.errorContainer,
                     modifier = Modifier.fillMaxWidth(),
@@ -193,7 +216,7 @@ fun RemindSheet(
         AlertDialog(
             onDismissRequest = { showTimePicker = false },
             shape = MaterialTheme.shapes.extraLarge,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            containerColor = thingsDialogContainerColor(),
             title = {
                 Text(
                     text = stringResource(R.string.remind_select_time),
@@ -212,7 +235,7 @@ fun RemindSheet(
                             ZoneId.systemDefault(),
                         ).toInstant().toEpochMilli().toDouble()
                         showTimePicker = false
-                        onSelectRemindAt(target)
+                        hideSheet { onSelectRemindAt(target) }
                     },
                     shape = CircleShape,
                 ) {
@@ -236,11 +259,12 @@ private fun RemindOptionRow(
     onClick: () -> Unit,
 ) {
     Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
+        onClick = onClick,
+        shape = StationeryInputShape,
+        color = thingsSheetItemContainerColor(),
+        border = thingsPaperBorder(),
+        shadowElevation = thingsPaperShadowElevation(),
+        modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier
@@ -263,7 +287,7 @@ private fun RemindOptionRow(
             )
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }

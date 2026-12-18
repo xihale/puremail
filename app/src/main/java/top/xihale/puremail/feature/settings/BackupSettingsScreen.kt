@@ -88,15 +88,18 @@ import top.xihale.puremail.data.backup.BackupImportResult
 import top.xihale.puremail.data.backup.BackupManager
 import top.xihale.puremail.data.backup.BackupPreview
 import top.xihale.puremail.data.backup.ConflictPolicy
+import top.xihale.puremail.util.runSuspendCatching
 import top.xihale.puremail.data.backup.OAuthAccountHint
 import top.xihale.puremail.feature.accounts.EmailProvider
 import top.xihale.puremail.feature.accounts.launchCustomTab
 import top.xihale.puremail.theme.OpenMailboxSpacing
+import top.xihale.puremail.ui.components.EditorialHairline
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
+import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -462,14 +465,15 @@ fun BackupSettingsScreen(
                         onSignInOAuth = { hint ->
                             when (hint.authentication) {
                                 Authentication.GOOGLE, Authentication.MICROSOFT -> {
-                                    runCatching {
-                                        val request = mailRepository.beginSignIn(
-                                            provider = hint.authentication,
-                                            loginHint = hint.email,
-                                        )
-                                        launchCustomTab(context, request.url)
-                                    }.onFailure { err ->
-                                        scope.launch {
+                                    scope.launch {
+                                        runSuspendCatching {
+                                            mailRepository.beginSignIn(
+                                                provider = hint.authentication,
+                                                loginHint = hint.email,
+                                            )
+                                        }.onSuccess { request ->
+                                            launchCustomTab(context, request.url)
+                                        }.onFailure { err ->
                                             snackbarHostState.showSnackbar(
                                                 err.message ?: resources.getString(
                                                     R.string.backup_oauth_start_failed,
@@ -507,8 +511,15 @@ fun BackupSettingsScreen(
                     importPassphraseError = null
                 }
             },
+            shape = MaterialTheme.shapes.extraLarge,
+            containerColor = thingsDialogContainerColor(),
             icon = { Icon(Icons.Rounded.Lock, contentDescription = null) },
-            title = { Text(stringResource(R.string.backup_decrypt_dialog_title)) },
+            title = {
+                Text(
+                    text = stringResource(R.string.backup_decrypt_dialog_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm)) {
                     Text(
@@ -526,6 +537,8 @@ fun BackupSettingsScreen(
                         enabled = !isDecrypting,
                         isError = importPassphraseError != null,
                         supportingText = importPassphraseError?.let { err -> { Text(err) } },
+                        shape = StationeryInputShape,
+                        colors = stationeryTextFieldColors(),
                         visualTransformation = if (showImportPassphrase) {
                             VisualTransformation.None
                         } else {
@@ -636,8 +649,15 @@ fun BackupSettingsScreen(
                     importPassphrase = ""
                 }
             },
+            shape = MaterialTheme.shapes.extraLarge,
+            containerColor = thingsDialogContainerColor(),
             icon = { Icon(Icons.Rounded.Backup, contentDescription = null) },
-            title = { Text(stringResource(R.string.backup_preview_dialog_title)) },
+            title = {
+                Text(
+                    text = stringResource(R.string.backup_preview_dialog_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+            },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -660,7 +680,10 @@ fun BackupSettingsScreen(
                         )
                     }
 
-                    HorizontalDivider(modifier = Modifier.padding(vertical = OpenMailboxSpacing.xs))
+                    EditorialHairline(
+                        modifier = Modifier.padding(vertical = OpenMailboxSpacing.xs),
+                        subtle = true,
+                    )
 
                     Text(
                         text = stringResource(R.string.backup_conflict_handling_title),
@@ -809,7 +832,7 @@ private fun ImportResultSummaryContent(
         )
 
         if (result.oauthHints.isNotEmpty()) {
-            HorizontalDivider()
+            EditorialHairline(subtle = true)
             Text(
                 text = stringResource(R.string.backup_result_oauth_header),
                 style = MaterialTheme.typography.titleSmall,
@@ -849,7 +872,7 @@ private fun ImportResultSummaryContent(
         }
 
         if (result.errors.isNotEmpty()) {
-            HorizontalDivider()
+            EditorialHairline(subtle = true)
             result.errors.forEach { error ->
                 Text(
                     text = "• $error",

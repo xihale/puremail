@@ -101,9 +101,11 @@ val OpenMailboxDarkColorScheme = darkColorScheme(
 val OpenMailboxPureDarkColorScheme = OpenMailboxDarkColorScheme.copy(
     background = Color(0xFF000000),
     surface = Color(0xFF000000),
-    surfaceContainerLowest = Color(0xFF0F1216),
-    surfaceContainerLow = Color(0xFF0F1216),
-    surfaceContainer = Color(0xFF171B21),
+    surfaceContainerLowest = Color(0xFF000000),
+    surfaceContainerLow = Color(0xFF111214),
+    surfaceContainer = Color(0xFF191B1E),
+    surfaceContainerHigh = Color(0xFF212428),
+    surfaceContainerHighest = Color(0xFF2A2D32),
 )
 
 /**

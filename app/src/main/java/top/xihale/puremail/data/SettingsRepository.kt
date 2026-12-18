@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
@@ -45,10 +46,11 @@ enum class TimeFormatPreference {
     H24,
 }
 
-enum class InboxFilterMode {
-    ALL,
-    UNREAD,
-    FLAGGED,
+@Serializable
+enum class BodyPrefetchPolicy {
+    WIFI_ONLY,
+    ALWAYS,
+    OFF,
 }
 
 @Serializable
@@ -104,7 +106,6 @@ data class UserSettings(
     val pushEnabled: Boolean = false,
     val silencedAccountIds: Set<String> = emptySet(),
     val notificationCategories: Set<Category> = setOf(Category.PRIMARY, Category.TRANSACTIONS),
-    val inboxFilter: InboxFilterMode = InboxFilterMode.ALL,
     val categoriesEnabled: Boolean = true,
     val collapsedIds: Set<String> = emptySet(),
     val accountOrder: List<String> = emptyList(),
@@ -129,12 +130,20 @@ data class UserSettings(
     val pushRelayUrl: String = "",
     val pushRelayMode: PushTransportMode = PushTransportMode.UNIFIED_PUSH,
     val unifiedPushEndpoint: String = "",
+    val pushRelayAccountIds: Set<String> = emptySet(),
+    val unifiedPushDistributorPackage: String = "",
+    // Storage & Cache
+    val attachmentCacheLimitMb: Int = 250,
+    val bodyCacheLimitMb: Int = 250,
+    val bodyCacheRetentionDays: Int = 90,
+    val bodyPrefetchPolicy: BodyPrefetchPolicy = BodyPrefetchPolicy.WIFI_ONLY,
 ) {
     fun toPushRelayConfig(): PushRelayConfig = PushRelayConfig(
         enabled = pushRelayEnabled,
         serverUrl = pushRelayUrl,
         mode = pushRelayMode,
         unifiedPushEndpoint = unifiedPushEndpoint,
+        syncedAccountIds = pushRelayAccountIds,
     )
 }
 
@@ -187,7 +196,6 @@ interface SettingsRepository {
         update { it.copy(notificationCategories = categories) }
 
     suspend fun setCategoriesEnabled(enabled: Boolean) = update { it.copy(categoriesEnabled = enabled) }
-    suspend fun setInboxFilter(mode: InboxFilterMode) = update { it.copy(inboxFilter = mode) }
 
     suspend fun toggleCollapsed(id: String) = update { current ->
         val updated = current.collapsedIds.toMutableSet()
@@ -238,14 +246,38 @@ interface SettingsRepository {
         update { it.copy(pushRelayMode = mode) }
     suspend fun setUnifiedPushEndpoint(endpoint: String) =
         update { it.copy(unifiedPushEndpoint = endpoint.trim()) }
-    suspend fun updatePushRelayConfig(enabled: Boolean, url: String, mode: PushTransportMode) =
-        update {
-            it.copy(
-                pushRelayEnabled = enabled,
-                pushRelayUrl = url.trim(),
-                pushRelayMode = mode,
-            )
-        }
+    suspend fun setUnifiedPushDistributorPackage(packageName: String) =
+        update { it.copy(unifiedPushDistributorPackage = packageName.trim()) }
+    suspend fun setPushRelayAccountOptIn(accountId: String, optedIn: Boolean) = update { current ->
+        val updated = current.pushRelayAccountIds.toMutableSet()
+        if (optedIn) updated.add(accountId) else updated.remove(accountId)
+        current.copy(pushRelayAccountIds = updated)
+    }
+    suspend fun setPushRelayAccountIds(accountIds: Set<String>) =
+        update { it.copy(pushRelayAccountIds = accountIds) }
+    suspend fun updatePushRelayConfig(
+        enabled: Boolean,
+        url: String,
+        mode: PushTransportMode,
+        accountIds: Set<String>? = null,
+    ) = update {
+        it.copy(
+            pushRelayEnabled = enabled,
+            pushRelayUrl = url.trim(),
+            pushRelayMode = mode,
+            pushRelayAccountIds = accountIds ?: it.pushRelayAccountIds,
+        )
+    }
+
+    // Storage & Cache
+    suspend fun setAttachmentCacheLimitMb(limitMb: Int) =
+        update { it.copy(attachmentCacheLimitMb = limitMb.coerceAtLeast(0)) }
+    suspend fun setBodyCacheLimitMb(limitMb: Int) =
+        update { it.copy(bodyCacheLimitMb = limitMb.coerceAtLeast(0)) }
+    suspend fun setBodyCacheRetentionDays(days: Int) =
+        update { it.copy(bodyCacheRetentionDays = days.coerceAtLeast(0)) }
+    suspend fun setBodyPrefetchPolicy(policy: BodyPrefetchPolicy) =
+        update { it.copy(bodyPrefetchPolicy = policy) }
 
     suspend fun resetAll() = update { UserSettings() }
 }
@@ -264,19 +296,23 @@ class DataStoreSettingsRepository(
         encodeDefaults = true
     }
 
+    private val _settings = MutableStateFlow(UserSettings())
+    override val settings: StateFlow<UserSettings> = _settings.asStateFlow()
+
     private val _isLoaded = MutableStateFlow(false)
     override val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
 
-    override val settings: StateFlow<UserSettings> = dataStore.data
-        .map { prefs ->
-            decode(prefs[SETTINGS_JSON_KEY]).also {
-                _isLoaded.value = true
-            }
+    @Suppress("unused")
+    private val loadedSettings: StateFlow<UserSettings?> = dataStore.data
+        .map { prefs -> decode(prefs[SETTINGS_JSON_KEY]) }
+        .onEach { persisted ->
+            _settings.value = persisted
+            _isLoaded.value = true
         }
         .stateIn(
             scope = scope,
             started = SharingStarted.Eagerly,
-            initialValue = UserSettings(),
+            initialValue = null,
         )
 
     override suspend fun update(transform: (UserSettings) -> UserSettings) {

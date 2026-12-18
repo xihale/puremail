@@ -10,8 +10,10 @@ import android.os.Build
 import android.os.PersistableBundle
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,12 +23,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -44,7 +49,6 @@ import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.AttachFile
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.HideImage
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
@@ -56,14 +60,12 @@ import androidx.compose.material.icons.outlined.Web
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingToolbarDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -82,16 +84,22 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import top.xihale.puremail.ui.components.AdaptiveCenteredBox
+import top.xihale.puremail.ui.components.AdaptiveReaderMaxWidth
+import top.xihale.puremail.ui.components.horizontalCutoutPadding
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -125,24 +133,30 @@ import top.xihale.puremail.feature.inbox.primarySenderLabel
 import top.xihale.puremail.feature.remind.RemindSheet
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
+import top.xihale.puremail.ui.components.EditorialHairline
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
+import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.StationerySheetShape
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
+import top.xihale.puremail.ui.components.thingsSheetContainerColor
+import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
 import top.xihale.puremail.ui.components.thingsTodayYellowColor
 import top.xihale.puremail.ui.components.displayLabel
+import top.xihale.puremail.ui.motion.PureMailMotion
 import top.xihale.puremail.util.ExtractedVerificationCode
 import top.xihale.puremail.util.VerificationCodeExtractor
 import java.io.File
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
- * Conversation detail screen matching `stitch_design_spec.md` §5.3:
- * TopAppBar with archive/delete/unread/overflow, bold subject header,
- * collapsible message cards with sandboxed HTML WebView, remote image banner,
- * List-Unsubscribe pill, calendar invite card, attachment chips, and a centered
- * M3 Expressive HorizontalFloatingToolbar with cerulean SplitButtonLayout (Reply/Reply All/Forward).
+ * Conversation detail screen aligned with PureMail's Things 3 Paper-on-Tray × M3 Expressive language:
+ * TopAppBar with archive/delete/unread/overflow, bold subject header on the tray canvas,
+ * unified elevated paper message cards (collapsed & expanded) with harmonized sandboxed HTML WebView,
+ * borderless inner utility/recipient wells, and a calm floating M3 Expressive toolbar matching Inbox chrome.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -156,7 +170,9 @@ fun ThreadScreen(
     onForward: (emailId: String) -> Unit,
     onOpenAttachment: (emailId: String, attachment: Attachment) -> Unit,
     modifier: Modifier = Modifier,
+    showBackButton: Boolean = true,
     viewModel: ThreadViewModel = viewModel(
+        key = "${threadId}_${mailboxId}",
         factory = ThreadViewModel.Factory(mailRepository, settingsRepository, threadId, mailboxId),
     ),
 ) {
@@ -236,11 +252,13 @@ fun ThreadScreen(
             TopAppBar(
                 title = {},
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                            contentDescription = stringResource(R.string.thread_cd_back),
-                        )
+                    if (showBackButton) {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = stringResource(R.string.thread_cd_back),
+                            )
+                        }
                     }
                 },
                 actions = {
@@ -311,7 +329,8 @@ fun ThreadScreen(
                 scrollBehavior = scrollBehavior,
             )
         },
-        modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = (if (showBackButton) modifier.horizontalCutoutPadding() else modifier)
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -337,69 +356,70 @@ fun ThreadScreen(
                 else -> {
                     val displaySubject = uiState.latestEmail?.subject?.takeIf { it.isNotBlank() }
                         ?: stringResource(R.string.thread_no_subject)
-                    LazyColumn(
-                        contentPadding = PaddingValues(
-                            start = 0.dp,
-                            end = 0.dp,
-                            top = OpenMailboxSpacing.xs,
-                            bottom = 124.dp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                        modifier = Modifier.fillMaxSize(),
+                    AdaptiveCenteredBox(
+                        maxWidth = AdaptiveReaderMaxWidth,
                     ) {
-                        item(key = "subject_header", contentType = "subject_header") {
-                            ThreadSubjectHeader(
-                                subject = displaySubject,
-                                isFlagged = uiState.isFlagged,
-                                remindAt = uiState.reminder.remindAt,
-                                timeFormat = settings.timeFormat,
-                                onToggleFlag = viewModel::toggleFlag,
-                                onOpenCategory = viewModel::openCategorySheet,
-                                onOpenRemind = viewModel::openRemindSheet,
-                            )
-                        }
+                        val listState = rememberLazyListState()
+                        LazyColumn(
+                            state = listState,
+                            contentPadding = PaddingValues(
+                                start = 0.dp,
+                                end = 0.dp,
+                                top = OpenMailboxSpacing.xs,
+                                bottom = 148.dp,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(0.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            item(key = "subject_header", contentType = "subject_header") {
+                                ThreadSubjectHeader(
+                                    subject = displaySubject,
+                                    isFlagged = uiState.isFlagged,
+                                    remindAt = uiState.reminder.remindAt,
+                                    timeFormat = settings.timeFormat,
+                                    onToggleFlag = viewModel::toggleFlag,
+                                    onOpenRemind = viewModel::openRemindSheet,
+                                )
+                            }
 
-                        items(
-                            items = uiState.emails,
-                            key = { it.id },
-                            contentType = {
-                                if (it.id in uiState.expandedEmailIds) {
-                                    "message_expanded"
-                                } else {
-                                    "message_collapsed"
-                                }
-                            },
-                        ) { email ->
-                            val isExpanded = email.id in uiState.expandedEmailIds
-                            val body = uiState.bodies[email.id]
-                            val bodyMeta = uiState.bodyMeta[email.id]
-                            val isBodyLoading = email.id in uiState.loadingBodyIds
-                            val allowRemoteImages = settings.loadRemoteImages ||
-                                email.id in uiState.remoteImagesAllowedIds
+                            items(
+                                items = uiState.emails,
+                                key = { it.id },
+                                contentType = { "message" },
+                            ) { email ->
+                                val isExpanded = email.id in uiState.expandedEmailIds
+                                val body = uiState.bodies[email.id]
+                                val bodyMeta = uiState.bodyMeta[email.id]
+                                val isBodyLoading = email.id in uiState.loadingBodyIds
+                                val allowRemoteImages = settings.loadRemoteImages ||
+                                    email.id in uiState.remoteImagesAllowedIds
 
-                            MessageCard(
-                                email = email,
-                                threadSubject = displaySubject,
-                                body = body,
-                                bodyMeta = bodyMeta,
-                                isExpanded = isExpanded,
-                                isBodyLoading = isBodyLoading,
-                                allowRemoteImages = allowRemoteImages,
-                                isUnsubscribing = uiState.unsubscribingEmailId == email.id,
-                                isUnsubscribed = email.id in uiState.unsubscribedEmailIds,
-                                inviteAnswer = settings.inviteAnswers[email.id],
-                                showContactPicture = settings.contactPictures,
-                                timeFormat = settings.timeFormat,
-                                onToggleExpand = { viewModel.toggleExpand(email.id) },
-                                onAllowRemoteImages = { viewModel.allowRemoteImages(email.id) },
-                                onUnsubscribe = { viewModel.unsubscribe(email.id) },
-                                onAnswerInvite = { answer -> viewModel.answerCalendarInvite(email.id, answer) },
-                                onOpenAttachment = { attachment -> onOpenAttachment(email.id, attachment) },
-                            )
+                                MessageCard(
+                                    email = email,
+                                    threadSubject = displaySubject,
+                                    body = body,
+                                    bodyMeta = bodyMeta,
+                                    isExpanded = isExpanded,
+                                    canCollapse = uiState.emails.size > 1,
+                                    isBodyLoading = isBodyLoading,
+                                    allowRemoteImages = allowRemoteImages,
+                                    isUnsubscribing = uiState.unsubscribingEmailId == email.id,
+                                    isUnsubscribed = email.id in uiState.unsubscribedEmailIds,
+                                    inviteAnswer = settings.inviteAnswers[email.id],
+                                    showContactPicture = settings.contactPictures,
+                                    timeFormat = settings.timeFormat,
+                                    isParentScrolling = listState.isScrollInProgress,
+                                    onToggleExpand = { viewModel.toggleExpand(email.id) },
+                                    onOpenCategory = viewModel::openCategorySheet,
+                                    onAllowRemoteImages = { viewModel.allowRemoteImages(email.id) },
+                                    onUnsubscribe = { viewModel.unsubscribe(email.id) },
+                                    onAnswerInvite = { answer -> viewModel.answerCalendarInvite(email.id, answer) },
+                                    onOpenAttachment = { attachment -> onOpenAttachment(email.id, attachment) },
+                                )
+                            }
                         }
                     }
 
-                    // Bottom centered M3 Expressive HorizontalFloatingToolbar with SplitButton + gradient scrim
                     val latestId = uiState.latestEmail?.id
                     if (latestId != null) {
                         val surfaceColor = MaterialTheme.colorScheme.surface
@@ -416,6 +436,7 @@ fun ThreadScreen(
                                         ),
                                     ),
                                 )
+                                .navigationBarsPadding()
                                 .padding(top = 24.dp, bottom = OpenMailboxSpacing.md),
                             contentAlignment = Alignment.BottomCenter,
                         ) {
@@ -433,34 +454,35 @@ fun ThreadScreen(
         }
     }
 
-    if (uiState.showRemindSheet) {
-        RemindSheet(
-            hasExistingReminder = uiState.reminder.remindAt != null || uiState.reminder.reminded,
-            onSelectRemindAt = viewModel::setReminder,
-            onClearReminder = viewModel::clearReminder,
-            onDismiss = viewModel::dismissRemindSheet,
-        )
-    }
-
-    if (uiState.showMoveSheet) {
-        val accountId = uiState.latestEmail?.accountId
-        val destinations = remember(mailboxes, accountId) {
-            mailboxes.filter { mb ->
-                mb.selectable && (accountId == null || mb.accountId == accountId)
-            }
+    when (uiState.activeSheet) {
+        ThreadSheet.REMIND -> {
+            RemindSheet(
+                hasExistingReminder = uiState.reminder.remindAt != null || uiState.reminder.reminded,
+                onSelectRemindAt = viewModel::setReminder,
+                onClearReminder = viewModel::clearReminder,
+                onDismiss = viewModel::dismissSheet,
+            )
         }
-        MoveToMailboxSheet(
-            mailboxes = destinations,
-            onSelectDestination = viewModel::moveThread,
-            onDismiss = viewModel::dismissMoveSheet,
-        )
-    }
-
-    if (uiState.showCategorySheet) {
-        CategoryPickerSheet(
-            onSelect = viewModel::setSenderCategory,
-            onDismiss = viewModel::dismissCategorySheet,
-        )
+        ThreadSheet.MOVE -> {
+            val accountId = uiState.latestEmail?.accountId
+            val destinations = remember(mailboxes, accountId) {
+                mailboxes.filter { mb ->
+                    mb.selectable && (accountId == null || mb.accountId == accountId)
+                }
+            }
+            MoveToMailboxSheet(
+                mailboxes = destinations,
+                onSelectDestination = viewModel::moveThread,
+                onDismiss = viewModel::dismissSheet,
+            )
+        }
+        ThreadSheet.CATEGORY -> {
+            CategoryPickerSheet(
+                onSelect = viewModel::setSenderCategory,
+                onDismiss = viewModel::dismissSheet,
+            )
+        }
+        null -> Unit
     }
 }
 
@@ -471,13 +493,13 @@ private fun ThreadSubjectHeader(
     remindAt: Double?,
     timeFormat: TimeFormatPreference,
     onToggleFlag: () -> Unit,
-    onOpenCategory: () -> Unit,
     onOpenRemind: () -> Unit,
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = 16.dp)
+            .padding(top = 4.dp, bottom = 4.dp),
         verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
     ) {
         Row(
@@ -516,16 +538,19 @@ private fun ThreadSubjectHeader(
             }
         }
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
+        if (remindAt != null) {
+            val yesterdayLabel = stringResource(R.string.inbox_yesterday)
+            val formattedRemindAt = remember(remindAt, timeFormat, yesterdayLabel) {
+                formatThreadTimestamp(
+                    remindAt,
+                    timeFormat = timeFormat,
+                    yesterdayLabel = yesterdayLabel,
+                )
+            }
             Surface(
-                onClick = onOpenCategory,
+                onClick = onOpenRemind,
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = thingsPaperBorder(),
-                shadowElevation = thingsPaperShadowElevation(),
+                color = MaterialTheme.colorScheme.tertiaryContainer,
                 modifier = Modifier.height(28.dp),
             ) {
                 Row(
@@ -534,52 +559,19 @@ private fun ThreadSubjectHeader(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.Label,
+                        imageVector = Icons.Outlined.Alarm,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
                         modifier = Modifier.size(14.dp),
                     )
                     Text(
-                        text = stringResource(R.string.thread_category_chip),
-                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = stringResource(R.string.thread_remind_chip, formattedRemindAt),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontSize = 12.sp,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
                     )
-                }
-            }
-            if (remindAt != null) {
-                val yesterdayLabel = stringResource(R.string.inbox_yesterday)
-                val formattedRemindAt = remember(remindAt, timeFormat, yesterdayLabel) {
-                    formatThreadTimestamp(
-                        remindAt,
-                        timeFormat = timeFormat,
-                        yesterdayLabel = yesterdayLabel,
-                    )
-                }
-                Surface(
-                    onClick = onOpenRemind,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = thingsPaperBorder(),
-                    shadowElevation = thingsPaperShadowElevation(),
-                    modifier = Modifier.height(28.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Alarm,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = stringResource(R.string.thread_remind_chip, formattedRemindAt),
-                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
                 }
             }
         }
@@ -593,6 +585,7 @@ private fun MessageCard(
     body: RenderedBody?,
     bodyMeta: PreparedBodyMeta?,
     isExpanded: Boolean,
+    canCollapse: Boolean,
     isBodyLoading: Boolean,
     allowRemoteImages: Boolean,
     isUnsubscribing: Boolean,
@@ -600,7 +593,9 @@ private fun MessageCard(
     inviteAnswer: String?,
     showContactPicture: Boolean,
     timeFormat: TimeFormatPreference,
+    isParentScrolling: Boolean,
     onToggleExpand: () -> Unit,
+    onOpenCategory: () -> Unit,
     onAllowRemoteImages: () -> Unit,
     onUnsubscribe: () -> Unit,
     onAnswerInvite: (String) -> Unit,
@@ -626,6 +621,11 @@ private fun MessageCard(
     var showPlainTextFallback by remember(email.id) { mutableStateOf(false) }
     var renderMode by remember(email.id) { mutableStateOf(HtmlRenderMode.CLEAN) }
     var messageMenuExpanded by remember { mutableStateOf(false) }
+    val recipientsChevronRotation by animateFloatAsState(
+        targetValue = if (showRecipients) 180f else 0f,
+        animationSpec = PureMailMotion.fastSpatialSpec(),
+        label = "recipientsChevronRotation",
+    )
 
     val html = body?.html
     val canRenderNatively = bodyMeta?.canRenderNatively ?: remember(email.id, html) {
@@ -636,14 +636,11 @@ private fun MessageCard(
     val hasRenderModeOption = isWebViewEmail
     val hasViewMenuOptions = hasPlainTextOption || hasRenderModeOption
 
-    if (!isExpanded) {
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp),
-        ) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        EditorialHairline(subtle = true)
+        if (!isExpanded) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -655,42 +652,64 @@ private fun MessageCard(
                 AccountAvatar(
                     name = senderName,
                     email = senderEmail,
-                    size = 32.dp,
+                    size = 36.dp,
                     showContactPicture = showContactPicture,
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = senderName,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                    ) {
+                        Text(
+                            text = senderName,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = shortTimestamp,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     Text(
                         text = email.preview.orEmpty(),
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Text(
-                    text = shortTimestamp,
-                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
-    } else {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
+        AnimatedVisibility(
+            visible = isExpanded,
+            enter = PureMailMotion.expandEnter(),
+            exit = PureMailMotion.shrinkExit(),
         ) {
-            // Header row
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onToggleExpand)
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(bottom = 8.dp),
+            ) {
+                // Header row
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            if (canCollapse) {
+                                onToggleExpand()
+                            } else {
+                                showRecipients = !showRecipients
+                            }
+                        }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
             ) {
@@ -700,17 +719,39 @@ private fun MessageCard(
                     size = 40.dp,
                     showContactPicture = showContactPicture,
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = senderName,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                    ) {
+                        Text(
+                            text = senderName,
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = shortTimestamp,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.clickable { showRecipients = !showRecipients },
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { showRecipients = !showRecipients }
+                            .padding(vertical = 1.dp),
                     ) {
                         val meLabel = stringResource(R.string.thread_recipient_me)
                         Text(
@@ -725,18 +766,15 @@ private fun MessageCard(
                             modifier = Modifier.weight(1f, fill = false),
                         )
                         Icon(
-                            imageVector = if (showRecipients) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                            imageVector = Icons.Outlined.ExpandMore,
                             contentDescription = stringResource(R.string.thread_cd_toggle_recipients),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier
+                                .size(16.dp)
+                                .graphicsLayer { rotationZ = recipientsChevronRotation },
                         )
                     }
                 }
-                Text(
-                    text = shortTimestamp,
-                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 if (hasViewMenuOptions) {
                     Box {
                         IconButton(
@@ -819,62 +857,116 @@ private fun MessageCard(
                 }
             }
 
-            // Expandable recipient details
-            AnimatedVisibility(visible = showRecipients) {
+            // Expandable recipient details (borderless inner tonal well inside paper card)
+            AnimatedVisibility(
+                visible = showRecipients,
+                enter = PureMailMotion.expandEnter(),
+                exit = PureMailMotion.shrinkExit(),
+            ) {
                 Surface(
-                    shape = MaterialTheme.shapes.small,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
+                        .padding(horizontal = 14.dp)
                         .padding(bottom = OpenMailboxSpacing.sm),
                 ) {
                     Column(
-                        modifier = Modifier.padding(OpenMailboxSpacing.md),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        HeaderDetailRow(stringResource(R.string.thread_header_from), formatAddressList(email.from))
+                        HeaderDetailRow(
+                            label = stringResource(R.string.thread_header_from),
+                            value = formatAddressList(email.from),
+                        )
                         if (email.to.isNotEmpty()) {
-                            HeaderDetailRow(stringResource(R.string.thread_header_to), formatAddressList(email.to))
+                            HeaderDetailRow(
+                                label = stringResource(R.string.thread_header_to),
+                                value = formatAddressList(email.to),
+                            )
                         }
                         if (email.cc.isNotEmpty()) {
-                            HeaderDetailRow(stringResource(R.string.thread_header_cc), formatAddressList(email.cc))
+                            HeaderDetailRow(
+                                label = stringResource(R.string.thread_header_cc),
+                                value = formatAddressList(email.cc),
+                            )
                         }
                         if (body != null && body.bcc.isNotEmpty()) {
-                            HeaderDetailRow(stringResource(R.string.thread_header_bcc), formatAddressList(body.bcc))
+                            HeaderDetailRow(
+                                label = stringResource(R.string.thread_header_bcc),
+                                value = formatAddressList(body.bcc),
+                            )
                         }
-                        HeaderDetailRow(stringResource(R.string.thread_header_date), fullTimestamp)
+                        HeaderDetailRow(
+                            label = stringResource(R.string.thread_header_date),
+                            value = fullTimestamp,
+                            tabular = true,
+                        )
+                        EditorialHairline(
+                            modifier = Modifier.padding(top = 4.dp),
+                            subtle = true,
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onOpenCategory)
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.Label,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.thread_categorize_sender),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                 }
             }
 
-            // List-Unsubscribe banner (compact tonal strip)
-            if (body?.unsubscribe != null) {
+            // Lightweight inner utility strip (borderless tonal well inside paper card)
+            val showUnsubscribeStrip = body?.unsubscribe != null
+            val showRemoteImagesStrip = body != null && body.hasRemoteContent && !allowRemoteImages
+            if (showUnsubscribeStrip || showRemoteImagesStrip) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .padding(bottom = OpenMailboxSpacing.sm)
-                        .height(36.dp),
+                        .padding(horizontal = 14.dp)
+                        .padding(bottom = OpenMailboxSpacing.xs)
+                        .heightIn(min = 34.dp),
                 ) {
                     Row(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(start = 12.dp, end = 4.dp),
+                            .fillMaxWidth()
+                            .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Unsubscribe,
+                            imageVector = if (showRemoteImagesStrip) Icons.Outlined.HideImage else Icons.Outlined.Unsubscribe,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(15.dp),
                         )
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = stringResource(
-                                if (isUnsubscribed) R.string.thread_unsubscribe_requested else R.string.thread_mailing_list,
+                                when {
+                                    showRemoteImagesStrip -> R.string.thread_remote_images_blocked
+                                    isUnsubscribed -> R.string.thread_unsubscribe_requested
+                                    else -> R.string.thread_mailing_list
+                                },
                             ),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -882,66 +974,39 @@ private fun MessageCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        if (!isUnsubscribed) {
+                        if (showRemoteImagesStrip) {
+                            TextButton(
+                                onClick = onAllowRemoteImages,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.height(32.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.thread_load_remote_images),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                )
+                            }
+                        }
+                        if (showUnsubscribeStrip && !isUnsubscribed) {
                             TextButton(
                                 onClick = onUnsubscribe,
                                 enabled = !isUnsubscribing,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                                 modifier = Modifier.height(32.dp),
                             ) {
                                 Text(
                                     text = stringResource(
                                         if (isUnsubscribing) R.string.thread_working else R.string.thread_unsubscribe,
                                     ),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (showRemoteImagesStrip) FontWeight.Medium else FontWeight.SemiBold,
+                                    ),
+                                    color = if (showRemoteImagesStrip) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    },
                                 )
                             }
-                        }
-                    }
-                }
-            }
-
-            // Remote images blocked banner (sleek 36dp tonal strip)
-            if (body != null && body.hasRemoteContent && !allowRemoteImages) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .padding(bottom = OpenMailboxSpacing.sm)
-                        .height(36.dp),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(start = 12.dp, end = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.HideImage,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            text = stringResource(R.string.thread_remote_images_blocked),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        TextButton(
-                            onClick = onAllowRemoteImages,
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                            modifier = Modifier.height(32.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.thread_load_remote_images),
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            )
                         }
                     }
                 }
@@ -1006,6 +1071,8 @@ private fun MessageCard(
                                 plainText = body.text,
                                 allowRemoteImages = allowRemoteImages,
                                 renderMode = renderMode,
+                                containerColor = MaterialTheme.colorScheme.surface,
+                                isParentScrolling = isParentScrolling,
                             )
                         }
                     } else {
@@ -1084,6 +1151,7 @@ private fun MessageCard(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -1116,6 +1184,7 @@ private fun VerificationCodeBannerCard(
         } else {
             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
         },
+        animationSpec = PureMailMotion.fastEffectsSpec(),
         label = "otp_banner_container",
     )
     val iconBadgeColor by animateColorAsState(
@@ -1124,6 +1193,7 @@ private fun VerificationCodeBannerCard(
         } else {
             MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
         },
+        animationSpec = PureMailMotion.fastEffectsSpec(),
         label = "otp_banner_icon_badge",
     )
     val iconTint by animateColorAsState(
@@ -1132,6 +1202,7 @@ private fun VerificationCodeBannerCard(
         } else {
             MaterialTheme.colorScheme.primary
         },
+        animationSpec = PureMailMotion.fastEffectsSpec(),
         label = "otp_banner_icon_tint",
     )
 
@@ -1219,13 +1290,18 @@ private fun ThreadBottomToolbar(
 ) {
     var splitMenuExpanded by remember { mutableStateOf(false) }
 
+    val toolbarBorder = thingsPaperBorder()
     HorizontalFloatingToolbar(
         expanded = true,
         colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
             toolbarContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             toolbarContentColor = MaterialTheme.colorScheme.onSurface,
         ),
-        modifier = modifier,
+        modifier = if (toolbarBorder != null) {
+            modifier.border(border = toolbarBorder, shape = CircleShape)
+        } else {
+            modifier
+        },
     ) {
         Box {
             SplitButtonLayout(
@@ -1233,8 +1309,8 @@ private fun ThreadBottomToolbar(
                     SplitButtonDefaults.LeadingButton(
                         onClick = onReply,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         ),
                     ) {
                         Icon(
@@ -1251,8 +1327,8 @@ private fun ThreadBottomToolbar(
                         checked = splitMenuExpanded,
                         onCheckedChange = { splitMenuExpanded = it },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                         ),
                     ) {
                         Icon(
@@ -1294,16 +1370,26 @@ private fun ThreadBottomToolbar(
             }
         }
 
-        Spacer(modifier = Modifier.width(4.dp))
-
         IconButton(onClick = onForward) {
-            Icon(Icons.AutoMirrored.Outlined.Forward, contentDescription = stringResource(R.string.thread_forward))
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.Forward,
+                contentDescription = stringResource(R.string.thread_forward),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         IconButton(onClick = onRemind) {
-            Icon(Icons.Outlined.Alarm, contentDescription = stringResource(R.string.thread_menu_remind_me))
+            Icon(
+                imageVector = Icons.Outlined.Alarm,
+                contentDescription = stringResource(R.string.thread_menu_remind_me),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         IconButton(onClick = onMove) {
-            Icon(Icons.AutoMirrored.Outlined.DriveFileMove, contentDescription = stringResource(R.string.thread_menu_move_to_folder))
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.DriveFileMove,
+                contentDescription = stringResource(R.string.thread_menu_move_to_folder),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -1314,67 +1400,100 @@ private fun CategoryPickerSheet(
     onSelect: (Category) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var isDismissing by remember { mutableStateOf(false) }
+    val hideSheet: (() -> Unit) -> Unit = { onHidden ->
+        if (!isDismissing) {
+            isDismissing = true
+            scope.launch { sheetState.hide() }.invokeOnCompletion {
+                if (!sheetState.isVisible) {
+                    onHidden()
+                } else {
+                    isDismissing = false
+                }
+            }
+        }
+    }
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        onDismissRequest = { if (!isDismissing) hideSheet(onDismiss) },
+        sheetState = sheetState,
+        shape = StationerySheetShape,
+        containerColor = thingsSheetContainerColor(),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = OpenMailboxSpacing.xl)
                 .padding(bottom = OpenMailboxSpacing.xl),
-            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
         ) {
             Text(
                 text = stringResource(R.string.thread_categorize_sender),
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
+            Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
             Category.entries.forEach { category ->
-                ListItem(
-                    headlineContent = {
-                        Text(
-                            text = category.displayLabel(),
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                    },
-                    leadingContent = {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.Label,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                    },
-                    colors = ListItemDefaults.colors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(MaterialTheme.shapes.medium)
-                        .clickable { onSelect(category) },
-                )
+                Surface(
+                    onClick = { hideSheet { onSelect(category) } },
+                    shape = StationeryInputShape,
+                    color = thingsSheetItemContainerColor(),
+                    border = thingsPaperBorder(),
+                    shadowElevation = thingsPaperShadowElevation(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    ListItem(
+                        headlineContent = {
+                            Text(
+                                text = category.displayLabel(),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                        },
+                        leadingContent = {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.Label,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        },
+                        colors = ListItemDefaults.colors(
+                            containerColor = Color.Transparent,
+                        ),
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun HeaderDetailRow(label: String, value: String) {
+private fun HeaderDetailRow(
+    label: String,
+    value: String,
+    tabular: Boolean = false,
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
     ) {
         Text(
-            text = "$label:",
-            style = MaterialTheme.typography.labelMedium,
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = FontWeight.Medium,
+                lineHeight = 18.sp,
+            ),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.width(44.dp),
+            modifier = Modifier.width(52.dp),
         )
         Text(
             text = value,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodySmall.copy(
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                fontFeatureSettings = if (tabular) "tnum" else null,
+            ),
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
         )
@@ -1389,5 +1508,10 @@ private fun recipientsSummary(to: List<Address>, meLabel: String = "me"): String
 
 private fun formatAddressList(addresses: List<Address>): String =
     addresses.joinToString(", ") { addr ->
-        if (!addr.name.isNullOrBlank()) "${addr.name} <${addr.email}>" else addr.email
+        val name = addr.name?.trim()
+        if (!name.isNullOrEmpty() && !name.equals(addr.email.trim(), ignoreCase = true)) {
+            "$name <${addr.email}>"
+        } else {
+            addr.email
+        }
     }

@@ -1,27 +1,55 @@
 package top.xihale.puremail
 
 import android.app.Application
+import android.content.Context
 import android.util.Log
 import androidx.work.Configuration
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.memory.MemoryCache
+import okio.Path.Companion.toOkioPath
+import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.data.AppContainer
 import top.xihale.puremail.data.DefaultAppContainer
-import top.xihale.puremail.push.PushPreferences
-import top.xihale.puremail.push.PushService
+import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.data.cache.CacheManager
+import java.io.File
 import top.xihale.puremail.system.PureMailShortcuts
 import top.xihale.puremail.system.PureMailSyncTileService
+import top.xihale.puremail.util.runSuspendCatching
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
-class PureMailApp : Application(), Configuration.Provider {
+class PureMailApp : Application(), Configuration.Provider, SingletonImageLoader.Factory {
 
     lateinit var container: AppContainer
         private set
 
     private val deferredInitStarted = AtomicBoolean(false)
+
+    override fun newImageLoader(context: Context): ImageLoader {
+        val imageCacheDir = File(context.cacheDir, CacheManager.DIR_IMAGE_CACHE)
+        return ImageLoader.Builder(context)
+            .memoryCache {
+                MemoryCache.Builder()
+                    .maxSizePercent(context, 0.15)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(imageCacheDir.toOkioPath())
+                    .maxSizeBytes(CacheManager.COIL_DISK_CACHE_MAX_BYTES)
+                    .build()
+            }
+            .build()
+    }
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
@@ -32,13 +60,15 @@ class PureMailApp : Application(), Configuration.Provider {
         super.onCreate()
         container = DefaultAppContainer(this)
 
-        // Boot native mail core and unlock credentials off the Main thread.
-        container.applicationScope.launch(Dispatchers.IO) {
-            runCatching { container.mailRepository.boot() }
-        }
+        // Eagerly kickstart DataStore settings read so it overlaps with MainActivity creation
+        // instead of waiting for MainActivity.onCreate's splash-screen predicate.
+        // Native mail core boot is triggered by MainActivity (prefetchUi = true) or by
+        // background workers/services (prefetchUi = false) so headless wakes stay lightweight.
+        container.settingsRepository.settings
 
-        // Keep dynamic per-account compose shortcuts in sync with loaded accounts.
+        // Defer dynamic shortcuts and Quick Settings tile Binder IPC past the cold-start window.
         container.applicationScope.launch(Dispatchers.IO) {
+            delay(1_500L)
             combine(
                 container.mailRepository.isBooted,
                 container.mailRepository.accounts,
@@ -57,16 +87,24 @@ class PureMailApp : Application(), Configuration.Provider {
             }
         }
 
-        // Refresh Quick Settings tile subtitle whenever Inbox unread counts or app-lock state change.
+        // Refresh Quick Settings tile subtitle only when Inbox unread sum or app-lock state changes.
         container.applicationScope.launch(Dispatchers.IO) {
+            delay(1_500L)
             combine(
                 container.mailRepository.isBooted,
-                container.mailRepository.mailboxes,
+                container.mailRepository.mailboxes
+                    .map { mailboxes ->
+                        mailboxes
+                            .asSequence()
+                            .filter { it.role == MailboxRole.INBOX }
+                            .sumOf { it.unreadCount.coerceAtLeast(0) }
+                    }
+                    .distinctUntilChanged(),
                 container.settingsRepository.settings
                     .map { it.appLockEnabled }
                     .distinctUntilChanged(),
-            ) { isBooted, mailboxes, appLockEnabled ->
-                Triple(isBooted, mailboxes, appLockEnabled)
+            ) { isBooted, inboxUnreadSum, appLockEnabled ->
+                Triple(isBooted, inboxUnreadSum, appLockEnabled)
             }.distinctUntilChanged().collect { (isBooted, _, _) ->
                 if (!isBooted) return@collect
                 PureMailSyncTileService.requestListeningState(this@PureMailApp)
@@ -75,17 +113,49 @@ class PureMailApp : Application(), Configuration.Provider {
     }
 
     /**
-     * Defers non-critical startup work (NotificationManager channels, periodic WorkManager sync,
-     * and optional foreground push service) off the main thread after the first UI frame.
+     * Defers non-critical startup work (NotificationManager channels, single-mode background
+     * sync/push reconciliation, and disk cache quota enforcement) off the main thread after
+     * the first UI frame.
      */
     fun scheduleDeferredInit() {
         if (!deferredInitStarted.compareAndSet(false, true)) return
         container.applicationScope.launch(Dispatchers.IO) {
-            runCatching { container.notificationHelper.ensureChannels() }
-            runCatching { container.syncScheduler.schedulePeriodicSync() }
-            if (PushPreferences.isEnabled(this@PureMailApp)) {
-                runCatching { PushService.start(this@PureMailApp) }
+            // Delay non-critical WorkManager/notification/push init past the cold-start window
+            // so WM-Schedulers and Room DB opening never contend with first-frame rendering.
+            delay(1_500L)
+            runSuspendCatching { container.notificationHelper.ensureChannels() }
+
+            container.settingsRepository.isLoaded.first { it }
+            launch {
+                container.settingsRepository.settings
+                    .map(SyncModeKey::from)
+                    .distinctUntilChanged()
+                    .collect {
+                        runSuspendCatching {
+                            container.reconcileBackgroundSync(container.settingsRepository.settings.value)
+                        }
+                    }
             }
+
+            // Enforce configured disk cache quotas asynchronously after startup settles.
+            delay(3_000L)
+            runSuspendCatching { container.cacheManager.enforceQuotas() }
+        }
+    }
+
+    private data class SyncModeKey(
+        val notificationsEnabled: Boolean,
+        val pushEnabled: Boolean,
+        val pushRelayEnabled: Boolean,
+        val unifiedPushEndpoint: String,
+    ) {
+        companion object {
+            fun from(settings: UserSettings) = SyncModeKey(
+                notificationsEnabled = settings.notificationsEnabled,
+                pushEnabled = settings.pushEnabled,
+                pushRelayEnabled = settings.pushRelayEnabled,
+                unifiedPushEndpoint = settings.unifiedPushEndpoint,
+            )
         }
     }
 }

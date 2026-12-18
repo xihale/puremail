@@ -91,6 +91,26 @@ class HtmlBodyWebViewTest {
         val zhWrote = """<p>收到，谢谢！</p><div>在 2026年12月18日，Alice 写道：</div><blockquote>你好</blockquote>"""
         assertTrue(collapseQuotedReplies(zhWrote).contains("""<details class="om-quote">"""))
 
+        val modernQqQuote = """
+            <div>Hi~ 后续我再优化更新一次版本~</div>
+            <div><div style="font-size:12px;"><b>原始邮件</b></div><div><b>发件人:</b> xihale &lt;xihale.top@qq.com&gt;</div><div><b>发件时间:</b> 2026年12月16日 09:58</div></div>
+        """.trimIndent()
+        val modernQqCollapsed = collapseQuotedReplies(modernQqQuote)
+        assertTrue(modernQqCollapsed.contains("""<details class="om-quote">"""))
+        assertTrue(modernQqCollapsed.indexOf("优化更新一次版本") < modernQqCollapsed.indexOf("""<details class="om-quote">"""))
+
+        val modernQqFlexTableQuote = """
+            <div>谢谢</div>
+            <div style="display:flex;align-items:center;"><div style="font-size:12px;">原始邮件</div><hr style="flex-grow:1;"></div>
+            <table><tr><td><span>发件人</span>：</td><td>xihale &lt;xihale.top@qq.com&gt;</td></tr></table>
+        """.trimIndent()
+        val modernQqFlexCollapsed = collapseQuotedReplies(modernQqFlexTableQuote)
+        assertTrue(modernQqFlexCollapsed.contains("""<details class="om-quote">"""))
+        assertTrue(modernQqFlexCollapsed.indexOf("谢谢") < modernQqFlexCollapsed.indexOf("""<details class="om-quote">"""))
+
+        val proseMentioningOriginal = """<p>请参考原始邮件里的附件说明，谢谢！</p>"""
+        assertFalse(collapseQuotedReplies(proseMentioningOriginal).contains("""<details class="om-quote">"""))
+
         // Never collapse when there is no visible content before the quote marker
         val quoteOnly = """<blockquote type="cite"><p>Only quoted content</p></blockquote>"""
         assertFalse(collapseQuotedReplies(quoteOnly).contains("""<details class="om-quote">"""))
@@ -220,12 +240,12 @@ class HtmlBodyWebViewTest {
 
     @Test
     fun layoutNormalizeAndMeasureJs_guardsFooterCollapseCtaContrastAndThDataTables() {
-        // 1. Steam receipt regression: footer collapse must enforce size/ratio/preceding-content
-        //    guards and refuse inserting <details> into TABLE/TBODY/TR structural containers.
+        // 1. Steam receipt regression: footer collapse must enforce preceding-content
+        //    guards and never insert <details> directly inside TABLE/TBODY/TR structural containers.
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("isTableStructTag"))
-        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("precedingTextLen >= 80"))
-        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("bText.length <= 360"))
-        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("totalDocTextLen * 0.35"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("precedingTextLen >= 40"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("bText.length <= 600"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("anchor.parentElement.insertBefore(footerDetails"))
 
         // 2. GitHub CI CTA contrast regression: harmonizeCta must strip inline background/color
         //    properties and enforce --om-primary / --om-on-primary with !important.
@@ -247,6 +267,30 @@ class HtmlBodyWebViewTest {
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("isTableWrapper || hasStructuralChild || hasVisibleFontChild"))
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("pe.style.removeProperty('font-size')"))
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("pe.style.removeProperty('line-height')"))
+    }
+
+    @Test
+    fun cleanReader_promotesHierarchyCardsKvTablesMutedInkAndPrunesNoise() {
+        val doc = buildStyledHtmlDocument(
+            bodyHtml = """<div style="background:#f3f4f6"><p>Order summary</p></div>""",
+            allowRemoteImages = false,
+            renderMode = HtmlRenderMode.CLEAN,
+            palette = lightPalette,
+        )
+        assertTrue(doc.contains("#puremail-body-root .om-muted"))
+        assertTrue(doc.contains("#puremail-body-root .om-callout-card"))
+        assertTrue(doc.contains("table.om-kv-table"))
+        assertTrue(doc.contains(".om-footer-row"))
+
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("isMutedGrayColor"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("om-callout-card"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("om-kv-table"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("isShortStandalone"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("leadingChromeRe"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("isLinkHeavyBar"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("omOrigText"))
+        // Ensure 16px regular body paragraphs are NOT forced bold as headings
+        assertFalse(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("else if (fs >= 16 || te.tagName === 'H3')"))
     }
 
     @Test
@@ -327,5 +371,68 @@ class HtmlBodyWebViewTest {
         assertFalse(shouldHandleExternalNavigation("https://example.com", hasGesture = false))
         assertFalse(shouldHandleExternalNavigation("javascript:alert(1)", hasGesture = true))
         assertFalse(shouldHandleExternalNavigation(null, hasGesture = true))
+    }
+
+    @Test
+    fun phase2Fixes_wideTablesPreWrapCtaContrastCalloutGuardMutedInkKvRowsAndHr() {
+        val doc = buildStyledHtmlDocument(
+            bodyHtml = """
+                <table><tr><th>Item</th><th>Current</th><th>New</th><th>Effective</th></tr>
+                <tr><td>Standard</td><td>$0.015</td><td>$0.0185</td><td>January 1, 2027</td></tr></table>
+                <pre>Download: https://example.com/libero</pre>
+                <hr style="background:#fff;height:1px" />
+            """.trimIndent(),
+            allowRemoteImages = false,
+            renderMode = HtmlRenderMode.CLEAN,
+            palette = darkPalette,
+        )
+
+        // 1. P0: Wide multi-column data table horizontal scroll container & readable column widths
+        assertTrue(doc.contains("#puremail-body-root .om-table-scroll"))
+        assertTrue(doc.contains("width: max-content !important;"))
+        assertTrue(doc.contains("min-width: 96px !important;"))
+        assertTrue(doc.contains("word-break: normal !important;"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("om-table-scroll"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("visibleCols >= 3"))
+
+        // 2. P0: <pre> wraps cleanly without right-edge clipping + bare URL auto-linkification
+        assertTrue(doc.contains("white-space: pre-wrap !important;"))
+        assertFalse(doc.contains("white-space: pre !important;"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("bareUrlRe"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("createTreeWalker"))
+
+        // 3. P0 & P1: CTA contrast (-webkit-text-fill-color) and high-specificity non-CTA links
+        assertTrue(doc.contains("#puremail-body-root a.om-cta-btn"))
+        assertTrue(doc.contains("-webkit-text-fill-color: #002B66 !important;"))
+        assertTrue(doc.contains("#puremail-body-root a[href]:not(.om-cta-btn)"))
+        assertTrue(doc.contains("-webkit-text-fill-color: #4C96FF !important;"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("removeProperty('-webkit-text-fill-color')"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("setProperty('-webkit-text-fill-color', 'var(--om-on-primary)', 'important')"))
+
+        // 4. P1: Callout de-fragmentation & raised muted-ink floor
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("bgFreq"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("promotedCardCount < 3"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("luma >= 128"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("isLeafishMutedCandidate"))
+
+        // 5. P1: 2-column receipt rows preserved side-by-side (including empty spacer td hiding)
+        assertTrue(doc.contains("table.om-layout-table tr.om-kv-inline-row"))
+        assertTrue(doc.contains("td:not(.om-kv-inline-key):not(.om-kv-inline-val)"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("om-kv-inline-row"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("nonEmptyRowCells"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("lvCs && lvCs.textAlign"))
+
+        // 6. P2: Subtle <hr> & border remapping, indent clamping, monospace, <br><br>, img load listener
+        assertTrue(doc.contains("border: none !important;"))
+        assertTrue(doc.contains("background-color: transparent !important;"))
+        assertTrue(doc.contains("height: 0 !important;"))
+        assertTrue(doc.contains("#puremail-body-root .om-mono"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("border-top-color"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("border-bottom-color"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("hr.style.setProperty('border-top', '1px solid var(--om-outline-variant)', 'important')"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("div, section, article, center, p, td, th"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("monoFontRe"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("addEventListener('load'"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("prev2.tagName === 'BR'"))
     }
 }

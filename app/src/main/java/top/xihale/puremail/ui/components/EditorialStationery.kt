@@ -2,8 +2,6 @@ package top.xihale.puremail.ui.components
 
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -35,8 +33,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.xihale.puremail.R
 import top.xihale.puremail.feature.accounts.EmailProvider
+import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.ThingsTodayYellowDark
 import top.xihale.puremail.theme.ThingsTodayYellowLight
+import top.xihale.puremail.ui.motion.PureMailMotion
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
 /**
  * Shared Things 3 × PureMail tactile paper-on-tray design primitives aligned with `DESIGN.md`.
@@ -46,6 +48,7 @@ val StationeryFeaturedTileShape: Shape = RoundedCornerShape(24.dp)
 val StationeryTileShape: Shape = RoundedCornerShape(20.dp)
 val StationeryInputShape: Shape = RoundedCornerShape(16.dp)
 val StationeryIconBadgeShape: Shape = RoundedCornerShape(12.dp)
+val StationerySheetShape: Shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 
 @Composable
 fun thingsPaperShadowElevation(): Dp =
@@ -73,6 +76,41 @@ fun thingsTodayYellowColor(): Color =
         ThingsTodayYellowLight
     } else {
         ThingsTodayYellowDark
+    }
+
+/**
+ * Things 3 bottom-sheet tray container color:
+ * - Light mode: airy `surface` (`#F5F6F8`) tray so paper rows read as elevated `#FFFFFF` cards.
+ * - Dark / Pure Dark mode: `surfaceContainerLow` (`#242932` / `#0F1216`) so the sheet lifts softly above the backdrop
+ *   while [thingsSheetItemContainerColor] (`surfaceContainer`) remains brighter/elevated instead of sunken.
+ */
+@Composable
+fun thingsSheetContainerColor(): Color =
+    if (MaterialTheme.colorScheme.surface.luminance() >= 0.5f) {
+        MaterialTheme.colorScheme.surface
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+
+@Composable
+fun thingsSheetItemContainerColor(): Color =
+    if (MaterialTheme.colorScheme.surface.luminance() >= 0.5f) {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    } else {
+        MaterialTheme.colorScheme.surfaceContainer
+    }
+
+/**
+ * Things 3 modal dialog paper surface:
+ * - Light mode: crisp `#FFFFFF` (`surfaceContainerLowest`) elevated paper over scrim.
+ * - Dark / Pure Dark mode: `surfaceContainerLow` (`#242932` / `#111214`) calm dark paper.
+ */
+@Composable
+fun thingsDialogContainerColor(): Color =
+    if (MaterialTheme.colorScheme.surface.luminance() >= 0.5f) {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
     }
 
 @Composable
@@ -133,24 +171,22 @@ fun PureMailSealBadge(
     logoSize: Dp = 64.dp,
     animate: Boolean = true,
 ) {
-    val scale = remember { Animatable(if (animate) 0.86f else 1f) }
-    val alpha = remember { Animatable(if (animate) 0f else 1f) }
+    val reduceMotion = LocalReduceMotion.current
+    val shouldAnimate = animate && !reduceMotion
+    val scale = remember { Animatable(if (shouldAnimate) 0.86f else 1f) }
+    val alpha = remember { Animatable(if (shouldAnimate) 0f else 1f) }
+    val spatialSpec = PureMailMotion.fastSpatialSpec<Float>()
+    val effectsSpec = PureMailMotion.fastEffectsSpec<Float>()
 
-    if (animate) {
-        LaunchedEffect(Unit) {
-            alpha.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(stiffness = Spring.StiffnessLow),
-            )
-        }
-        LaunchedEffect(Unit) {
-            scale.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMediumLow,
-                ),
-            )
+    LaunchedEffect(shouldAnimate) {
+        if (!shouldAnimate) {
+            scale.snapTo(1f)
+            alpha.snapTo(1f)
+        } else {
+            coroutineScope {
+                launch { scale.animateTo(targetValue = 1f, animationSpec = spatialSpec) }
+                launch { alpha.animateTo(targetValue = 1f, animationSpec = effectsSpec) }
+            }
         }
     }
 
