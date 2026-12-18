@@ -30,6 +30,9 @@ type Session = async_imap::Session<TlsStream<TcpStream>>;
 static HOSTS_WITHOUT_PARTIAL_FETCH: LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
     LazyLock::new(Default::default);
 
+static HOSTS_WITHOUT_BODYSTRUCTURE: LazyLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    LazyLock::new(Default::default);
+
 static TLS_CONNECTOR: LazyLock<TlsConnector> = LazyLock::new(|| {
     #[allow(unused_mut)]
     let mut roots = tokio_rustls::rustls::RootCertStore {
@@ -127,7 +130,7 @@ fn readable(message: String) -> String {
     match message.find("during parsing") {
         Some(position) => format!(
             "unreadable server response ({})",
-            message[position..].chars().take(120).collect::<String>()
+            message[position..].chars().take(400).collect::<String>()
         ),
         None => message.chars().take(300).collect(),
     }
@@ -574,8 +577,28 @@ impl ImapConnection {
     }
 
     pub async fn fetch_summaries(&mut self, uids: &[u32]) -> Result<Vec<FetchedSummary>> {
+        let hosts_without_bodystructure = || {
+            HOSTS_WITHOUT_BODYSTRUCTURE
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+        };
+        let include_bodystructure = !hosts_without_bodystructure().contains(&self.host);
         if self.capabilities.preview {
-            return timed(fetch_summaries_with_preview(&mut self.session, uids)).await;
+            return match timed(fetch_summaries_with_preview(
+                &mut self.session,
+                uids,
+                include_bodystructure,
+            ))
+            .await
+            {
+                Err(Error::Network(message))
+                    if include_bodystructure && message.contains("during parsing") =>
+                {
+                    hosts_without_bodystructure().insert(self.host.clone());
+                    Err(Error::Network(message))
+                }
+                result => result,
+            };
         }
         let hosts_without_partial_fetch = || {
             HOSTS_WITHOUT_PARTIAL_FETCH
@@ -583,13 +606,18 @@ impl ImapConnection {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
         };
         let partial_fetch = !hosts_without_partial_fetch().contains(&self.host);
+        let bodystructure = if include_bodystructure {
+            " BODYSTRUCTURE"
+        } else {
+            ""
+        };
         let preview = if partial_fetch {
             format!(" BODY.PEEK[TEXT]<0.{PREVIEW_BYTES}>")
         } else {
             String::new()
         };
         let query = format!(
-            "(UID FLAGS INTERNALDATE RFC822.SIZE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS ({SUMMARY_HEADER_FIELDS})]{preview})"
+            "(UID FLAGS INTERNALDATE RFC822.SIZE{bodystructure} BODY.PEEK[HEADER.FIELDS ({SUMMARY_HEADER_FIELDS})]{preview})"
         );
         let set = uid_set(uids);
         let fetches: Vec<Fetch> = match timed(async {
@@ -601,6 +629,12 @@ impl ImapConnection {
         })
         .await
         {
+            Err(Error::Network(message))
+                if include_bodystructure && message.contains("during parsing") =>
+            {
+                hosts_without_bodystructure().insert(self.host.clone());
+                return Err(Error::Network(message));
+            }
             Err(Error::Network(message)) if partial_fetch && message.contains("during parsing") => {
                 hosts_without_partial_fetch().insert(self.host.clone());
                 return Err(Error::Network(message));
@@ -629,18 +663,30 @@ impl ImapConnection {
     }
 
     pub async fn fetch_has_attachments(&mut self, uids: &[u32]) -> Result<Vec<(u32, bool)>> {
-        if uids.is_empty() {
+        let hosts_without_bodystructure = || {
+            HOSTS_WITHOUT_BODYSTRUCTURE
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+        };
+        if uids.is_empty() || hosts_without_bodystructure().contains(&self.host) {
             return Ok(Vec::new());
         }
         let set = uid_set(uids);
-        let fetches: Vec<Fetch> = timed(async {
+        let fetches: Vec<Fetch> = match timed(async {
             self.session
                 .uid_fetch(&set, "(UID BODYSTRUCTURE)")
                 .await?
                 .try_collect()
                 .await
         })
-        .await?;
+        .await
+        {
+            Err(Error::Network(message)) if message.contains("during parsing") => {
+                hosts_without_bodystructure().insert(self.host.clone());
+                return Err(Error::Network(message));
+            }
+            result => result?,
+        };
         Ok(fetches
             .iter()
             .filter_map(|fetch| {
@@ -889,6 +935,7 @@ where
 async fn fetch_summaries_with_preview<T>(
     session: &mut async_imap::Session<T>,
     uids: &[u32],
+    include_bodystructure: bool,
 ) -> std::result::Result<Vec<FetchedSummary>, async_imap::error::Error>
 where
     T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
@@ -896,9 +943,14 @@ where
     use async_imap::error::Error as ImapError;
     use async_imap::imap_proto::{Response, Status};
 
+    let bodystructure = if include_bodystructure {
+        " BODYSTRUCTURE"
+    } else {
+        ""
+    };
     let tag = session
         .run_command(format!(
-            "UID FETCH {} (UID FLAGS INTERNALDATE RFC822.SIZE BODYSTRUCTURE BODY.PEEK[HEADER.FIELDS ({SUMMARY_HEADER_FIELDS})] PREVIEW)",
+            "UID FETCH {} (UID FLAGS INTERNALDATE RFC822.SIZE{bodystructure} BODY.PEEK[HEADER.FIELDS ({SUMMARY_HEADER_FIELDS})] PREVIEW)",
             uid_set(uids)
         ))
         .await?;

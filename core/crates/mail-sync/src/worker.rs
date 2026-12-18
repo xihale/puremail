@@ -359,9 +359,12 @@ impl Worker {
         }
         self.set_status(SyncStatus::Syncing);
         let mut result = self.sync_once(mailbox_ids.clone(), force).await;
-        if matches!(result, Err(Error::Network(_))) {
+        for _ in 0..2 {
+            if !matches!(result, Err(Error::Network(_))) {
+                break;
+            }
             self.connection = None;
-            result = self.sync_once(mailbox_ids, force).await;
+            result = self.sync_once(mailbox_ids.clone(), force).await;
         }
         match result {
             Ok(()) => {
@@ -622,11 +625,16 @@ impl Worker {
         let mut changed = !removed.is_empty();
         let unverified = self.store.unverified_attachment_uids(mailbox.id)?;
         for batch in unverified.chunks(100) {
-            let updates = self
+            let updates = match self
                 .with_imap(Some(remote_name), async |connection| {
                     connection.fetch_has_attachments(batch).await
                 })
-                .await?;
+                .await
+            {
+                Ok(updates) => updates,
+                Err(Error::Network(ref message)) if message.contains("during parsing") => break,
+                Err(error) => return Err(error),
+            };
             changed |= self.store.set_attachment_flags(mailbox.id, &updates)?;
             self.serve_urgent().await;
         }

@@ -1,5 +1,6 @@
 package top.xihale.puremail.data
 
+import android.util.Log
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.AccountConfig
 import top.xihale.puremail.core.Address
@@ -161,12 +162,20 @@ class MailRepository(
                 _mailboxChanges.tryEmit(event.mailboxIds.toSet())
             }
             is CoreEvent.SyncState -> {
+                val status = event.status
+                if (status is SyncStatus.Failed) {
+                    Log.w(
+                        TAG,
+                        "Sync failed for account=${event.accountId} kind=${status.kind}: ${status.message}",
+                    )
+                }
                 _syncStates.update { current ->
-                    if (current[event.accountId] == event.status) current
-                    else current + (event.accountId to event.status)
+                    if (current[event.accountId] == status) current
+                    else current + (event.accountId to status)
                 }
             }
             is CoreEvent.AuthRequired -> {
+                Log.w(TAG, "Auth required for account=${event.accountId}")
                 _authRequiredAccountIds.update { current ->
                     if (event.accountId in current) current else current + event.accountId
                 }
@@ -180,6 +189,7 @@ class MailRepository(
                 }
             }
             is CoreEvent.OpFailed -> {
+                Log.w(TAG, "OpFailed: ${event.message}")
                 _lastError.tryEmit(event.message)
             }
             is CoreEvent.NewMail -> {
@@ -484,6 +494,8 @@ class MailRepository(
     }
 
     private companion object {
+        const val TAG = "MailRepository"
+
         fun resolveDefaultIoDispatcher(scope: CoroutineScope): CoroutineDispatcher {
             val interceptor = scope.coroutineContext[ContinuationInterceptor]
             return if (interceptor is CoroutineDispatcher &&

@@ -394,7 +394,7 @@ fn a_server_preview_can_come_as_a_literal_or_be_nil() {
 async fn summaries_take_the_preview_the_server_made() {
     let reply = "* 1 FETCH (UID 7 FLAGS (\\Seen) INTERNALDATE \"24-Nov-2026 10:00:00 +0000\" RFC822.SIZE 2900 BODY[HEADER.FIELDS (SUBJECT)] {21}\r\nSubject: Hi there\r\n\r\n PREVIEW \"Lunch at noon?\")\r\n* 2 FETCH (UID 99 FLAGS (\\Flagged))\r\n{tag} OK FETCH completed\r\n";
     let mut session = scripted_session(reply, false).await;
-    let summaries = timed(fetch_summaries_with_preview(&mut session, &[7]))
+    let summaries = timed(fetch_summaries_with_preview(&mut session, &[7], true))
         .await
         .unwrap();
     assert_eq!(summaries.len(), 1);
@@ -411,7 +411,7 @@ async fn summaries_take_the_preview_the_server_made() {
 async fn a_message_answered_in_several_fetch_responses_makes_one_summary() {
     let reply = "* 1 FETCH (UID 7 RFC822.SIZE 2900 BODY[HEADER.FIELDS (SUBJECT)] {21}\r\nSubject: Hi there\r\n\r\n)\r\n* 1 FETCH (UID 7 FLAGS (\\Seen) PREVIEW \"Lunch at noon?\")\r\n{tag} OK FETCH completed\r\n";
     let mut session = scripted_session(reply, false).await;
-    let summaries = timed(fetch_summaries_with_preview(&mut session, &[7]))
+    let summaries = timed(fetch_summaries_with_preview(&mut session, &[7], true))
         .await
         .unwrap();
     assert_eq!(summaries.len(), 1);
@@ -423,6 +423,6 @@ async fn a_message_answered_in_several_fetch_responses_makes_one_summary() {
 #[tokio::test]
 async fn a_refused_preview_fetch_is_a_server_error() {
     let mut session = scripted_session("{tag} NO [SERVERBUG] preview failed\r\n", false).await;
-    let result = timed(fetch_summaries_with_preview(&mut session, &[7])).await;
+    let result = timed(fetch_summaries_with_preview(&mut session, &[7], true)).await;
     assert!(matches!(result, Err(Error::Server(_))), "{result:?}");
 }
