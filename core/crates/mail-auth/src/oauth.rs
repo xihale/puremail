@@ -70,13 +70,25 @@ pub struct SignInRequest {
     pub redirect_uri: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct PendingSignIn {
     pub provider: Authentication,
     pub state: String,
     pub verifier: String,
     pub redirect_uri: String,
     pub server: Option<OAuthServer>,
+}
+
+impl std::fmt::Debug for PendingSignIn {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingSignIn")
+            .field("provider", &self.provider)
+            .field("state", &"[REDACTED]")
+            .field("verifier", &"[REDACTED]")
+            .field("redirect_uri", &self.redirect_uri)
+            .field("server", &self.server)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,12 +98,26 @@ pub struct Identity {
     pub tenant: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Grant {
     pub access_token: String,
     pub refresh_token: Option<String>,
     pub expires_at: i64,
     pub identity: Option<Identity>,
+}
+
+impl std::fmt::Debug for Grant {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Grant")
+            .field("access_token", &"[REDACTED]")
+            .field(
+                "refresh_token",
+                &self.refresh_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("expires_at", &self.expires_at)
+            .field("identity", &self.identity)
+            .finish()
+    }
 }
 
 pub fn begin(
@@ -467,5 +493,31 @@ mod regression_tests {
 
         let overflow = parse_grant(200, r#"{"access_token":"tok","expires_in":10}"#, i64::MAX);
         assert!(matches!(overflow, Err(Error::Server(_))));
+    }
+
+    #[test]
+    fn grant_and_pending_sign_in_debug_redact_secrets() {
+        let pending = PendingSignIn {
+            provider: Authentication::Google,
+            state: "secret-oauth-state-xyz".into(),
+            verifier: "secret-pkce-verifier-999".into(),
+            redirect_uri: "puremail://oauth".into(),
+            server: None,
+        };
+        let pending_dbg = format!("{pending:?}");
+        assert!(pending_dbg.contains("[REDACTED]"));
+        assert!(!pending_dbg.contains("secret-oauth-state-xyz"));
+        assert!(!pending_dbg.contains("secret-pkce-verifier-999"));
+
+        let grant = Grant {
+            access_token: "secret-access-token-abc".into(),
+            refresh_token: Some("secret-refresh-token-def".into()),
+            expires_at: 42,
+            identity: None,
+        };
+        let grant_dbg = format!("{grant:?}");
+        assert!(grant_dbg.contains("[REDACTED]"));
+        assert!(!grant_dbg.contains("secret-access-token-abc"));
+        assert!(!grant_dbg.contains("secret-refresh-token-def"));
     }
 }

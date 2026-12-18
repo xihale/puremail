@@ -1,3 +1,6 @@
+#[cfg(all(feature = "test-ca", not(debug_assertions)))]
+compile_error!("test-ca cannot be enabled in release builds");
+
 use std::time::Duration;
 
 use mail_model::{Error, Result};

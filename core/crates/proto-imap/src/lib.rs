@@ -1,3 +1,6 @@
+#[cfg(all(feature = "test-ca", not(debug_assertions)))]
+compile_error!("test-ca cannot be enabled in release builds");
+
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -25,6 +28,9 @@ const SUMMARY_HEADER_FIELDS: &str = "DATE FROM TO CC REPLY-TO SUBJECT MESSAGE-ID
      X-SIMPLELOGIN-ORIGINAL-FROM X-ANONADDY-ORIGINAL-SENDER";
 const PREVIEW_BYTES: u32 = 2048;
 const WHOLE_TEXT_PREVIEW_MAX_SIZE: u32 = 16 * 1024;
+const MAX_RAW_MESSAGE_BYTES: usize = 32 * 1024 * 1024;
+const MAX_BODYSTRUCTURE_DEPTH: usize = 32;
+const MAX_MESSAGE_ID_BYTES: usize = 998;
 
 type Session = async_imap::Session<TlsStream<TcpStream>>;
 
@@ -96,12 +102,104 @@ pub struct ImapConnection {
     host: String,
     pub capabilities: Capabilities,
     selected: Option<String>,
+    poisoned: bool,
+}
+
+impl ImapConnection {
+    pub fn is_poisoned(&self) -> bool {
+        self.poisoned
+    }
+}
+
+fn should_poison(error: &async_imap::error::Error) -> bool {
+    use async_imap::error::Error as ImapError;
+    matches!(
+        error,
+        ImapError::Io(_) | ImapError::ConnectionLost | ImapError::Parse(_)
+    )
 }
 
 async fn timed<T>(
     future: impl Future<Output = std::result::Result<T, async_imap::error::Error>>,
 ) -> Result<T> {
     timed_within(NETWORK_TIMEOUT, future).await
+}
+
+async fn timed_on<T>(
+    poisoned: &mut bool,
+    timeout: Duration,
+    future: impl Future<Output = std::result::Result<T, async_imap::error::Error>>,
+) -> Result<T> {
+    if *poisoned {
+        return Err(Error::Network("connection poisoned".into()));
+    }
+    match tokio::time::timeout(timeout, future).await {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(error)) => {
+            if should_poison(&error) {
+                *poisoned = true;
+            }
+            Err(map_error(error))
+        }
+        Err(_) => {
+            *poisoned = true;
+            Err(Error::Network("timed out".into()))
+        }
+    }
+}
+
+fn validate_message_id(message_id: &str) -> Result<()> {
+    if message_id.len() > MAX_MESSAGE_ID_BYTES
+        || message_id
+            .bytes()
+            .any(|b| matches!(b, b'\r' | b'\n' | b'\0' | b'<' | b'>'))
+    {
+        return Err(Error::InvalidInput("invalid Message-ID".into()));
+    }
+    Ok(())
+}
+
+fn validate_mailbox_name(remote_name: &str) -> Result<()> {
+    if remote_name
+        .bytes()
+        .any(|b| matches!(b, b'\r' | b'\n' | b'\0'))
+    {
+        return Err(Error::InvalidInput("invalid mailbox name".into()));
+    }
+    Ok(())
+}
+
+fn is_valid_seq_number(part: &str) -> bool {
+    part == "*" || (!part.is_empty() && !part.starts_with('0') && part.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn validate_sequence_set(uids: &str) -> Result<()> {
+    if uids.is_empty() {
+        return Err(Error::InvalidInput("empty sequence set".into()));
+    }
+    for item in uids.split(',') {
+        let valid = match item.split_once(':') {
+            Some((start, end)) => is_valid_seq_number(start) && is_valid_seq_number(end),
+            None => is_valid_seq_number(item),
+        };
+        if !valid {
+            return Err(Error::InvalidInput("invalid sequence set".into()));
+        }
+    }
+    Ok(())
+}
+
+fn validate_flag_token(flag: &str) -> Result<()> {
+    let atom = flag.strip_prefix('\\').unwrap_or(flag);
+    if atom.is_empty()
+        || !atom.bytes().all(|b| {
+            (0x21..=0x7e).contains(&b)
+                && !matches!(b, b'(' | b')' | b'{' | b' ' | b'%' | b'*' | b'"' | b'\\' | b']')
+        })
+    {
+        return Err(Error::InvalidInput("invalid IMAP flag".into()));
+    }
+    Ok(())
 }
 
 fn transfer_timeout(bytes: usize) -> Duration {
@@ -199,7 +297,7 @@ where
         },
     );
     if let Ok(Ok(mut session)) = tokio::time::timeout(NETWORK_TIMEOUT, attempt).await {
-        let _ = session.logout().await;
+        let _ = tokio::time::timeout(Duration::from_secs(5), session.logout()).await;
     }
     let bytes = challenge
         .lock()
@@ -305,6 +403,7 @@ pub async fn connect(
         host: endpoint.host.clone(),
         capabilities,
         selected: None,
+        poisoned: false,
     })
 }
 
@@ -463,7 +562,7 @@ fn role_of(remote_name: &str, attributes: &[NameAttribute]) -> Option<MailboxRol
 
 impl ImapConnection {
     pub async fn list_mailboxes(&mut self) -> Result<Vec<RemoteMailbox>> {
-        let names: Vec<_> = timed(async {
+        let names: Vec<_> = timed_on(&mut self.poisoned, NETWORK_TIMEOUT, async {
             self.session
                 .list(Some(""), Some("*"))
                 .await?
@@ -472,6 +571,7 @@ impl ImapConnection {
         })
         .await?;
         if names.is_empty() {
+            self.poisoned = true;
             return Err(Error::Network("connection lost".into()));
         }
         let listed: Vec<_> = names
@@ -517,7 +617,14 @@ impl ImapConnection {
             "(MESSAGES UNSEEN UIDNEXT UIDVALIDITY)"
         };
         let selected = self.selected.as_deref() == Some(remote_name);
-        let mailbox = status_complete(&mut self.session, remote_name, items, selected).await?;
+        let mailbox = status_complete(
+            &mut self.session,
+            &mut self.poisoned,
+            remote_name,
+            items,
+            selected,
+        )
+        .await?;
         Ok(MailboxStatus {
             messages: mailbox.exists,
             unseen: mailbox.unseen.unwrap_or_default(),
@@ -528,8 +635,13 @@ impl ImapConnection {
     }
 
     pub async fn select(&mut self, remote_name: &str) -> Result<MailboxStatus> {
-        let mailbox =
-            select_complete(&mut self.session, remote_name, self.capabilities.condstore).await?;
+        let mailbox = select_complete(
+            &mut self.session,
+            &mut self.poisoned,
+            remote_name,
+            self.capabilities.condstore,
+        )
+        .await?;
         self.selected = Some(remote_name.to_owned());
         Ok(MailboxStatus {
             messages: mailbox.exists,
@@ -548,11 +660,11 @@ impl ImapConnection {
     }
 
     pub async fn noop(&mut self) -> Result<()> {
-        timed_within(NOOP_TIMEOUT, self.session.noop()).await
+        timed_on(&mut self.poisoned, NOOP_TIMEOUT, self.session.noop()).await
     }
 
     pub async fn internal_date(&mut self, sequence: u32) -> Result<Option<i64>> {
-        let fetches: Vec<Fetch> = timed(async {
+        let fetches: Vec<Fetch> = timed_on(&mut self.poisoned, NETWORK_TIMEOUT, async {
             self.session
                 .fetch(sequence.to_string(), "(INTERNALDATE)")
                 .await?
@@ -567,9 +679,11 @@ impl ImapConnection {
     }
 
     pub async fn search_message_id(&mut self, message_id: &str) -> Result<Vec<u32>> {
+        validate_message_id(message_id)?;
         let quoted = message_id.replace('\\', "\\\\").replace('"', "\\\"");
         let uids = search_complete(
             &mut self.session,
+            &mut self.poisoned,
             format!("HEADER Message-ID \"<{quoted}>\""),
         )
         .await?;
@@ -580,7 +694,12 @@ impl ImapConnection {
         let date = chrono::DateTime::from_timestamp_millis(since_millis)
             .unwrap_or_default()
             .format("%d-%b-%Y");
-        let uids = search_complete(&mut self.session, format!("SINCE {date}")).await?;
+        let uids = search_complete(
+            &mut self.session,
+            &mut self.poisoned,
+            format!("SINCE {date}"),
+        )
+        .await?;
         Ok(uids.into_iter().collect())
     }
 
@@ -592,11 +711,11 @@ impl ImapConnection {
         };
         let include_bodystructure = !hosts_without_bodystructure().contains(&self.host);
         if self.capabilities.preview {
-            return match timed(fetch_summaries_with_preview(
-                &mut self.session,
-                uids,
-                include_bodystructure,
-            ))
+            return match timed_on(
+                &mut self.poisoned,
+                NETWORK_TIMEOUT,
+                fetch_summaries_with_preview(&mut self.session, uids, include_bodystructure),
+            )
             .await
             {
                 Err(Error::Network(message))
@@ -628,7 +747,7 @@ impl ImapConnection {
             "(UID FLAGS INTERNALDATE RFC822.SIZE{bodystructure} BODY.PEEK[HEADER.FIELDS ({SUMMARY_HEADER_FIELDS})]{preview})"
         );
         let set = uid_set(uids);
-        let fetches: Vec<Fetch> = match timed(async {
+        let fetches: Vec<Fetch> = match timed_on(&mut self.poisoned, NETWORK_TIMEOUT, async {
             self.session
                 .uid_fetch(&set, &query)
                 .await?
@@ -680,7 +799,7 @@ impl ImapConnection {
             return Ok(Vec::new());
         }
         let set = uid_set(uids);
-        let fetches: Vec<Fetch> = match timed(async {
+        let fetches: Vec<Fetch> = match timed_on(&mut self.poisoned, NETWORK_TIMEOUT, async {
             self.session
                 .uid_fetch(&set, "(UID BODYSTRUCTURE)")
                 .await?
@@ -706,33 +825,13 @@ impl ImapConnection {
     }
 
     async fn fetch_whole_texts(&mut self, summaries: &mut [FetchedSummary]) -> Result<()> {
-        let small: Vec<u32> = summaries
-            .iter()
-            .filter(|summary| summary.size <= WHOLE_TEXT_PREVIEW_MAX_SIZE)
-            .map(|summary| summary.uid)
-            .collect();
-        if small.is_empty() {
-            return Ok(());
-        }
-        let set = uid_set(&small);
-        let fetches: Vec<Fetch> = timed(async {
-            self.session
-                .uid_fetch(&set, "(UID BODY.PEEK[TEXT])")
-                .await?
-                .try_collect()
-                .await
-        })
-        .await?;
-        let mut texts: std::collections::HashMap<u32, Vec<u8>> = fetches
-            .iter()
-            .filter_map(|fetch| Some((fetch.uid?, fetch.text()?.to_vec())))
-            .collect();
-        for summary in summaries {
-            if let Some(text) = texts.remove(&summary.uid) {
-                summary.text = text;
-            }
-        }
-        Ok(())
+        fetch_whole_texts_on_session(
+            &mut self.session,
+            &mut self.poisoned,
+            summaries,
+            WHOLE_TEXT_PREVIEW_MAX_SIZE as usize,
+        )
+        .await
     }
 
     pub async fn fetch_flags(
@@ -740,11 +839,12 @@ impl ImapConnection {
         uids: &str,
         changed_since: Option<u64>,
     ) -> Result<Vec<FlagUpdate>> {
+        validate_sequence_set(uids)?;
         let query = match changed_since {
             Some(modseq) => format!("(UID FLAGS) (CHANGEDSINCE {modseq})"),
             None => "(UID FLAGS)".to_owned(),
         };
-        let fetches: Vec<Fetch> = timed(async {
+        let fetches: Vec<Fetch> = timed_on(&mut self.poisoned, NETWORK_TIMEOUT, async {
             self.session
                 .uid_fetch(uids, &query)
                 .await?
@@ -764,28 +864,24 @@ impl ImapConnection {
     }
 
     pub async fn fetch_raw(&mut self, uid: u32) -> Result<Vec<u8>> {
-        let fetches: Vec<Fetch> = timed(async {
-            self.session
-                .uid_fetch(uid.to_string(), "(UID BODY.PEEK[])")
-                .await?
-                .try_collect()
-                .await
-        })
-        .await?;
-        fetches
-            .iter()
-            .find_map(|fetch| fetch.body().map(<[u8]>::to_vec))
-            .ok_or(Error::NotFound)
+        fetch_raw_on_session(&mut self.session, &mut self.poisoned, uid, MAX_RAW_MESSAGE_BYTES)
+            .await
     }
 
     pub async fn store_flags(&mut self, uids: &[u32], add: bool, flags: &[&str]) -> Result<()> {
+        for flag in flags {
+            validate_flag_token(flag)?;
+        }
+        if flags.is_empty() || uids.is_empty() {
+            return Ok(());
+        }
         let command = format!(
             "{}FLAGS.SILENT ({})",
             if add { "+" } else { "-" },
             flags.join(" ")
         );
         let set = uid_set(uids);
-        timed(async {
+        timed_on(&mut self.poisoned, NETWORK_TIMEOUT, async {
             self.session
                 .uid_store(&set, &command)
                 .await?
@@ -802,22 +898,45 @@ impl ImapConnection {
         }
         let set = uid_set(uids);
         if self.capabilities.move_command {
-            return timed(self.session.uid_mv(&set, target)).await;
+            return timed_on(
+                &mut self.poisoned,
+                NETWORK_TIMEOUT,
+                self.session.uid_mv(&set, target),
+            )
+            .await;
         }
-        timed(self.session.uid_copy(&set, target)).await?;
+        timed_on(
+            &mut self.poisoned,
+            NETWORK_TIMEOUT,
+            self.session.uid_copy(&set, target),
+        )
+        .await?;
         self.delete_messages(uids).await
     }
 
     pub async fn delete_messages(&mut self, uids: &[u32]) -> Result<()> {
-        delete_messages_on_session(&mut self.session, &self.capabilities, uids).await
+        delete_messages_on_session(
+            &mut self.session,
+            &mut self.poisoned,
+            &self.capabilities,
+            uids,
+        )
+        .await
     }
 
     pub async fn create_mailbox(&mut self, remote_name: &str) -> Result<()> {
-        timed(self.session.create(remote_name)).await
+        timed_on(
+            &mut self.poisoned,
+            NETWORK_TIMEOUT,
+            self.session.create(remote_name),
+        )
+        .await
     }
 
     pub async fn append(&mut self, remote_name: &str, raw: &[u8]) -> Result<()> {
-        timed_within(
+        validate_mailbox_name(remote_name)?;
+        timed_on(
+            &mut self.poisoned,
             transfer_timeout(raw.len()),
             append_flagged(&mut self.session, remote_name, "\\Seen", raw),
         )
@@ -825,7 +944,9 @@ impl ImapConnection {
     }
 
     pub async fn append_draft(&mut self, remote_name: &str, raw: &[u8]) -> Result<()> {
-        timed_within(
+        validate_mailbox_name(remote_name)?;
+        timed_on(
+            &mut self.poisoned,
             transfer_timeout(raw.len()),
             append_flagged(&mut self.session, remote_name, "\\Seen \\Draft", raw),
         )
@@ -844,9 +965,10 @@ impl ImapConnection {
             host,
             capabilities,
             selected,
+            mut poisoned,
         } = self;
         let mut idle = session.idle();
-        timed(idle.init()).await?;
+        timed_on(&mut poisoned, NETWORK_TIMEOUT, idle.init()).await?;
         let response = {
             let (wait, stop) = idle.wait_with_timeout(timeout);
             let mut stop = Some(stop);
@@ -860,19 +982,23 @@ impl ImapConnection {
             }
         };
         let changed = matches!(response.map_err(map_error)?, IdleResponse::NewData(_));
-        let session = timed(idle.done()).await?;
+        let session = timed_on(&mut poisoned, NETWORK_TIMEOUT, idle.done()).await?;
         Ok((
             ImapConnection {
                 session,
                 host,
                 capabilities,
                 selected,
+                poisoned,
             },
             changed,
         ))
     }
 
     pub async fn logout(mut self) {
+        if self.poisoned {
+            return;
+        }
         let _ = tokio::time::timeout(Duration::from_secs(5), self.session.logout()).await;
     }
 }
@@ -886,6 +1012,7 @@ fn complete(mailbox: async_imap::types::Mailbox) -> Result<async_imap::types::Ma
 
 async fn select_complete<T>(
     session: &mut async_imap::Session<T>,
+    poisoned: &mut bool,
     remote_name: &str,
     condstore: bool,
 ) -> Result<async_imap::types::Mailbox>
@@ -893,15 +1020,16 @@ where
     T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
 {
     let mailbox = if condstore {
-        timed(session.select_condstore(remote_name)).await?
+        timed_on(poisoned, NETWORK_TIMEOUT, session.select_condstore(remote_name)).await?
     } else {
-        timed(session.select(remote_name)).await?
+        timed_on(poisoned, NETWORK_TIMEOUT, session.select(remote_name)).await?
     };
-    complete(mailbox)
+    complete(mailbox).inspect_err(|_| *poisoned = true)
 }
 
 async fn status_complete<T>(
     session: &mut async_imap::Session<T>,
+    poisoned: &mut bool,
     remote_name: &str,
     items: &str,
     selected: bool,
@@ -910,27 +1038,105 @@ where
     T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
 {
     if selected {
-        timed_within(NOOP_TIMEOUT, session.noop()).await?;
+        timed_on(poisoned, NOOP_TIMEOUT, session.noop()).await?;
     }
-    complete(timed(session.status(remote_name, items)).await?)
+    let mailbox = timed_on(poisoned, NETWORK_TIMEOUT, session.status(remote_name, items)).await?;
+    complete(mailbox).inspect_err(|_| *poisoned = true)
 }
 
 async fn search_complete<T>(
     session: &mut async_imap::Session<T>,
+    poisoned: &mut bool,
     query: String,
 ) -> Result<std::collections::HashSet<u32>>
 where
     T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
 {
-    let uids = timed(session.uid_search(query)).await?;
+    let uids = timed_on(poisoned, NETWORK_TIMEOUT, session.uid_search(query)).await?;
     if uids.is_empty() {
-        timed_within(NOOP_TIMEOUT, session.noop()).await?;
+        timed_on(poisoned, NOOP_TIMEOUT, session.noop()).await?;
     }
     Ok(uids)
 }
 
+async fn fetch_raw_on_session<T>(
+    session: &mut async_imap::Session<T>,
+    poisoned: &mut bool,
+    uid: u32,
+    max_bytes: usize,
+) -> Result<Vec<u8>>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
+{
+    let limit = max_bytes.saturating_add(1);
+    let query = format!("(UID BODY.PEEK[]<0.{limit}>)");
+    let fetches: Vec<Fetch> = timed_on(poisoned, NETWORK_TIMEOUT, async {
+        session
+            .uid_fetch(uid.to_string(), &query)
+            .await?
+            .try_collect()
+            .await
+    })
+    .await?;
+    let body = fetches
+        .iter()
+        .find_map(|fetch| fetch.body().map(<[u8]>::to_vec))
+        .ok_or(Error::NotFound)?;
+    if body.len() > max_bytes {
+        return Err(Error::Server(format!(
+            "message exceeds maximum size of {max_bytes} bytes"
+        )));
+    }
+    Ok(body)
+}
+
+async fn fetch_whole_texts_on_session<T>(
+    session: &mut async_imap::Session<T>,
+    poisoned: &mut bool,
+    summaries: &mut [FetchedSummary],
+    max_bytes: usize,
+) -> Result<()>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
+{
+    let small: Vec<u32> = summaries
+        .iter()
+        .filter(|summary| (summary.size as usize) <= max_bytes)
+        .map(|summary| summary.uid)
+        .collect();
+    if small.is_empty() {
+        return Ok(());
+    }
+    let set = uid_set(&small);
+    let query = format!("(UID BODY.PEEK[TEXT]<0.{max_bytes}>)");
+    let fetches: Vec<Fetch> = timed_on(poisoned, NETWORK_TIMEOUT, async {
+        session
+            .uid_fetch(&set, &query)
+            .await?
+            .try_collect()
+            .await
+    })
+    .await?;
+    let mut texts: std::collections::HashMap<u32, Vec<u8>> = fetches
+        .iter()
+        .filter_map(|fetch| {
+            let uid = fetch.uid?;
+            let mut text = fetch.text()?.to_vec();
+            text.truncate(max_bytes);
+            Some((uid, text))
+        })
+        .collect();
+    for summary in summaries {
+        if let Some(text) = texts.remove(&summary.uid) {
+            summary.text = text;
+        }
+    }
+    Ok(())
+}
+
 async fn delete_messages_on_session<T>(
     session: &mut async_imap::Session<T>,
+    poisoned: &mut bool,
     capabilities: &Capabilities,
     uids: &[u32],
 ) -> Result<()>
@@ -941,7 +1147,7 @@ where
         return Ok(());
     }
     let set = uid_set(uids);
-    timed(async {
+    timed_on(poisoned, NETWORK_TIMEOUT, async {
         session
             .uid_store(&set, "+FLAGS.SILENT (\\Deleted)")
             .await?
@@ -952,7 +1158,7 @@ where
     // Only expunge targeted UIDs when UIDPLUS is supported; never send a blind
     // mailbox-wide EXPUNGE that could permanently wipe unrelated \Deleted messages.
     if capabilities.uidplus {
-        timed(async {
+        timed_on(poisoned, NETWORK_TIMEOUT, async {
             session
                 .uid_expunge(&set)
                 .await?
@@ -1088,17 +1294,20 @@ fn add_to_summaries(
 }
 
 pub fn body_structure_has_attachment(structure: &BodyStructure<'_>) -> bool {
-    has_real_attachment(structure, false)
+    has_real_attachment(structure, false, 0)
 }
 
-fn has_real_attachment(structure: &BodyStructure<'_>, in_related: bool) -> bool {
+fn has_real_attachment(structure: &BodyStructure<'_>, in_related: bool, depth: usize) -> bool {
+    if depth > MAX_BODYSTRUCTURE_DEPTH {
+        return false;
+    }
     match structure {
         BodyStructure::Multipart { common, bodies, .. } => {
             let sub_in_related =
                 in_related || common.ty.subtype.eq_ignore_ascii_case("related");
             bodies
                 .iter()
-                .any(|child| has_real_attachment(child, sub_in_related))
+                .any(|child| has_real_attachment(child, sub_in_related, depth + 1))
         }
         BodyStructure::Text { common, other, .. } => {
             is_real_attachment_part(common, other, in_related, true)
@@ -1117,7 +1326,7 @@ fn has_real_attachment(structure: &BodyStructure<'_>, in_related: bool) -> bool 
                 .as_ref()
                 .is_some_and(|d| d.ty.eq_ignore_ascii_case("inline"));
             if is_inline {
-                has_real_attachment(body, in_related)
+                has_real_attachment(body, in_related, depth + 1)
             } else {
                 is_real_attachment_part(common, other, in_related, false)
             }
@@ -1196,7 +1405,64 @@ fn is_real_attachment_part(
     true
 }
 
+fn exceeds_paren_depth(raw: &[u8], max_depth: usize) -> bool {
+    let mut depth = 0usize;
+    let mut at = 0usize;
+    while let Some(&byte) = raw.get(at) {
+        match byte {
+            b'"' => {
+                at += 1;
+                while let Some(&q) = raw.get(at) {
+                    if q == b'\\' {
+                        at = at.saturating_add(2);
+                    } else if q == b'"' {
+                        at += 1;
+                        break;
+                    } else {
+                        at += 1;
+                    }
+                }
+            }
+            b'{' => {
+                if let Some(rel_close) = raw[at..].iter().position(|&b| b == b'}') {
+                    let close = at + rel_close;
+                    if let Ok(len_str) = std::str::from_utf8(&raw[at + 1..close])
+                        && let Ok(length) = len_str.trim_end_matches('+').parse::<usize>()
+                    {
+                        let Some(next) = close.checked_add(3).and_then(|s| s.checked_add(length))
+                        else {
+                            return true;
+                        };
+                        if next > raw.len() {
+                            return true;
+                        }
+                        at = next;
+                        continue;
+                    }
+                }
+                at += 1;
+            }
+            b'(' => {
+                depth += 1;
+                if depth > max_depth {
+                    return true;
+                }
+                at += 1;
+            }
+            b')' => {
+                depth = depth.saturating_sub(1);
+                at += 1;
+            }
+            _ => at += 1,
+        }
+    }
+    false
+}
+
 fn preview_in(raw: &[u8]) -> Option<String> {
+    if exceeds_paren_depth(raw, MAX_BODYSTRUCTURE_DEPTH) {
+        return None;
+    }
     let mut at = raw
         .windows(7)
         .position(|window| window.eq_ignore_ascii_case(b"FETCH ("))?
@@ -1262,12 +1528,15 @@ fn item_value(raw: &[u8], at: usize) -> Option<(Option<Vec<u8>>, usize)> {
             Some((Some(value.to_vec()), start + length))
         }
         b'(' => {
-            let mut depth = 0;
+            let mut depth = 0usize;
             let mut at = at;
             loop {
                 match *raw.get(at)? {
                     b'(' => {
                         depth += 1;
+                        if depth > MAX_BODYSTRUCTURE_DEPTH {
+                            return None;
+                        }
                         at += 1;
                     }
                     b')' => {
@@ -1309,6 +1578,12 @@ where
     use async_imap::error::Error as ImapError;
     use async_imap::imap_proto::{Response, Status};
 
+    if remote_name
+        .bytes()
+        .any(|b| matches!(b, b'\r' | b'\n' | b'\0'))
+    {
+        return Err(ImapError::Bad("invalid mailbox name".into()));
+    }
     let mailbox = format!(
         "\"{}\"",
         remote_name.replace('\\', "\\\\").replace('"', "\\\"")
@@ -1394,7 +1669,8 @@ mod regression_tests {
             uidplus,
             ..Capabilities::default()
         };
-        delete_messages_on_session(&mut session, &caps, &[10, 20])
+        let mut poisoned = false;
+        delete_messages_on_session(&mut session, &mut poisoned, &caps, &[10, 20])
             .await
             .unwrap();
         drop(session);
@@ -1473,5 +1749,195 @@ mod regression_tests {
         assert_eq!(summaries[0].size, 456);
         assert_eq!(summaries[1].uid, 1);
         assert_eq!(summaries[1].size, 789);
+    }
+
+    #[tokio::test]
+    async fn fetch_raw_uses_partial_fetch_and_rejects_oversize_message() {
+        let (client_stream, server_stream) = tokio::io::duplex(4096);
+        let server = tokio::spawn(async move {
+            let (read_half, mut write_half) = tokio::io::split(server_stream);
+            let mut reader = BufReader::new(read_half);
+            write_half.write_all(b"* OK ready\r\n").await.unwrap();
+            let mut commands = Vec::new();
+            let mut line = String::new();
+            while reader.read_line(&mut line).await.unwrap() > 0 {
+                let trimmed = line.trim().to_owned();
+                let tag = trimmed.split_whitespace().next().unwrap_or("A0").to_owned();
+                commands.push(trimmed.clone());
+                if trimmed.contains("UID FETCH 42") {
+                    // Return 11 bytes (> max_bytes = 10)
+                    write_half
+                        .write_all(
+                            format!(
+                                "* 1 FETCH (UID 42 BODY[]<0> {{11}}\r\n0123456789X)\r\n{tag} OK done\r\n"
+                            )
+                            .as_bytes(),
+                        )
+                        .await
+                        .unwrap();
+                } else {
+                    write_half
+                        .write_all(format!("{tag} OK done\r\n").as_bytes())
+                        .await
+                        .unwrap();
+                }
+                line.clear();
+            }
+            commands
+        });
+
+        let client = async_imap::Client::new(client_stream);
+        let mut session = client.login("user", "pass").await.unwrap();
+        let mut poisoned = false;
+        let err = fetch_raw_on_session(&mut session, &mut poisoned, 42, 10)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Server(ref m) if m.contains("maximum size")), "{err:?}");
+        assert!(!poisoned);
+        drop(session);
+        let commands = server.await.unwrap();
+        assert!(
+            commands
+                .iter()
+                .any(|c| c.contains("UID FETCH 42 (UID BODY.PEEK[]<0.11>)")),
+            "expected partial fetch command, got {commands:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn fetch_whole_texts_bounds_lying_rfc822_size() {
+        let (client_stream, server_stream) = tokio::io::duplex(4096);
+        let server = tokio::spawn(async move {
+            let (read_half, mut write_half) = tokio::io::split(server_stream);
+            let mut reader = BufReader::new(read_half);
+            write_half.write_all(b"* OK ready\r\n").await.unwrap();
+            let mut commands = Vec::new();
+            let mut line = String::new();
+            while reader.read_line(&mut line).await.unwrap() > 0 {
+                let trimmed = line.trim().to_owned();
+                let tag = trimmed.split_whitespace().next().unwrap_or("A0").to_owned();
+                commands.push(trimmed.clone());
+                if trimmed.contains("UID FETCH") {
+                    // Malicious server ignores <0.10> and sends 25 bytes despite RFC822.SIZE 5
+                    write_half
+                        .write_all(
+                            format!(
+                                "* 1 FETCH (UID 7 BODY[TEXT] {{25}}\r\nabcdefghijklmnopqrstuvwxy)\r\n{tag} OK done\r\n"
+                            )
+                            .as_bytes(),
+                        )
+                        .await
+                        .unwrap();
+                } else {
+                    write_half
+                        .write_all(format!("{tag} OK done\r\n").as_bytes())
+                        .await
+                        .unwrap();
+                }
+                line.clear();
+            }
+            commands
+        });
+
+        let client = async_imap::Client::new(client_stream);
+        let mut session = client.login("user", "pass").await.unwrap();
+        let mut poisoned = false;
+        let mut summaries = vec![FetchedSummary {
+            uid: 7,
+            flags: Flags::default(),
+            internal_date: None,
+            size: 5, // lying hint
+            header: Vec::new(),
+            text: Vec::new(),
+            preview: None,
+            has_attachment: None,
+        }];
+        fetch_whole_texts_on_session(&mut session, &mut poisoned, &mut summaries, 10)
+            .await
+            .unwrap();
+        assert_eq!(summaries[0].text, b"abcdefghij");
+        drop(session);
+        let commands = server.await.unwrap();
+        assert!(
+            commands
+                .iter()
+                .any(|c| c.contains("BODY.PEEK[TEXT]<0.10>")),
+            "expected bounded partial text fetch, got {commands:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn timed_on_poisons_on_timeout_and_blocks_reuse() {
+        let mut poisoned = false;
+        let res: Result<()> = timed_on(
+            &mut poisoned,
+            Duration::from_millis(10),
+            async {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                Ok(())
+            },
+        )
+        .await;
+        assert!(matches!(res, Err(Error::Network(ref m)) if m == "timed out"));
+        assert!(poisoned);
+
+        let mut executed = false;
+        let res2: Result<()> = timed_on(&mut poisoned, Duration::from_secs(1), async {
+            executed = true;
+            Ok(())
+        })
+        .await;
+        assert!(matches!(res2, Err(Error::Network(ref m)) if m == "connection poisoned"));
+        assert!(!executed, "poisoned connection must not execute further commands");
+    }
+
+    #[test]
+    fn imap_input_validators_reject_injection() {
+        assert!(validate_message_id("abc@example.com").is_ok());
+        assert!(validate_message_id("abc\r\nA2 LOGOUT").is_err());
+        assert!(validate_message_id("abc\ndef").is_err());
+        assert!(validate_message_id("abc\0def").is_err());
+        assert!(validate_message_id("<abc@example.com>").is_err());
+        assert!(validate_message_id(&"a".repeat(999)).is_err());
+
+        assert!(validate_mailbox_name("INBOX/Sub").is_ok());
+        assert!(validate_mailbox_name("INBOX\r\nLOGOUT").is_err());
+        assert!(validate_mailbox_name("INBOX\n").is_err());
+        assert!(validate_mailbox_name("INBOX\0").is_err());
+
+        assert!(validate_sequence_set("1:*").is_ok());
+        assert!(validate_sequence_set("1,3:5,42").is_ok());
+        assert!(validate_sequence_set("").is_err());
+        assert!(validate_sequence_set("1 2").is_err());
+        assert!(validate_sequence_set("1) (BODY[]").is_err());
+        assert!(validate_sequence_set("0:5").is_err());
+
+        assert!(validate_flag_token("\\Seen").is_ok());
+        assert!(validate_flag_token("$Forwarded").is_ok());
+        assert!(validate_flag_token("").is_err());
+        assert!(validate_flag_token("\\").is_err());
+        assert!(validate_flag_token("\\Seen) (BODY").is_err());
+        assert!(validate_flag_token("\\Seen\r\n").is_err());
+    }
+
+    #[test]
+    fn bodystructure_paren_depth_guard_blocks_deep_nesting() {
+        let deep = format!(
+            "* 1 FETCH (UID 1 BODYSTRUCTURE {} PREVIEW \"hi\")\r\n",
+            "(".repeat(MAX_BODYSTRUCTURE_DEPTH + 5) + &")".repeat(MAX_BODYSTRUCTURE_DEPTH + 5)
+        );
+        assert!(exceeds_paren_depth(deep.as_bytes(), MAX_BODYSTRUCTURE_DEPTH));
+        assert_eq!(preview_in(deep.as_bytes()), None);
+
+        // Parentheses inside quoted strings must not trigger false positive.
+        let quoted = format!(
+            "* 1 FETCH (UID 1 PREVIEW \"{}\")\r\n",
+            "(".repeat(MAX_BODYSTRUCTURE_DEPTH + 10)
+        );
+        assert!(!exceeds_paren_depth(
+            quoted.as_bytes(),
+            MAX_BODYSTRUCTURE_DEPTH
+        ));
+        assert!(preview_in(quoted.as_bytes()).is_some());
     }
 }

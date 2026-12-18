@@ -298,7 +298,7 @@ impl Worker {
     async fn take_connection(&mut self) -> Result<ImapConnection> {
         if let Some(mut connection) = self.connection.take() {
             let idle = now_millis() - self.connection_used_at > CONNECTION_CHECK_AFTER_MS;
-            if !idle || connection.noop().await.is_ok() {
+            if !connection.is_poisoned() && (!idle || connection.noop().await.is_ok()) {
                 return Ok(connection);
             }
         }
@@ -445,7 +445,7 @@ impl Worker {
         }
         .await;
         self.beat();
-        if !matches!(result, Err(Error::Network(_) | Error::Auth)) {
+        if !connection.is_poisoned() && !matches!(result, Err(Error::Network(_) | Error::Auth)) {
             self.keep_connection(connection);
         }
         result
@@ -687,14 +687,7 @@ impl Worker {
     ) -> Result<String> {
         let raw = self.fetch_raw(email_id).await?;
         let (filename, bytes) = mail_mime::attachment(&raw, index).ok_or(Error::NotFound)?;
-        let safe_name = crate::safe_file_name(&filename);
-        let target = directory
-            .join(format!("{email_id}-{index}"))
-            .join(safe_name);
-        let parent = target.parent().ok_or(Error::NotFound)?;
-        std::fs::create_dir_all(parent).map_err(|error| Error::Storage(error.to_string()))?;
-        std::fs::write(&target, bytes).map_err(|error| Error::Storage(error.to_string()))?;
-        Ok(target.to_string_lossy().into_owned())
+        crate::write_contained_file(&directory, &format!("{email_id}-{index}"), &filename, &bytes)
     }
 
     async fn save_source(&mut self, email_id: i64, directory: PathBuf) -> Result<String> {
@@ -710,13 +703,12 @@ impl Worker {
         } else {
             name
         };
-        let target = directory
-            .join(format!("{email_id}-source"))
-            .join(crate::safe_file_name(&format!("{filename}.txt")));
-        let parent = target.parent().ok_or(Error::NotFound)?;
-        std::fs::create_dir_all(parent).map_err(|error| Error::Storage(error.to_string()))?;
-        std::fs::write(&target, raw).map_err(|error| Error::Storage(error.to_string()))?;
-        Ok(target.to_string_lossy().into_owned())
+        crate::write_contained_file(
+            &directory,
+            &format!("{email_id}-source"),
+            &format!("{filename}.txt"),
+            &raw,
+        )
     }
 
     pub async fn drain_operations(&mut self) -> Result<Vec<i64>> {

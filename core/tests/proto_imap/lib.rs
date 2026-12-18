@@ -250,15 +250,20 @@ async fn scripted_session(
 #[tokio::test]
 async fn a_select_cut_off_by_the_server_is_a_lost_connection_not_an_empty_mailbox() {
     let mut session = scripted_session("* 147 EXISTS\r\n", true).await;
-    let result = select_complete(&mut session, "INBOX", false).await;
+    let mut poisoned = false;
+    let result = select_complete(&mut session, &mut poisoned, "INBOX", false).await;
     assert!(matches!(result, Err(Error::Network(_))), "{result:?}");
+    assert!(poisoned);
 }
 
 #[tokio::test]
 async fn a_complete_select_reports_its_uidvalidity() {
     let reply = "* 147 EXISTS\r\n* OK [UIDVALIDITY 1794294172] UIDs valid\r\n* OK [UIDNEXT 148] next\r\n{tag} OK [READ-WRITE] SELECT completed\r\n";
     let mut session = scripted_session(reply, false).await;
-    let mailbox = select_complete(&mut session, "INBOX", false).await.unwrap();
+    let mut poisoned = false;
+    let mailbox = select_complete(&mut session, &mut poisoned, "INBOX", false)
+        .await
+        .unwrap();
     assert_eq!(
         (mailbox.exists, mailbox.uid_validity),
         (147, Some(1_794_294_172))
@@ -297,8 +302,10 @@ async fn the_selected_mailbox_status_includes_mail_delivered_since_it_was_select
         .await
         .map_err(|(error, _)| error)
         .unwrap();
+    let mut poisoned = false;
     let mailbox = status_complete(
         &mut session,
+        &mut poisoned,
         "INBOX",
         "(MESSAGES UIDNEXT UIDVALIDITY)",
         true,
@@ -311,14 +318,17 @@ async fn the_selected_mailbox_status_includes_mail_delivered_since_it_was_select
 #[tokio::test]
 async fn a_search_cut_off_by_the_server_is_a_lost_connection_not_an_empty_result() {
     let mut session = scripted_session("", true).await;
-    let result = search_complete(&mut session, "SINCE 01-Oct-2026".into()).await;
+    let mut poisoned = false;
+    let result = search_complete(&mut session, &mut poisoned, "SINCE 01-Oct-2026".into()).await;
     assert!(matches!(result, Err(Error::Network(_))), "{result:?}");
+    assert!(poisoned);
 }
 
 #[tokio::test]
 async fn a_search_that_found_nothing_stays_empty() {
     let mut session = scripted_session("* SEARCH\r\n{tag} OK SEARCH completed\r\n", false).await;
-    let uids = search_complete(&mut session, "SINCE 01-Oct-2026".into())
+    let mut poisoned = false;
+    let uids = search_complete(&mut session, &mut poisoned, "SINCE 01-Oct-2026".into())
         .await
         .unwrap();
     assert!(uids.is_empty());

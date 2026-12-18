@@ -420,7 +420,7 @@ pub enum SyncStatus {
     Offline,
 }
 
-#[derive(Debug, Clone, uniffi::Enum)]
+#[derive(Clone, uniffi::Enum)]
 pub enum CoreEvent {
     MailboxesChanged {
         mailbox_ids: Vec<String>,
@@ -444,6 +444,44 @@ pub enum CoreEvent {
     NewMail {
         account_id: String,
     },
+}
+
+impl std::fmt::Debug for CoreEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MailboxesChanged { mailbox_ids } => f
+                .debug_struct("MailboxesChanged")
+                .field("mailbox_ids", mailbox_ids)
+                .finish(),
+            Self::AccountsChanged => write!(f, "AccountsChanged"),
+            Self::SyncState { account_id, status } => f
+                .debug_struct("SyncState")
+                .field("account_id", account_id)
+                .field("status", status)
+                .finish(),
+            Self::AuthRequired { account_id } => f
+                .debug_struct("AuthRequired")
+                .field("account_id", account_id)
+                .finish(),
+            Self::OpFailed {
+                account_id,
+                message,
+            } => f
+                .debug_struct("OpFailed")
+                .field("account_id", account_id)
+                .field("message", message)
+                .finish(),
+            Self::SecretChanged { account_id, .. } => f
+                .debug_struct("SecretChanged")
+                .field("account_id", account_id)
+                .field("secret", &"[REDACTED]")
+                .finish(),
+            Self::NewMail { account_id } => f
+                .debug_struct("NewMail")
+                .field("account_id", account_id)
+                .finish(),
+        }
+    }
 }
 
 #[uniffi::export(with_foreign)]
@@ -898,8 +936,12 @@ impl MailCore {
     }
 
     pub fn subscribe(&self, listener: Arc<dyn EventListener>) {
-        self.engine
-            .set_event_sink(Arc::new(move |event| listener.on_event(event.into())));
+        self.engine.set_event_sink(Arc::new(move |event| {
+            let core_event: CoreEvent = event.into();
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                listener.on_event(core_event);
+            }));
+        }));
     }
 
     pub async fn discover(&self, email: String) -> CoreResult<ServerConfig> {
@@ -1159,8 +1201,9 @@ impl MailCore {
         index: u32,
         directory: String,
     ) -> CoreResult<String> {
+        let directory = validated_directory(&directory)?;
         self.blocking(move |_| {
-            mail_sync::save_attachment_from_file(Path::new(&path), index, Path::new(&directory))
+            mail_sync::save_attachment_from_file(Path::new(&path), index, &directory)
         })
         .await
     }
@@ -1177,20 +1220,18 @@ impl MailCore {
         directory: String,
     ) -> CoreResult<String> {
         let email_id = parse_id(&email_id)?;
+        let directory = validated_directory(&directory)?;
         self.asynchronous(async move |engine| {
-            engine
-                .save_attachment(email_id, index, PathBuf::from(directory))
-                .await
+            engine.save_attachment(email_id, index, directory).await
         })
         .await
     }
 
     pub async fn save_source(&self, email_id: String, directory: String) -> CoreResult<String> {
         let email_id = parse_id(&email_id)?;
-        self.asynchronous(async move |engine| {
-            engine.save_source(email_id, PathBuf::from(directory)).await
-        })
-        .await
+        let directory = validated_directory(&directory)?;
+        self.asynchronous(async move |engine| engine.save_source(email_id, directory).await)
+            .await
     }
 
     pub async fn suggest_addresses(&self, query: String, limit: u32) -> CoreResult<Vec<Address>> {
@@ -1365,6 +1406,15 @@ impl MailCore {
     }
 }
 
+fn validated_directory(directory: &str) -> CoreResult<PathBuf> {
+    if directory.is_empty() || directory.contains('\0') {
+        return Err(CoreError::InvalidInput {
+            detail: "invalid target directory".into(),
+        });
+    }
+    Ok(PathBuf::from(directory))
+}
+
 impl From<mail_model::NewMessage> for NewMessage {
     fn from(message: mail_model::NewMessage) -> NewMessage {
         NewMessage {
@@ -1378,6 +1428,41 @@ impl From<mail_model::NewMessage> for NewMessage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn core_event_debug_redacts_secret_changed() {
+        let event = CoreEvent::SecretChanged {
+            account_id: "acct-1".into(),
+            secret: "super-secret-oauth-token-12345".into(),
+        };
+        let rendered = format!("{event:?}");
+        assert!(rendered.contains("acct-1"));
+        assert!(rendered.contains("[REDACTED]"));
+        assert!(!rendered.contains("super-secret-oauth-token-12345"));
+    }
+
+    #[test]
+    fn validated_directory_rejects_empty_and_nul() {
+        assert!(validated_directory("").is_err());
+        assert!(validated_directory("/tmp/foo\0bar").is_err());
+        assert!(validated_directory("/tmp/safe").is_ok());
+    }
+
+    #[test]
+    fn panicking_event_listener_is_contained_by_catch_unwind() {
+        struct PanickingListener;
+        impl EventListener for PanickingListener {
+            fn on_event(&self, _event: CoreEvent) {
+                panic!("foreign listener boom");
+            }
+        }
+
+        let listener: Arc<dyn EventListener> = Arc::new(PanickingListener);
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            listener.on_event(CoreEvent::AccountsChanged);
+        }));
+        assert!(result.is_err());
+    }
 
     #[test]
     fn open_cores_canonicalizes_paths_and_evicts_on_drop() {

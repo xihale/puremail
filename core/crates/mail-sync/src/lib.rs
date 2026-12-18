@@ -1409,16 +1409,68 @@ fn read_attachments(attachments: &[OutgoingAttachment]) -> Result<Vec<Attachment
 }
 
 pub(crate) fn safe_file_name(filename: &str) -> String {
-    filename
+    let basename = filename
+        .rsplit(['/', '\\'])
+        .find(|segment| !segment.is_empty())
+        .unwrap_or("");
+    let cleaned: String = basename
         .chars()
         .map(|character| {
-            if matches!(character, '/' | '\\' | '\0') {
+            if matches!(character, '/' | '\\' | '\0') || character.is_control() {
                 '_'
             } else {
                 character
             }
         })
-        .collect()
+        .take(200)
+        .collect();
+    let trimmed = cleaned.trim().trim_start_matches('.');
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        "file".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+pub(crate) fn write_contained_file(
+    directory: &Path,
+    subdir: &str,
+    filename: &str,
+    bytes: &[u8],
+) -> Result<String> {
+    if directory.as_os_str().is_empty() {
+        return Err(Error::InvalidInput("empty directory".into()));
+    }
+    std::fs::create_dir_all(directory).map_err(|error| Error::Storage(error.to_string()))?;
+    let canonical_dir =
+        std::fs::canonicalize(directory).map_err(|error| Error::Storage(error.to_string()))?;
+    let safe_subdir = safe_file_name(subdir);
+    let safe_name = safe_file_name(filename);
+    let parent = canonical_dir.join(&safe_subdir);
+    std::fs::create_dir_all(&parent).map_err(|error| Error::Storage(error.to_string()))?;
+    let canonical_parent =
+        std::fs::canonicalize(&parent).map_err(|error| Error::Storage(error.to_string()))?;
+    if !canonical_parent.starts_with(&canonical_dir) {
+        return Err(Error::InvalidInput(
+            "target path escapes directory".into(),
+        ));
+    }
+    let target = canonical_parent.join(&safe_name);
+    if target.parent() != Some(canonical_parent.as_path()) {
+        return Err(Error::InvalidInput(
+            "target filename escapes directory".into(),
+        ));
+    }
+    if std::fs::symlink_metadata(&target)
+        .map(|meta| meta.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err(Error::InvalidInput(
+            "refusing to overwrite symlink".into(),
+        ));
+    }
+    std::fs::write(&target, bytes).map_err(|error| Error::Storage(error.to_string()))?;
+    Ok(target.to_string_lossy().into_owned())
 }
 
 pub fn save_attachment_from_file(path: &Path, index: u32, directory: &Path) -> Result<String> {
@@ -1428,13 +1480,8 @@ pub fn save_attachment_from_file(path: &Path, index: u32, directory: &Path) -> R
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let target = directory
-        .join(format!("{}-{index}", safe_file_name(&stem)))
-        .join(safe_file_name(&filename));
-    let parent = target.parent().ok_or(Error::NotFound)?;
-    std::fs::create_dir_all(parent).map_err(|error| Error::Storage(error.to_string()))?;
-    std::fs::write(&target, bytes).map_err(|error| Error::Storage(error.to_string()))?;
-    Ok(target.to_string_lossy().into_owned())
+    let subdir = format!("{}-{index}", safe_file_name(&stem));
+    write_contained_file(directory, &subdir, &filename, &bytes)
 }
 
 pub fn read_message_file(path: &Path) -> Result<mail_model::SavedMessage> {
@@ -1459,3 +1506,50 @@ pub(crate) mod test_support;
 #[cfg(test)]
 #[path = "../../../tests/mail_sync/lib.rs"]
 mod tests;
+
+#[cfg(test)]
+mod security_tests {
+    use super::*;
+
+    #[test]
+    fn safe_file_name_sanitizes_traversal_and_control_chars() {
+        assert_eq!(safe_file_name("../../etc/passwd"), "passwd");
+        assert_eq!(safe_file_name("..\\..\\secret.txt"), "secret.txt");
+        assert_eq!(safe_file_name(".."), "file");
+        assert_eq!(safe_file_name("."), "file");
+        assert_eq!(safe_file_name(""), "file");
+        assert_eq!(safe_file_name("...hidden"), "hidden");
+        assert_eq!(safe_file_name("a/b/foo\r\nbar.txt"), "foo__bar.txt");
+    }
+
+    #[test]
+    fn write_contained_file_keeps_output_inside_canonical_directory() {
+        let base = std::env::temp_dir().join(format!(
+            "mail-sync-contained-{}-{}",
+            std::process::id(),
+            mail_model::now_millis()
+        ));
+        std::fs::create_dir_all(&base).unwrap();
+        let written = write_contained_file(&base, "42-0", "../../evil.txt", b"hello").unwrap();
+        let canonical_base = std::fs::canonicalize(&base).unwrap();
+        let written_path = std::fs::canonicalize(&written).unwrap();
+        assert!(written_path.starts_with(&canonical_base));
+        assert_eq!(written_path.file_name().unwrap(), "evil.txt");
+        assert_eq!(std::fs::read(&written_path).unwrap(), b"hello");
+
+        #[cfg(unix)]
+        {
+            let outside = base.join("outside.txt");
+            std::fs::write(&outside, b"original").unwrap();
+            let sub = canonical_base.join("43-0");
+            std::fs::create_dir_all(&sub).unwrap();
+            let link = sub.join("link.txt");
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            let err = write_contained_file(&base, "43-0", "link.txt", b"pwned").unwrap_err();
+            assert!(matches!(err, Error::InvalidInput(_)), "{err:?}");
+            assert_eq!(std::fs::read(&outside).unwrap(), b"original");
+        }
+
+        std::fs::remove_dir_all(&base).ok();
+    }
+}

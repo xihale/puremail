@@ -452,7 +452,7 @@ pub enum SyncStatus {
     Offline,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum CoreEvent {
     MailboxesChanged {
         mailbox_ids: Vec<i64>,
@@ -476,6 +476,44 @@ pub enum CoreEvent {
     NewMail {
         account_id: String,
     },
+}
+
+impl std::fmt::Debug for CoreEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MailboxesChanged { mailbox_ids } => f
+                .debug_struct("MailboxesChanged")
+                .field("mailbox_ids", mailbox_ids)
+                .finish(),
+            Self::AccountsChanged => write!(f, "AccountsChanged"),
+            Self::SyncState { account_id, status } => f
+                .debug_struct("SyncState")
+                .field("account_id", account_id)
+                .field("status", status)
+                .finish(),
+            Self::AuthRequired { account_id } => f
+                .debug_struct("AuthRequired")
+                .field("account_id", account_id)
+                .finish(),
+            Self::OpFailed {
+                account_id,
+                message,
+            } => f
+                .debug_struct("OpFailed")
+                .field("account_id", account_id)
+                .field("message", message)
+                .finish(),
+            Self::SecretChanged { account_id, .. } => f
+                .debug_struct("SecretChanged")
+                .field("account_id", account_id)
+                .field("secret", &"[REDACTED]")
+                .finish(),
+            Self::NewMail { account_id } => f
+                .debug_struct("NewMail")
+                .field("account_id", account_id)
+                .finish(),
+        }
+    }
 }
 
 pub fn now_millis() -> i64 {
