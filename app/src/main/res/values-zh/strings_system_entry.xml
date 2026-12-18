@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- App Shortcuts -->
+    <string name="shortcut_compose_short">写邮件</string>
+    <string name="shortcut_compose_long">撰写新邮件</string>
+    <string name="shortcut_search_short">搜索</string>
+    <string name="shortcut_search_long">搜索邮件</string>
+    <string name="shortcut_inbox_short">收件箱</string>
+    <string name="shortcut_inbox_long">打开收件箱</string>
+    <string name="shortcut_compose_account_long">使用 %1$s 写邮件</string>
+
+    <!-- Quick Settings Tile -->
+    <string name="qs_tile_sync_label">同步邮件</string>
+    <string name="qs_tile_syncing">正在同步…</string>
+    <string name="qs_tile_locked">已锁定</string>
+    <string name="qs_tile_all_caught_up">已全部阅读</string>
+    <string name="qs_tile_unread_count">%1$d 封未读</string>
+</resources>

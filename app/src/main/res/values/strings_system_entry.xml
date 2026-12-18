@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- App Shortcuts -->
+    <string name="shortcut_compose_short">Compose</string>
+    <string name="shortcut_compose_long">Compose new email</string>
+    <string name="shortcut_search_short">Search</string>
+    <string name="shortcut_search_long">Search emails</string>
+    <string name="shortcut_inbox_short">Inbox</string>
+    <string name="shortcut_inbox_long">Open Inbox</string>
+    <string name="shortcut_compose_account_long">Compose from %1$s</string>
+
+    <!-- Quick Settings Tile -->
+    <string name="qs_tile_sync_label">Sync Mail</string>
+    <string name="qs_tile_syncing">Syncing…</string>
+    <string name="qs_tile_locked">Locked</string>
+    <string name="qs_tile_all_caught_up">All caught up</string>
+    <string name="qs_tile_unread_count">%1$d unread</string>
+</resources>

@@ -156,6 +156,8 @@ sealed interface AppLaunchAction {
     data class OpenCompose(val params: ComposeInitialParams) : AppLaunchAction
     data class OpenThread(val threadId: String, val mailboxId: String) : AppLaunchAction
     data class OpenMessageFile(val filePath: String) : AppLaunchAction
+    data class OpenSearch(val mailboxId: String? = null) : AppLaunchAction
+    data object OpenInbox : AppLaunchAction
 }
 
 /**
@@ -221,20 +223,22 @@ fun PureMailNavGraph(
                 onActionConsumed()
             }
             is AppLaunchAction.OpenCompose -> {
-                pendingComposePrefill = action.params
-                navController.navigate(
-                    Route.Compose(
-                        mode = action.params.mode.name,
-                        accountId = action.params.accountId,
-                        replyToEmailId = action.params.replyToEmailId,
-                        threadId = action.params.threadId,
-                        mailboxId = action.params.mailboxId,
-                        mailtoUri = action.params.mailtoUri,
-                        prefillSubject = action.params.prefillSubject,
-                        prefillBody = action.params.prefillBody,
-                    ),
-                ) {
-                    launchSingleTop = true
+                if (mailRepository.accounts.value.isNotEmpty()) {
+                    pendingComposePrefill = action.params
+                    navController.navigate(
+                        Route.Compose(
+                            mode = action.params.mode.name,
+                            accountId = action.params.accountId,
+                            replyToEmailId = action.params.replyToEmailId,
+                            threadId = action.params.threadId,
+                            mailboxId = action.params.mailboxId,
+                            mailtoUri = action.params.mailtoUri,
+                            prefillSubject = action.params.prefillSubject,
+                            prefillBody = action.params.prefillBody,
+                        ),
+                    ) {
+                        launchSingleTop = true
+                    }
                 }
                 onActionConsumed()
             }
@@ -249,6 +253,25 @@ fun PureMailNavGraph(
             is AppLaunchAction.OpenMessageFile -> {
                 navController.navigate(Route.MessageFile(filePath = action.filePath)) {
                     launchSingleTop = true
+                }
+                onActionConsumed()
+            }
+            is AppLaunchAction.OpenSearch -> {
+                if (mailRepository.accounts.value.isNotEmpty()) {
+                    navController.navigate(Route.Search(mailboxId = action.mailboxId)) {
+                        launchSingleTop = true
+                    }
+                }
+                onActionConsumed()
+            }
+            AppLaunchAction.OpenInbox -> {
+                if (mailRepository.accounts.value.isNotEmpty()) {
+                    navController.navigate(Route.Mailbox) {
+                        popUpTo(navController.graph.startDestinationId) {
+                            inclusive = false
+                        }
+                        launchSingleTop = true
+                    }
                 }
                 onActionConsumed()
             }

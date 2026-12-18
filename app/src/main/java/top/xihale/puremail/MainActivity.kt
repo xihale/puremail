@@ -32,6 +32,7 @@ import top.xihale.puremail.navigation.AppLaunchAction
 import top.xihale.puremail.navigation.PureMailNavGraph
 import top.xihale.puremail.push.NotificationHelper
 import top.xihale.puremail.security.AppLockOverlay
+import top.xihale.puremail.system.PureMailShortcuts
 import top.xihale.puremail.theme.PureMailTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -212,6 +213,30 @@ class MainActivity : FragmentActivity() {
 
     private fun handleIncomingIntent(intent: Intent) {
         when (intent.action) {
+            PureMailShortcuts.ACTION_SHORTCUT_COMPOSE -> {
+                val accountId = intent.getStringExtra(PureMailShortcuts.EXTRA_ACCOUNT_ID)
+                    ?.takeIf { it.isNotBlank() }
+                val shortcutId = if (accountId != null) {
+                    PureMailShortcuts.dynamicShortcutIdForAccount(accountId)
+                } else {
+                    PureMailShortcuts.STATIC_SHORTCUT_COMPOSE_ID
+                }
+                PureMailShortcuts.reportShortcutUsed(this, shortcutId)
+                pendingAction.value = AppLaunchAction.OpenCompose(
+                    ComposeInitialParams(
+                        mode = ComposeMode.NEW,
+                        accountId = accountId,
+                    ),
+                )
+            }
+            PureMailShortcuts.ACTION_SHORTCUT_SEARCH -> {
+                PureMailShortcuts.reportShortcutUsed(this, PureMailShortcuts.STATIC_SHORTCUT_SEARCH_ID)
+                pendingAction.value = AppLaunchAction.OpenSearch()
+            }
+            PureMailShortcuts.ACTION_SHORTCUT_INBOX -> {
+                PureMailShortcuts.reportShortcutUsed(this, PureMailShortcuts.STATIC_SHORTCUT_INBOX_ID)
+                pendingAction.value = AppLaunchAction.OpenInbox
+            }
             NotificationHelper.ACTION_OPEN_THREAD -> {
                 val threadId = intent.getStringExtra(NotificationHelper.EXTRA_THREAD_ID) ?: return
                 val mailboxId = intent.getStringExtra(NotificationHelper.EXTRA_MAILBOX_ID) ?: return
