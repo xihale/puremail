@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -85,6 +85,7 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
+import top.xihale.puremail.ui.components.SettingsSubpageTopBar
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
 
@@ -180,29 +181,10 @@ fun PushRelaySettingsScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
+            SettingsSubpageTopBar(
+                title = stringResource(R.string.settings_push_relay_title),
+                onNavigateBack = onNavigateBack,
                 scrollBehavior = scrollBehavior,
-                title = {
-                    Text(
-                        text = stringResource(R.string.settings_push_relay_title),
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = (-0.5).sp,
-                        ),
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.settings_back),
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
     ) { innerPadding ->
@@ -210,8 +192,8 @@ fun PushRelaySettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
                 .imePadding()
-                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState()),
         ) {
             NotificationPermissionBanner()

@@ -1,8 +1,7 @@
 package top.xihale.puremail.feature.mailboxes
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -39,19 +38,20 @@ import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material.icons.outlined.WarningAmber
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
-import androidx.compose.material3.NavigationDrawerItem
-import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -78,6 +78,7 @@ import top.xihale.puremail.ui.components.providerIconResForHostOrEmail
  * per-account folder trees with color dots & unread badges, sync status pill,
  * and pinned Add Account / Settings actions.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MailboxesDrawerContent(
     accounts: List<Account>,
@@ -108,21 +109,23 @@ fun MailboxesDrawerContent(
     ModalDrawerSheet(
         modifier = modifier
             .fillMaxHeight()
-            .widthIn(min = 280.dp, max = 360.dp),
+            .widthIn(min = 280.dp, max = 336.dp),
         drawerShape = RoundedCornerShape(
             topStart = 0.dp,
             bottomStart = 0.dp,
-            topEnd = 28.dp,
-            bottomEnd = 28.dp,
+            topEnd = 24.dp,
+            bottomEnd = 24.dp,
         ),
-        drawerContainerColor = MaterialTheme.colorScheme.surface,
+        drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(modifier = Modifier.fillMaxHeight()) {
             DrawerHeader(
                 syncStates = syncStates,
                 modifier = Modifier.padding(
-                    horizontal = OpenMailboxSpacing.lg,
-                    vertical = OpenMailboxSpacing.lg,
+                    start = OpenMailboxSpacing.lg,
+                    end = OpenMailboxSpacing.lg,
+                    top = OpenMailboxSpacing.lg,
+                    bottom = OpenMailboxSpacing.md,
                 ),
             )
 
@@ -133,42 +136,39 @@ fun MailboxesDrawerContent(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 item(key = "unified_inbox", contentType = "unified_inbox") {
-                    NavigationDrawerItem(
-                        label = {
-                            Text(
-                                text = stringResource(R.string.drawer_unified_inbox),
-                                style = MaterialTheme.typography.labelLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        },
+                    DrawerRowItem(
+                        label = stringResource(R.string.drawer_unified_inbox),
+                        icon = Icons.Outlined.AllInbox,
                         selected = selectedScope is ThreadScope.Unified,
+                        unreadCount = unifiedUnreadCount,
                         onClick = { onSelectScope(ThreadScope.Unified) },
-                        icon = {
-                            Icon(
-                                imageVector = Icons.Outlined.AllInbox,
-                                contentDescription = null,
-                            )
-                        },
-                        badge = if (unifiedUnreadCount > 0) {
-                            { UnreadBadge(count = unifiedUnreadCount) }
-                        } else {
-                            null
-                        },
-                        shape = CircleShape,
-                        colors = drawerItemColors(),
-                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
                     )
                 }
 
                 item(key = "divider_top", contentType = "divider") {
-                    Spacer(modifier = Modifier.height(16.dp))
+                    EditorialHairline(
+                        modifier = Modifier.padding(
+                            horizontal = OpenMailboxSpacing.lg,
+                            vertical = OpenMailboxSpacing.sm,
+                        ),
+                    )
                 }
 
-                accounts.forEach { account ->
+                accounts.forEachIndexed { accountIndex, account ->
                     val isCollapsed = account.id in collapsedAccountIds
                     val needsAuth = account.id in authRequiredAccountIds
                     val accountMailboxes = mailboxesByAccount[account.id].orEmpty()
+
+                    if (accountIndex > 0) {
+                        item(key = "acc_divider_${account.id}", contentType = "divider") {
+                            EditorialHairline(
+                                modifier = Modifier.padding(
+                                    horizontal = OpenMailboxSpacing.lg,
+                                    vertical = OpenMailboxSpacing.sm,
+                                ),
+                            )
+                        }
+                    }
 
                     item(key = "acc_header_${account.id}", contentType = "account_header") {
                         AccountSectionHeader(
@@ -199,86 +199,48 @@ fun MailboxesDrawerContent(
                             val indentDp = (mailbox.depth.coerceIn(0, 3) * 16).dp
                             val isSelected = selectedScope is ThreadScope.Mailbox &&
                                 selectedScope.mailboxId == mailbox.id
-                            NavigationDrawerItem(
-                                label = {
-                                    Text(
-                                        text = mailbox.name,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
+                            DrawerRowItem(
+                                label = mailboxDisplayName(mailbox),
+                                icon = mailboxIconFor(mailbox.role),
                                 selected = isSelected,
+                                unreadCount = mailbox.unreadCount,
                                 onClick = {
                                     if (mailbox.selectable) {
                                         onSelectScope(ThreadScope.Mailbox(mailbox.id))
                                     }
                                 },
-                                icon = {
-                                    Icon(
-                                        imageVector = mailboxIconFor(mailbox.role),
-                                        contentDescription = null,
-                                    )
-                                },
-                                badge = if (mailbox.unreadCount > 0) {
-                                    { UnreadBadge(count = mailbox.unreadCount) }
-                                } else {
-                                    null
-                                },
-                                shape = CircleShape,
-                                colors = drawerItemColors(),
                                 modifier = Modifier
-                                    .padding(NavigationDrawerItemDefaults.ItemPadding)
-                                    .padding(start = indentDp),
+                                    .padding(start = indentDp)
+                                    .animateItem(
+                                        fadeInSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                                        placementSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                                        fadeOutSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                                    ),
                             )
                         }
                     }
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            EditorialHairline(
+                modifier = Modifier.padding(horizontal = OpenMailboxSpacing.lg),
+            )
 
             Column(
                 modifier = Modifier.padding(vertical = OpenMailboxSpacing.sm),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                NavigationDrawerItem(
-                    label = {
-                        Text(
-                            text = stringResource(R.string.drawer_add_account),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    },
+                DrawerRowItem(
+                    label = stringResource(R.string.drawer_add_account),
+                    icon = Icons.Outlined.Add,
                     selected = false,
                     onClick = onAddAccount,
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Outlined.Add,
-                            contentDescription = null,
-                        )
-                    },
-                    shape = CircleShape,
-                    colors = drawerItemColors(),
-                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
                 )
-                NavigationDrawerItem(
-                    label = {
-                        Text(
-                            text = stringResource(R.string.drawer_settings),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                    },
+                DrawerRowItem(
+                    label = stringResource(R.string.drawer_settings),
+                    icon = Icons.Outlined.Settings,
                     selected = false,
                     onClick = onOpenSettings,
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Outlined.Settings,
-                            contentDescription = null,
-                        )
-                    },
-                    shape = CircleShape,
-                    colors = drawerItemColors(),
-                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
                 )
             }
         }
@@ -319,7 +281,9 @@ private fun DrawerHeader(
                 color = MaterialTheme.colorScheme.onSurface,
             )
         }
-        SyncStatusPill(state = aggregateStatus)
+        if (aggregateStatus != AggregateSyncState.IDLE) {
+            SyncStatusPill(state = aggregateStatus)
+        }
     }
 }
 
@@ -406,6 +370,7 @@ private fun SyncStatusPill(state: AggregateSyncState) {
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AccountSectionHeader(
     account: Account,
@@ -416,6 +381,11 @@ private fun AccountSectionHeader(
     val providerIcon = remember(account.imap.host, account.email) {
         providerIconResForHostOrEmail(account.imap.host, account.email)
     }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (isCollapsed) 0f else 180f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "accountChevronRotation",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -431,14 +401,14 @@ private fun AccountSectionHeader(
                 iconRes = providerIcon,
                 size = 34.dp,
                 iconSize = 17.dp,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                 contentColor = MaterialTheme.colorScheme.onSurface,
             )
             Box(
                 modifier = Modifier
                     .size(9.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surface)
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
                     .padding(1.5.dp)
                     .clip(CircleShape)
                     .background(dotColor),
@@ -464,11 +434,12 @@ private fun AccountSectionHeader(
             }
         }
         Icon(
-            imageVector = if (isCollapsed) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess,
+            imageVector = Icons.Outlined.ExpandMore,
             contentDescription = stringResource(
                 if (isCollapsed) R.string.drawer_cd_expand_folders else R.string.drawer_cd_collapse_folders,
             ),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.rotate(chevronRotation),
         )
     }
 }
@@ -504,28 +475,101 @@ private fun ReconnectAccountBanner(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun UnreadBadge(count: Int) {
+private fun DrawerRowItem(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    unreadCount: Int = 0,
+) {
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "drawerItemBg",
+    )
+    val iconColor = if (selected) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val textColor = if (selected) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
+    val badgeColor = if (selected) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = containerColor,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = OpenMailboxSpacing.md)
+            .height(44.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconColor,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(modifier = Modifier.width(14.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                ),
+                color = textColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (unreadCount > 0) {
+                Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
+                UnreadBadge(count = unreadCount, color = badgeColor)
+            }
+        }
+    }
+}
+
+@Composable
+private fun UnreadBadge(count: Int, color: Color) {
     Text(
         text = if (count > 999) "999+" else count.toString(),
         style = MaterialTheme.typography.labelMedium.copy(
             fontWeight = FontWeight.SemiBold,
             fontFeatureSettings = "tnum",
         ),
+        color = color,
     )
 }
 
 @Composable
-private fun drawerItemColors() = NavigationDrawerItemDefaults.colors(
-    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-    selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-    selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
-    selectedBadgeColor = MaterialTheme.colorScheme.onPrimaryContainer,
-    unselectedContainerColor = MaterialTheme.colorScheme.surface,
-    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-    unselectedTextColor = MaterialTheme.colorScheme.onSurface,
-    unselectedBadgeColor = MaterialTheme.colorScheme.onSurfaceVariant,
-)
+private fun mailboxDisplayName(mailbox: Mailbox): String = when (mailbox.role) {
+    MailboxRole.INBOX -> stringResource(R.string.mailbox_role_inbox)
+    MailboxRole.DRAFTS -> stringResource(R.string.mailbox_role_drafts)
+    MailboxRole.SENT -> stringResource(R.string.mailbox_role_sent)
+    MailboxRole.ARCHIVE -> stringResource(R.string.mailbox_role_archive)
+    MailboxRole.TRASH -> stringResource(R.string.mailbox_role_trash)
+    MailboxRole.JUNK -> stringResource(R.string.mailbox_role_junk)
+    MailboxRole.FLAGGED -> stringResource(R.string.mailbox_role_flagged)
+    MailboxRole.ALL -> stringResource(R.string.mailbox_role_all)
+    null -> mailbox.name
+}
 
 private fun mailboxIconFor(role: MailboxRole?): ImageVector = when (role) {
     MailboxRole.INBOX -> Icons.Outlined.Inbox

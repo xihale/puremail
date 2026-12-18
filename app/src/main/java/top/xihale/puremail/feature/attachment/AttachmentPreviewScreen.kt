@@ -350,7 +350,6 @@ fun AttachmentPreviewScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .navigationBarsPadding()
                                         .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
                                     horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
                                 ) {

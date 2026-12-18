@@ -261,6 +261,14 @@
     <string name="drawer_cd_expand_folders">Expand folders</string>
     <string name="drawer_cd_collapse_folders">Collapse folders</string>
     <string name="drawer_reconnect_banner">Sign in required · Tap to reconnect</string>
+    <string name="mailbox_role_inbox">Inbox</string>
+    <string name="mailbox_role_drafts">Drafts</string>
+    <string name="mailbox_role_sent">Sent</string>
+    <string name="mailbox_role_archive">Archive</string>
+    <string name="mailbox_role_trash">Trash</string>
+    <string name="mailbox_role_junk">Spam</string>
+    <string name="mailbox_role_flagged">Starred</string>
+    <string name="mailbox_role_all">All Mail</string>
 
     <!-- Filters Sheet -->
     <string name="filter_title">Filter conversations</string>

@@ -48,6 +48,8 @@ import top.xihale.puremail.ui.components.PureMailSealBadge
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
+import top.xihale.puremail.ui.components.SectionSwitchItem
+import top.xihale.puremail.ui.components.SettingsSubpageTopBar
 
 /**
  * Accessibility settings: Reduce Motion (switches `MotionScheme.expressive()` to `standard()`)
@@ -75,21 +77,10 @@ fun AccessibilitySettingsScreen(
             .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
-            TopAppBar(
+            SettingsSubpageTopBar(
+                title = stringResource(R.string.settings_accessibility_title),
+                onNavigateBack = onNavigateBack,
                 scrollBehavior = scrollBehavior,
-                title = { Text(stringResource(R.string.settings_accessibility_title), style = MaterialTheme.typography.titleLarge) },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.settings_back),
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
     ) { innerPadding ->
@@ -97,7 +88,6 @@ fun AccessibilitySettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState()),
         ) {
             SectionHeader(stringResource(R.string.settings_accessibility_section_motion))
@@ -106,27 +96,19 @@ fun AccessibilitySettingsScreen(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
-                    0 -> SectionItem(
+                    0 -> SectionSwitchItem(
                         title = stringResource(R.string.settings_accessibility_reduce_motion_title),
                         subtitle = stringResource(R.string.settings_accessibility_reduce_motion_subtitle),
                         icon = Icons.Rounded.Animation,
-                        trailing = {
-                            Switch(
-                                checked = settings.reduceMotion,
-                                onCheckedChange = viewModel::setReduceMotion,
-                            )
-                        },
+                        checked = settings.reduceMotion,
+                        onCheckedChange = viewModel::setReduceMotion,
                     )
-                    else -> SectionItem(
+                    else -> SectionSwitchItem(
                         title = stringResource(R.string.settings_accessibility_haptics_title),
                         subtitle = stringResource(R.string.settings_accessibility_haptics_subtitle),
                         icon = Icons.Rounded.Vibration,
-                        trailing = {
-                            Switch(
-                                checked = settings.hapticsEnabled,
-                                onCheckedChange = viewModel::setHapticsEnabled,
-                            )
-                        },
+                        checked = settings.hapticsEnabled,
+                        onCheckedChange = viewModel::setHapticsEnabled,
                     )
                 }
             }
@@ -162,21 +144,10 @@ fun AboutSettingsScreen(
             .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
-            TopAppBar(
+            SettingsSubpageTopBar(
+                title = stringResource(R.string.settings_about_title),
+                onNavigateBack = onNavigateBack,
                 scrollBehavior = scrollBehavior,
-                title = { Text(stringResource(R.string.settings_about_title), style = MaterialTheme.typography.titleLarge) },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.settings_back),
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
     ) { innerPadding ->
@@ -184,7 +155,6 @@ fun AboutSettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -278,7 +248,6 @@ fun AboutSettingsScreen(
                 SectionItem(
                     title = name,
                     subtitle = detail,
-                    icon = Icons.Rounded.Code,
                 )
             }
 

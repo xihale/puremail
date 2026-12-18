@@ -7,6 +7,7 @@ import android.content.Context
 import android.os.Build
 import android.os.PersistableBundle
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -63,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -115,7 +117,16 @@ fun ThreadRow(
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
-    val dismissState = rememberSwipeToDismissBoxState()
+    val dismissState = rememberSwipeToDismissBoxState(
+        positionalThreshold = { totalDistance -> totalDistance * 0.25f },
+    )
+
+    val crossedThreshold = dismissState.targetValue != SwipeToDismissBoxValue.Settled
+    LaunchedEffect(crossedThreshold) {
+        if (crossedThreshold && hapticsEnabled) {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
 
     LaunchedEffect(dismissState.currentValue) {
         when (dismissState.currentValue) {
@@ -124,14 +135,14 @@ fun ThreadRow(
                     if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     onSwipeAction(swipeLeftAction)
                 }
-                dismissState.snapTo(SwipeToDismissBoxValue.Settled)
+                dismissState.reset()
             }
             SwipeToDismissBoxValue.StartToEnd -> {
                 if (swipeRightAction != SwipeAction.NONE) {
                     if (hapticsEnabled) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     onSwipeAction(swipeRightAction)
                 }
-                dismissState.snapTo(SwipeToDismissBoxValue.Settled)
+                dismissState.reset()
             }
             SwipeToDismissBoxValue.Settled -> Unit
         }
@@ -147,6 +158,7 @@ fun ThreadRow(
         backgroundContent = {
             SwipeBackground(
                 direction = dismissState.dismissDirection,
+                crossedThreshold = crossedThreshold,
                 startToEndAction = swipeRightAction,
                 endToStartAction = swipeLeftAction,
                 isUnread = thread.unreadCount > 0,
@@ -479,9 +491,11 @@ private fun ThreadRowContent(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SwipeBackground(
     direction: SwipeToDismissBoxValue,
+    crossedThreshold: Boolean,
     startToEndAction: SwipeAction,
     endToStartAction: SwipeAction,
     isUnread: Boolean,
@@ -497,6 +511,16 @@ private fun SwipeBackground(
     }
 
     val (bgColor, tintColor, icon) = swipeActionStyle(action, isUnread)
+    val animatedBg by animateColorAsState(
+        targetValue = if (crossedThreshold) bgColor else bgColor.copy(alpha = 0.45f),
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "swipeBg",
+    )
+    val iconScale by animateFloatAsState(
+        targetValue = if (crossedThreshold) 1.16f else 0.84f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "swipeIconScale",
+    )
     val alignment = when (direction) {
         SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
         else -> Alignment.CenterEnd
@@ -505,7 +529,7 @@ private fun SwipeBackground(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(bgColor)
+            .background(animatedBg)
             .padding(horizontal = OpenMailboxSpacing.xl),
         contentAlignment = alignment,
     ) {
@@ -513,7 +537,9 @@ private fun SwipeBackground(
             imageVector = icon,
             contentDescription = swipeActionContentDescription(action, isUnread),
             tint = tintColor,
-            modifier = Modifier.size(24.dp),
+            modifier = Modifier
+                .size(24.dp)
+                .scale(iconScale),
         )
     }
 }

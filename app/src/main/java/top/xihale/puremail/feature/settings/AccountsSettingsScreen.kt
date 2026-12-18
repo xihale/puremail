@@ -76,6 +76,7 @@ import top.xihale.puremail.ui.components.ProviderEmblemBadge
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
+import top.xihale.puremail.ui.components.SettingsSubpageTopBar
 import top.xihale.puremail.ui.components.providerIconResForHostOrEmail
 
 /**
@@ -105,21 +106,10 @@ fun AccountsSettingsScreen(
             .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
-            TopAppBar(
+            SettingsSubpageTopBar(
+                title = stringResource(R.string.settings_accounts_title),
+                onNavigateBack = onNavigateBack,
                 scrollBehavior = scrollBehavior,
-                title = { Text(stringResource(R.string.settings_accounts_title), style = MaterialTheme.typography.titleLarge) },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.settings_back),
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
     ) { innerPadding ->
@@ -127,7 +117,6 @@ fun AccountsSettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState()),
         ) {
             if (state.accounts.isEmpty()) {
@@ -292,27 +281,11 @@ fun AccountDetailSettingsScreen(
             .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
-            TopAppBar(
+            SettingsSubpageTopBar(
+                title = account?.displayName?.ifBlank { account.email }
+                    ?: stringResource(R.string.account_default_title),
+                onNavigateBack = onNavigateBack,
                 scrollBehavior = scrollBehavior,
-                title = {
-                    Text(
-                        text = account?.displayName?.ifBlank { account.email }
-                            ?: stringResource(R.string.account_default_title),
-                        style = MaterialTheme.typography.titleLarge,
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.settings_back),
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
     ) { innerPadding ->
@@ -339,7 +312,6 @@ fun AccountDetailSettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState()),
         ) {
             if (needsAuth) {

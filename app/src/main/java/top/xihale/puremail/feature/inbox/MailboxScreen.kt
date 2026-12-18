@@ -112,6 +112,7 @@ import top.xihale.puremail.feature.remind.RemindSheet
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
 import top.xihale.puremail.ui.components.AccountAvatar
+import top.xihale.puremail.ui.components.CategoryButtonGroup
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
@@ -228,6 +229,7 @@ fun MailboxScreen(
     ModalNavigationDrawer(
         drawerState = drawerState,
         gesturesEnabled = !uiState.isSelectionMode,
+        scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.6f),
         drawerContent = {
             MailboxesDrawerContent(
                 accounts = accounts,
@@ -326,7 +328,7 @@ fun MailboxScreen(
                 Column(modifier = Modifier.fillMaxSize()) {
                     if (showCategories) {
                         Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
-                        MailboxCategoryRow(
+                        CategoryButtonGroup(
                             selected = uiState.selectedCategory,
                             onSelect = viewModel::selectCategory,
                             unreadCategories = uiState.unreadCategories,
@@ -413,7 +415,13 @@ fun MailboxScreen(
                                         } else {
                                             null
                                         }
-                                        Column(modifier = Modifier.animateItem()) {
+                                        Column(
+                                            modifier = Modifier.animateItem(
+                                                fadeInSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                                                placementSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                                                fadeOutSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                                            ),
+                                        ) {
                                             ThreadRow(
                                                 thread = thread,
                                                 isSelected = isSelected,
@@ -472,7 +480,6 @@ fun MailboxScreen(
                         slideOutVertically(MaterialTheme.motionScheme.fastSpatialSpec()) { it },
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
                         .padding(bottom = OpenMailboxSpacing.lg),
                 ) {
                     val anyUnread = remember(uiState.threads, uiState.selectedThreadKeys) {
@@ -751,66 +758,6 @@ private fun ActiveFiltersBar(
             },
             shape = MaterialTheme.shapes.extraSmall,
         )
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun MailboxCategoryRow(
-    selected: Category,
-    onSelect: (Category) -> Unit,
-    unreadCategories: Set<Category>,
-    categories: List<Category> = Category.entries,
-) {
-    LazyRow(
-        modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = OpenMailboxSpacing.lg),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        itemsIndexed(
-            items = categories,
-            key = { _, category -> category.name },
-            contentType = { _, _ -> "category_chip" },
-        ) { index, category ->
-            val isSelected = category == selected
-            val hasUnread = category in unreadCategories && !isSelected
-            val shapes = when {
-                categories.size <= 1 -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                index == 0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                index == categories.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-            }
-
-            ToggleButton(
-                checked = isSelected,
-                onCheckedChange = { checked -> if (checked) onSelect(category) },
-                shapes = shapes,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                colors = ToggleButtonDefaults.colors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                ),
-            ) {
-                Text(
-                    text = category.displayLabel(),
-                    style = MaterialTheme.typography.labelLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (hasUnread) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
-                    )
-                }
-            }
-        }
     }
 }
 

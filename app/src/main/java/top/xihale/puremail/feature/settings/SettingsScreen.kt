@@ -126,7 +126,6 @@ fun SettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState()),
         ) {
             SectionHeader(stringResource(R.string.settings_section_mail))
@@ -142,6 +141,7 @@ fun SettingsScreen(
                         state.accounts.joinToString(", ") { it.email }
                     },
                     icon = Icons.Rounded.AccountCircle,
+                    showIconBadge = true,
                     badgeText = if (authIssuesCount > 0) {
                         stringResource(R.string.settings_accounts_reconnect_badge, authIssuesCount)
                     } else {
@@ -171,36 +171,40 @@ fun SettingsScreen(
                         title = stringResource(R.string.settings_appearance_title),
                         subtitle = appearanceSubtitle,
                         icon = Icons.Rounded.Palette,
+                        showIconBadge = true,
                         onClick = onOpenAppearance,
                     )
                     1 -> SectionItem(
                         title = stringResource(R.string.settings_reading_title),
                         subtitle = stringResource(R.string.settings_reading_subtitle),
                         icon = Icons.Rounded.MarkEmailRead,
+                        showIconBadge = true,
                         onClick = onOpenReading,
                     )
                     2 -> SectionItem(
                         title = stringResource(R.string.settings_notifications_title),
                         subtitle = notificationsSubtitle,
                         icon = Icons.Rounded.Notifications,
+                        showIconBadge = true,
                         onClick = onOpenNotifications,
                     )
                     else -> SectionItem(
-                        title = stringResource(R.string.settings_push_relay_title),
-                        subtitle = if (state.settings.pushRelayEnabled && state.settings.pushRelayUrl.isNotBlank()) {
-                            stringResource(R.string.settings_push_relay_subtitle_on, state.settings.pushRelayUrl)
+                        title = stringResource(R.string.settings_accessibility_title),
+                        subtitle = if (state.settings.reduceMotion) {
+                            stringResource(R.string.settings_accessibility_reduce_motion_on)
                         } else {
-                            stringResource(R.string.settings_push_relay_subtitle_off)
+                            stringResource(R.string.settings_accessibility_default_subtitle)
                         },
-                        icon = Icons.Rounded.CloudSync,
-                        onClick = onOpenPushRelay,
+                        icon = Icons.Rounded.AccessibilityNew,
+                        showIconBadge = true,
+                        onClick = onOpenAccessibility,
                     )
                 }
             }
 
             SectionHeader(stringResource(R.string.settings_section_system))
             SectionCard(
-                itemCount = 4,
+                itemCount = 3,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
@@ -214,28 +218,21 @@ fun SettingsScreen(
                             stringResource(R.string.settings_security_default_subtitle)
                         },
                         icon = Icons.Rounded.Lock,
+                        showIconBadge = true,
                         onClick = onOpenSecurity,
                     )
                     1 -> SectionItem(
                         title = stringResource(R.string.settings_backup_title),
                         subtitle = stringResource(R.string.settings_backup_subtitle),
                         icon = Icons.Rounded.Backup,
+                        showIconBadge = true,
                         onClick = onOpenBackup,
-                    )
-                    2 -> SectionItem(
-                        title = stringResource(R.string.settings_accessibility_title),
-                        subtitle = if (state.settings.reduceMotion) {
-                            stringResource(R.string.settings_accessibility_reduce_motion_on)
-                        } else {
-                            stringResource(R.string.settings_accessibility_default_subtitle)
-                        },
-                        icon = Icons.Rounded.AccessibilityNew,
-                        onClick = onOpenAccessibility,
                     )
                     else -> SectionItem(
                         title = stringResource(R.string.settings_about_title),
                         subtitle = stringResource(R.string.settings_about_version_license, BuildConfig.VERSION_NAME),
                         icon = Icons.Rounded.Info,
+                        showIconBadge = true,
                         onClick = onOpenAbout,
                     )
                 }

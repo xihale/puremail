@@ -61,6 +61,8 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
+import top.xihale.puremail.ui.components.SectionSwitchItem
+import top.xihale.puremail.ui.components.SettingsSubpageTopBar
 import kotlinx.coroutines.launch
 
 /**
@@ -114,29 +116,10 @@ fun SecuritySettingsScreen(
         containerColor = MaterialTheme.colorScheme.surface,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
-            TopAppBar(
+            SettingsSubpageTopBar(
+                title = stringResource(R.string.settings_security_title),
+                onNavigateBack = onNavigateBack,
                 scrollBehavior = scrollBehavior,
-                title = {
-                    Text(
-                        stringResource(R.string.settings_security_title),
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = (-0.5).sp,
-                        ),
-                    )
-                },
-                navigationIcon = {
-                    IconButton(onClick = onNavigateBack) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = stringResource(R.string.settings_back),
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
             )
         },
     ) { innerPadding ->
@@ -144,7 +127,6 @@ fun SecuritySettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState()),
         ) {
             SectionHeader(stringResource(R.string.security_section_app_lock))
@@ -199,11 +181,8 @@ fun SecuritySettingsScreen(
                         title = stringResource(R.string.security_auto_lock_timeout_title),
                         subtitle = lockTimeoutLabel(settings.appLockTimeoutSeconds),
                         icon = Icons.Rounded.Timer,
-                        onClick = if (settings.appLockEnabled) {
-                            { showTimeoutDialog = true }
-                        } else {
-                            null
-                        },
+                        enabled = settings.appLockEnabled,
+                        onClick = { showTimeoutDialog = true },
                     )
                 }
             }
@@ -213,16 +192,12 @@ fun SecuritySettingsScreen(
                 itemCount = 1,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) {
-                SectionItem(
+                SectionSwitchItem(
                     title = stringResource(R.string.security_hide_recents_title),
                     subtitle = stringResource(R.string.security_hide_recents_subtitle),
                     icon = Icons.Rounded.VisibilityOff,
-                    trailing = {
-                        Switch(
-                            checked = settings.hideAppInRecents,
-                            onCheckedChange = viewModel::setHideAppInRecents,
-                        )
-                    },
+                    checked = settings.hideAppInRecents,
+                    onCheckedChange = viewModel::setHideAppInRecents,
                 )
             }
 

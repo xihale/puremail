@@ -6,11 +6,10 @@
     android:viewportHeight="108">
 
     <!--
-        Ultra-minimalist 2-color Material Design 3 rounded envelope (50x38dp, r=8.5dp),
-        centered inside the 66dp adaptive safe zone.
-        Built from 2 clean flat geometric shapes (NO bottom fold/triangle):
-          - Upper V-flap:  #006497 (MD3 primary)
-          - Lower body:    #D2E9FF (MD3 light primaryContainer)
+        High-contrast 2-tone paper envelope (50x38dp, r=8.5dp) centered inside the 66dp adaptive
+        safe zone on #1858C7 Inbox Blue canvas:
+          - Upper V-flap:  #FFFFFF (6.44:1 WCAG AA contrast vs #1858C7)
+          - Lower body:    #D6E7FF (5.13:1 WCAG AA contrast vs #1858C7)
         Zero gradients, zero drop shadows; crisp negative-space V-seam matches
         ic_launcher_monochrome, ic_stat_puremail, and dynamic PureMailLogo 1:1.
     -->
@@ -19,12 +18,12 @@
 
         <!-- Upper V-flap -->
         <path
-            android:fillColor="#FF006497"
+            android:fillColor="#FFFFFFFF"
             android:pathData="M29,35 L79,35 L79,39.6 L56.6,53.4 Q54,55.0 51.4,53.4 L29,39.6 Z" />
 
         <!-- Lower body -->
         <path
-            android:fillColor="#FFD2E9FF"
+            android:fillColor="#FFD6E7FF"
             android:pathData="M29,43.2 L49.6,55.9 Q54,58.6 58.4,55.9 L79,43.2 L79,73 L29,73 Z" />
     </group>
 </vector>

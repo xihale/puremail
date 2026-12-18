@@ -18,19 +18,26 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
+import top.xihale.puremail.theme.OpenMailboxDarkColorScheme
+import top.xihale.puremail.theme.OpenMailboxLightColorScheme
+
+private val BrandIconBlue = Color(0xFF1858C7)
+private val BrandIconFlapWhite = Color(0xFFFFFFFF)
+private val BrandIconBodyIce = Color(0xFFD6E7FF)
 
 /**
- * Unified 2-color Material Design 3 dynamic-color brand mark for PureMail.
+ * Unified high-contrast 2-tone brand mark for PureMail.
  *
  * Draws the exact same 2-shape minimalist rounded envelope geometry as
- * `ic_launcher_foreground.xml` / `ic_launcher_monochrome.xml` (no bottom triangle),
- * dynamically tinted with [MaterialTheme.colorScheme] (`primary` V-flap + `primaryContainer` body)
- * so the in-app logo adapts to the user's Material You wallpaper palette and light/dark theme.
+ * `ic_launcher_foreground.xml` / `ic_launcher_monochrome.xml` (no bottom triangle) on a rich
+ * Inbox Blue tile (`#1858C7`) with crisp white paper tones (`#FFFFFF` flap: 6.44:1, `#D6E7FF`
+ * body: 5.13:1 WCAG AA contrast). When Material You Dynamic Color is enabled, derives a rich
+ * darkened tile from [MaterialTheme.colorScheme.primary] that guarantees >= 4.5:1 contrast.
  */
 @Composable
 fun PureMailLogo(
@@ -38,12 +45,9 @@ fun PureMailLogo(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(size * 0.28f),
     containerColor: Color = defaultPureMailLogoContainerColor(),
-    flapColor: Color = MaterialTheme.colorScheme.primary,
-    bodyColor: Color = MaterialTheme.colorScheme.primaryContainer,
-    border: BorderStroke? = BorderStroke(
-        width = 1.dp,
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-    ),
+    flapColor: Color = BrandIconFlapWhite,
+    bodyColor: Color = defaultPureMailLogoBodyColor(containerColor),
+    border: BorderStroke? = null,
     contentDescription: String? = null,
 ) {
     Surface(
@@ -109,10 +113,24 @@ fun PureMailLogo(
 
 @Composable
 private fun defaultPureMailLogoContainerColor(): Color {
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    return if (isDark) {
-        MaterialTheme.colorScheme.surfaceContainerHigh
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerLowest
+    val primary = MaterialTheme.colorScheme.primary
+    if (primary == OpenMailboxLightColorScheme.primary || primary == OpenMailboxDarkColorScheme.primary) {
+        return BrandIconBlue
     }
+    // Dynamic Color: ensure luminance <= 0.12 so white flap (>= 6.1:1) and tinted body (>= 4.5:1) pass WCAG AA.
+    var tile = primary
+    var steps = 0
+    while (tile.luminance() > 0.12f && steps < 8) {
+        tile = lerp(tile, Color.Black, 0.18f)
+        steps++
+    }
+    return tile
+}
+
+@Composable
+private fun defaultPureMailLogoBodyColor(containerColor: Color): Color {
+    if (containerColor == BrandIconBlue) {
+        return BrandIconBodyIce
+    }
+    return lerp(BrandIconFlapWhite, containerColor, 0.16f)
 }

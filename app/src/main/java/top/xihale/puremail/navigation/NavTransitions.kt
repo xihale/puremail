@@ -37,9 +37,9 @@ object NavTransitions {
     ): EnterTransition {
         if (reduceMotion) return reducedEnter()
         return slideInHorizontally(
-            animationSpec = motionScheme.defaultSpatialSpec(),
-            initialOffsetX = { fullWidth -> (fullWidth * 0.22f).toInt() },
-        ) + fadeIn(animationSpec = motionScheme.defaultEffectsSpec())
+            animationSpec = motionScheme.fastSpatialSpec(),
+            initialOffsetX = { fullWidth -> (fullWidth * 0.16f).toInt() },
+        ) + fadeIn(animationSpec = motionScheme.fastEffectsSpec())
     }
 
     fun sharedAxisXExit(
@@ -48,8 +48,8 @@ object NavTransitions {
     ): ExitTransition {
         if (reduceMotion) return reducedExit()
         return slideOutHorizontally(
-            animationSpec = motionScheme.defaultSpatialSpec(),
-            targetOffsetX = { fullWidth -> -(fullWidth * 0.08f).toInt() },
+            animationSpec = motionScheme.fastSpatialSpec(),
+            targetOffsetX = { fullWidth -> -(fullWidth * 0.06f).toInt() },
         ) + fadeOut(animationSpec = motionScheme.fastEffectsSpec())
     }
 
@@ -59,9 +59,9 @@ object NavTransitions {
     ): EnterTransition {
         if (reduceMotion) return reducedEnter()
         return slideInHorizontally(
-            animationSpec = motionScheme.defaultSpatialSpec(),
-            initialOffsetX = { fullWidth -> -(fullWidth * 0.08f).toInt() },
-        ) + fadeIn(animationSpec = motionScheme.defaultEffectsSpec())
+            animationSpec = motionScheme.fastSpatialSpec(),
+            initialOffsetX = { fullWidth -> -(fullWidth * 0.06f).toInt() },
+        ) + fadeIn(animationSpec = motionScheme.fastEffectsSpec())
     }
 
     fun sharedAxisXPopExit(
@@ -70,8 +70,8 @@ object NavTransitions {
     ): ExitTransition {
         if (reduceMotion) return reducedExit()
         return slideOutHorizontally(
-            animationSpec = motionScheme.defaultSpatialSpec(),
-            targetOffsetX = { fullWidth -> (fullWidth * 0.22f).toInt() },
+            animationSpec = motionScheme.fastSpatialSpec(),
+            targetOffsetX = { fullWidth -> (fullWidth * 0.16f).toInt() },
         ) + fadeOut(animationSpec = motionScheme.fastEffectsSpec())
     }
 
@@ -83,12 +83,12 @@ object NavTransitions {
     ): EnterTransition {
         if (reduceMotion) return reducedEnter()
         return slideInVertically(
-            animationSpec = motionScheme.defaultSpatialSpec(),
-            initialOffsetY = { fullHeight -> (fullHeight * 0.14f).toInt() },
+            animationSpec = motionScheme.fastSpatialSpec(),
+            initialOffsetY = { fullHeight -> (fullHeight * 0.10f).toInt() },
         ) + scaleIn(
             animationSpec = motionScheme.fastSpatialSpec(),
-            initialScale = 0.96f,
-        ) + fadeIn(animationSpec = motionScheme.defaultEffectsSpec())
+            initialScale = 0.97f,
+        ) + fadeIn(animationSpec = motionScheme.fastEffectsSpec())
     }
 
     fun modalRisePopExit(
@@ -97,11 +97,11 @@ object NavTransitions {
     ): ExitTransition {
         if (reduceMotion) return reducedExit()
         return slideOutVertically(
-            animationSpec = motionScheme.defaultSpatialSpec(),
-            targetOffsetY = { fullHeight -> (fullHeight * 0.14f).toInt() },
+            animationSpec = motionScheme.fastSpatialSpec(),
+            targetOffsetY = { fullHeight -> (fullHeight * 0.10f).toInt() },
         ) + scaleOut(
             animationSpec = motionScheme.fastSpatialSpec(),
-            targetScale = 0.96f,
+            targetScale = 0.97f,
         ) + fadeOut(animationSpec = motionScheme.fastEffectsSpec())
     }
 
