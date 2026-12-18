@@ -63,3 +63,8 @@
 -keep class * extends androidx.work.ListenableWorker {
     public <init>(android.content.Context, androidx.work.WorkerParameters);
 }
+
+# --- Jetpack Glance ActionCallback (reflection-instantiated via zero-arg <init>()) ---
+-keep class * implements androidx.glance.appwidget.action.ActionCallback {
+    public <init>();
+}

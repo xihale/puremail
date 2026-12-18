@@ -19,6 +19,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import top.xihale.puremail.PureMailApp
 import top.xihale.puremail.core.NewMessage
+import top.xihale.puremail.widget.PureMailWidgetUpdater
 import java.util.concurrent.TimeUnit
 
 /**
@@ -69,6 +70,7 @@ class SyncWorker(
                     }
                 }
                 container.mailRepository.surfaceDueReminders()
+                PureMailWidgetUpdater.requestUpdate(applicationContext)
                 Result.success()
             }.getOrElse { err ->
                 Log.w(TAG, "work=${id} failed (${err::class.simpleName}), scheduling retry")

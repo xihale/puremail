@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_inbox_label">PureMail 收件箱</string>
+    <string name="widget_inbox_description">一眼浏览未读邮件、快速打开最近会话或一键撰写邮件。</string>
+    <string name="widget_inbox_title">收件箱</string>
+    <string name="widget_unread_count_badge">%1$d 封未读</string>
+    <string name="widget_unread_zero">全部已读</string>
+    <string name="widget_action_compose">写邮件</string>
+    <string name="widget_action_refresh">刷新收件箱</string>
+    <string name="widget_locked_title">PureMail 已锁定</string>
+    <string name="widget_locked_subtitle">轻触解锁</string>
+    <string name="widget_empty_title">收件箱很安静</string>
+    <string name="widget_empty_subtitle">暂无最近邮件</string>
+    <string name="widget_no_accounts_title">添加邮箱账户</string>
+    <string name="widget_no_accounts_subtitle">轻触设置 PureMail</string>
+    <string name="widget_no_subject">（无主题）</string>
+    <string name="widget_unknown_sender">未知发件人</string>
+    <string name="widget_error_fallback">无法加载 PureMail 小组件</string>
+    <string name="widget_time_yesterday">昨天</string>
+</resources>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_inbox_label">PureMail Inbox</string>
+    <string name="widget_inbox_description">Glance at unread mail, open recent threads, or compose in one tap.</string>
+    <string name="widget_inbox_title">Inbox</string>
+    <string name="widget_unread_count_badge">%1$d unread</string>
+    <string name="widget_unread_zero">All caught up</string>
+    <string name="widget_action_compose">Compose</string>
+    <string name="widget_action_refresh">Refresh inbox</string>
+    <string name="widget_locked_title">PureMail Locked</string>
+    <string name="widget_locked_subtitle">Tap to unlock</string>
+    <string name="widget_empty_title">Inbox is quiet</string>
+    <string name="widget_empty_subtitle">No recent messages to show</string>
+    <string name="widget_no_accounts_title">Add an email account</string>
+    <string name="widget_no_accounts_subtitle">Tap to set up PureMail</string>
+    <string name="widget_no_subject">(No subject)</string>
+    <string name="widget_unknown_sender">Unknown sender</string>
+    <string name="widget_error_fallback">Unable to load PureMail widget</string>
+    <string name="widget_time_yesterday">Yesterday</string>
+</resources>
