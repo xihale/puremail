@@ -16,9 +16,10 @@ import (
 )
 
 var (
-	cgnatPrefix    = netip.MustParsePrefix("100.64.0.0/10")
-	ipv4Reserved   = netip.MustParsePrefix("240.0.0.0/4")
-	ErrBlockedHost = errors.New("target host or IP is not allowed")
+	cgnatPrefix      = netip.MustParsePrefix("100.64.0.0/10")
+	ipv4Reserved     = netip.MustParsePrefix("240.0.0.0/4")
+	ErrBlockedHost   = errors.New("target host or IP is not allowed")
+	defaultNetDialer = &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 )
 
 // AllowPrivateTargets reports whether SSRF private/loopback IP blocking is explicitly bypassed
@@ -129,7 +130,7 @@ type SafeDialer struct {
 func (d SafeDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	dialer := d.Dialer
 	if dialer == nil {
-		dialer = &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+		dialer = defaultNetDialer
 	}
 
 	host, port, err := net.SplitHostPort(addr)
@@ -177,16 +178,27 @@ func (d SafeDialer) DialContext(ctx context.Context, network, addr string) (net.
 
 	ordered := ips
 	if d.PreferIPv4 && len(ips) > 1 {
-		v4 := make([]netip.Addr, 0, len(ips))
-		v6 := make([]netip.Addr, 0, len(ips))
+		hasV4, hasV6 := false, false
 		for _, ip := range ips {
 			if ip.Is4() {
-				v4 = append(v4, ip)
+				hasV4 = true
 			} else {
-				v6 = append(v6, ip)
+				hasV6 = true
 			}
 		}
-		ordered = append(v4, v6...)
+		if hasV4 && hasV6 {
+			ordered = make([]netip.Addr, 0, len(ips))
+			for _, ip := range ips {
+				if ip.Is4() {
+					ordered = append(ordered, ip)
+				}
+			}
+			for _, ip := range ips {
+				if !ip.Is4() {
+					ordered = append(ordered, ip)
+				}
+			}
+		}
 	}
 
 	var lastErr error

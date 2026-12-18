@@ -74,9 +74,11 @@ func TestMailboxStateTracksAcrossReconnects(t *testing.T) {
 
 type trackingWatcher struct {
 	active atomic.Int32
+	starts atomic.Int32
 }
 
 func (w *trackingWatcher) Watch(ctx context.Context, _ AccountSpec, _ WakeupHandler) error {
+	w.starts.Add(1)
 	w.active.Add(1)
 	defer w.active.Add(-1)
 	<-ctx.Done()
@@ -121,5 +123,50 @@ func TestManagerSyncUserCancelsDuplicateAccountID(t *testing.T) {
 	}
 	if got := tw.active.Load(); got != 0 {
 		t.Fatalf("expected 0 running watcher goroutines after StopUser, got %d", got)
+	}
+}
+
+func TestManagerSyncUserKeepsUnchangedWatchers(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	tw := &trackingWatcher{}
+	mgr := NewManager(tw)
+
+	specA := AccountSpec{AccountID: "acc-a", Host: "imap.a.example", Port: 993, Username: "a", Password: "pw1"}
+	specB := AccountSpec{AccountID: "acc-b", Host: "imap.b.example", Port: 993, Username: "b", Password: "pw1"}
+
+	mgr.SyncUser(ctx, "alice", []AccountSpec{specA, specB}, nil)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && tw.active.Load() != 2 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := tw.starts.Load(); got != 2 {
+		t.Fatalf("expected 2 initial starts, got %d", got)
+	}
+
+	// Re-syncing identical accounts must not restart existing watchers.
+	mgr.SyncUser(ctx, "alice", []AccountSpec{specA, specB}, nil)
+	time.Sleep(20 * time.Millisecond)
+	if got := tw.starts.Load(); got != 2 {
+		t.Fatalf("expected unchanged watchers to stay alive (starts=2), got %d", got)
+	}
+	if got := tw.active.Load(); got != 2 {
+		t.Fatalf("expected 2 active watchers, got %d", got)
+	}
+
+	// Modifying specB restarts only specB; specA stays alive.
+	specBUpdated := specB
+	specBUpdated.Password = "pw2"
+	mgr.SyncUser(ctx, "alice", []AccountSpec{specA, specBUpdated}, nil)
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && (tw.starts.Load() != 3 || tw.active.Load() != 2) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := tw.starts.Load(); got != 3 {
+		t.Fatalf("expected only modified account to restart (starts=3), got %d", got)
+	}
+	if got := tw.active.Load(); got != 2 {
+		t.Fatalf("expected 2 active watchers after update, got %d", got)
 	}
 }

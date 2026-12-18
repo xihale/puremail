@@ -4,6 +4,7 @@ package relay
 import (
 	"context"
 	"encoding/json"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -80,5 +81,55 @@ func TestUnifiedPushProviderDisablesRedirects(t *testing.T) {
 	}
 	if targetHit.Load() {
 		t.Fatal("redirect target must never be contacted")
+	}
+}
+
+func TestUnifiedPushProviderReusesKeepAliveConnection(t *testing.T) {
+	t.Setenv("ALLOW_PRIVATE_TARGETS", "1")
+
+	var newConns atomic.Int32
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		// Non-empty response body (like ntfy) must be drained for HTTP/1.1 connection reuse.
+		_, _ = w.Write([]byte(`{"id":"msg-123","event":"message","topic":"up-test"}`))
+	}))
+	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			newConns.Add(1)
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+
+	p := NewUnifiedPushProvider()
+	for i := 0; i < 5; i++ {
+		if err := p.Send(context.Background(), srv.URL, WakeupPayload{AccountID: "acc-1", UID: uint32(i + 1)}); err != nil {
+			t.Fatalf("Send #%d failed: %v", i, err)
+		}
+	}
+	if got := newConns.Load(); got != 1 {
+		t.Fatalf("expected HTTP keep-alive connection reuse (1 TCP conn), got %d new conns", got)
+	}
+}
+
+func BenchmarkUnifiedPushProviderSend(b *testing.B) {
+	b.Setenv("ALLOW_PRIVATE_TARGETS", "1")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer srv.Close()
+
+	p := NewUnifiedPushProvider()
+	payload := WakeupPayload{AccountID: "acc-1", Mailbox: "INBOX", UID: 42, Timestamp: 1765900000}
+	ctx := context.Background()
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := p.Send(ctx, srv.URL, payload); err != nil {
+			b.Fatalf("Send: %v", err)
+		}
 	}
 }

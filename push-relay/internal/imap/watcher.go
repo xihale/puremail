@@ -31,6 +31,15 @@ const (
 	pollCmdTimeout      = 15 * time.Second
 	initialBackoff      = 2 * time.Second
 	maxBackoff          = 60 * time.Second
+	maxConcurrentWakeup = 4
+)
+
+var (
+	imapNetDialer = &net.Dialer{
+		Timeout:   dialTimeout,
+		KeepAlive: 30 * time.Second,
+	}
+	imapTLSSessionCache = tls.NewLRUClientSessionCache(128)
 )
 
 // mailboxState tracks the observed INBOX high-water marks across IDLE refreshes and reconnects.
@@ -158,17 +167,13 @@ func (w IDLEWatcher) Watch(ctx context.Context, spec AccountSpec, onWakeup Wakeu
 }
 
 func dialIPv4Preferred(ctx context.Context, addr string) (net.Conn, error) {
-	dialer := &net.Dialer{
-		Timeout:   dialTimeout,
-		KeepAlive: 30 * time.Second,
-	}
 	dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
 
 	// Prefer IPv4 first to avoid stalled IPv6 routes on some VPSes (e.g. imap.qq.com AAAA),
 	// while enforcing SSRF IP checks at dial time after DNS resolution.
 	safe := netutil.SafeDialer{
-		Dialer:     dialer,
+		Dialer:     imapNetDialer,
 		PreferIPv4: true,
 	}
 	return safe.DialContext(dialCtx, "tcp", addr)
@@ -225,12 +230,13 @@ func (w IDLEWatcher) runSession(
 	updates := make(chan uint32, 16)
 
 	tlsCfg := &tls.Config{
-		ServerName: spec.Host,
-		MinVersion: tls.VersionTLS12,
+		ServerName:         spec.Host,
+		MinVersion:         tls.VersionTLS12,
+		ClientSessionCache: imapTLSSessionCache,
 	}
 	options := &imapclient.Options{
 		TLSConfig:   tlsCfg,
-		Dialer:      &net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second},
+		Dialer:      imapNetDialer,
 		DebugWriter: w.resolveDebugWriter(),
 		UnilateralDataHandler: &imapclient.UnilateralDataHandler{
 			Mailbox: func(data *imapclient.UnilateralDataMailbox) {
@@ -342,7 +348,14 @@ func (w IDLEWatcher) runSession(
 		return false, fmt.Errorf("select %s: %w", mailbox, err)
 	}
 
+	wakeupSem := make(chan struct{}, maxConcurrentWakeup)
 	fireWakeup := func(uid uint32) {
+		select {
+		case wakeupSem <- struct{}{}:
+		default:
+			// Delivery workers for this account are saturated; coalesce burst wakeup.
+			return
+		}
 		payload := relay.WakeupPayload{
 			AccountID: spec.AccountID,
 			Mailbox:   mailbox,
@@ -350,6 +363,7 @@ func (w IDLEWatcher) runSession(
 			Timestamp: time.Now().Unix(),
 		}
 		go func(p relay.WakeupPayload) {
+			defer func() { <-wakeupSem }()
 			wakeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 			defer cancel()
 			if err := onWakeup(wakeCtx, p); err != nil {
@@ -554,12 +568,17 @@ func (w IDLEWatcher) runPollLoop(
 	}
 }
 
+type watcherEntry struct {
+	spec   AccountSpec
+	cancel context.CancelFunc
+}
+
 // Manager coordinates per-user IMAP watcher goroutines.
 type Manager struct {
 	watcher AccountWatcher
 
-	mu       sync.Mutex
-	watchers map[string]map[string]context.CancelFunc // userID -> accountID -> cancel
+	mu       sync.RWMutex
+	watchers map[string]map[string]watcherEntry // userID -> accountID -> entry
 }
 
 // NewManager creates a Manager backed by watcher (defaults to IDLEWatcher).
@@ -569,73 +588,107 @@ func NewManager(watcher AccountWatcher) *Manager {
 	}
 	return &Manager{
 		watcher:  watcher,
-		watchers: make(map[string]map[string]context.CancelFunc),
+		watchers: make(map[string]map[string]watcherEntry),
 	}
 }
 
-// SyncUser replaces all active watchers for userID with accounts.
+// SyncUser reconciles active watchers for userID with accounts.
+// Unchanged AccountSpec entries keep their existing live IMAP session; only removed
+// or modified accounts are restarted.
 func (m *Manager) SyncUser(parentCtx context.Context, userID string, accounts []AccountSpec, onWakeup WakeupHandler) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if existing, ok := m.watchers[userID]; ok {
-		for _, cancel := range existing {
-			cancel()
-		}
-		delete(m.watchers, userID)
-	}
-
-	if len(accounts) == 0 {
-		return
-	}
-
-	userMap := make(map[string]context.CancelFunc, len(accounts))
+	desired := make(map[string]AccountSpec, len(accounts))
 	for _, spec := range accounts {
 		if strings.TrimSpace(spec.AccountID) == "" || strings.TrimSpace(spec.Host) == "" {
 			continue
 		}
-		if prevCancel, dup := userMap[spec.AccountID]; dup {
-			prevCancel()
+		desired[spec.AccountID] = spec
+	}
+
+	var toCancel []context.CancelFunc
+
+	m.mu.Lock()
+	existing := m.watchers[userID]
+	if len(desired) == 0 {
+		for _, entry := range existing {
+			toCancel = append(toCancel, entry.cancel)
+		}
+		delete(m.watchers, userID)
+		m.mu.Unlock()
+		for _, cancel := range toCancel {
+			cancel()
+		}
+		return
+	}
+
+	userMap := make(map[string]watcherEntry, len(desired))
+	for accID, entry := range existing {
+		newSpec, stillWanted := desired[accID]
+		if stillWanted && newSpec == entry.spec {
+			userMap[accID] = entry
+		} else {
+			toCancel = append(toCancel, entry.cancel)
+		}
+	}
+
+	for accID, spec := range desired {
+		if _, kept := userMap[accID]; kept {
+			continue
 		}
 		ctx, cancel := context.WithCancel(parentCtx)
-		userMap[spec.AccountID] = cancel
+		userMap[accID] = watcherEntry{spec: spec, cancel: cancel}
 		specCopy := spec
 		go func() {
 			_ = m.watcher.Watch(ctx, specCopy, onWakeup)
 		}()
 	}
-	if len(userMap) > 0 {
-		m.watchers[userID] = userMap
+
+	m.watchers[userID] = userMap
+	m.mu.Unlock()
+
+	for _, cancel := range toCancel {
+		cancel()
 	}
 }
 
 // StopUser cancels all watchers for userID.
 func (m *Manager) StopUser(userID string) {
+	var toCancel []context.CancelFunc
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if existing, ok := m.watchers[userID]; ok {
-		for _, cancel := range existing {
-			cancel()
+		toCancel = make([]context.CancelFunc, 0, len(existing))
+		for _, entry := range existing {
+			toCancel = append(toCancel, entry.cancel)
 		}
 		delete(m.watchers, userID)
+	}
+	m.mu.Unlock()
+
+	for _, cancel := range toCancel {
+		cancel()
 	}
 }
 
 // ActiveCount returns the number of active watchers for userID.
 func (m *Manager) ActiveCount(userID string) int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return len(m.watchers[userID])
+	m.mu.RLock()
+	n := len(m.watchers[userID])
+	m.mu.RUnlock()
+	return n
 }
 
 // StopAll cancels every active watcher across all users.
 func (m *Manager) StopAll() {
+	var toCancel []context.CancelFunc
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	for uid, userMap := range m.watchers {
-		for _, cancel := range userMap {
-			cancel()
+		for _, entry := range userMap {
+			toCancel = append(toCancel, entry.cancel)
 		}
 		delete(m.watchers, uid)
+	}
+	m.mu.Unlock()
+
+	for _, cancel := range toCancel {
+		cancel()
 	}
 }

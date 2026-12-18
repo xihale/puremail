@@ -122,10 +122,9 @@ func (c ProxyConfig) DialContext(ctx context.Context, targetAddr string) (net.Co
 		}
 	}
 
-	dialer := &net.Dialer{Timeout: dialTimeout, KeepAlive: 30 * time.Second}
 	dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
-	conn, err := dialer.DialContext(dialCtx, "tcp", proxyAddr)
+	conn, err := imapNetDialer.DialContext(dialCtx, "tcp", proxyAddr)
 	if err != nil {
 		return nil, true, fmt.Errorf("dial proxy %s: %w", proxyAddr, err)
 	}
@@ -166,17 +165,20 @@ func socks5Connect(conn net.Conn, user *url.Userinfo, host string, port uint16) 
 	}
 
 	// 1. Greeting
+	var greetingBuf [4]byte
 	var greeting []byte
 	if hasAuth {
-		greeting = []byte{0x05, 0x02, 0x00, 0x02}
+		greetingBuf = [4]byte{0x05, 0x02, 0x00, 0x02}
+		greeting = greetingBuf[:4]
 	} else {
-		greeting = []byte{0x05, 0x01, 0x00}
+		greetingBuf = [4]byte{0x05, 0x01, 0x00, 0x00}
+		greeting = greetingBuf[:3]
 	}
 	if _, err := conn.Write(greeting); err != nil {
 		return fmt.Errorf("socks5 greeting write: %w", err)
 	}
-	methodResp := make([]byte, 2)
-	if _, err := io.ReadFull(conn, methodResp); err != nil {
+	var methodResp [2]byte
+	if _, err := io.ReadFull(conn, methodResp[:]); err != nil {
 		return fmt.Errorf("socks5 greeting read: %w", err)
 	}
 	if methodResp[0] != 0x05 {
@@ -202,8 +204,8 @@ func socks5Connect(conn net.Conn, user *url.Userinfo, host string, port uint16) 
 		if _, err := conn.Write(authReq); err != nil {
 			return fmt.Errorf("socks5 auth write: %w", err)
 		}
-		authResp := make([]byte, 2)
-		if _, err := io.ReadFull(conn, authResp); err != nil {
+		var authResp [2]byte
+		if _, err := io.ReadFull(conn, authResp[:]); err != nil {
 			return fmt.Errorf("socks5 auth read: %w", err)
 		}
 		if authResp[1] != 0x00 {
@@ -219,7 +221,8 @@ func socks5Connect(conn net.Conn, user *url.Userinfo, host string, port uint16) 
 	if len(host) > 255 {
 		return errors.New("socks5 target host exceeds 255 bytes")
 	}
-	req := make([]byte, 0, 7+len(host))
+	var reqBuf [7 + 255]byte
+	req := reqBuf[:0]
 	req = append(req, 0x05, 0x01, 0x00, 0x03, byte(len(host)))
 	req = append(req, host...)
 	req = append(req, byte(port>>8), byte(port&0xFF))
@@ -228,8 +231,8 @@ func socks5Connect(conn net.Conn, user *url.Userinfo, host string, port uint16) 
 	}
 
 	// 4. CONNECT reply
-	hdr := make([]byte, 4)
-	if _, err := io.ReadFull(conn, hdr); err != nil {
+	var hdr [4]byte
+	if _, err := io.ReadFull(conn, hdr[:]); err != nil {
 		return fmt.Errorf("socks5 connect reply read: %w", err)
 	}
 	if hdr[0] != 0x05 {
@@ -246,16 +249,16 @@ func socks5Connect(conn net.Conn, user *url.Userinfo, host string, port uint16) 
 	case 0x04:
 		addrLen = 16
 	case 0x03:
-		lenBuf := make([]byte, 1)
-		if _, err := io.ReadFull(conn, lenBuf); err != nil {
+		var lenBuf [1]byte
+		if _, err := io.ReadFull(conn, lenBuf[:]); err != nil {
 			return fmt.Errorf("socks5 reply domain length: %w", err)
 		}
 		addrLen = int(lenBuf[0])
 	default:
 		return fmt.Errorf("socks5 unknown reply ATYP 0x%02x", hdr[3])
 	}
-	discard := make([]byte, addrLen+2)
-	if _, err := io.ReadFull(conn, discard); err != nil {
+	var discard [255 + 2]byte
+	if _, err := io.ReadFull(conn, discard[:addrLen+2]); err != nil {
 		return fmt.Errorf("socks5 reply addr discard: %w", err)
 	}
 	return nil
@@ -331,8 +334,8 @@ func splitHostPatterns(raw string) []string {
 }
 
 func hostMatchesPattern(host, pattern string) bool {
-	if pattern == "*" {
+	if pattern == "*" || host == pattern {
 		return true
 	}
-	return host == pattern || strings.HasSuffix(host, "."+pattern)
+	return len(host) > len(pattern) && host[len(host)-len(pattern)-1] == '.' && strings.HasSuffix(host, pattern)
 }

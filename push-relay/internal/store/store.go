@@ -3,6 +3,7 @@
 package store
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
@@ -20,6 +21,15 @@ import (
 )
 
 const stateMagic = "PMST01"
+
+var (
+	stateMagicBytes = []byte(stateMagic)
+	jsonBufPool     = sync.Pool{
+		New: func() any {
+			return bytes.NewBuffer(make([]byte, 0, 1024))
+		},
+	}
+)
 
 // DeviceRecord stores a registered push endpoint for a user.
 type DeviceRecord struct {
@@ -53,9 +63,12 @@ type PersistentState struct {
 // EncryptedStore persists PersistentState encrypted with AES-256-GCM.
 // When Path or Key is empty, Load/Save operate as clean in-memory no-ops.
 type EncryptedStore struct {
-	mu   sync.Mutex
-	path string
-	key  []byte
+	mu       sync.RWMutex
+	path     string
+	dir      string
+	dirReady bool
+	key      []byte
+	gcm      cipher.AEAD
 }
 
 // NewEncryptedStore constructs a store for path and keySpec.
@@ -79,12 +92,25 @@ func NewEncryptedStore(path, keySpec string) (*EncryptedStore, error) {
 		sum := sha256.Sum256([]byte(keySpec))
 		key = sum[:]
 	}
-	return &EncryptedStore{path: path, key: key}, nil
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, fmt.Errorf("store: init cipher: %w", err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, fmt.Errorf("store: init gcm: %w", err)
+	}
+	return &EncryptedStore{
+		path: path,
+		dir:  filepath.Dir(path),
+		key:  key,
+		gcm:  gcm,
+	}, nil
 }
 
 // Enabled reports whether disk persistence is active.
 func (s *EncryptedStore) Enabled() bool {
-	return s != nil && s.path != "" && len(s.key) == 32
+	return s != nil && s.path != "" && len(s.key) == 32 && s.gcm != nil
 }
 
 // Load reads and decrypts state from disk. Returns an empty PersistentState if the file
@@ -95,10 +121,9 @@ func (s *EncryptedStore) Load() (PersistentState, error) {
 		return empty, nil
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
+	s.mu.RLock()
 	raw, err := os.ReadFile(s.path)
+	s.mu.RUnlock()
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return empty, nil
@@ -106,26 +131,18 @@ func (s *EncryptedStore) Load() (PersistentState, error) {
 		return empty, fmt.Errorf("store: read state file: %w", err)
 	}
 
-	block, err := aes.NewCipher(s.key)
-	if err != nil {
-		return empty, fmt.Errorf("store: init cipher: %w", err)
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return empty, fmt.Errorf("store: init gcm: %w", err)
-	}
-
+	gcm := s.gcm
 	headerLen := len(stateMagic) + gcm.NonceSize()
 	if len(raw) < headerLen+gcm.Overhead() {
 		return empty, errors.New("store: state file is truncated or corrupt")
 	}
-	if string(raw[:len(stateMagic)]) != stateMagic {
+	if !bytes.Equal(raw[:len(stateMagic)], stateMagicBytes) {
 		return empty, errors.New("store: unrecognized state file header")
 	}
 
 	nonce := raw[len(stateMagic):headerLen]
 	ciphertext := raw[headerLen:]
-	plaintext, err := gcm.Open(nil, nonce, ciphertext, []byte(stateMagic))
+	plaintext, err := gcm.Open(nil, nonce, ciphertext, stateMagicBytes)
 	if err != nil {
 		return empty, fmt.Errorf("store: decrypt state (wrong STATE_ENCRYPTION_KEY?): %w", err)
 	}
@@ -152,41 +169,66 @@ func (s *EncryptedStore) Save(st PersistentState) error {
 		return nil
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	plaintext, err := json.Marshal(st)
+	// Marshal JSON and encrypt outside the filesystem lock so concurrent readers/writers
+	// do not block on CPU-bound serialization or AES-GCM encryption.
+	buf := jsonBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	enc := json.NewEncoder(buf)
+	enc.SetEscapeHTML(false)
+	err := enc.Encode(st)
 	if err != nil {
+		if buf.Cap() <= 64*1024 {
+			jsonBufPool.Put(buf)
+		}
 		return fmt.Errorf("store: encode state json: %w", err)
 	}
+	plaintext := bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})
 
-	block, err := aes.NewCipher(s.key)
-	if err != nil {
-		return fmt.Errorf("store: init cipher: %w", err)
+	gcm := s.gcm
+	nonceSize := gcm.NonceSize()
+	var nonceStack [12]byte
+	var nonce []byte
+	if nonceSize == len(nonceStack) {
+		nonce = nonceStack[:]
+	} else {
+		nonce = make([]byte, nonceSize)
 	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return fmt.Errorf("store: init gcm: %w", err)
-	}
-
-	nonce := make([]byte, gcm.NonceSize())
 	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		if buf.Cap() <= 64*1024 {
+			jsonBufPool.Put(buf)
+		}
 		return fmt.Errorf("store: generate nonce: %w", err)
 	}
 
-	out := make([]byte, 0, len(stateMagic)+len(nonce)+len(plaintext)+gcm.Overhead())
-	out = append(out, stateMagic...)
+	out := make([]byte, 0, len(stateMagic)+nonceSize+len(plaintext)+gcm.Overhead())
+	out = append(out, stateMagicBytes...)
 	out = append(out, nonce...)
-	out = gcm.Seal(out, nonce, plaintext, []byte(stateMagic))
-
-	dir := filepath.Dir(s.path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("store: mkdir %s: %w", dir, err)
+	out = gcm.Seal(out, nonce, plaintext, stateMagicBytes)
+	if buf.Cap() <= 64*1024 {
+		jsonBufPool.Put(buf)
 	}
 
-	tmpFile, err := os.CreateTemp(dir, filepath.Base(s.path)+".*.tmp")
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if !s.dirReady {
+		if err := os.MkdirAll(s.dir, 0o700); err != nil {
+			return fmt.Errorf("store: mkdir %s: %w", s.dir, err)
+		}
+		s.dirReady = true
+	}
+
+	tmpFile, err := os.CreateTemp(s.dir, filepath.Base(s.path)+".*.tmp")
 	if err != nil {
-		return fmt.Errorf("store: create temp file: %w", err)
+		if errors.Is(err, os.ErrNotExist) {
+			if mkErr := os.MkdirAll(s.dir, 0o700); mkErr != nil {
+				return fmt.Errorf("store: mkdir %s: %w", s.dir, mkErr)
+			}
+			tmpFile, err = os.CreateTemp(s.dir, filepath.Base(s.path)+".*.tmp")
+		}
+		if err != nil {
+			return fmt.Errorf("store: create temp file: %w", err)
+		}
 	}
 	tmpPath := tmpFile.Name()
 	cleanup := true

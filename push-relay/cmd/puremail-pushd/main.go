@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -43,10 +45,23 @@ const (
 	maxDevicesPerUser     = 20
 	maxAccountsPerUser    = 20
 	defaultWakeupDebounce = 2 * time.Second
+	maxWakeupFanout       = 8
 )
+
+var responseBufPool = sync.Pool{
+	New: func() any {
+		return bytes.NewBuffer(make([]byte, 0, 256))
+	},
+}
+
+type authEntry struct {
+	tokenBytes []byte
+	userID     string
+}
 
 type relayServer struct {
 	tokens         map[string]string // token -> userID
+	authEntries    []authEntry       // precomputed token byte slices for zero-alloc constant-time auth
 	store          *store.EncryptedStore
 	watchers       *imap.Manager
 	provider       relay.PushProvider
@@ -93,8 +108,16 @@ func newRelayServer(
 	if provider == nil {
 		provider = relay.NewUnifiedPushProvider()
 	}
+	authEntries := make([]authEntry, 0, len(tokens))
+	for tok, uid := range tokens {
+		authEntries = append(authEntries, authEntry{
+			tokenBytes: []byte(tok),
+			userID:     uid,
+		})
+	}
 	return &relayServer{
 		tokens:         tokens,
+		authEntries:    authEntries,
 		store:          encStore,
 		watchers:       watchers,
 		provider:       provider,
@@ -139,18 +162,18 @@ func (s *relayServer) routes() http.Handler {
 func (s *relayServer) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		userID := "default"
-		if len(s.tokens) > 0 {
+		if len(s.authEntries) > 0 {
 			header := r.Header.Get("Authorization")
 			const prefix = "Bearer "
 			if !strings.HasPrefix(header, prefix) {
 				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "missing bearer token"})
 				return
 			}
-			provided := strings.TrimSpace(strings.TrimPrefix(header, prefix))
+			provided := []byte(strings.TrimSpace(strings.TrimPrefix(header, prefix)))
 			matchedUser := ""
-			for tok, uid := range s.tokens {
-				if subtle.ConstantTimeCompare([]byte(provided), []byte(tok)) == 1 {
-					matchedUser = uid
+			for _, entry := range s.authEntries {
+				if subtle.ConstantTimeCompare(provided, entry.tokenBytes) == 1 {
+					matchedUser = entry.userID
 				}
 			}
 			if matchedUser == "" {
@@ -210,6 +233,9 @@ func (s *relayServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 		RegisteredAt: time.Now().UTC(),
 	}
 
+	needPersist := s.persistEnabled()
+	var snapshot store.PersistentState
+
 	s.mu.Lock()
 	u := s.ensureUserLocked(userID)
 	prevRec, existed := u.Devices[endpoint]
@@ -220,22 +246,26 @@ func (s *relayServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	u.Devices[endpoint] = rec
 	s.users[userID] = u
-	snapshot := s.cloneStateLocked()
+	if needPersist {
+		snapshot = s.cloneStateLocked()
+	}
 	s.mu.Unlock()
 
-	if err := s.persist(snapshot); err != nil {
-		s.mu.Lock()
-		cur := s.ensureUserLocked(userID)
-		if existed {
-			cur.Devices[endpoint] = prevRec
-		} else {
-			delete(cur.Devices, endpoint)
+	if needPersist {
+		if err := s.persist(snapshot); err != nil {
+			s.mu.Lock()
+			cur := s.ensureUserLocked(userID)
+			if existed {
+				cur.Devices[endpoint] = prevRec
+			} else {
+				delete(cur.Devices, endpoint)
+			}
+			s.users[userID] = cur
+			s.mu.Unlock()
+			log.Printf("persist error on register [%s]: %v", userID, err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist state"})
+			return
 		}
-		s.users[userID] = cur
-		s.mu.Unlock()
-		log.Printf("persist error on register [%s]: %v", userID, err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist state"})
-		return
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -259,32 +289,41 @@ func (s *relayServer) handleUnregister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	needPersist := s.persistEnabled()
+	var snapshot store.PersistentState
+
 	s.mu.Lock()
 	u := s.ensureUserLocked(userID)
 	prevRec, existed := u.Devices[endpoint]
-	delete(u.Devices, endpoint)
-	s.users[userID] = u
-	snapshot := s.cloneStateLocked()
+	if existed {
+		delete(u.Devices, endpoint)
+		s.users[userID] = u
+		if needPersist {
+			snapshot = s.cloneStateLocked()
+		}
+	}
 	s.mu.Unlock()
 
-	if err := s.persist(snapshot); err != nil {
-		if existed {
+	if existed && needPersist {
+		if err := s.persist(snapshot); err != nil {
 			s.mu.Lock()
 			cur := s.ensureUserLocked(userID)
 			cur.Devices[endpoint] = prevRec
 			s.users[userID] = cur
 			s.mu.Unlock()
+			log.Printf("persist error on unregister [%s]: %v", userID, err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist state"})
+			return
 		}
-		log.Printf("persist error on unregister [%s]: %v", userID, err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist state"})
-		return
 	}
 
-	s.mu.Lock()
-	if len(s.users[userID].Devices) == 0 {
-		s.pruneLastWakeupForUserLocked(userID, nil)
+	if existed {
+		s.mu.Lock()
+		if len(s.users[userID].Devices) == 0 {
+			s.pruneLastWakeupForUserLocked(userID, nil)
+		}
+		s.mu.Unlock()
 	}
-	s.mu.Unlock()
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":  "unregistered",
@@ -343,28 +382,41 @@ func (s *relayServer) handleSyncAccounts(w http.ResponseWriter, r *http.Request)
 		activeIDs[acc.ID] = struct{}{}
 	}
 
+	needPersist := s.persistEnabled()
+	var (
+		snapshot     store.PersistentState
+		prevAccounts []store.AccountRecord
+	)
+
 	s.mu.Lock()
 	u := s.ensureUserLocked(userID)
-	prevAccounts := append([]store.AccountRecord(nil), u.Accounts...)
+	if needPersist {
+		prevAccounts = append([]store.AccountRecord(nil), u.Accounts...)
+	}
 	u.Accounts = cleaned
 	s.users[userID] = u
-	snapshot := s.cloneStateLocked()
-	s.mu.Unlock()
-
-	if err := s.persist(snapshot); err != nil {
-		s.mu.Lock()
-		cur := s.ensureUserLocked(userID)
-		cur.Accounts = prevAccounts
-		s.users[userID] = cur
-		s.mu.Unlock()
-		log.Printf("persist error on sync accounts [%s]: %v", userID, err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist state"})
-		return
+	if needPersist {
+		snapshot = s.cloneStateLocked()
+	} else {
+		s.pruneLastWakeupForUserLocked(userID, activeIDs)
 	}
-
-	s.mu.Lock()
-	s.pruneLastWakeupForUserLocked(userID, activeIDs)
 	s.mu.Unlock()
+
+	if needPersist {
+		if err := s.persist(snapshot); err != nil {
+			s.mu.Lock()
+			cur := s.ensureUserLocked(userID)
+			cur.Accounts = prevAccounts
+			s.users[userID] = cur
+			s.mu.Unlock()
+			log.Printf("persist error on sync accounts [%s]: %v", userID, err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist state"})
+			return
+		}
+		s.mu.Lock()
+		s.pruneLastWakeupForUserLocked(userID, activeIDs)
+		s.mu.Unlock()
+	}
 
 	s.syncWatchersForUser(userID, cleaned)
 
@@ -379,28 +431,46 @@ func (s *relayServer) handleSyncAccounts(w http.ResponseWriter, r *http.Request)
 func (s *relayServer) handleDeleteAccounts(w http.ResponseWriter, r *http.Request) {
 	userID := userFromContext(r.Context())
 
+	needPersist := s.persistEnabled()
+	var (
+		snapshot     store.PersistentState
+		prevAccounts []store.AccountRecord
+		hadAccounts  bool
+	)
+
 	s.mu.Lock()
 	u := s.ensureUserLocked(userID)
-	prevAccounts := append([]store.AccountRecord(nil), u.Accounts...)
-	u.Accounts = nil
-	s.users[userID] = u
-	snapshot := s.cloneStateLocked()
-	s.mu.Unlock()
-
-	if err := s.persist(snapshot); err != nil {
-		s.mu.Lock()
-		cur := s.ensureUserLocked(userID)
-		cur.Accounts = prevAccounts
-		s.users[userID] = cur
-		s.mu.Unlock()
-		log.Printf("persist error on delete accounts [%s]: %v", userID, err)
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist state"})
-		return
+	hadAccounts = len(u.Accounts) > 0
+	if hadAccounts {
+		if needPersist {
+			prevAccounts = append([]store.AccountRecord(nil), u.Accounts...)
+		}
+		u.Accounts = nil
+		s.users[userID] = u
+		if needPersist {
+			snapshot = s.cloneStateLocked()
+		}
 	}
-
-	s.mu.Lock()
-	s.pruneLastWakeupForUserLocked(userID, nil)
+	if !needPersist || !hadAccounts {
+		s.pruneLastWakeupForUserLocked(userID, nil)
+	}
 	s.mu.Unlock()
+
+	if hadAccounts && needPersist {
+		if err := s.persist(snapshot); err != nil {
+			s.mu.Lock()
+			cur := s.ensureUserLocked(userID)
+			cur.Accounts = prevAccounts
+			s.users[userID] = cur
+			s.mu.Unlock()
+			log.Printf("persist error on delete accounts [%s]: %v", userID, err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist state"})
+			return
+		}
+		s.mu.Lock()
+		s.pruneLastWakeupForUserLocked(userID, nil)
+		s.mu.Unlock()
+	}
 
 	s.watchers.StopUser(userID)
 
@@ -433,6 +503,17 @@ func (s *relayServer) syncWatchersForUser(userID string, accounts []store.Accoun
 func (s *relayServer) dispatchWakeup(ctx context.Context, userID string, payload relay.WakeupPayload) error {
 	debounceKey := userID + ":" + payload.AccountID
 	now := time.Now()
+
+	// Fast-path RLock check for debounced burst wakeups to avoid write-lock contention.
+	if s.wakeupDebounce > 0 {
+		s.mu.RLock()
+		prev, ok := s.lastWakeup[debounceKey]
+		s.mu.RUnlock()
+		if ok && now.Sub(prev) < s.wakeupDebounce {
+			return nil
+		}
+	}
+
 	s.mu.Lock()
 	if s.wakeupDebounce > 0 {
 		s.pruneExpiredLastWakeupLocked(now)
@@ -442,8 +523,9 @@ func (s *relayServer) dispatchWakeup(ctx context.Context, userID string, payload
 		}
 		s.lastWakeup[debounceKey] = now
 	}
-	devices := make([]store.DeviceRecord, 0, len(s.users[userID].Devices))
-	for _, d := range s.users[userID].Devices {
+	userDevices := s.users[userID].Devices
+	devices := make([]store.DeviceRecord, 0, len(userDevices))
+	for _, d := range userDevices {
 		devices = append(devices, d)
 	}
 	s.mu.Unlock()
@@ -453,18 +535,49 @@ func (s *relayServer) dispatchWakeup(ctx context.Context, userID string, payload
 		return nil
 	}
 
-	var firstErr error
-	for _, dev := range devices {
+	deliver := func(dev store.DeviceRecord) error {
 		redacted := redactEndpointURL(dev.Endpoint)
 		if err := s.provider.Send(ctx, dev.Endpoint, payload); err != nil {
 			log.Printf("wakeup [%s/%s] -> %s failed: %v", userID, payload.AccountID, redacted, err)
-			if firstErr == nil {
-				firstErr = err
-			}
-		} else {
-			log.Printf("wakeup [%s/%s] -> %s delivered", userID, payload.AccountID, redacted)
+			return err
 		}
+		log.Printf("wakeup [%s/%s] -> %s delivered", userID, payload.AccountID, redacted)
+		return nil
 	}
+
+	// Single-device common case: avoid goroutine/channel overhead.
+	if len(devices) == 1 {
+		return deliver(devices[0])
+	}
+
+	// Fan out concurrently across multiple devices with bounded parallelism so one
+	// slow or unreachable distributor endpoint cannot stall delivery to other devices.
+	concurrency := maxWakeupFanout
+	if len(devices) < concurrency {
+		concurrency = len(devices)
+	}
+	sem := make(chan struct{}, concurrency)
+	var (
+		wg       sync.WaitGroup
+		errMu    sync.Mutex
+		firstErr error
+	)
+	for _, dev := range devices {
+		sem <- struct{}{}
+		wg.Add(1)
+		go func(d store.DeviceRecord) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if err := deliver(d); err != nil {
+				errMu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				errMu.Unlock()
+			}
+		}(dev)
+	}
+	wg.Wait()
 	return firstErr
 }
 
@@ -535,19 +648,34 @@ func (s *relayServer) cloneStateLocked() store.PersistentState {
 	return out
 }
 
+func (s *relayServer) persistEnabled() bool {
+	return s.store != nil && s.store.Enabled()
+}
+
 func (s *relayServer) persist(st store.PersistentState) error {
-	if s.store == nil || !s.store.Enabled() {
+	if !s.persistEnabled() {
 		return nil
 	}
 	return s.store.Save(st)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Cache-Control", "no-store")
+	buf := responseBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	defer func() {
+		if buf.Cap() <= 16*1024 {
+			responseBufPool.Put(buf)
+		}
+	}()
+	_ = json.NewEncoder(buf).Encode(v)
+
+	h := w.Header()
+	h.Set("Content-Type", "application/json; charset=utf-8")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Cache-Control", "no-store")
+	h.Set("Content-Length", strconv.Itoa(buf.Len()))
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+	_, _ = w.Write(buf.Bytes())
 }
 
 func main() {

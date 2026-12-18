@@ -371,3 +371,70 @@ func TestLastWakeupPruningOnTTLAndUnregister(t *testing.T) {
 		t.Fatalf("expected lastWakeup map to be empty after last device unregistered, got %d", remaining)
 	}
 }
+
+type slowProvider struct {
+	delay time.Duration
+	sent  atomic.Int32
+}
+
+func (p *slowProvider) Send(ctx context.Context, _ string, _ relay.WakeupPayload) error {
+	select {
+	case <-time.After(p.delay):
+		p.sent.Add(1)
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestDispatchWakeupConcurrentFanout(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	provider := &slowProvider{delay: 60 * time.Millisecond}
+	s := newRelayServer(ctx, nil, nil, imap.NewManager(fakeWatcher{}), provider)
+	s.wakeupDebounce = 0
+
+	devs := make(map[string]store.DeviceRecord, 6)
+	for i := 0; i < 6; i++ {
+		ep := fmt.Sprintf("https://ntfy.example/dev-%d", i)
+		devs[ep] = store.DeviceRecord{Endpoint: ep, Mode: "unified_push"}
+	}
+	s.mu.Lock()
+	s.users["alice"] = store.UserState{Devices: devs}
+	s.mu.Unlock()
+
+	start := time.Now()
+	if err := s.dispatchWakeup(ctx, "alice", relay.WakeupPayload{AccountID: "acc-1", Mailbox: "INBOX"}); err != nil {
+		t.Fatalf("dispatchWakeup: %v", err)
+	}
+	elapsed := time.Since(start)
+	if got := provider.sent.Load(); got != 6 {
+		t.Fatalf("expected 6 deliveries, got %d", got)
+	}
+	// Serial delivery would take >= 360ms; concurrent fan-out should complete well under 250ms.
+	if elapsed >= 250*time.Millisecond {
+		t.Fatalf("expected concurrent fan-out (<250ms), took %s", elapsed)
+	}
+}
+
+func BenchmarkHealthzAuth(b *testing.B) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	tokens := parseAuthTokens("alice:tok-alice,bob:tok-bob,carol:tok-carol,dave:tok-dave", "tok-legacy")
+	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
+	h := s.routes()
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		req.Header.Set("Authorization", "Bearer tok-dave")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			b.Fatalf("unexpected status %d", rec.Code)
+		}
+	}
+}

@@ -166,3 +166,44 @@ func TestEncryptedStoreSaveErrorCleansUpTempFile(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkEncryptedStoreSaveLoad(b *testing.B) {
+	path := filepath.Join(b.TempDir(), "state.enc")
+	st, err := NewEncryptedStore(path, strings.Repeat("ab", 32))
+	if err != nil {
+		b.Fatalf("NewEncryptedStore: %v", err)
+	}
+	sample := PersistentState{
+		Users: map[string]UserState{
+			"alice": {
+				Devices: map[string]DeviceRecord{
+					"https://ntfy.example/a": {Endpoint: "https://ntfy.example/a", Mode: "unified_push", RegisteredAt: time.Unix(1765900000, 0).UTC()},
+				},
+				Accounts: []AccountRecord{
+					{ID: "acc-1", Email: "alice@example.com", IMAPHost: "imap.example.com", IMAPPort: 993, IMAPTLS: "tls", Username: "alice@example.com", Password: "secret"},
+				},
+			},
+		},
+	}
+
+	b.Run("Save", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			if err := st.Save(sample); err != nil {
+				b.Fatalf("Save: %v", err)
+			}
+		}
+	})
+
+	if err := st.Save(sample); err != nil {
+		b.Fatalf("seed Save: %v", err)
+	}
+	b.Run("Load", func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			if _, err := st.Load(); err != nil {
+				b.Fatalf("Load: %v", err)
+			}
+		}
+	})
+}
