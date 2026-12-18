@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/xihale/puremail-push-relay/internal/netutil"
 )
 
 // ProxyConfig controls optional outbound SOCKS5 / HTTP CONNECT proxying for IMAP connections.
@@ -95,6 +97,13 @@ func (c ProxyConfig) DialContext(ctx context.Context, targetAddr string) (net.Co
 	if err != nil {
 		return nil, false, fmt.Errorf("invalid target address %q: %w", targetAddr, err)
 	}
+	portNum, pErr := strconv.Atoi(portStr)
+	if pErr != nil || portNum < 1 || portNum > 65535 {
+		return nil, false, fmt.Errorf("invalid target port %q", portStr)
+	}
+	if err := netutil.ValidateIMAPHostPort(host, portNum); err != nil {
+		return nil, false, fmt.Errorf("blocked target address %q: %w", targetAddr, err)
+	}
 	if !c.ShouldProxy(host) {
 		conn, err := dialIPv4Preferred(ctx, targetAddr)
 		return conn, false, err
@@ -125,19 +134,20 @@ func (c ProxyConfig) DialContext(ctx context.Context, targetAddr string) (net.Co
 	var hsErr error
 	switch strings.ToLower(u.Scheme) {
 	case "socks5", "socks5h":
-		portNum, pErr := strconv.Atoi(portStr)
-		if pErr != nil || portNum < 1 || portNum > 65535 {
-			_ = conn.Close()
-			return nil, true, fmt.Errorf("invalid target port %q", portStr)
-		}
 		hsErr = socks5Connect(conn, u.User, host, uint16(portNum))
 	case "http":
-		conn, hsErr = httpConnect(conn, u.User, targetAddr)
+		var tunConn net.Conn
+		tunConn, hsErr = httpConnect(conn, u.User, targetAddr)
+		if hsErr == nil && tunConn != nil {
+			conn = tunConn
+		}
 	default:
 		hsErr = fmt.Errorf("unsupported proxy scheme %q", u.Scheme)
 	}
 	if hsErr != nil {
-		_ = conn.Close()
+		if conn != nil {
+			_ = conn.Close()
+		}
 		return nil, true, hsErr
 	}
 	_ = conn.SetDeadline(time.Time{})
@@ -287,9 +297,17 @@ func httpConnect(conn net.Conn, user *url.Userinfo, targetAddr string) (net.Conn
 	br := bufio.NewReader(conn)
 	resp, err := http.ReadResponse(br, &http.Request{Method: http.MethodConnect})
 	if err != nil {
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
 		return nil, fmt.Errorf("http proxy connect read: %w", err)
 	}
-	_ = resp.Body.Close()
+	if resp == nil {
+		return nil, errors.New("http proxy connect read: nil response")
+	}
+	if resp.Body != nil {
+		_ = resp.Body.Close()
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("http proxy connect rejected: %s", resp.Status)
 	}

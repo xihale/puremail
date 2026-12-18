@@ -19,6 +19,7 @@ import (
 
 	goimap "github.com/emersion/go-imap/v2"
 	"github.com/emersion/go-imap/v2/imapclient"
+	"github.com/xihale/puremail-push-relay/internal/netutil"
 	"github.com/xihale/puremail-push-relay/internal/relay"
 )
 
@@ -164,11 +165,13 @@ func dialIPv4Preferred(ctx context.Context, addr string) (net.Conn, error) {
 	dialCtx, cancel := context.WithTimeout(ctx, dialTimeout)
 	defer cancel()
 
-	// Prefer IPv4 first to avoid stalled IPv6 routes on some VPSes (e.g. imap.qq.com AAAA).
-	if conn, err := dialer.DialContext(dialCtx, "tcp4", addr); err == nil {
-		return conn, nil
+	// Prefer IPv4 first to avoid stalled IPv6 routes on some VPSes (e.g. imap.qq.com AAAA),
+	// while enforcing SSRF IP checks at dial time after DNS resolution.
+	safe := netutil.SafeDialer{
+		Dialer:     dialer,
+		PreferIPv4: true,
 	}
-	return dialer.DialContext(dialCtx, "tcp", addr)
+	return safe.DialContext(dialCtx, "tcp", addr)
 }
 
 // runWithWatchdog executes fn and forcefully invokes onTimeout (closing the underlying socket)
@@ -250,21 +253,14 @@ func (w IDLEWatcher) runSession(
 
 	switch strings.ToLower(strings.TrimSpace(spec.TLSMode)) {
 	case "starttls":
-		if w.Proxy.ShouldProxy(spec.Host) {
-			conn, usedProxy, err = w.Proxy.DialContext(ctx, addr)
-			if err != nil {
-				return false, fmt.Errorf("dial starttls proxy %s: %w", addr, err)
-			}
-			client, err = imapclient.NewStartTLS(conn, options)
-			if err != nil {
-				_ = conn.Close()
-				return false, fmt.Errorf("starttls handshake %s: %w", addr, err)
-			}
-		} else {
-			client, err = imapclient.DialStartTLS(addr, options)
-			if err != nil {
-				return false, fmt.Errorf("dial starttls %s: %w", addr, err)
-			}
+		conn, usedProxy, err = w.Proxy.DialContext(ctx, addr)
+		if err != nil {
+			return false, fmt.Errorf("dial starttls %s: %w", addr, err)
+		}
+		client, err = imapclient.NewStartTLS(conn, options)
+		if err != nil {
+			_ = conn.Close()
+			return false, fmt.Errorf("starttls handshake %s: %w", addr, err)
 		}
 	case "none":
 		conn, usedProxy, err = w.Proxy.DialContext(ctx, addr)
@@ -597,6 +593,9 @@ func (m *Manager) SyncUser(parentCtx context.Context, userID string, accounts []
 	for _, spec := range accounts {
 		if strings.TrimSpace(spec.AccountID) == "" || strings.TrimSpace(spec.Host) == "" {
 			continue
+		}
+		if prevCancel, dup := userMap[spec.AccountID]; dup {
+			prevCancel()
 		}
 		ctx, cancel := context.WithCancel(parentCtx)
 		userMap[spec.AccountID] = cancel

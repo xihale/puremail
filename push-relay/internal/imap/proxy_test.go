@@ -177,3 +177,66 @@ func TestHTTPConnectHandshake(t *testing.T) {
 		t.Fatalf("expected OK over HTTP tunnel, got %q (err=%v)", msg, err)
 	}
 }
+
+func TestHTTPConnectFailureDoesNotPanic(t *testing.T) {
+	cases := []struct {
+		name     string
+		response string
+	}{
+		{name: "rejected_407", response: "HTTP/1.1 407 Proxy Authentication Required\r\n\r\n"},
+		{name: "unexpected_eof", response: ""},
+		{name: "malformed_status", response: "GARBAGE\r\n\r\n"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatalf("listen: %v", err)
+			}
+			defer ln.Close()
+
+			go func() {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				br := bufio.NewReader(conn)
+				for {
+					line, err := br.ReadString('\n')
+					if err != nil || line == "\r\n" {
+						break
+					}
+				}
+				if tc.response != "" {
+					_, _ = io.WriteString(conn, tc.response)
+				}
+			}()
+
+			cfg := ProxyConfig{ProxyURL: "http://" + ln.Addr().String()}
+			conn, usedProxy, err := cfg.DialContext(context.Background(), "imap.gmail.com:993")
+			if err == nil {
+				if conn != nil {
+					_ = conn.Close()
+				}
+				t.Fatal("expected error on HTTP CONNECT failure")
+			}
+			if !usedProxy {
+				t.Fatal("expected usedProxy=true")
+			}
+		})
+	}
+}
+
+func TestProxyDialContextBlocksSSRFTargets(t *testing.T) {
+	cfg := ProxyConfig{}
+	for _, addr := range []string{"127.0.0.1:993", "169.254.169.254:993", "10.0.0.1:993", "[::1]:993"} {
+		if conn, _, err := cfg.DialContext(context.Background(), addr); err == nil {
+			if conn != nil {
+				_ = conn.Close()
+			}
+			t.Errorf("expected SSRF target %s to be blocked", addr)
+		}
+	}
+}

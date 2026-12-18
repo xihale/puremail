@@ -71,3 +71,55 @@ func TestMailboxStateTracksAcrossReconnects(t *testing.T) {
 		t.Fatal("increased uidnext with unchanged count should trigger wakeup")
 	}
 }
+
+type trackingWatcher struct {
+	active atomic.Int32
+}
+
+func (w *trackingWatcher) Watch(ctx context.Context, _ AccountSpec, _ WakeupHandler) error {
+	w.active.Add(1)
+	defer w.active.Add(-1)
+	<-ctx.Done()
+	return nil
+}
+
+func TestManagerSyncUserCancelsDuplicateAccountID(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	tw := &trackingWatcher{}
+	mgr := NewManager(tw)
+
+	mgr.SyncUser(ctx, "alice", []AccountSpec{
+		{AccountID: "acc-dup", Host: "imap.example.com", Port: 993},
+		{AccountID: "acc-dup", Host: "imap.example.com", Port: 993},
+		{AccountID: "acc-dup", Host: "imap.example.com", Port: 993},
+	}, nil)
+
+	if got := mgr.ActiveCount("alice"); got != 1 {
+		t.Fatalf("expected ActiveCount=1 for duplicate AccountID, got %d", got)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if tw.active.Load() == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := tw.active.Load(); got != 1 {
+		t.Fatalf("expected exactly 1 running watcher goroutine after dedup, got %d", got)
+	}
+
+	mgr.StopUser("alice")
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if tw.active.Load() == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := tw.active.Load(); got != 0 {
+		t.Fatalf("expected 0 running watcher goroutines after StopUser, got %d", got)
+	}
+}

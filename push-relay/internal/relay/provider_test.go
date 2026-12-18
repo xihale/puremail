@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 )
 
 func TestUnifiedPushProviderSend(t *testing.T) {
+	t.Setenv("ALLOW_PRIVATE_TARGETS", "1")
+
 	var received WakeupPayload
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -39,9 +42,43 @@ func TestUnifiedPushProviderSend(t *testing.T) {
 	}
 }
 
-func TestFCMProviderStubReturnsError(t *testing.T) {
-	p := &FCMProvider{ProjectID: "demo"}
-	if err := p.Send(context.Background(), "token", WakeupPayload{AccountID: "acc-1"}); err == nil {
-		t.Fatal("expected stub error from FCMProvider")
+func TestUnifiedPushProviderBlocksLoopbackSSRF(t *testing.T) {
+	var hit atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hit.Store(true)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	p := NewUnifiedPushProvider()
+	if err := p.Send(context.Background(), srv.URL, WakeupPayload{AccountID: "acc-1"}); err == nil {
+		t.Fatal("expected SSRF block error for loopback endpoint")
+	}
+	if hit.Load() {
+		t.Fatal("loopback server should never have been contacted")
+	}
+}
+
+func TestUnifiedPushProviderDisablesRedirects(t *testing.T) {
+	t.Setenv("ALLOW_PRIVATE_TARGETS", "1")
+
+	var targetHit atomic.Bool
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		targetHit.Store(true)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer target.Close()
+
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusFound)
+	}))
+	defer redirector.Close()
+
+	p := NewUnifiedPushProvider()
+	if err := p.Send(context.Background(), redirector.URL, WakeupPayload{AccountID: "acc-1"}); err == nil {
+		t.Fatal("expected error when distributor returns HTTP 302 redirect")
+	}
+	if targetHit.Load() {
+		t.Fatal("redirect target must never be contacted")
 	}
 }

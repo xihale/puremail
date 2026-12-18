@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/xihale/puremail-push-relay/internal/imap"
+	"github.com/xihale/puremail-push-relay/internal/netutil"
 	"github.com/xihale/puremail-push-relay/internal/relay"
 	"github.com/xihale/puremail-push-relay/internal/store"
 )
@@ -211,7 +212,8 @@ func (s *relayServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	u := s.ensureUserLocked(userID)
-	if _, exists := u.Devices[endpoint]; !exists && len(u.Devices) >= maxDevicesPerUser {
+	prevRec, existed := u.Devices[endpoint]
+	if !existed && len(u.Devices) >= maxDevicesPerUser {
 		s.mu.Unlock()
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "maximum registered devices reached"})
 		return
@@ -222,7 +224,18 @@ func (s *relayServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 	s.mu.Unlock()
 
 	if err := s.persist(snapshot); err != nil {
+		s.mu.Lock()
+		cur := s.ensureUserLocked(userID)
+		if existed {
+			cur.Devices[endpoint] = prevRec
+		} else {
+			delete(cur.Devices, endpoint)
+		}
+		s.users[userID] = cur
+		s.mu.Unlock()
 		log.Printf("persist error on register [%s]: %v", userID, err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist state"})
+		return
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -248,15 +261,30 @@ func (s *relayServer) handleUnregister(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	u := s.ensureUserLocked(userID)
-	_, existed := u.Devices[endpoint]
+	prevRec, existed := u.Devices[endpoint]
 	delete(u.Devices, endpoint)
 	s.users[userID] = u
 	snapshot := s.cloneStateLocked()
 	s.mu.Unlock()
 
 	if err := s.persist(snapshot); err != nil {
+		if existed {
+			s.mu.Lock()
+			cur := s.ensureUserLocked(userID)
+			cur.Devices[endpoint] = prevRec
+			s.users[userID] = cur
+			s.mu.Unlock()
+		}
 		log.Printf("persist error on unregister [%s]: %v", userID, err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist state"})
+		return
 	}
+
+	s.mu.Lock()
+	if len(s.users[userID].Devices) == 0 {
+		s.pruneLastWakeupForUserLocked(userID, nil)
+	}
+	s.mu.Unlock()
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":  "unregistered",
@@ -301,21 +329,42 @@ func (s *relayServer) handleSyncAccounts(w http.ResponseWriter, r *http.Request)
 			})
 			return
 		}
+		if err := netutil.ValidateIMAPHostPort(acc.IMAPHost, acc.IMAPPort); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{
+				"error": "invalid or disallowed imap_host/imap_port",
+			})
+			return
+		}
 		cleaned = append(cleaned, acc)
+	}
+
+	activeIDs := make(map[string]struct{}, len(cleaned))
+	for _, acc := range cleaned {
+		activeIDs[acc.ID] = struct{}{}
 	}
 
 	s.mu.Lock()
 	u := s.ensureUserLocked(userID)
+	prevAccounts := append([]store.AccountRecord(nil), u.Accounts...)
 	u.Accounts = cleaned
 	s.users[userID] = u
 	snapshot := s.cloneStateLocked()
 	s.mu.Unlock()
 
 	if err := s.persist(snapshot); err != nil {
+		s.mu.Lock()
+		cur := s.ensureUserLocked(userID)
+		cur.Accounts = prevAccounts
+		s.users[userID] = cur
+		s.mu.Unlock()
 		log.Printf("persist error on sync accounts [%s]: %v", userID, err)
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist state"})
 		return
 	}
+
+	s.mu.Lock()
+	s.pruneLastWakeupForUserLocked(userID, activeIDs)
+	s.mu.Unlock()
 
 	s.syncWatchersForUser(userID, cleaned)
 
@@ -332,16 +381,28 @@ func (s *relayServer) handleDeleteAccounts(w http.ResponseWriter, r *http.Reques
 
 	s.mu.Lock()
 	u := s.ensureUserLocked(userID)
+	prevAccounts := append([]store.AccountRecord(nil), u.Accounts...)
 	u.Accounts = nil
 	s.users[userID] = u
 	snapshot := s.cloneStateLocked()
 	s.mu.Unlock()
 
-	s.watchers.StopUser(userID)
-
 	if err := s.persist(snapshot); err != nil {
+		s.mu.Lock()
+		cur := s.ensureUserLocked(userID)
+		cur.Accounts = prevAccounts
+		s.users[userID] = cur
+		s.mu.Unlock()
 		log.Printf("persist error on delete accounts [%s]: %v", userID, err)
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist state"})
+		return
 	}
+
+	s.mu.Lock()
+	s.pruneLastWakeupForUserLocked(userID, nil)
+	s.mu.Unlock()
+
+	s.watchers.StopUser(userID)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":          "cleared",
@@ -374,6 +435,7 @@ func (s *relayServer) dispatchWakeup(ctx context.Context, userID string, payload
 	now := time.Now()
 	s.mu.Lock()
 	if s.wakeupDebounce > 0 {
+		s.pruneExpiredLastWakeupLocked(now)
 		if prev, ok := s.lastWakeup[debounceKey]; ok && now.Sub(prev) < s.wakeupDebounce {
 			s.mu.Unlock()
 			return nil
@@ -406,15 +468,35 @@ func (s *relayServer) dispatchWakeup(ctx context.Context, userID string, payload
 	return firstErr
 }
 
+func (s *relayServer) pruneExpiredLastWakeupLocked(now time.Time) {
+	if s.wakeupDebounce <= 0 {
+		return
+	}
+	for k, ts := range s.lastWakeup {
+		if now.Sub(ts) >= s.wakeupDebounce {
+			delete(s.lastWakeup, k)
+		}
+	}
+}
+
+func (s *relayServer) pruneLastWakeupForUserLocked(userID string, keepAccountIDs map[string]struct{}) {
+	prefix := userID + ":"
+	for k := range s.lastWakeup {
+		if !strings.HasPrefix(k, prefix) {
+			continue
+		}
+		if keepAccountIDs != nil {
+			accID := strings.TrimPrefix(k, prefix)
+			if _, ok := keepAccountIDs[accID]; ok {
+				continue
+			}
+		}
+		delete(s.lastWakeup, k)
+	}
+}
+
 func validateEndpointURL(raw string) bool {
-	if raw == "" || strings.ContainsAny(raw, " \t\r\n") {
-		return false
-	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		return false
-	}
-	return strings.EqualFold(u.Scheme, "https") && u.Host != ""
+	return netutil.ValidatePushEndpointURL(raw) == nil
 }
 
 func redactEndpointURL(raw string) string {

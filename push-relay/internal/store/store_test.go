@@ -2,8 +2,11 @@
 package store
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -85,5 +88,81 @@ func TestEncryptedStoreInMemoryWhenUnset(t *testing.T) {
 	}
 	if len(loaded.Users) != 0 {
 		t.Fatalf("expected empty state, got %+v", loaded)
+	}
+}
+
+func TestEncryptedStoreConcurrentSaveAtomic(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.enc")
+	st, err := NewEncryptedStore(path, strings.Repeat("ef", 32))
+	if err != nil {
+		t.Fatalf("NewEncryptedStore: %v", err)
+	}
+
+	const workers = 12
+	var wg sync.WaitGroup
+	errCh := make(chan error, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			state := PersistentState{
+				Users: map[string]UserState{
+					fmt.Sprintf("user-%d", id): {
+						Devices: map[string]DeviceRecord{
+							"https://ntfy.example/dev": {Endpoint: "https://ntfy.example/dev", Mode: "unified_push"},
+						},
+					},
+				},
+			}
+			if err := st.Save(state); err != nil {
+				errCh <- err
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errCh)
+
+	for err := range errCh {
+		t.Fatalf("concurrent Save error: %v", err)
+	}
+	if _, err := st.Load(); err != nil {
+		t.Fatalf("Load after concurrent Save failed: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir: %v", err)
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".tmp") {
+			t.Fatalf("leftover temp file found: %s", e.Name())
+		}
+	}
+}
+
+func TestEncryptedStoreSaveErrorCleansUpTempFile(t *testing.T) {
+	dir := t.TempDir()
+	// Make target path an existing non-empty directory so os.Rename fails.
+	badTarget := filepath.Join(dir, "state.enc")
+	if err := os.MkdirAll(filepath.Join(badTarget, "nested"), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	st, err := NewEncryptedStore(badTarget, strings.Repeat("11", 32))
+	if err != nil {
+		t.Fatalf("NewEncryptedStore: %v", err)
+	}
+	if err := st.Save(PersistentState{Users: map[string]UserState{}}); err == nil {
+		t.Fatal("expected Save error when target path is a directory")
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("ReadDir: %v", err)
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".tmp") {
+			t.Fatalf("temp file not cleaned up after failed Save: %s", e.Name())
+		}
 	}
 }

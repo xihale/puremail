@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -52,6 +53,7 @@ type PersistentState struct {
 // EncryptedStore persists PersistentState encrypted with AES-256-GCM.
 // When Path or Key is empty, Load/Save operate as clean in-memory no-ops.
 type EncryptedStore struct {
+	mu   sync.Mutex
 	path string
 	key  []byte
 }
@@ -92,6 +94,9 @@ func (s *EncryptedStore) Load() (PersistentState, error) {
 	if !s.Enabled() {
 		return empty, nil
 	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
 
 	raw, err := os.ReadFile(s.path)
 	if err != nil {
@@ -147,6 +152,9 @@ func (s *EncryptedStore) Save(st PersistentState) error {
 		return nil
 	}
 
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
 	plaintext, err := json.Marshal(st)
 	if err != nil {
 		return fmt.Errorf("store: encode state json: %w", err)
@@ -176,13 +184,36 @@ func (s *EncryptedStore) Save(st PersistentState) error {
 		return fmt.Errorf("store: mkdir %s: %w", dir, err)
 	}
 
-	tmp := s.path + ".tmp"
-	if err := os.WriteFile(tmp, out, 0o600); err != nil {
+	tmpFile, err := os.CreateTemp(dir, filepath.Base(s.path)+".*.tmp")
+	if err != nil {
+		return fmt.Errorf("store: create temp file: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if err := tmpFile.Chmod(0o600); err != nil {
+		_ = tmpFile.Close()
+		return fmt.Errorf("store: chmod temp file: %w", err)
+	}
+	if _, err := tmpFile.Write(out); err != nil {
+		_ = tmpFile.Close()
 		return fmt.Errorf("store: write temp file: %w", err)
 	}
-	if err := os.Rename(tmp, s.path); err != nil {
-		_ = os.Remove(tmp)
+	if err := tmpFile.Sync(); err != nil {
+		_ = tmpFile.Close()
+		return fmt.Errorf("store: sync temp file: %w", err)
+	}
+	if err := tmpFile.Close(); err != nil {
+		return fmt.Errorf("store: close temp file: %w", err)
+	}
+	if err := os.Rename(tmpPath, s.path); err != nil {
 		return fmt.Errorf("store: atomic rename: %w", err)
 	}
+	cleanup = false
 	return nil
 }

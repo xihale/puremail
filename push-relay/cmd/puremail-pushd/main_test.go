@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -38,7 +39,7 @@ func TestMultiUserIsolationAndPersistence(t *testing.T) {
 	}
 
 	tokens := parseAuthTokens("alice:tok-alice,bob:tok-bob", "tok-legacy")
-	s := newRelayServer(ctx, tokens, encStore, imap.NewManager(fakeWatcher{}), &relay.FCMProvider{})
+	s := newRelayServer(ctx, tokens, encStore, imap.NewManager(fakeWatcher{}), &countingProvider{})
 	h := s.routes()
 
 	// 1. Unauthorized healthz
@@ -96,7 +97,7 @@ func TestMultiUserIsolationAndPersistence(t *testing.T) {
 	checkHealth("tok-legacy", "default", 0, 0)
 
 	// 4. Reload encrypted state in a fresh server instance -> Alice's device & watcher resume
-	s2 := newRelayServer(ctx, tokens, encStore, imap.NewManager(fakeWatcher{}), &relay.FCMProvider{})
+	s2 := newRelayServer(ctx, tokens, encStore, imap.NewManager(fakeWatcher{}), &countingProvider{})
 	if err := s2.loadAndResume(); err != nil {
 		t.Fatalf("loadAndResume: %v", err)
 	}
@@ -120,8 +121,6 @@ func TestMultiUserIsolationAndPersistence(t *testing.T) {
 type countingProvider struct {
 	sent atomic.Int32
 }
-
-func (*countingProvider) Name() string { return "counting" }
 
 func (c *countingProvider) Send(_ context.Context, _ string, _ relay.WakeupPayload) error {
 	c.sent.Add(1)
@@ -201,5 +200,174 @@ func TestHardeningRedactionValidationCapsHeadersAndDebounce(t *testing.T) {
 	}
 	if provider.sent.Load() != firstCount*2 {
 		t.Fatalf("expected post-debounce wakeup to fire")
+	}
+}
+
+func TestSSRFRejectionOnRegisterAndSyncAccounts(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	tokens := parseAuthTokens("alice:tok-alice", "")
+	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
+	h := s.routes()
+
+	for _, endpoint := range []string{
+		"https://127.0.0.1/up",
+		"https://[::1]/up",
+		"https://169.254.169.254/latest/meta-data/",
+		"https://10.0.0.1/up",
+		"https://192.168.1.5/up",
+		"https://localhost/up",
+		"https://0.0.0.0/up",
+		"https://224.0.0.1/up",
+	} {
+		body := fmt.Sprintf(`{"endpoint":%q}`, endpoint)
+		req := httptest.NewRequest(http.MethodPost, "/v1/devices/register", bytes.NewBufferString(body))
+		req.Header.Set("Authorization", "Bearer tok-alice")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("expected 400 for SSRF endpoint %s, got %d", endpoint, rec.Code)
+		}
+	}
+
+	for _, tc := range []struct {
+		host string
+		port int
+	}{
+		{"127.0.0.1", 993},
+		{"::1", 993},
+		{"169.254.169.254", 993},
+		{"10.0.0.1", 993},
+		{"localhost", 993},
+		{"imap.example.com", 70000},
+	} {
+		body := fmt.Sprintf(`{"accounts":[{"id":"a1","email":"a@ex.com","imap_host":%q,"imap_port":%d,"imap_tls":"tls","username":"a","password":"pw"}]}`, tc.host, tc.port)
+		req := httptest.NewRequest(http.MethodPost, "/v1/accounts/sync", bytes.NewBufferString(body))
+		req.Header.Set("Authorization", "Bearer tok-alice")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("expected 400 for SSRF IMAP %s:%d, got %d", tc.host, tc.port, rec.Code)
+		}
+	}
+}
+
+func TestPersistErrorPropagatedByHandlers(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	// Point store at a non-empty directory so Save always fails on atomic rename.
+	badPath := filepath.Join(t.TempDir(), "state.enc")
+	if err := os.MkdirAll(filepath.Join(badPath, "nested"), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	badStore, err := store.NewEncryptedStore(badPath, strings.Repeat("aa", 32))
+	if err != nil {
+		t.Fatalf("NewEncryptedStore: %v", err)
+	}
+
+	tokens := parseAuthTokens("alice:tok-alice", "")
+	s := newRelayServer(ctx, tokens, badStore, imap.NewManager(fakeWatcher{}), &countingProvider{})
+	h := s.routes()
+
+	// 1. Register fails with 500 and rolls back in-memory device.
+	req := httptest.NewRequest(http.MethodPost, "/v1/devices/register", bytes.NewBufferString(`{"endpoint":"https://ntfy.example/a"}`))
+	req.Header.Set("Authorization", "Bearer tok-alice")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 on register persist failure, got %d", rec.Code)
+	}
+	if len(s.users["alice"].Devices) != 0 {
+		t.Fatalf("expected in-memory device rollback on persist failure")
+	}
+
+	// Seed a device & account directly in memory to test unregister and delete failure paths.
+	s.mu.Lock()
+	s.users["alice"] = store.UserState{
+		Devices: map[string]store.DeviceRecord{
+			"https://ntfy.example/a": {Endpoint: "https://ntfy.example/a"},
+		},
+		Accounts: []store.AccountRecord{
+			{ID: "acc-1", IMAPHost: "imap.example.com", IMAPPort: 993, Username: "a", Password: "pw"},
+		},
+	}
+	s.mu.Unlock()
+
+	// 2. Unregister fails with 500 and restores device.
+	req = httptest.NewRequest(http.MethodPost, "/v1/devices/unregister", bytes.NewBufferString(`{"endpoint":"https://ntfy.example/a"}`))
+	req.Header.Set("Authorization", "Bearer tok-alice")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 on unregister persist failure, got %d", rec.Code)
+	}
+	if _, ok := s.users["alice"].Devices["https://ntfy.example/a"]; !ok {
+		t.Fatalf("expected device to be restored after unregister persist failure")
+	}
+
+	// 3. Delete accounts fails with 500 and restores accounts.
+	req = httptest.NewRequest(http.MethodDelete, "/v1/accounts", nil)
+	req.Header.Set("Authorization", "Bearer tok-alice")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 on delete accounts persist failure, got %d", rec.Code)
+	}
+	if len(s.users["alice"].Accounts) != 1 {
+		t.Fatalf("expected accounts to be restored after delete persist failure")
+	}
+}
+
+func TestLastWakeupPruningOnTTLAndUnregister(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	provider := &countingProvider{}
+	tokens := parseAuthTokens("alice:tok-alice", "")
+	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), provider)
+	s.wakeupDebounce = 50 * time.Millisecond
+	h := s.routes()
+
+	// Register one device for alice.
+	req := httptest.NewRequest(http.MethodPost, "/v1/devices/register", bytes.NewBufferString(`{"endpoint":"https://ntfy.example/a"}`))
+	req.Header.Set("Authorization", "Bearer tok-alice")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("register failed: %d", rec.Code)
+	}
+
+	// Fire wakeups for acc-old and acc-keep.
+	_ = s.dispatchWakeup(ctx, "alice", relay.WakeupPayload{AccountID: "acc-old", Mailbox: "INBOX"})
+	time.Sleep(60 * time.Millisecond)
+	_ = s.dispatchWakeup(ctx, "alice", relay.WakeupPayload{AccountID: "acc-keep", Mailbox: "INBOX"})
+
+	s.mu.RLock()
+	_, oldExists := s.lastWakeup["alice:acc-old"]
+	_, keepExists := s.lastWakeup["alice:acc-keep"]
+	s.mu.RUnlock()
+	if oldExists {
+		t.Fatal("expected expired lastWakeup entry alice:acc-old to be pruned by TTL")
+	}
+	if !keepExists {
+		t.Fatal("expected fresh lastWakeup entry alice:acc-keep to exist")
+	}
+
+	// Unregistering the last device prunes remaining lastWakeup entries for alice.
+	req = httptest.NewRequest(http.MethodPost, "/v1/devices/unregister", bytes.NewBufferString(`{"endpoint":"https://ntfy.example/a"}`))
+	req.Header.Set("Authorization", "Bearer tok-alice")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unregister failed: %d", rec.Code)
+	}
+
+	s.mu.RLock()
+	remaining := len(s.lastWakeup)
+	s.mu.RUnlock()
+	if remaining != 0 {
+		t.Fatalf("expected lastWakeup map to be empty after last device unregistered, got %d", remaining)
 	}
 }
