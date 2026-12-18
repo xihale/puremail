@@ -149,7 +149,7 @@ fun HtmlBodyWebView(
         isReady = true
     }
 
-    val contentAlpha by animateFloatAsState(
+    val contentAlphaState = animateFloatAsState(
         targetValue = if (isReady) 1f else 0f,
         animationSpec = tween(durationMillis = FADE_IN_DURATION_MS),
         label = "htmlWebViewFadeIn",
@@ -187,7 +187,7 @@ fun HtmlBodyWebView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(contentHeightDp)
-                    .graphicsLayer { alpha = contentAlpha },
+                    .graphicsLayer { alpha = contentAlphaState.value },
                 factory = { ctx ->
                     AutoSizingWebView(ctx).apply {
                         layoutParams = ViewGroup.LayoutParams(
@@ -444,6 +444,7 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
 
     fun scheduleDelayedHeightChecks() {
         if (!isInitialized || isDestroyed) return
+        cancelPendingChecks()
         val generation = loadGeneration
         syncContentHeight()
         for (delayMs in HEIGHT_RECHECK_DELAYS_MS) {
@@ -531,80 +532,84 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
   var root = document.getElementById('puremail-body-root');
   if (!root) return Math.ceil(document.body ? document.body.scrollHeight : 0);
 
-  // 1. Neutralize pure spacer <td>/<th> cells in multi-cell rows (e.g. 3-column centering tables).
-  var cells = root.querySelectorAll('td, th');
-  for (var i = 0; i < cells.length; i++) {
-    var cell = cells[i];
-    var row = cell.parentElement;
-    var siblingCount = row ? row.children.length : 1;
-    if (siblingCount > 1) {
-      var text = (cell.textContent || '').replace(/[\s\u00a0\u200b\ufeff]/g, '');
-      var hasRealImg = false;
-      var imgs = cell.querySelectorAll('img');
-      for (var j = 0; j < imgs.length; j++) {
-        var img = imgs[j];
-        var w = img.naturalWidth || img.width || parseInt(img.getAttribute('width') || '0', 10) || 0;
-        var h = img.naturalHeight || img.height || parseInt(img.getAttribute('height') || '0', 10) || 0;
-        if (w > 4 && h > 4) { hasRealImg = true; break; }
-      }
-      if (text.length === 0 && !hasRealImg) {
-        cell.style.setProperty('display', 'none', 'important');
-        continue;
-      }
-      if (cell.hasAttribute('width') || (cell.style && cell.style.width)) {
-        cell.style.setProperty('width', 'auto', 'important');
-      }
-    }
-  }
+  if (!root.dataset.omNormalized) {
+    root.dataset.omNormalized = '1';
 
-  // 2. Clamp excessive desktop horizontal padding/margins on mobile viewports,
-  //    while preserving `auto` / symmetric horizontal centering margins.
-  var containers = root.querySelectorAll('table, td, th, div, section, article, center');
-  for (var k = 0; k < containers.length; k++) {
-    var el = containers[k];
-    var cs = window.getComputedStyle(el);
-    if (!cs) continue;
-    var pl = parseFloat(cs.paddingLeft) || 0;
-    var pr = parseFloat(cs.paddingRight) || 0;
-    if (pl > $MAX_MOBILE_HORIZONTAL_PADDING_PX) {
-      el.style.setProperty('padding-left', '${CLAMPED_HORIZONTAL_PADDING_PX}px', 'important');
-    }
-    if (pr > $MAX_MOBILE_HORIZONTAL_PADDING_PX) {
-      el.style.setProperty('padding-right', '${CLAMPED_HORIZONTAL_PADDING_PX}px', 'important');
-    }
-    var inlineMl = (el.style && el.style.marginLeft) || '';
-    var inlineMr = (el.style && el.style.marginRight) || '';
-    var isAutoCentered = inlineMl === 'auto' || inlineMr === 'auto';
-    var ml = parseFloat(cs.marginLeft) || 0;
-    var mr = parseFloat(cs.marginRight) || 0;
-    var isSymmetricCenter = ml > 24 && mr > 24 && Math.abs(ml - mr) <= 2;
-    if (!isAutoCentered && !isSymmetricCenter) {
-      if (ml > 24) {
-        el.style.setProperty('margin-left', '0px', 'important');
-      }
-      if (mr > 24) {
-        el.style.setProperty('margin-right', '0px', 'important');
+    // 1. Neutralize pure spacer <td>/<th> cells in multi-cell rows (e.g. 3-column centering tables).
+    var cells = root.querySelectorAll('td, th');
+    for (var i = 0; i < cells.length; i++) {
+      var cell = cells[i];
+      var row = cell.parentElement;
+      var siblingCount = row ? row.children.length : 1;
+      if (siblingCount > 1) {
+        var text = (cell.textContent || '').replace(/[\s\u00a0\u200b\ufeff]/g, '');
+        var hasRealImg = false;
+        var imgs = cell.querySelectorAll('img');
+        for (var j = 0; j < imgs.length; j++) {
+          var img = imgs[j];
+          var w = img.naturalWidth || img.width || parseInt(img.getAttribute('width') || '0', 10) || 0;
+          var h = img.naturalHeight || img.height || parseInt(img.getAttribute('height') || '0', 10) || 0;
+          if (w > 4 && h > 4) { hasRealImg = true; break; }
+        }
+        if (text.length === 0 && !hasRealImg) {
+          cell.style.setProperty('display', 'none', 'important');
+          continue;
+        }
+        if (cell.hasAttribute('width') || (cell.style && cell.style.width)) {
+          cell.style.setProperty('width', 'auto', 'important');
+        }
       }
     }
-  }
 
-  // 3. Tag ONLY genuine CTA button links with `.om-cta-btn` (non-transparent background
-  //    AND real button padding) so inline links with `padding:0` or `background:transparent`
-  //    never turn into pill blobs.
-  var links = root.querySelectorAll('a');
-  for (var m = 0; m < links.length; m++) {
-    var a = links[m];
-    var acs = window.getComputedStyle(a);
-    if (!acs) continue;
-    var bg = acs.backgroundColor || '';
-    var isTransparent = !bg || bg === 'transparent' || /rgba\([^)]*,\s*0(?:\.0+)?\s*\)/.test(bg);
-    var apt = parseFloat(acs.paddingTop) || 0;
-    var apb = parseFloat(acs.paddingBottom) || 0;
-    var apl = parseFloat(acs.paddingLeft) || 0;
-    var apr = parseFloat(acs.paddingRight) || 0;
-    var hasButtonPadding = (apt >= 6 || apb >= 6) && (apl >= 10 || apr >= 10);
-    if (!isTransparent && hasButtonPadding) {
-      a.classList.add('om-cta-btn');
+    // 2. Clamp excessive desktop horizontal padding/margins on mobile viewports,
+    //    while preserving `auto` / symmetric horizontal centering margins.
+    var containers = root.querySelectorAll('table, td, th, div, section, article, center');
+    for (var k = 0; k < containers.length; k++) {
+      var el = containers[k];
+      var cs = window.getComputedStyle(el);
+      if (!cs) continue;
+      var pl = parseFloat(cs.paddingLeft) || 0;
+      var pr = parseFloat(cs.paddingRight) || 0;
+      if (pl > $MAX_MOBILE_HORIZONTAL_PADDING_PX) {
+        el.style.setProperty('padding-left', '${CLAMPED_HORIZONTAL_PADDING_PX}px', 'important');
+      }
+      if (pr > $MAX_MOBILE_HORIZONTAL_PADDING_PX) {
+        el.style.setProperty('padding-right', '${CLAMPED_HORIZONTAL_PADDING_PX}px', 'important');
+      }
+      var inlineMl = (el.style && el.style.marginLeft) || '';
+      var inlineMr = (el.style && el.style.marginRight) || '';
+      var isAutoCentered = inlineMl === 'auto' || inlineMr === 'auto';
+      var ml = parseFloat(cs.marginLeft) || 0;
+      var mr = parseFloat(cs.marginRight) || 0;
+      var isSymmetricCenter = ml > 24 && mr > 24 && Math.abs(ml - mr) <= 2;
+      if (!isAutoCentered && !isSymmetricCenter) {
+        if (ml > 24) {
+          el.style.setProperty('margin-left', '0px', 'important');
+        }
+        if (mr > 24) {
+          el.style.setProperty('margin-right', '0px', 'important');
+        }
+      }
+    }
+
+    // 3. Tag ONLY genuine CTA button links with `.om-cta-btn` (non-transparent background
+    //    AND real button padding) so inline links with `padding:0` or `background:transparent`
+    //    never turn into pill blobs.
+    var links = root.querySelectorAll('a');
+    for (var m = 0; m < links.length; m++) {
+      var a = links[m];
+      var acs = window.getComputedStyle(a);
+      if (!acs) continue;
+      var bg = acs.backgroundColor || '';
+      var isTransparent = !bg || bg === 'transparent' || /rgba\([^)]*,\s*0(?:\.0+)?\s*\)/.test(bg);
+      var apt = parseFloat(acs.paddingTop) || 0;
+      var apb = parseFloat(acs.paddingBottom) || 0;
+      var apl = parseFloat(acs.paddingLeft) || 0;
+      var apr = parseFloat(acs.paddingRight) || 0;
+      var hasButtonPadding = (apt >= 6 || apb >= 6) && (apl >= 10 || apr >= 10);
+      if (!isTransparent && hasButtonPadding) {
+        a.classList.add('om-cta-btn');
+      }
     }
   }
 

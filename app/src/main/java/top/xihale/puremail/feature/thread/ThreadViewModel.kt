@@ -17,6 +17,9 @@ import top.xihale.puremail.core.UnsubscribeOutcome
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.util.ExtractedVerificationCode
+import top.xihale.puremail.util.VerificationCodeExtractor
+import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -43,11 +46,18 @@ sealed interface ThreadEvent {
 }
 
 @Immutable
+data class PreparedBodyMeta(
+    val canRenderNatively: Boolean,
+    val verificationCode: ExtractedVerificationCode?,
+)
+
+@Immutable
 data class ThreadUiState(
     val threadId: String,
     val mailboxId: String,
     val emails: List<EmailSummary> = emptyList(),
     val bodies: Map<String, RenderedBody> = emptyMap(),
+    val bodyMeta: Map<String, PreparedBodyMeta> = emptyMap(),
     val loadingBodyIds: Set<String> = emptySet(),
     val expandedEmailIds: Set<String> = emptySet(),
     val remoteImagesAllowedIds: Set<String> = emptySet(),
@@ -159,13 +169,33 @@ class ThreadViewModel(
 
     private fun loadBody(emailId: String) {
         if (emailId in _uiState.value.loadingBodyIds || emailId in _uiState.value.bodies) return
+        val emailSubject = _uiState.value.emails.firstOrNull { it.id == emailId }?.subject
+            ?.takeIf { it.isNotBlank() }
+            ?: _uiState.value.latestEmail?.subject
         viewModelScope.launch {
             _uiState.update { it.copy(loadingBodyIds = it.loadingBodyIds + emailId) }
-            runCatching { withContext(ioDispatcher) { mailRepository.body(emailId) } }
-                .onSuccess { body ->
+            runCatching {
+                withContext(ioDispatcher) {
+                    val body = mailRepository.body(emailId)
+                    val html = body.html
+                    val canRenderNatively = html.isNullOrBlank() ||
+                        HtmlComplexityClassifier.canRenderNatively(html)
+                    val verificationCode = VerificationCodeExtractor.extract(
+                        subject = emailSubject,
+                        text = body.text,
+                        html = html,
+                    )
+                    body to PreparedBodyMeta(
+                        canRenderNatively = canRenderNatively,
+                        verificationCode = verificationCode,
+                    )
+                }
+            }
+                .onSuccess { (body, meta) ->
                     _uiState.update {
                         it.copy(
                             bodies = it.bodies + (emailId to body),
+                            bodyMeta = it.bodyMeta + (emailId to meta),
                             loadingBodyIds = it.loadingBodyIds - emailId,
                         )
                     }
@@ -398,6 +428,7 @@ class ThreadViewModel(
         viewModelScope.launch {
             runCatching {
                 withContext(ioDispatcher) {
+                    File(directory).mkdirs()
                     mailRepository.saveSource(targetId, directory)
                 }
             }.onSuccess { path ->

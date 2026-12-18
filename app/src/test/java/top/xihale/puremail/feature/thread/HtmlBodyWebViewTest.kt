@@ -156,6 +156,7 @@ class HtmlBodyWebViewTest {
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("setProperty('padding-right'"))
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("isAutoCentered"))
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("om-cta-btn"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("root.dataset.omNormalized"))
     }
 
     @Test

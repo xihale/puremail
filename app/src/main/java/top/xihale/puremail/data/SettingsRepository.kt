@@ -275,7 +275,9 @@ class DataStoreSettingsRepository(
         dataStore.edit { prefs ->
             val current = decode(prefs[SETTINGS_JSON_KEY])
             val next = transform(current)
-            prefs[SETTINGS_JSON_KEY] = json.encodeToString(next)
+            if (next != current) {
+                prefs[SETTINGS_JSON_KEY] = json.encodeToString(next)
+            }
         }
     }
 

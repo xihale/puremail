@@ -9,6 +9,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -37,39 +38,43 @@ fun PureMailTheme(
     }
 
     val context = LocalContext.current
-    val baseScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-        darkTheme -> OpenMailboxDarkColorScheme
-        else -> OpenMailboxLightColorScheme
-    }
-
-    val colorScheme = when {
-        darkTheme && pureDark -> baseScheme.copy(
-            background = Color(0xFF000000),
-            surface = Color(0xFF000000),
-            surfaceContainerLowest = Color(0xFF000000),
-            surfaceContainerLow = Color(0xFF0D0F10),
-            surfaceContainer = Color(0xFF141719),
-        )
-        darkTheme -> {
-            // dynamicDarkColorScheme() on Android 12+ maps surfaceContainerLowest to #000000,
-            // which causes elevated cards to invert to pure black when pureDark is off.
-            val lowest = baseScheme.surfaceContainerLowest
-            if (lowest == Color(0xFF000000) || (lowest.red < 0.03f && lowest.green < 0.03f && lowest.blue < 0.03f)) {
-                baseScheme.copy(surfaceContainerLowest = baseScheme.surfaceContainerLow)
-            } else {
-                baseScheme
+    val colorScheme = remember(darkTheme, dynamicColor, pureDark, context) {
+        val baseScheme = when {
+            dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
             }
+            darkTheme -> OpenMailboxDarkColorScheme
+            else -> OpenMailboxLightColorScheme
         }
-        else -> baseScheme
+
+        when {
+            darkTheme && pureDark -> baseScheme.copy(
+                background = Color(0xFF000000),
+                surface = Color(0xFF000000),
+                surfaceContainerLowest = Color(0xFF000000),
+                surfaceContainerLow = Color(0xFF0D0F10),
+                surfaceContainer = Color(0xFF141719),
+            )
+            darkTheme -> {
+                // dynamicDarkColorScheme() on Android 12+ maps surfaceContainerLowest to #000000,
+                // which causes elevated cards to invert to pure black when pureDark is off.
+                val lowest = baseScheme.surfaceContainerLowest
+                if (lowest == Color(0xFF000000) || (lowest.red < 0.03f && lowest.green < 0.03f && lowest.blue < 0.03f)) {
+                    baseScheme.copy(surfaceContainerLowest = baseScheme.surfaceContainerLow)
+                } else {
+                    baseScheme
+                }
+            }
+            else -> baseScheme
+        }
     }
 
-    val motionScheme = if (reduceMotion) {
-        MotionScheme.standard()
-    } else {
-        MotionScheme.expressive()
+    val motionScheme = remember(reduceMotion) {
+        if (reduceMotion) {
+            MotionScheme.standard()
+        } else {
+            MotionScheme.expressive()
+        }
     }
 
     CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {

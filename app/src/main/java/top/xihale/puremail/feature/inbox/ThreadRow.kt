@@ -56,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -121,7 +122,12 @@ fun ThreadRow(
         positionalThreshold = { totalDistance -> totalDistance * 0.25f },
     )
 
-    val crossedThreshold = dismissState.targetValue != SwipeToDismissBoxValue.Settled
+    val crossedThreshold by remember(dismissState) {
+        derivedStateOf { dismissState.targetValue != SwipeToDismissBoxValue.Settled }
+    }
+    val isSwiping by remember(dismissState) {
+        derivedStateOf { dismissState.dismissDirection != SwipeToDismissBoxValue.Settled }
+    }
     LaunchedEffect(crossedThreshold) {
         if (crossedThreshold && hapticsEnabled) {
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -170,7 +176,7 @@ fun ThreadRow(
             thread = thread,
             isSelected = isSelected,
             isSelectionMode = isSelectionMode,
-            isSwiping = dismissState.dismissDirection != SwipeToDismissBoxValue.Settled,
+            isSwiping = isSwiping,
             accountDotColor = accountDotColor,
             showContactPicture = showContactPicture,
             timeFormat = timeFormat,
@@ -596,20 +602,74 @@ private fun swipeActionStyle(
     )
 }
 
-private val WHITESPACE_COLLAPSE_REGEX = Regex("[\\s\\u00A0\\u200B\\u200C\\u200D\\uFEFF]+")
+private const val PREVIEW_SNIPPET_CACHE_MAX = 256
+private val previewSnippetCacheLock = Any()
+private val previewSnippetCache = object : LinkedHashMap<String, String>(
+    PREVIEW_SNIPPET_CACHE_MAX,
+    0.75f,
+    true,
+) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+        size > PREVIEW_SNIPPET_CACHE_MAX
+}
+
+private fun isPreviewWhitespaceOrInvisible(ch: Char): Boolean =
+    ch.isWhitespace() ||
+        ch == '\u00A0' ||
+        ch == '\u200B' ||
+        ch == '\u200C' ||
+        ch == '\u200D' ||
+        ch == '\uFEFF'
+
+private fun collapsePreviewWhitespace(input: String): String {
+    val len = input.length
+    var start = 0
+    while (start < len && isPreviewWhitespaceOrInvisible(input[start])) start++
+    var end = len
+    while (end > start && isPreviewWhitespaceOrInvisible(input[end - 1])) end--
+    if (start >= end) return ""
+
+    val sb = StringBuilder(end - start)
+    var inWhitespace = false
+    for (i in start until end) {
+        val ch = input[i]
+        if (isPreviewWhitespaceOrInvisible(ch)) {
+            if (!inWhitespace) {
+                sb.append(' ')
+                inWhitespace = true
+            }
+        } else {
+            sb.append(ch)
+            inWhitespace = false
+        }
+    }
+    return sb.toString()
+}
 
 /**
  * Decodes HTML entities via [HtmlCompat.fromHtml] (escaping literal `<` first so
  * angle-bracketed text isn't stripped as tags) and collapses runs of whitespace /
  * invisible characters so inbox & search preview snippets stay clean.
+ *
+ * Fast-paths previews without `&` to avoid instantiating TagSoup's HTML parser on
+ * the Main thread during LazyColumn scroll, and caches recent results.
  */
 internal fun cleanPreviewSnippet(raw: String?): String {
     if (raw.isNullOrBlank()) return ""
-    val escaped = raw.replace("<", "&lt;")
-    val decoded = HtmlCompat.fromHtml(escaped, HtmlCompat.FROM_HTML_MODE_LEGACY)
-        .toString()
-        .replace('\u00A0', ' ')
-    return WHITESPACE_COLLAPSE_REGEX.replace(decoded, " ").trim()
+    synchronized(previewSnippetCacheLock) {
+        previewSnippetCache[raw]?.let { return it }
+    }
+    val cleaned = if ('&' !in raw) {
+        collapsePreviewWhitespace(raw)
+    } else {
+        val escaped = raw.replace("<", "&lt;")
+        val decoded = HtmlCompat.fromHtml(escaped, HtmlCompat.FROM_HTML_MODE_LEGACY).toString()
+        collapsePreviewWhitespace(decoded)
+    }
+    synchronized(previewSnippetCacheLock) {
+        previewSnippetCache[raw] = cleaned
+    }
+    return cleaned
 }
 
 @Composable
@@ -734,24 +794,34 @@ internal fun formatAttachmentChipDisplay(
     return AttachmentChipDisplay(title = baseTitle, typeTag = typeTag)
 }
 
+private val IMAGE_EXTENSIONS = setOf("png", "jpg", "jpeg", "webp", "gif", "heic", "bmp", "svg")
+private val ARCHIVE_EXTENSIONS = setOf("zip", "tar", "gz", "tgz", "7z", "rar", "xz")
+private val AUDIO_EXTENSIONS = setOf("mp3", "wav", "ogg", "flac", "m4a", "aac")
+private val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "mov", "webm", "avi")
+private val CODE_EXTENSIONS = setOf(
+    "dat", "lic", "pem", "key", "json", "xml", "yaml", "yml", "toml",
+    "kt", "rs", "py", "js", "ts", "sh", "c", "cpp", "h",
+)
+private val DOC_EXTENSIONS = setOf("txt", "md", "doc", "docx", "rtf", "csv", "xls", "xlsx", "ppt", "pptx")
+
 internal fun attachmentIconFor(filename: String, mimeType: String): ImageVector {
     val mime = mimeType.trim().lowercase()
     val ext = filename.substringAfterLast('.', "").trim().lowercase()
     return when {
-        mime.startsWith("image/") || ext in setOf("png", "jpg", "jpeg", "webp", "gif", "heic", "bmp", "svg") ->
+        mime.startsWith("image/") || ext in IMAGE_EXTENSIONS ->
             Icons.Rounded.Image
         mime == "application/pdf" || ext == "pdf" ->
             Icons.Rounded.PictureAsPdf
         mime.contains("zip") || mime.contains("tar") || mime.contains("gzip") ||
-            mime.contains("compressed") || ext in setOf("zip", "tar", "gz", "tgz", "7z", "rar", "xz") ->
+            mime.contains("compressed") || ext in ARCHIVE_EXTENSIONS ->
             Icons.Rounded.FolderZip
-        mime.startsWith("audio/") || ext in setOf("mp3", "wav", "ogg", "flac", "m4a", "aac") ->
+        mime.startsWith("audio/") || ext in AUDIO_EXTENSIONS ->
             Icons.Rounded.AudioFile
-        mime.startsWith("video/") || ext in setOf("mp4", "mkv", "mov", "webm", "avi") ->
+        mime.startsWith("video/") || ext in VIDEO_EXTENSIONS ->
             Icons.Rounded.VideoFile
-        ext in setOf("dat", "lic", "pem", "key", "json", "xml", "yaml", "yml", "toml", "kt", "rs", "py", "js", "ts", "sh", "c", "cpp", "h") ->
+        ext in CODE_EXTENSIONS ->
             Icons.Rounded.Code
-        mime.startsWith("text/") || ext in setOf("txt", "md", "doc", "docx", "rtf", "csv", "xls", "xlsx", "ppt", "pptx") ->
+        mime.startsWith("text/") || ext in DOC_EXTENSIONS ->
             Icons.Rounded.Description
         else -> Icons.Rounded.InsertDriveFile
     }

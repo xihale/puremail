@@ -101,7 +101,9 @@ fun SearchScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
 
     val focusRequester = remember { FocusRequester() }
-    val accountById = remember(accounts) { accounts.associateBy { it.id } }
+    val accountColorById = remember(accounts) {
+        accounts.associate { it.id to accountColorFromArgb(it.color) }
+    }
     val initialMailboxName = remember(initialMailboxId, mailboxes) {
         initialMailboxId?.let { id -> mailboxes.firstOrNull { it.id == id }?.name }
     }
@@ -295,33 +297,33 @@ fun SearchScreen(
                 }
 
                 else -> {
+                    val showAccountDot = accounts.size > 1
                     LazyColumn(
                         contentPadding = PaddingValues(bottom = OpenMailboxSpacing.xl),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        itemsIndexed(
+                        items(
                             items = uiState.results,
-                            key = { _, it -> "${it.mailboxId}:${it.email.id}" },
-                            contentType = { _, _ -> "search_hit" },
-                        ) { index, hit ->
-                            val dotColor = if (accounts.size > 1) {
-                                accountById[hit.email.accountId]?.let { accountColorFromArgb(it.color) }
+                            key = { "${it.mailboxId}:${it.email.id}" },
+                            contentType = { "search_hit" },
+                        ) { hit ->
+                            val dotColor = if (showAccountDot) {
+                                accountColorById[hit.email.accountId]
                             } else {
                                 null
                             }
-                            Column(modifier = Modifier.animateItem()) {
-                                SearchHitRow(
-                                    hit = hit,
-                                    query = uiState.query,
-                                    accountDotColor = dotColor,
-                                    showContactPicture = settings.contactPictures,
-                                    timeFormat = settings.timeFormat,
-                                    onClick = {
-                                        viewModel.recordRecentQuery(uiState.query)
-                                        onOpenThread(hit.email.threadId, hit.mailboxId)
-                                    },
-                                )
-                            }
+                            SearchHitRow(
+                                hit = hit,
+                                query = uiState.query,
+                                accountDotColor = dotColor,
+                                showContactPicture = settings.contactPictures,
+                                timeFormat = settings.timeFormat,
+                                onClick = {
+                                    viewModel.recordRecentQuery(uiState.query)
+                                    onOpenThread(hit.email.threadId, hit.mailboxId)
+                                },
+                                modifier = Modifier.animateItem(),
+                            )
                         }
                     }
                 }

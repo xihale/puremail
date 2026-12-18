@@ -35,6 +35,38 @@ private fun formattersForDefaultLocale(): LocaleDateFormatters {
     }
 }
 
+private class CachedDayBounds(
+    val zone: ZoneId,
+    val startMillis: Long,
+    val endMillis: Long,
+    val today: LocalDate,
+    val yesterday: LocalDate,
+)
+
+@Volatile
+private var cachedDayBounds: CachedDayBounds? = null
+
+private fun resolveTodayBounds(nowMillis: Long, zone: ZoneId): CachedDayBounds {
+    val existing = cachedDayBounds
+    if (existing != null &&
+        existing.zone == zone &&
+        nowMillis >= existing.startMillis &&
+        nowMillis < existing.endMillis
+    ) {
+        return existing
+    }
+    val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+    val startMillis = today.atStartOfDay(zone).toInstant().toEpochMilli()
+    val endMillis = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    return CachedDayBounds(
+        zone = zone,
+        startMillis = startMillis,
+        endMillis = endMillis,
+        today = today,
+        yesterday = today.minusDays(1),
+    ).also { cachedDayBounds = it }
+}
+
 internal fun formatThreadTimestamp(
     epochMillis: Double,
     timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
@@ -45,7 +77,7 @@ internal fun formatThreadTimestamp(
     val zone = ZoneId.systemDefault()
     val instant = Instant.ofEpochMilli(epochMillis.toLong())
     val zoned = instant.atZone(zone)
-    val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+    val bounds = resolveTodayBounds(nowMillis, zone)
     val date = zoned.toLocalDate()
     val formatters = formattersForDefaultLocale()
 
@@ -56,9 +88,9 @@ internal fun formatThreadTimestamp(
     }
 
     return when {
-        date == today -> zoned.format(if (use24h) formatters.time24h else formatters.time12h)
-        date == today.minusDays(1) -> yesterdayLabel
-        date.year == today.year -> zoned.format(formatters.monthDay)
+        date == bounds.today -> zoned.format(if (use24h) formatters.time24h else formatters.time12h)
+        date == bounds.yesterday -> yesterdayLabel
+        date.year == bounds.today.year -> zoned.format(formatters.monthDay)
         else -> zoned.format(formatters.monthDayYear)
     }
 }

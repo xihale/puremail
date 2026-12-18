@@ -43,9 +43,8 @@
 }
 
 # --- Jetpack Compose ---
--keepclassmembers class * {
-    @androidx.compose.runtime.Composable <methods>;
-}
+# Compose does not invoke @Composable functions via reflection in release builds;
+# omitting blanket @Composable keep rules allows R8 to shrink and inline composables.
 
 # --- Strip debug/verbose/info Android logs in release builds ---
 -assumenosideeffects class android.util.Log {

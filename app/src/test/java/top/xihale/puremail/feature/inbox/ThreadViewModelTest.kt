@@ -52,12 +52,14 @@ class ThreadViewModelTest {
         // Only the latest message is expanded by default to avoid spawning unbounded WebViews.
         assertEquals(setOf("102"), state.expandedEmailIds)
         assertNotNull(state.bodies["102"])
+        assertNotNull(state.bodyMeta["102"])
 
-        // Expanding an older message on demand loads its body.
+        // Expanding an older message on demand loads its body and precomputed metadata.
         vm.toggleExpand("101")
         advanceUntilIdle()
         assertTrue("101" in vm.uiState.value.expandedEmailIds)
         assertNotNull(vm.uiState.value.bodies["101"])
+        assertNotNull(vm.uiState.value.bodyMeta["101"])
         assertTrue(vm.uiState.value.bodies["101"]!!.hasRemoteContent)
 
         vm.allowRemoteImages("101")

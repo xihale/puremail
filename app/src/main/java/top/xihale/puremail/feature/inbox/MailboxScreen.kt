@@ -147,13 +147,9 @@ fun MailboxScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
     val mailboxes by viewModel.mailboxes.collectAsStateWithLifecycle()
-    val syncStates by viewModel.syncStates.collectAsStateWithLifecycle()
-    val authRequiredIds by viewModel.authRequiredAccountIds.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val activeUndo by viewModel.activeUndo.collectAsStateWithLifecycle()
     val showCategories by viewModel.showCategories.collectAsStateWithLifecycle()
 
-    val context = LocalContext.current
     val resources = LocalResources.current
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
@@ -166,10 +162,6 @@ fun MailboxScreen(
     }
     BackHandler(enabled = drawerState.isOpen) {
         coroutineScope.launch { drawerState.close() }
-    }
-
-    val fabExpanded by remember {
-        derivedStateOf { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 40 }
     }
 
     val shouldLoadMore by remember {
@@ -186,24 +178,10 @@ fun MailboxScreen(
         }
     }
 
-    // Undo snackbar integration
-    LaunchedEffect(activeUndo?.id) {
-        val entry = activeUndo ?: return@LaunchedEffect
-        val actionLabel = if (entry.actionLabel == "Undo") {
-            resources.getString(R.string.inbox_undo)
-        } else {
-            entry.actionLabel
-        }
-        val result = snackbarHostState.showSnackbar(
-            message = entry.message,
-            actionLabel = actionLabel,
-            duration = SnackbarDuration.Short,
-        )
-        when (result) {
-            SnackbarResult.ActionPerformed -> viewModel.undoLastAction()
-            SnackbarResult.Dismissed -> viewModel.dismissUndo()
-        }
-    }
+    UndoSnackbarEffect(
+        viewModel = viewModel,
+        snackbarHostState = snackbarHostState,
+    )
 
     // Error snackbar
     LaunchedEffect(uiState.errorMessage, uiState.errorMessageRes) {
@@ -215,6 +193,9 @@ fun MailboxScreen(
     }
 
     val accountById = remember(accounts) { accounts.associateBy { it.id } }
+    val accountColorById = remember(accounts) {
+        accounts.associate { it.id to accountColorFromArgb(it.color) }
+    }
     val currentMailbox = remember(uiState.scope, mailboxes) {
         (uiState.scope as? ThreadScope.Mailbox)?.let { scope ->
             mailboxes.firstOrNull { it.id == scope.mailboxId }
@@ -231,18 +212,16 @@ fun MailboxScreen(
         gesturesEnabled = !uiState.isSelectionMode,
         scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.6f),
         drawerContent = {
-            MailboxesDrawerContent(
+            MailboxDrawerHost(
+                viewModel = viewModel,
                 accounts = accounts,
                 mailboxes = mailboxes,
                 selectedScope = uiState.scope,
-                syncStates = syncStates,
-                authRequiredAccountIds = authRequiredIds,
                 collapsedAccountIds = settings.collapsedIds,
                 onSelectScope = { scope ->
                     viewModel.selectScope(scope)
                     coroutineScope.launch { drawerState.close() }
                 },
-                onToggleAccountCollapsed = viewModel::toggleAccountCollapsed,
                 onReconnectAccount = { accountId ->
                     coroutineScope.launch { drawerState.close() }
                     onReconnectAccount(accountId)
@@ -395,6 +374,13 @@ fun MailboxScreen(
                                 )
                             }
                             else -> {
+                                val showAccountDot = uiState.scope is ThreadScope.Unified && accounts.size > 1
+                                val isSelectionMode = uiState.isSelectionMode
+                                val archiveUndoMsg = stringResource(R.string.inbox_undo_archived)
+                                val deleteUndoMsg = stringResource(R.string.inbox_undo_moved_to_trash)
+                                val rowFadeSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+                                val rowPlacementSpec = MaterialTheme.motionScheme.fastSpatialSpec<androidx.compose.ui.unit.IntOffset>()
+
                                 LazyColumn(
                                     state = listState,
                                     contentPadding = PaddingValues(
@@ -404,53 +390,62 @@ fun MailboxScreen(
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
                                     modifier = Modifier.fillMaxSize(),
                                 ) {
-                                    itemsIndexed(
+                                    items(
                                         items = uiState.threads,
-                                        key = { _, it -> it.key },
-                                        contentType = { _, _ -> "thread" },
-                                    ) { index, thread ->
+                                        key = { it.key },
+                                        contentType = { "thread" },
+                                    ) { thread ->
                                         val isSelected = thread.key in uiState.selectedThreadKeys
-                                        val dotColor = if (uiState.scope is ThreadScope.Unified && accounts.size > 1) {
-                                            accountById[thread.accountId]?.let { accountColorFromArgb(it.color) }
+                                        val dotColor = if (showAccountDot) {
+                                            accountColorById[thread.accountId]
                                         } else {
                                             null
                                         }
-                                        Column(
-                                            modifier = Modifier.animateItem(
-                                                fadeInSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-                                                placementSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-                                                fadeOutSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
-                                            ),
-                                        ) {
-                                            ThreadRow(
-                                                thread = thread,
-                                                isSelected = isSelected,
-                                                isSelectionMode = uiState.isSelectionMode,
-                                                accountDotColor = dotColor,
-                                                showContactPicture = settings.contactPictures,
-                                                timeFormat = settings.timeFormat,
-                                                swipeLeftAction = settings.swipeLeft,
-                                                swipeRightAction = settings.swipeRight,
-                                                hapticsEnabled = settings.hapticsEnabled,
-                                                onClick = {
-                                                    if (uiState.isSelectionMode) {
-                                                        viewModel.toggleSelection(thread.key)
-                                                    } else {
-                                                        onOpenThread(thread.threadId, thread.mailboxId)
-                                                    }
-                                                },
-                                                onLongClick = { viewModel.toggleSelection(thread.key) },
-                                                onToggleFlag = { viewModel.toggleFlag(thread) },
-                                                onSwipeAction = { action ->
-                                                    viewModel.performSwipeAction(
-                                                        thread = thread,
-                                                        action = action,
-                                                        archiveUndoMessage = resources.getString(R.string.inbox_undo_archived),
-                                                        deleteUndoMessage = resources.getString(R.string.inbox_undo_moved_to_trash),
-                                                    )
-                                                },
-                                            )
+                                        val onRowClick = remember(thread.key, thread.threadId, thread.mailboxId, isSelectionMode) {
+                                            {
+                                                if (isSelectionMode) {
+                                                    viewModel.toggleSelection(thread.key)
+                                                } else {
+                                                    onOpenThread(thread.threadId, thread.mailboxId)
+                                                }
+                                            }
                                         }
+                                        val onRowLongClick = remember(thread.key) {
+                                            { viewModel.toggleSelection(thread.key) }
+                                        }
+                                        val onRowToggleFlag = remember(thread) {
+                                            { viewModel.toggleFlag(thread) }
+                                        }
+                                        val onRowSwipeAction = remember(thread, archiveUndoMsg, deleteUndoMsg) {
+                                            { action: top.xihale.puremail.data.SwipeAction ->
+                                                viewModel.performSwipeAction(
+                                                    thread = thread,
+                                                    action = action,
+                                                    archiveUndoMessage = archiveUndoMsg,
+                                                    deleteUndoMessage = deleteUndoMsg,
+                                                )
+                                            }
+                                        }
+                                        ThreadRow(
+                                            thread = thread,
+                                            isSelected = isSelected,
+                                            isSelectionMode = isSelectionMode,
+                                            accountDotColor = dotColor,
+                                            showContactPicture = settings.contactPictures,
+                                            timeFormat = settings.timeFormat,
+                                            swipeLeftAction = settings.swipeLeft,
+                                            swipeRightAction = settings.swipeRight,
+                                            hapticsEnabled = settings.hapticsEnabled,
+                                            onClick = onRowClick,
+                                            onLongClick = onRowLongClick,
+                                            onToggleFlag = onRowToggleFlag,
+                                            onSwipeAction = onRowSwipeAction,
+                                            modifier = Modifier.animateItem(
+                                                fadeInSpec = rowFadeSpec,
+                                                placementSpec = rowPlacementSpec,
+                                                fadeOutSpec = rowFadeSpec,
+                                            ),
+                                        )
                                     }
 
                                     if (uiState.isLoadingMore) {
@@ -569,6 +564,70 @@ fun MailboxScreen(
             onSelectDestination = viewModel::moveTargetsTo,
             onDismiss = viewModel::dismissMoveSheet,
         )
+    }
+}
+
+/**
+ * Isolates [MailboxViewModel.syncStates] and [MailboxViewModel.authRequiredAccountIds]
+ * collection inside the drawer scope so background sync ticks never recompose the
+ * inbox list or scaffold.
+ */
+@Composable
+private fun MailboxDrawerHost(
+    viewModel: MailboxViewModel,
+    accounts: List<Account>,
+    mailboxes: List<Mailbox>,
+    selectedScope: ThreadScope,
+    collapsedAccountIds: Set<String>,
+    onSelectScope: (ThreadScope) -> Unit,
+    onReconnectAccount: (String) -> Unit,
+    onAddAccount: () -> Unit,
+    onOpenSettings: () -> Unit,
+) {
+    val syncStates by viewModel.syncStates.collectAsStateWithLifecycle()
+    val authRequiredIds by viewModel.authRequiredAccountIds.collectAsStateWithLifecycle()
+    MailboxesDrawerContent(
+        accounts = accounts,
+        mailboxes = mailboxes,
+        selectedScope = selectedScope,
+        syncStates = syncStates,
+        authRequiredAccountIds = authRequiredIds,
+        collapsedAccountIds = collapsedAccountIds,
+        onSelectScope = onSelectScope,
+        onToggleAccountCollapsed = viewModel::toggleAccountCollapsed,
+        onReconnectAccount = onReconnectAccount,
+        onAddAccount = onAddAccount,
+        onOpenSettings = onOpenSettings,
+    )
+}
+
+/**
+ * Isolates [MailboxViewModel.activeUndo] collection so undo snackbar lifecycle changes
+ * never recompose [MailboxScreen].
+ */
+@Composable
+private fun UndoSnackbarEffect(
+    viewModel: MailboxViewModel,
+    snackbarHostState: SnackbarHostState,
+) {
+    val activeUndo by viewModel.activeUndo.collectAsStateWithLifecycle()
+    val resources = LocalResources.current
+    LaunchedEffect(activeUndo?.id) {
+        val entry = activeUndo ?: return@LaunchedEffect
+        val actionLabel = if (entry.actionLabel == "Undo") {
+            resources.getString(R.string.inbox_undo)
+        } else {
+            entry.actionLabel
+        }
+        val result = snackbarHostState.showSnackbar(
+            message = entry.message,
+            actionLabel = actionLabel,
+            duration = SnackbarDuration.Short,
+        )
+        when (result) {
+            SnackbarResult.ActionPerformed -> viewModel.undoLastAction()
+            SnackbarResult.Dismissed -> viewModel.dismissUndo()
+        }
     }
 }
 

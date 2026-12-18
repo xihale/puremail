@@ -15,8 +15,10 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
@@ -33,6 +35,8 @@ import top.xihale.puremail.security.AppLockOverlay
 import top.xihale.puremail.theme.PureMailTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -53,13 +57,23 @@ class MainActivity : FragmentActivity() {
         intent?.let(::handleIncomingIntent)
 
         setContent {
-            val settings by container.settingsRepository.settings.collectAsStateWithLifecycle()
+            val initialWindowSettings = remember {
+                MainActivityWindowSettings.from(container.settingsRepository.settings.value)
+            }
+            val windowSettingsFlow = remember {
+                container.settingsRepository.settings
+                    .map(MainActivityWindowSettings::from)
+                    .distinctUntilChanged()
+            }
+            val windowSettings by windowSettingsFlow.collectAsStateWithLifecycle(
+                initialValue = initialWindowSettings,
+            )
             val action by pendingAction.collectAsStateWithLifecycle()
             val isLocked by container.appLockManager.isLocked.collectAsStateWithLifecycle()
             val isBooted by container.mailRepository.isBooted.collectAsStateWithLifecycle()
 
             val systemInDarkTheme = isSystemInDarkTheme()
-            val darkTheme = when (settings.themePreference) {
+            val darkTheme = when (windowSettings.themePreference) {
                 ThemePreference.SYSTEM -> systemInDarkTheme
                 ThemePreference.LIGHT -> false
                 ThemePreference.DARK -> true
@@ -81,18 +95,19 @@ class MainActivity : FragmentActivity() {
 
             ReportDrawnWhen { isBooted }
 
-            LaunchedEffect(settings.appLockEnabled) {
-                if (settings.appLockEnabled) {
+            LaunchedEffect(windowSettings.appLockEnabled) {
+                if (windowSettings.appLockEnabled) {
                     container.appLockManager.onAppForegrounded(
                         enabled = true,
-                        timeoutSeconds = settings.appLockTimeoutSeconds,
+                        timeoutSeconds = windowSettings.appLockTimeoutSeconds,
                     )
                 } else {
                     container.appLockManager.unlock()
                 }
             }
 
-            val shouldSecureWindow = settings.hideAppInRecents || (settings.appLockEnabled && isLocked)
+            val shouldSecureWindow = windowSettings.hideAppInRecents ||
+                (windowSettings.appLockEnabled && isLocked)
             LaunchedEffect(shouldSecureWindow) {
                 if (shouldSecureWindow) {
                     window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
@@ -102,10 +117,10 @@ class MainActivity : FragmentActivity() {
             }
 
             PureMailTheme(
-                themePreference = settings.themePreference,
-                dynamicColor = settings.dynamicColor,
-                pureDark = settings.pureDark,
-                reduceMotion = settings.reduceMotion,
+                themePreference = windowSettings.themePreference,
+                dynamicColor = windowSettings.dynamicColor,
+                pureDark = windowSettings.pureDark,
+                reduceMotion = windowSettings.reduceMotion,
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     PureMailNavGraph(
@@ -114,7 +129,7 @@ class MainActivity : FragmentActivity() {
                         pendingAction = action,
                         onActionConsumed = { pendingAction.value = null },
                     )
-                    if (isLocked && settings.appLockEnabled) {
+                    if (isLocked && windowSettings.appLockEnabled) {
                         AppLockOverlay(
                             activity = this@MainActivity,
                             onUnlocked = { container.appLockManager.unlock() },
@@ -298,5 +313,29 @@ class MainActivity : FragmentActivity() {
             "top.xihale.puremail",
             "com.googleusercontent.apps.894628345620-n02dmit6km3lipioghk4r6unjnmr5l98",
         )
+    }
+}
+
+@Immutable
+private data class MainActivityWindowSettings(
+    val themePreference: ThemePreference,
+    val dynamicColor: Boolean,
+    val pureDark: Boolean,
+    val reduceMotion: Boolean,
+    val appLockEnabled: Boolean,
+    val appLockTimeoutSeconds: Int,
+    val hideAppInRecents: Boolean,
+) {
+    companion object {
+        fun from(settings: top.xihale.puremail.data.UserSettings): MainActivityWindowSettings =
+            MainActivityWindowSettings(
+                themePreference = settings.themePreference,
+                dynamicColor = settings.dynamicColor,
+                pureDark = settings.pureDark,
+                reduceMotion = settings.reduceMotion,
+                appLockEnabled = settings.appLockEnabled,
+                appLockTimeoutSeconds = settings.appLockTimeoutSeconds,
+                hideAppInRecents = settings.hideAppInRecents,
+            )
     }
 }

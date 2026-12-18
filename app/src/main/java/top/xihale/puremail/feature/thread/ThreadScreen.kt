@@ -299,7 +299,7 @@ fun ThreadScreen(
                                 leadingIcon = { Icon(Icons.Outlined.Code, contentDescription = null) },
                                 onClick = {
                                     overflowExpanded = false
-                                    val dir = File(context.cacheDir, "eml").apply { mkdirs() }
+                                    val dir = File(context.cacheDir, "eml")
                                     viewModel.exportSource(dir.absolutePath)
                                 },
                             )
@@ -373,6 +373,7 @@ fun ThreadScreen(
                         ) { email ->
                             val isExpanded = email.id in uiState.expandedEmailIds
                             val body = uiState.bodies[email.id]
+                            val bodyMeta = uiState.bodyMeta[email.id]
                             val isBodyLoading = email.id in uiState.loadingBodyIds
                             val allowRemoteImages = settings.loadRemoteImages ||
                                 email.id in uiState.remoteImagesAllowedIds
@@ -381,6 +382,7 @@ fun ThreadScreen(
                                 email = email,
                                 threadSubject = displaySubject,
                                 body = body,
+                                bodyMeta = bodyMeta,
                                 isExpanded = isExpanded,
                                 isBodyLoading = isBodyLoading,
                                 allowRemoteImages = allowRemoteImages,
@@ -590,6 +592,7 @@ private fun MessageCard(
     email: EmailSummary,
     threadSubject: String,
     body: RenderedBody?,
+    bodyMeta: PreparedBodyMeta?,
     isExpanded: Boolean,
     isBodyLoading: Boolean,
     allowRemoteImages: Boolean,
@@ -626,7 +629,7 @@ private fun MessageCard(
     var messageMenuExpanded by remember { mutableStateOf(false) }
 
     val html = body?.html
-    val canRenderNatively = remember(email.id, html) {
+    val canRenderNatively = bodyMeta?.canRenderNatively ?: remember(email.id, html) {
         html.isNullOrBlank() || HtmlComplexityClassifier.canRenderNatively(html)
     }
     val isWebViewEmail = !html.isNullOrBlank() && !canRenderNatively
@@ -940,12 +943,16 @@ private fun MessageCard(
                 }
             }
 
-            val verificationCode = remember(email.id, threadSubject, body?.text, body?.html) {
-                VerificationCodeExtractor.extract(
-                    subject = email.subject?.takeIf { it.isNotBlank() } ?: threadSubject,
-                    text = body?.text,
-                    html = body?.html,
-                )
+            val verificationCode = if (bodyMeta != null) {
+                bodyMeta.verificationCode
+            } else {
+                remember(email.id, threadSubject, body?.text, body?.html) {
+                    VerificationCodeExtractor.extract(
+                        subject = email.subject?.takeIf { it.isNotBlank() } ?: threadSubject,
+                        text = body?.text,
+                        html = body?.html,
+                    )
+                }
             }
             if (verificationCode != null) {
                 VerificationCodeBannerCard(

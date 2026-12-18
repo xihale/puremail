@@ -36,4 +36,19 @@ class ThreadRowAttachmentFormatTest {
             formatAttachmentChipDisplay("blob", "application/octet-stream", "Attachment").typeTag,
         )
     }
+
+    @Test
+    fun cleanPreviewSnippet_fastPathCollapsesWhitespaceAndInvisibleChars() {
+        assertEquals("", cleanPreviewSnippet(null))
+        assertEquals("", cleanPreviewSnippet("   \u200B\uFEFF\u00A0  "))
+        assertEquals(
+            "Hello world <user@example.com>",
+            cleanPreviewSnippet("  Hello\u00A0\u200B  world\n\t<user@example.com>  "),
+        )
+        // Cache hit returns identical result
+        assertEquals(
+            "Hello world <user@example.com>",
+            cleanPreviewSnippet("  Hello\u00A0\u200B  world\n\t<user@example.com>  "),
+        )
+    }
 }
