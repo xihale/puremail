@@ -772,6 +772,36 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
 
       // 2. Bulletproof CTA harmonization: detect styled <a> buttons AND single-link
       //    styled <td>/<div> button wrappers (e.g. GitHub green CTA) before flattening.
+      //    Remove inline background/color/border so inline !important never breaks contrast.
+      var harmonizeCta = function(anchor, wrapper) {
+        anchor.classList.add('om-cta-btn');
+        anchor.style.removeProperty('background');
+        anchor.style.removeProperty('background-color');
+        anchor.style.removeProperty('background-image');
+        anchor.style.removeProperty('color');
+        anchor.style.removeProperty('border');
+        anchor.style.removeProperty('border-color');
+        anchor.style.setProperty('background-color', 'var(--om-primary)', 'important');
+        anchor.style.setProperty('color', 'var(--om-on-primary)', 'important');
+        var innerNodes = anchor.querySelectorAll('*');
+        for (var q = 0; q < innerNodes.length; q++) {
+          var child = innerNodes[q];
+          child.style.removeProperty('background');
+          child.style.removeProperty('background-color');
+          child.style.removeProperty('color');
+          child.style.setProperty('color', 'var(--om-on-primary)', 'important');
+        }
+        if (wrapper) {
+          wrapper.classList.add('om-cta-wrap');
+          wrapper.removeAttribute('bgcolor');
+          wrapper.style.removeProperty('background');
+          wrapper.style.removeProperty('background-color');
+          wrapper.style.removeProperty('background-image');
+          wrapper.style.removeProperty('border');
+          wrapper.style.removeProperty('border-color');
+          wrapper.style.setProperty('background-color', 'transparent', 'important');
+        }
+      };
       var links = root.querySelectorAll('a[href]');
       for (var m = 0; m < links.length; m++) {
         var a = links[m];
@@ -788,7 +818,7 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
         var abr = parseFloat(acs.borderRadius) || 0;
         var hasBtnPadding = (apt >= 6 || apb >= 6) && (apl >= 10 || apr >= 10);
         if (isNonNeutralBg(aBg) && (hasBtnPadding || abr >= 3)) {
-          a.classList.add('om-cta-btn');
+          harmonizeCta(a, null);
         }
       }
       var ctaWrappers = root.querySelectorAll('td, div');
@@ -813,8 +843,7 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
           (parseFloat(wStyle.borderRadius) || 0) >= 3 ||
           bgAttr.length > 0;
         if (hasWrapPadding) {
-          innerA.classList.add('om-cta-btn');
-          wrap.classList.add('om-cta-wrap');
+          harmonizeCta(innerA, wrap);
         }
       }
 
@@ -842,7 +871,9 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
         var rows = getDirectRows(tbl);
         var maxCols = 0;
         var hasTh = false;
+        var hasSevereBlockCell = false;
         var hasBlockHeavyCell = false;
+        var hasVeryLongCell = false;
         var nonEmptyCellCount = 0;
         var totalCellChars = 0;
         for (var rIdx = 0; rIdx < rows.length; rIdx++) {
@@ -853,10 +884,14 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
             if (cell.tagName !== 'TD' && cell.tagName !== 'TH') continue;
             colCount++;
             if (cell.tagName === 'TH') hasTh = true;
-            if (cell.querySelector('div, p, h1, h2, h3, ul, ol, blockquote, hr')) {
+            if (cell.querySelector('h1, h2, ul, ol, blockquote, hr')) {
+              hasSevereBlockCell = true;
+              hasBlockHeavyCell = true;
+            } else if (cell.querySelector('div, p, h3')) {
               hasBlockHeavyCell = true;
             }
             var cLen = compactTextLen(cell.textContent);
+            if (cLen > 240) hasVeryLongCell = true;
             if (cLen > 160) hasBlockHeavyCell = true;
             if (cLen > 0) {
               nonEmptyCellCount++;
@@ -866,21 +901,34 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
           if (colCount > maxCols) maxCols = colCount;
         }
         var avgCellLen = nonEmptyCellCount > 0 ? (totalCellChars / nonEmptyCellCount) : 0;
+        var isThDataTable = hasTh &&
+          !hasSevereBlockCell &&
+          !hasVeryLongCell &&
+          avgCellLen <= 120;
+        var isPlainDataTable = !hasTh &&
+          rows.length >= 2 &&
+          !hasBlockHeavyCell &&
+          avgCellLen <= 80;
         var isCompactData = !hasNestedTable &&
           role !== 'presentation' &&
           role !== 'none' &&
-          !hasBlockHeavyCell &&
-          avgCellLen <= 80 &&
           maxCols >= 2 &&
           maxCols <= 4 &&
-          (hasTh || rows.length >= 2);
+          (isThDataTable || isPlainDataTable);
         if (isCompactData) {
           tbl.classList.add('om-data-table');
           // Auto-hide completely empty columns (e.g. GitHub CI empty status icon column).
+          // When a table has both header (th) and body (td) rows, check body cells so a
+          // named header like "Status" above all-blocked icon cells is also pruned.
+          var bodyRows = [];
+          for (var brIdx = 0; brIdx < rows.length; brIdx++) {
+            if (rows[brIdx].querySelector('td')) bodyRows.push(rows[brIdx]);
+          }
+          var rowsToCheck = (hasTh && bodyRows.length > 0) ? bodyRows : rows;
           for (var col = 0; col < maxCols; col++) {
             var colHasContent = false;
-            for (var rr = 0; rr < rows.length; rr++) {
-              var cCell = rows[rr].children[col];
+            for (var rr = 0; rr < rowsToCheck.length; rr++) {
+              var cCell = rowsToCheck[rr].children[col];
               if (!cCell) continue;
               if (compactTextLen(cCell.textContent) > 0) {
                 colHasContent = true;
@@ -1030,7 +1078,13 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
       }
 
       // 7. Auto-collapse trailing unsubscribe/legal/social boilerplate footers.
+      //    Guard strictly against collapsing the main email body or inserting <details>
+      //    inside table structural containers (TABLE/TBODY/THEAD/TFOOT/TR).
       var footerRe = /(unsubscribe|manage\s+(?:your\s+)?(?:email\s+)?preferences|email\s+preferences|notification\s+settings|opt[\s-]?out|view\s+(?:this\s+email\s+)?in\s+(?:your\s+)?browser|privacy\s+policy|terms\s+of\s+(?:service|use)|all\s+rights\s+reserved|©|copyright\s+\d{4}|you\s+are\s+receiving\s+this|sent\s+to\s+\S+@\S+|退订|取消订阅|管理邮件偏好|通知设置|版权所有|隐私政策)/i;
+      var isTableStructTag = function(tagName) {
+        return tagName === 'TABLE' || tagName === 'TBODY' || tagName === 'THEAD' ||
+          tagName === 'TFOOT' || tagName === 'TR';
+      };
       var getVisibleChildren = function(container) {
         var list = [];
         for (var vc = 0; vc < container.children.length; vc++) {
@@ -1052,22 +1106,36 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
           break;
         }
       }
-      var topBlocks = getVisibleChildren(hostContainer);
-      if (topBlocks.length >= 2) {
+      var topBlocks = isTableStructTag(hostContainer.tagName) ? [] : getVisibleChildren(hostContainer);
+      var totalDocTextLen = cleanText(root.textContent).length;
+      if (topBlocks.length >= 2 && totalDocTextLen >= 120) {
         var trailingFooters = [];
+        var footerTextLen = 0;
         for (var fi = topBlocks.length - 1; fi >= 1 && trailingFooters.length < 3; fi--) {
           var blk = topBlocks[fi];
-          if (blk.tagName === 'DETAILS' || blk.querySelector('h1, h2, details.om-quote, details.om-footer-collapse')) {
+          if (blk.tagName === 'DETAILS' ||
+              isTableStructTag(blk.tagName) ||
+              blk.querySelector('h1, h2, table.om-data-table, a.om-cta-btn, details.om-quote, details.om-footer-collapse')) {
             break;
           }
           var bText = cleanText(blk.textContent);
-          if (bText.length >= 15 && bText.length <= 900 && footerRe.test(bText)) {
+          if (bText.length >= 15 && bText.length <= 360 && footerRe.test(bText)) {
             trailingFooters.unshift(blk);
+            footerTextLen += bText.length;
           } else {
             break;
           }
         }
-        if (trailingFooters.length > 0 && trailingFooters.length < topBlocks.length) {
+        var precedingTextLen = 0;
+        var splitIdx = topBlocks.length - trailingFooters.length;
+        for (var pi = 0; pi < splitIdx; pi++) {
+          precedingTextLen += cleanText(topBlocks[pi].textContent).length;
+        }
+        if (trailingFooters.length > 0 &&
+            trailingFooters.length < topBlocks.length &&
+            precedingTextLen >= 80 &&
+            footerTextLen <= 420 &&
+            footerTextLen < totalDocTextLen * 0.35) {
           var footerDetails = document.createElement('details');
           footerDetails.className = 'om-footer-collapse';
           var footerSummary = document.createElement('summary');

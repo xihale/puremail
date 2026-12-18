@@ -219,6 +219,29 @@ class HtmlBodyWebViewTest {
     }
 
     @Test
+    fun layoutNormalizeAndMeasureJs_guardsFooterCollapseCtaContrastAndThDataTables() {
+        // 1. Steam receipt regression: footer collapse must enforce size/ratio/preceding-content
+        //    guards and refuse inserting <details> into TABLE/TBODY/TR structural containers.
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("isTableStructTag"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("precedingTextLen >= 80"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("bText.length <= 360"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("totalDocTextLen * 0.35"))
+
+        // 2. GitHub CI CTA contrast regression: harmonizeCta must strip inline background/color
+        //    properties and enforce --om-primary / --om-on-primary with !important.
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("removeProperty('background-color')"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("removeProperty('color')"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("setProperty('background-color', 'var(--om-primary)', 'important')"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("setProperty('color', 'var(--om-on-primary)', 'important')"))
+
+        // 3. GitHub CI <th> data table regression: allow div/p inside <th>-headed tables
+        //    (avgCellLen <= 120) and check body <td> rows when pruning empty icon columns.
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("isThDataTable"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("avgCellLen <= 120"))
+        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("rowsToCheck"))
+    }
+
+    @Test
     fun buildStyledHtmlDocument_enablesHorizontalScrollAndAvoidsBluntInlineLinkPillSelector() {
         val doc = buildStyledHtmlDocument(
             bodyHtml = """<p><a href="https://gitguardian.com" style="padding:0;background:transparent">GitGuardian</a></p>""",
