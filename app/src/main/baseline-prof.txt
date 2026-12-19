@@ -57,7 +57,33 @@ HSPLtop/xihale/puremail/feature/inbox/ThreadRowKt$*;->**(**)**
 Ltop/xihale/puremail/feature/inbox/DateFormattersKt;
 HSPLtop/xihale/puremail/feature/inbox/DateFormattersKt;->**(**)**
 
-# --- Jetpack Compose Runtime / UI / Foundation / Material 3 startup ---
+# --- Shared UI components, motion & haptics ---
+Ltop/xihale/puremail/ui/**;
+HSPLtop/xihale/puremail/ui/**;->**(**)**
+
+# --- Secondary screens (Thread, Compose, Search, Drawer, Settings, Attachment, Onboarding) ---
+Ltop/xihale/puremail/feature/thread/**;
+HSPLtop/xihale/puremail/feature/thread/**;->**(**)**
+Ltop/xihale/puremail/feature/compose/**;
+HSPLtop/xihale/puremail/feature/compose/**;->**(**)**
+Ltop/xihale/puremail/feature/search/**;
+HSPLtop/xihale/puremail/feature/search/**;->**(**)**
+Ltop/xihale/puremail/feature/mailboxes/**;
+HSPLtop/xihale/puremail/feature/mailboxes/**;->**(**)**
+Ltop/xihale/puremail/feature/settings/**;
+HSPLtop/xihale/puremail/feature/settings/**;->**(**)**
+Ltop/xihale/puremail/feature/attachment/**;
+HSPLtop/xihale/puremail/feature/attachment/**;->**(**)**
+Ltop/xihale/puremail/feature/accounts/**;
+HSPLtop/xihale/puremail/feature/accounts/**;->**(**)**
+Ltop/xihale/puremail/feature/onboarding/**;
+HSPLtop/xihale/puremail/feature/onboarding/**;->**(**)**
+Ltop/xihale/puremail/feature/filters/**;
+HSPLtop/xihale/puremail/feature/filters/**;->**(**)**
+Ltop/xihale/puremail/feature/remind/**;
+HSPLtop/xihale/puremail/feature/remind/**;->**(**)**
+
+# --- Jetpack Compose Runtime / UI / Foundation / Animation / Material 3 ---
 Landroidx/compose/runtime/**;
 HSPLandroidx/compose/runtime/**;->**(**)**
 Landroidx/compose/ui/platform/AndroidComposeView;
@@ -72,13 +98,19 @@ Landroidx/compose/ui/draw/**;
 HSPLandroidx/compose/ui/draw/**;->**(**)**
 Landroidx/compose/ui/text/**;
 HSPLandroidx/compose/ui/text/**;->**(**)**
-Landroidx/compose/foundation/lazy/**;
-HSPLandroidx/compose/foundation/lazy/**;->**(**)**
+Landroidx/compose/foundation/**;
+HSPLandroidx/compose/foundation/**;->**(**)**
+Landroidx/compose/animation/**;
+HSPLandroidx/compose/animation/**;->**(**)**
 Landroidx/compose/material3/**;
 HSPLandroidx/compose/material3/**;->**(**)**
 
-# --- Navigation & DataStore startup ---
+# --- Navigation, DataStore, Serialization & Coil ---
 Landroidx/navigation/**;
 HSPLandroidx/navigation/**;->**(**)**
 Landroidx/datastore/**;
 HSPLandroidx/datastore/**;->**(**)**
+Lkotlinx/serialization/**;
+HSPLkotlinx/serialization/**;->**(**)**
+Lcoil3/**;
+HSPLcoil3/**;->**(**)**

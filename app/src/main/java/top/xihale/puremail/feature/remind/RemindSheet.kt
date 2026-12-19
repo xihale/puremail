@@ -294,10 +294,33 @@ private fun RemindOptionRow(
     }
 }
 
-private fun buildRemindPresets(): List<RemindPreset> {
+private class RemindFormatters(locale: Locale) {
+    val timeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", locale)
+    val dayTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, HH:mm", locale)
+}
+
+@Volatile
+private var cachedRemindLocale: Locale? = null
+
+@Volatile
+private var cachedRemindFormatters: RemindFormatters? = null
+
+private fun remindFormattersForDefaultLocale(): RemindFormatters {
     val locale = Locale.getDefault()
-    val timeFormatter = DateTimeFormatter.ofPattern("HH:mm", locale)
-    val dayTimeFormatter = DateTimeFormatter.ofPattern("EEE, HH:mm", locale)
+    val existing = cachedRemindFormatters
+    if (existing != null && cachedRemindLocale == locale) {
+        return existing
+    }
+    return RemindFormatters(locale).also {
+        cachedRemindLocale = locale
+        cachedRemindFormatters = it
+    }
+}
+
+private fun buildRemindPresets(): List<RemindPreset> {
+    val formatters = remindFormattersForDefaultLocale()
+    val timeFormatter = formatters.timeFormatter
+    val dayTimeFormatter = formatters.dayTimeFormatter
     val zone = ZoneId.systemDefault()
     val now = ZonedDateTime.now(zone)
 

@@ -410,7 +410,7 @@ fun ThreadScreen(
                                     inviteAnswer = settings.inviteAnswers[email.id],
                                     showContactPicture = settings.contactPictures,
                                     timeFormat = settings.timeFormat,
-                                    isParentScrolling = listState.isScrollInProgress,
+                                    isParentScrollingProvider = { listState.isScrollInProgress },
                                     onToggleExpand = { viewModel.toggleExpand(email.id) },
                                     onOpenCategory = viewModel::openCategorySheet,
                                     onAllowRemoteImages = { viewModel.allowRemoteImages(email.id) },
@@ -426,19 +426,20 @@ fun ThreadScreen(
                     val latestId = uiState.latestEmail?.id
                     if (latestId != null) {
                         val surfaceColor = MaterialTheme.colorScheme.surface
+                        val toolbarGradient = remember(surfaceColor) {
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    surfaceColor.copy(alpha = 0.92f),
+                                    surfaceColor,
+                                ),
+                            )
+                        }
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            surfaceColor.copy(alpha = 0.92f),
-                                            surfaceColor,
-                                        ),
-                                    ),
-                                )
+                                .background(toolbarGradient)
                                 .navigationBarsPadding()
                                 .padding(top = 24.dp, bottom = OpenMailboxSpacing.md),
                             contentAlignment = Alignment.BottomCenter,
@@ -597,7 +598,7 @@ private fun MessageCard(
     inviteAnswer: String?,
     showContactPicture: Boolean,
     timeFormat: TimeFormatPreference,
-    isParentScrolling: Boolean,
+    isParentScrollingProvider: () -> Boolean,
     onToggleExpand: () -> Unit,
     onOpenCategory: () -> Unit,
     onAllowRemoteImages: () -> Unit,
@@ -626,7 +627,7 @@ private fun MessageCard(
     var showPlainTextFallback by remember(email.id) { mutableStateOf(false) }
     var renderMode by remember(email.id) { mutableStateOf(HtmlRenderMode.CLEAN) }
     var messageMenuExpanded by remember { mutableStateOf(false) }
-    val recipientsChevronRotation by animateFloatAsState(
+    val recipientsChevronRotation = animateFloatAsState(
         targetValue = if (showRecipients) 180f else 0f,
         animationSpec = PureMailMotion.fastSpatialSpec(),
         label = "recipientsChevronRotation",
@@ -776,7 +777,7 @@ private fun MessageCard(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
                                 .size(16.dp)
-                                .graphicsLayer { rotationZ = recipientsChevronRotation },
+                                .graphicsLayer { rotationZ = recipientsChevronRotation.value },
                         )
                     }
                 }
@@ -1149,7 +1150,7 @@ private fun MessageCard(
                                 allowRemoteImages = allowRemoteImages,
                                 renderMode = renderMode,
                                 containerColor = MaterialTheme.colorScheme.surface,
-                                isParentScrolling = isParentScrolling,
+                                isParentScrollingProvider = isParentScrollingProvider,
                             )
                         }
                     } else {

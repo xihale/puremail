@@ -122,6 +122,13 @@ private class PdfDocumentSession private constructor(
         override fun sizeOf(key: Int, value: Bitmap): Int = value.allocationByteCount
     }
 
+    fun cachedPage(pageIndex: Int): Pair<Bitmap, Float>? {
+        if (closed || pageIndex !in 0 until pageCount) return null
+        val cached = bitmapCache.get(pageIndex) ?: return null
+        if (cached.isRecycled) return null
+        return cached to (cached.width.toFloat() / cached.height.coerceAtLeast(1).toFloat())
+    }
+
     suspend fun renderPage(
         pageIndex: Int,
         targetWidthPx: Int,
@@ -269,6 +276,9 @@ internal fun PdfPreviewPane(
     val currentPageIndex by remember(listState) {
         derivedStateOf { listState.firstVisibleItemIndex.coerceIn(0, (doc.pageCount - 1).coerceAtLeast(0)) }
     }
+    val isZoomed by remember(scale) {
+        derivedStateOf { scale.value > 1.02f }
+    }
 
     Box(
         modifier = modifier
@@ -348,7 +358,7 @@ internal fun PdfPreviewPane(
     ) {
         LazyColumn(
             state = listState,
-            userScrollEnabled = scale.value <= 1.02f,
+            userScrollEnabled = !isZoomed,
             contentPadding = PaddingValues(
                 horizontal = OpenMailboxSpacing.md,
                 vertical = OpenMailboxSpacing.md,
@@ -417,10 +427,13 @@ private fun PdfPageItem(
     aspectRatio: Float,
     onAspectResolved: (Float) -> Unit,
 ) {
-    var bitmap by remember(session, pageIndex, targetWidthPx) { mutableStateOf<Bitmap?>(null) }
+    var bitmap by remember(session, pageIndex, targetWidthPx) {
+        mutableStateOf(session.cachedPage(pageIndex)?.first)
+    }
     var failed by remember(session, pageIndex, targetWidthPx) { mutableStateOf(false) }
 
     LaunchedEffect(session, pageIndex, targetWidthPx) {
+        if (bitmap?.let { !it.isRecycled } == true) return@LaunchedEffect
         failed = false
         val result = session.renderPage(pageIndex, targetWidthPx)
         if (result != null) {

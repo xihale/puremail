@@ -1,13 +1,8 @@
 package top.xihale.puremail.feature.inbox
 
-import android.content.ClipData
-import android.content.ClipDescription
-import android.content.ClipboardManager
-import android.content.Context
-import android.os.Build
-import android.os.PersistableBundle
 import android.util.LruCache
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -78,8 +73,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -162,6 +155,7 @@ fun ThreadRow(
     isActiveDetail: Boolean = false,
     onOpenAttachment: ((emailId: String, attachment: Attachment) -> Unit)? = null,
     onShowAttachments: (() -> Unit)? = null,
+    onCopyVerificationCode: ((String) -> Unit)? = null,
 ) {
     val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
     val currentOnSwipeAction by rememberUpdatedState(onSwipeAction)
@@ -254,6 +248,7 @@ fun ThreadRow(
             },
             onOpenAttachment = onOpenAttachment,
             onShowAttachments = onShowAttachments,
+            onCopyVerificationCode = onCopyVerificationCode,
         )
     }
 }
@@ -278,6 +273,7 @@ private fun ThreadRowContent(
     onToggleFlag: () -> Unit,
     onOpenAttachment: ((emailId: String, attachment: Attachment) -> Unit)?,
     onShowAttachments: (() -> Unit)?,
+    onCopyVerificationCode: ((String) -> Unit)?,
 ) {
     val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
     val isUnread = thread.unreadCount > 0
@@ -515,6 +511,7 @@ private fun ThreadRowContent(
                                     VerificationCodeChip(
                                         code = extractedCode.code,
                                         hapticsEnabled = hapticsEnabled,
+                                        onCopyCode = onCopyVerificationCode,
                                     )
                                 }
                                 if (thread.attachments.isNotEmpty()) {
@@ -849,10 +846,9 @@ internal fun cleanPreviewSnippet(raw: String?): String {
 private fun VerificationCodeChip(
     code: String,
     hapticsEnabled: Boolean,
+    onCopyCode: ((String) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    val context = LocalContext.current
-    val resources = LocalResources.current
     val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
     var copied by remember(code) { mutableStateOf(false) }
 
@@ -863,36 +859,19 @@ private fun VerificationCodeChip(
         }
     }
 
-    val containerColor by animateColorAsState(
-        targetValue = if (copied) {
-            MaterialTheme.colorScheme.tertiary
-        } else {
-            MaterialTheme.colorScheme.tertiaryContainer
-        },
+    val copiedProgress by animateFloatAsState(
+        targetValue = if (copied) 1f else 0f,
         animationSpec = PureMailMotion.fastEffectsSpec(),
-        label = "otp_chip_container",
+        label = "otp_chip_progress",
     )
-    val contentColor by animateColorAsState(
-        targetValue = if (copied) {
-            MaterialTheme.colorScheme.onTertiary
-        } else {
-            MaterialTheme.colorScheme.onTertiaryContainer
-        },
-        animationSpec = PureMailMotion.fastEffectsSpec(),
-        label = "otp_chip_content",
-    )
+    val scheme = MaterialTheme.colorScheme
+    val containerColor = lerp(scheme.tertiaryContainer, scheme.tertiary, copiedProgress)
+    val contentColor = lerp(scheme.onTertiaryContainer, scheme.onTertiary, copiedProgress)
 
     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
         Surface(
             onClick = {
-                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                val clip = ClipData.newPlainText(resources.getString(R.string.inbox_verification_code), code)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    clip.description.extras = PersistableBundle().apply {
-                        putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-                    }
-                }
-                clipboard?.setPrimaryClip(clip)
+                onCopyCode?.invoke(code)
                 haptics.confirm()
                 copied = true
             },

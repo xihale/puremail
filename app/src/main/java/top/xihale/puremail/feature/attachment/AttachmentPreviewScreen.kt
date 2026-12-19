@@ -688,6 +688,8 @@ private fun shareAttachmentFile(
     true
 }.getOrDefault(false)
 
+private val UNSAFE_FILENAME_CHARS_REGEX = Regex("[\\\\/:*?\"<>|]")
+
 private fun saveToDownloads(
     context: Context,
     sourcePath: String,
@@ -697,7 +699,7 @@ private fun saveToDownloads(
     val source = File(sourcePath)
     require(source.exists()) { context.getString(R.string.attach_error_file_not_found) }
     val safeName = filename.ifBlank { source.name.ifBlank { "attachment" } }
-        .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        .replace(UNSAFE_FILENAME_CHARS_REGEX, "_")
     val resolvedMime = mimeType.ifBlank { "application/octet-stream" }
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

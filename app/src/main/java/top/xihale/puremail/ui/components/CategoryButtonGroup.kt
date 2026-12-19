@@ -137,7 +137,7 @@ fun CategoryButtonGroup(
                         val endR = lerp(baseEndR, pillR, sel)
 
                         val bgColor = lerp(unselectedContainerColor, selectedContainerColor, sel)
-                        pillPath.reset()
+                        pillPath.rewind()
                         pillPath.addRoundRect(
                             RoundRect(
                                 left = 0f,

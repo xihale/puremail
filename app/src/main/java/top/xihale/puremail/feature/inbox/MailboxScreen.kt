@@ -1,5 +1,11 @@
 package top.xihale.puremail.feature.inbox
 
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
+import android.os.PersistableBundle
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -191,7 +197,20 @@ fun MailboxScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val showCategories by viewModel.showCategories.collectAsStateWithLifecycle()
 
+    val context = LocalContext.current
     val resources = LocalResources.current
+    val onCopyVerificationCode: (String) -> Unit = remember(context, resources) {
+        { code ->
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val clip = ClipData.newPlainText(resources.getString(R.string.inbox_verification_code), code)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                clip.description.extras = PersistableBundle().apply {
+                    putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                }
+            }
+            clipboard?.setPrimaryClip(clip)
+        }
+    }
     val haptics = rememberPureMailHaptics(enabled = settings.hapticsEnabled)
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val coroutineScope = rememberCoroutineScope()
@@ -628,6 +647,7 @@ fun MailboxScreen(
                                         onSwipeAction = onRowSwipeAction,
                                         onOpenAttachment = onOpenAttachment,
                                         onShowAttachments = onRowShowAttachments,
+                                        onCopyVerificationCode = onCopyVerificationCode,
                                         modifier = if (reduceMotion) {
                                             Modifier
                                         } else {

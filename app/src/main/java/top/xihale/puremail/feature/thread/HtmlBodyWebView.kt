@@ -30,6 +30,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -45,6 +46,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import top.xihale.puremail.ui.motion.PureMailMotion
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import java.io.ByteArrayInputStream
 import java.util.Locale
 
@@ -88,7 +90,7 @@ fun HtmlBodyWebView(
     allowRemoteImages: Boolean,
     renderMode: HtmlRenderMode = HtmlRenderMode.CLEAN,
     containerColor: Color = MaterialTheme.colorScheme.surface,
-    isParentScrolling: Boolean = false,
+    isParentScrollingProvider: () -> Boolean = { false },
     modifier: Modifier = Modifier,
 ) {
     if (html.isNullOrBlank()) {
@@ -204,6 +206,13 @@ fun HtmlBodyWebView(
     }
 
     var webViewRef by remember { mutableStateOf<AutoSizingWebView?>(null) }
+    val currentScrollingProvider by rememberUpdatedState(isParentScrollingProvider)
+    LaunchedEffect(webViewRef) {
+        val webView = webViewRef ?: return@LaunchedEffect
+        snapshotFlow { currentScrollingProvider() }
+            .distinctUntilChanged()
+            .collect { scrolling -> webView.setParentScrolling(scrolling) }
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, webViewRef) {
         val webView = webViewRef
@@ -242,7 +251,7 @@ fun HtmlBodyWebView(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT,
                         )
-                        setParentScrolling(isParentScrolling)
+                        setParentScrolling(currentScrollingProvider())
                         setBackgroundColor(webViewBgColorArgb)
                         isVerticalScrollBarEnabled = false
                         isHorizontalScrollBarEnabled = true
@@ -356,7 +365,6 @@ fun HtmlBodyWebView(
                     }
                 },
                 update = { webView ->
-                    webView.setParentScrolling(isParentScrolling)
                     if (webView.tag != renderKey) {
                         webView.setBackgroundColor(webViewBgColorArgb)
                         webView.settings.apply {

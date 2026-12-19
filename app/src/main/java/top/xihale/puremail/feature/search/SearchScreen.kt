@@ -542,11 +542,11 @@ private fun highlightQuery(
         while (cursor < text.length) {
             val match = text.indexOf(needle, startIndex = cursor, ignoreCase = true)
             if (match < 0) {
-                append(text.substring(cursor))
+                append(text, cursor, text.length)
                 break
             }
             if (match > cursor) {
-                append(text.substring(cursor, match))
+                append(text, cursor, match)
             }
             withStyle(
                 SpanStyle(
@@ -555,7 +555,7 @@ private fun highlightQuery(
                     fontWeight = FontWeight.SemiBold,
                 ),
             ) {
-                append(text.substring(match, match + needle.length))
+                append(text, match, match + needle.length)
             }
             cursor = match + needle.length
         }

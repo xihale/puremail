@@ -1,7 +1,6 @@
 package top.xihale.puremail.feature.mailboxes
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -56,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -510,38 +510,16 @@ private fun DrawerRowItem(
     modifier: Modifier = Modifier,
     unreadCount: Int = 0,
 ) {
-    val containerColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+    val selectionProgress by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
         animationSpec = PureMailMotion.fastEffectsSpec(),
-        label = "drawerItemBg",
+        label = "drawerItemSelection",
     )
-    val iconColor by animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
-        animationSpec = PureMailMotion.fastEffectsSpec(),
-        label = "drawerItemIcon",
-    )
-    val textColor by animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurface
-        },
-        animationSpec = PureMailMotion.fastEffectsSpec(),
-        label = "drawerItemText",
-    )
-    val badgeColor by animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
-        animationSpec = PureMailMotion.fastEffectsSpec(),
-        label = "drawerItemBadge",
-    )
+    val scheme = MaterialTheme.colorScheme
+    val containerColor = lerp(Color.Transparent, scheme.primaryContainer, selectionProgress)
+    val iconColor = lerp(scheme.onSurfaceVariant, scheme.onPrimaryContainer, selectionProgress)
+    val textColor = lerp(scheme.onSurface, scheme.onPrimaryContainer, selectionProgress)
+    val badgeColor = lerp(scheme.onSurfaceVariant, scheme.onPrimaryContainer, selectionProgress)
 
     Surface(
         onClick = onClick,

@@ -131,10 +131,13 @@ internal fun PureMailWindowHost(
         hideAppInRecents = windowSettings.hideAppInRecents,
     )
     LaunchedEffect(activity, secureWindow) {
-        if (secureWindow) {
-            activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        } else {
-            activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val currentSecure = (activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+        if (secureWindow != currentSecure) {
+            if (secureWindow) {
+                activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            } else {
+                activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
         }
     }
 
@@ -147,7 +150,10 @@ internal fun PureMailWindowHost(
         val surfaceColor = MaterialTheme.colorScheme.surface
         val surfaceArgb = surfaceColor.toArgb()
         DisposableEffect(activity, surfaceArgb) {
-            activity.window.setBackgroundDrawable(ColorDrawable(surfaceArgb))
+            val currentBg = activity.window.decorView.background as? ColorDrawable
+            if (currentBg?.color != surfaceArgb) {
+                activity.window.setBackgroundDrawable(ColorDrawable(surfaceArgb))
+            }
             onDispose {}
         }
 

@@ -40,9 +40,10 @@ private object AvatarNetworkGate {
     val isReady = mutableStateOf(false)
     private var scheduled = false
 
-    fun ensureScheduled() {
-        if (isReady.value || scheduled) return
+    fun tryClaimSchedule(): Boolean {
+        if (isReady.value || scheduled) return false
         scheduled = true
+        return true
     }
 }
 
@@ -73,9 +74,10 @@ fun AccountAvatar(
     val networkReady by AvatarNetworkGate.isReady
     if (explicitAvatarUrl == null && showContactPicture && !networkReady) {
         LaunchedEffect(Unit) {
-            AvatarNetworkGate.ensureScheduled()
-            delay(350L)
-            AvatarNetworkGate.isReady.value = true
+            if (AvatarNetworkGate.tryClaimSchedule()) {
+                delay(350L)
+                AvatarNetworkGate.isReady.value = true
+            }
         }
     }
     val cachedUrl = remember(email, showContactPicture, explicitAvatarUrl) {
