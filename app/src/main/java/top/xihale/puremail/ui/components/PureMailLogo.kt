@@ -2,61 +2,94 @@ package top.xihale.puremail.ui.components
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import top.xihale.puremail.theme.OpenMailboxDarkColorScheme
 import top.xihale.puremail.theme.OpenMailboxLightColorScheme
 
-private val BrandBlueStart = Color(0xFF0284C7)
-private val BrandTealMid = Color(0xFF0D9488)
-private val BrandAquaEnd = Color(0xFF14B8A6)
+private val IconBgTop = Color(0xFF0083CA)
+private val IconBgBottom = Color(0xFF1CAFFF)
+private val GlassBlueLight = Color(0xFF0EA5E9)
+private val GlassBlueDeep = Color(0xFF0284C7)
 
 /**
- * Unified minimalist rounded-stroke brand mark for PureMail.
+ * PureMail sculpted layered translucent envelope mark matching `assets/icon.png` and
+ * `assets/adaptive-icon.png` 1:1.
  *
- * Matches `ic_launcher_foreground.xml` / `ic_launcher_monochrome.xml` 1:1 on a transparent
- * canvas. Uses a blue-green gradient by default, or harmonizes with Material You Dynamic Color
- * when enabled.
+ * When [frostedWhite] is true, draws the pure frosted-white layered envelope designed to sit
+ * over the signature `#0083CA -> #1CAFFF` rounded squircle ([PureMailAppIconBadge]).
  */
 @Composable
 fun PureMailLogo(
     size: Dp,
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(size * 0.28f),
+    shape: Shape = RoundedCornerShape(size * 0.24f),
     containerColor: Color = Color.Transparent,
     border: BorderStroke? = null,
     contentDescription: String? = null,
+    frostedWhite: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val isLight = scheme.surface.luminance() >= 0.5f
     val isDynamic = scheme.primary != OpenMailboxLightColorScheme.primary &&
         scheme.primary != OpenMailboxDarkColorScheme.primary
-    val gradientColors = if (isDynamic) {
-        listOf(scheme.primary, scheme.tertiary)
-    } else {
-        listOf(BrandBlueStart, BrandTealMid, BrandAquaEnd)
+
+    val backTopColor: Color
+    val backBottomColor: Color
+    val frontTopColor: Color
+    val frontBottomColor: Color
+    val rimTopColor: Color
+    val rimBottomColor: Color
+
+    when {
+        frostedWhite -> {
+            backTopColor = Color.White.copy(alpha = 0.62f)
+            backBottomColor = Color.White.copy(alpha = 0.42f)
+            frontTopColor = Color.White.copy(alpha = 0.90f)
+            frontBottomColor = Color.White.copy(alpha = 0.78f)
+            rimTopColor = Color.White.copy(alpha = 0.72f)
+            rimBottomColor = Color.White.copy(alpha = 0.28f)
+        }
+        isDynamic -> {
+            backTopColor = scheme.primary.copy(alpha = if (isLight) 0.48f else 0.52f)
+            backBottomColor = scheme.primary.copy(alpha = if (isLight) 0.34f else 0.36f)
+            frontTopColor = scheme.primary.copy(alpha = if (isLight) 0.88f else 0.92f)
+            frontBottomColor = scheme.primary.copy(alpha = if (isLight) 0.72f else 0.78f)
+            rimTopColor = Color.White.copy(alpha = if (isLight) 0.65f else 0.42f)
+            rimBottomColor = Color.White.copy(alpha = 0.14f)
+        }
+        else -> {
+            backTopColor = GlassBlueLight.copy(alpha = if (isLight) 0.56f else 0.54f)
+            backBottomColor = GlassBlueDeep.copy(alpha = if (isLight) 0.42f else 0.38f)
+            frontTopColor = (if (isLight) Color(0xFF0A95E6) else Color(0xFFE6F4FF)).copy(alpha = if (isLight) 0.86f else 0.88f)
+            frontBottomColor = (if (isLight) Color(0xFF0277C8) else Color(0xFFB5E0FF)).copy(alpha = if (isLight) 0.74f else 0.74f)
+            rimTopColor = Color.White.copy(alpha = if (isLight) 0.68f else 0.48f)
+            rimBottomColor = Color.White.copy(alpha = if (isLight) 0.20f else 0.16f)
+        }
     }
-    val flapWashColor = (if (isDynamic) scheme.primary else BrandAquaEnd).copy(alpha = 0.14f)
 
     Surface(
         modifier = modifier
@@ -73,55 +106,129 @@ fun PureMailLogo(
         border = border,
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            // Map the 54x54 center crop ([27..81] of the 108x108 vector viewport) onto canvas.
-            val scale = this.size.minDimension / 54f
-            val offsetX = (this.size.width - 54f * scale) / 2f - 27f * scale
-            val offsetY = (this.size.height - 54f * scale) / 2f - 27f * scale
+            val w = this.size.width
+            val h = this.size.height
+            val envW = w * 0.86f
+            val envH = envW * 0.78f
+            val left = (w - envW) / 2f
+            val top = (h - envH) / 2f
+            val right = left + envW
+            val bottom = top + envH
+            val cx = w / 2f
+            val cr = envH * 0.245f
 
-            withTransform({
-                translate(left = offsetX, top = offsetY)
-                scale(scaleX = scale, scaleY = scale, pivot = Offset.Zero)
-            }) {
-                val strokeBrush = Brush.linearGradient(
-                    colors = gradientColors,
-                    start = Offset(32f, 38f),
-                    end = Offset(76f, 70f),
+            val outerFrame = Path().apply {
+                addRoundRect(
+                    RoundRect(
+                        rect = Rect(left = left, top = top, right = right, bottom = bottom),
+                        cornerRadius = CornerRadius(cr, cr),
+                    ),
                 )
-                val strokeStyle = Stroke(
-                    width = 4.2f,
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round,
-                )
-
-                val outerFrame = Path().apply {
-                    addRoundRect(
-                        RoundRect(
-                            rect = Rect(left = 32f, top = 38f, right = 76f, bottom = 70f),
-                            cornerRadius = CornerRadius(7.5f, 7.5f),
-                        ),
-                    )
-                }
-                val flapWash = Path().apply {
-                    moveTo(32f, 38f)
-                    lineTo(76f, 38f)
-                    lineTo(76f, 42.5f)
-                    lineTo(54f, 56.2f)
-                    lineTo(32f, 42.5f)
-                    close()
-                }
-                val vFlap = Path().apply {
-                    moveTo(34.2f, 42.2f)
-                    lineTo(51.4f, 54.4f)
-                    quadraticTo(54f, 56.2f, 56.6f, 54.4f)
-                    lineTo(73.8f, 42.2f)
-                }
-
-                clipPath(outerFrame) {
-                    drawPath(path = flapWash, color = flapWashColor)
-                }
-                drawPath(path = outerFrame, brush = strokeBrush, style = strokeStyle)
-                drawPath(path = vFlap, brush = strokeBrush, style = strokeStyle)
             }
+
+            // Soft curved overlapping lower fold matching `assets/icon.png`
+            val sideY = top + envH * 0.19f
+            val valleyY = top + envH * 0.525f
+            val frontFold = Path().apply {
+                moveTo(left - 2f, sideY)
+                lineTo(cx - envW * 0.115f, valleyY - envH * 0.042f)
+                quadraticTo(
+                    cx,
+                    valleyY + envH * 0.025f,
+                    cx + envW * 0.115f,
+                    valleyY - envH * 0.042f,
+                )
+                lineTo(right + 2f, sideY)
+                lineTo(right + 2f, bottom + 2f)
+                lineTo(left - 2f, bottom + 2f)
+                close()
+            }
+
+            clipPath(outerFrame) {
+                // Translucent back glass body
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(backTopColor, backBottomColor),
+                        startY = top,
+                        endY = bottom,
+                    ),
+                    topLeft = Offset(left, top),
+                    size = Size(envW, envH),
+                )
+
+                // Overlapping luminous front fold
+                drawPath(
+                    path = frontFold,
+                    brush = Brush.linearGradient(
+                        colors = listOf(frontTopColor, frontBottomColor),
+                        start = Offset(left, bottom),
+                        end = Offset(right, sideY),
+                    ),
+                )
+            }
+
+            // Subtle frosted rim sheen along outer envelope silhouette
+            val strokeW = (envW * 0.032f).coerceAtLeast(1f)
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(rimTopColor, rimBottomColor),
+                    startY = top,
+                    endY = bottom,
+                ),
+                topLeft = Offset(left + strokeW / 2f, top + strokeW / 2f),
+                size = Size(envW - strokeW, envH - strokeW),
+                cornerRadius = CornerRadius(cr - strokeW / 2f, cr - strokeW / 2f),
+                style = Stroke(width = strokeW),
+            )
+        }
+    }
+}
+
+/**
+ * Full luminous app-icon badge faithfully echoing `assets/icon.png` for hero surfaces
+ * (Onboarding welcome screen).
+ */
+@Composable
+fun PureMailAppIconBadge(
+    size: Dp = 80.dp,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(size * 0.24f)
+    val isLight = MaterialTheme.colorScheme.surface.luminance() >= 0.5f
+
+    Surface(
+        modifier = modifier.size(size),
+        shape = shape,
+        color = Color.Transparent,
+        shadowElevation = if (isLight) 10.dp else 0.dp,
+        border = BorderStroke(
+            width = 0.5.dp,
+            brush = Brush.verticalGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = if (isLight) 0.40f else 0.26f),
+                    Color.White.copy(alpha = 0.04f),
+                ),
+            ),
+        ),
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(IconBgTop, IconBgBottom),
+                        startY = 0f,
+                        endY = this.size.height,
+                    ),
+                )
+            }
+            PureMailLogo(
+                size = size * 0.72f,
+                frostedWhite = true,
+                border = null,
+            )
         }
     }
 }

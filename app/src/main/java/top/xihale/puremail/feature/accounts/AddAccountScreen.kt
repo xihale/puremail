@@ -3,26 +3,16 @@ package top.xihale.puremail.feature.accounts
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.activity.BackEventCompat
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.annotation.DrawableRes
 import androidx.browser.customtabs.CustomTabsIntent
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -38,46 +28,31 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import top.xihale.puremail.ui.icons.HelpOutline
-import top.xihale.puremail.ui.icons.OpenInNew
-import top.xihale.puremail.ui.icons.AutoFixHigh
 import androidx.compose.material.icons.rounded.CheckCircle
-import top.xihale.puremail.ui.icons.ErrorOutline
-import top.xihale.puremail.ui.icons.ExpandLess
-import top.xihale.puremail.ui.icons.ExpandMore
-import top.xihale.puremail.ui.icons.NorthEast
-import top.xihale.puremail.ui.icons.OpenInBrowser
-import top.xihale.puremail.ui.icons.Tune
-import top.xihale.puremail.ui.icons.Visibility
-import top.xihale.puremail.ui.icons.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -86,10 +61,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
@@ -100,34 +77,36 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.launch
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Security
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
-import top.xihale.puremail.ui.components.StationeryFeaturedTileShape
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationerySheetShape
-import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.iconRes
-import top.xihale.puremail.ui.components.stationeryTextFieldColors
-import top.xihale.puremail.ui.components.thingsPaperBorder
-import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.components.thingsSheetContainerColor
+import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
+import top.xihale.puremail.ui.icons.AutoFixHigh
+import top.xihale.puremail.ui.icons.ErrorOutline
+import top.xihale.puremail.ui.icons.ExpandLess
+import top.xihale.puremail.ui.icons.ExpandMore
+import top.xihale.puremail.ui.icons.HelpOutline
+import top.xihale.puremail.ui.icons.OpenInBrowser
+import top.xihale.puremail.ui.icons.OpenInNew
+import top.xihale.puremail.ui.icons.Visibility
+import top.xihale.puremail.ui.icons.VisibilityOff
 import top.xihale.puremail.ui.motion.PureMailMotion
-import kotlinx.coroutines.launch
-import kotlin.coroutines.cancellation.CancellationException
 
-private enum class AddAccountStep {
-    PROVIDER_SELECTION,
-    CREDENTIALS,
-}
+private val GroupedCardShape = RoundedCornerShape(18.dp)
+private val PrimaryActionShape = CircleShape
+private val ProviderHeaderBadgeShape = RoundedCornerShape(12.dp)
 
 /**
  * Launches a URL in Android Chrome Custom Tabs, falling back to a standard VIEW intent
@@ -148,15 +127,101 @@ fun launchCustomTab(context: Context, url: String) {
     }
 }
 
+internal data class AddAccountFormCallbacks(
+    val onUpdateEmail: (String) -> Unit = {},
+    val onUpdatePassword: (String) -> Unit = {},
+    val onUpdateDisplayName: (String) -> Unit = {},
+    val onUpdateUsername: (String) -> Unit = {},
+    val onUpdateImapHost: (String) -> Unit = {},
+    val onUpdateImapPort: (String) -> Unit = {},
+    val onUpdateImapSecurity: (Security) -> Unit = {},
+    val onUpdateSmtpHost: (String) -> Unit = {},
+    val onUpdateSmtpPort: (String) -> Unit = {},
+    val onUpdateSmtpSecurity: (Security) -> Unit = {},
+    val onSetUseSeparateSmtpCredentials: (Boolean) -> Unit = {},
+    val onUpdateSmtpUsername: (String) -> Unit = {},
+    val onUpdateSmtpPassword: (String) -> Unit = {},
+    val onDiscoverServers: () -> Unit = {},
+    val onTestConnection: () -> Unit = {},
+    val onConnectManual: () -> Unit = {},
+    val onStartOAuthSignIn: () -> Unit = {},
+    val onSetShowManualServerFields: (Boolean) -> Unit = {},
+)
+
+@Composable
+private fun machinedPaperRim(): BorderStroke {
+    val isLight = MaterialTheme.colorScheme.surface.luminance() >= 0.5f
+    return BorderStroke(
+        width = 0.5.dp,
+        brush = Brush.verticalGradient(
+            colors = if (isLight) {
+                listOf(Color.Black.copy(alpha = 0.04f), Color.Black.copy(alpha = 0.08f))
+            } else {
+                listOf(Color.White.copy(alpha = 0.12f), Color.White.copy(alpha = 0.04f))
+            },
+        ),
+    )
+}
+
+@Composable
+private fun machinedPaperElevation() =
+    if (MaterialTheme.colorScheme.surface.luminance() >= 0.5f) 1.dp else 0.dp
+
+@Composable
+private fun insetHairlineColor(): Color {
+    val isLight = MaterialTheme.colorScheme.surface.luminance() >= 0.5f
+    return MaterialTheme.colorScheme.onSurface.copy(alpha = if (isLight) 0.07f else 0.06f)
+}
+
+@Composable
+private fun primaryCtaColors(): Pair<Color, Color> {
+    val isLight = MaterialTheme.colorScheme.surface.luminance() >= 0.5f
+    return if (isLight) {
+        Color(0xFF14171D) to Color.White
+    } else {
+        Color(0xFFF2F4F7) to Color(0xFF111419)
+    }
+}
+
 /**
- * Editorial Stationery (极简信纸美学) 2-step Add Account experience in MD3 Expressive:
- * - Chrome-free editorial header with tabular `01 / 02` step marker & 2.dp hairline progress
- * - Step 1: Asymmetric Bento Provider Grid (2 featured tiles + 2x2 compact tiles + Custom strip)
- * - Step 2: Calm tactile form on `surface` + on-demand help `ModalBottomSheet` with direct provider URLs
+ * Step 1 of the Add Account flow, hosted in its own `RouteActivity` so navigation uses
+ * Android's native WindowManager / MD3 predictive back transition.
+ */
+@Composable
+fun AddAccountProviderScreen(
+    onNavigateBack: () -> Unit,
+    onSelectProvider: (EmailProvider) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentWindowInsets = WindowInsets(0),
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .statusBarsPadding()
+                .navigationBarsPadding(),
+        ) {
+            EditorialStepHeader(
+                stepNumber = 1,
+                backProgress = 0f,
+                onBack = onNavigateBack,
+            )
+            EditorialBentoProviderStep(onChooseProvider = onSelectProvider)
+        }
+    }
+}
+
+/**
+ * Step 2 of the Add Account flow, hosted in its own `RouteActivity` so returning to Step 1
+ * uses Android's genuine native WindowManager / MD3 predictive back animation.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AddAccountScreen(
+fun AddAccountCredentialsScreen(
     mailRepository: MailRepository,
     onNavigateBack: () -> Unit,
     onAccountAdded: (Account) -> Unit,
@@ -171,33 +236,10 @@ fun AddAccountScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
-    var currentStep by rememberSaveable { mutableStateOf(AddAccountStep.PROVIDER_SELECTION) }
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
     var smtpPasswordVisible by rememberSaveable { mutableStateOf(false) }
     var showGuideSheet by rememberSaveable { mutableStateOf(false) }
-    var advancedExpanded by rememberSaveable { mutableStateOf(false) }
-    val backProgress = remember { Animatable(0f) }
-    var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
-    val backProgressSpec = PureMailMotion.noBounceSpatialSpec<Float>()
-
-    PredictiveBackHandler(enabled = currentStep == AddAccountStep.CREDENTIALS) { progress ->
-        try {
-            progress.collect { backEvent ->
-                backProgress.snapTo(backEvent.progress)
-                backSwipeEdge = backEvent.swipeEdge
-            }
-            currentStep = AddAccountStep.PROVIDER_SELECTION
-        } catch (_: CancellationException) {
-            // Back gesture cancelled; settle smoothly without overshoot.
-            backProgress.animateTo(0f, animationSpec = backProgressSpec)
-        }
-    }
-
-    LaunchedEffect(currentStep) {
-        if (currentStep == AddAccountStep.CREDENTIALS && backProgress.value != 0f) {
-            backProgress.snapTo(0f)
-        }
-    }
+    var advancedExpanded by rememberSaveable { mutableStateOf(initialProvider == EmailProvider.CUSTOM) }
 
     LaunchedEffect(state.pendingSignInRequest) {
         val request = state.pendingSignInRequest ?: return@LaunchedEffect
@@ -207,7 +249,6 @@ fun AddAccountScreen(
 
     LaunchedEffect(oauthCallbackUrl) {
         val callback = oauthCallbackUrl ?: return@LaunchedEffect
-        currentStep = AddAccountStep.CREDENTIALS
         onOAuthCallbackConsumed()
         viewModel.completeOAuthCallback(callback)
     }
@@ -228,15 +269,6 @@ fun AddAccountScreen(
         )
     }
 
-    val stepNumber = if (currentStep == AddAccountStep.PROVIDER_SELECTION) 1 else 2
-    val stepProgress by animateFloatAsState(
-        targetValue = if (currentStep == AddAccountStep.PROVIDER_SELECTION) 0.5f else 1f,
-        animationSpec = PureMailMotion.noBounceSpatialSpec<Float>(),
-        label = "editorial_step_progress",
-    )
-    val stepSpatialSpec = PureMailMotion.noBounceSpatialSpec<IntOffset>()
-    val stepEffectsSpec = PureMailMotion.fastEffectsSpec<Float>()
-
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
@@ -250,368 +282,272 @@ fun AddAccountScreen(
                 .navigationBarsPadding()
                 .imePadding(),
         ) {
-            // Chrome-free editorial header
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 12.dp, end = 24.dp, top = 4.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                IconButton(
-                    onClick = {
-                        if (currentStep == AddAccountStep.CREDENTIALS) {
-                            currentStep = AddAccountStep.PROVIDER_SELECTION
-                        } else {
-                            onNavigateBack()
-                        }
-                    },
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = stringResource(R.string.settings_back),
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-
-                Text(
-                    text = stringResource(R.string.account_step_editorial, stepNumber),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        letterSpacing = 2.sp,
-                        fontFeatureSettings = "tnum",
-                        fontWeight = FontWeight.Medium,
-                    ),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-
-            // Thin 2.dp animated editorial hairline progress
-            LinearProgressIndicator(
-                progress = {
-                    val p = if (currentStep == AddAccountStep.CREDENTIALS) backProgress.value else 0f
-                    (stepProgress - p * 0.5f).coerceIn(0.5f, 1f)
-                },
-                strokeCap = StrokeCap.Round,
-                color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
-                    .height(2.dp),
+            EditorialStepHeader(
+                stepNumber = 2,
+                backProgress = 0f,
+                onBack = onNavigateBack,
             )
-
-            AnimatedContent(
-                targetState = currentStep,
-                transitionSpec = {
-                    if (targetState == AddAccountStep.CREDENTIALS) {
-                        (slideInHorizontally(stepSpatialSpec) { it } + fadeIn(stepEffectsSpec, initialAlpha = 0.85f)) togetherWith
-                            (slideOutHorizontally(stepSpatialSpec) { -it / 4 } + fadeOut(stepEffectsSpec, targetAlpha = 0.85f))
-                    } else {
-                        (slideInHorizontally(stepSpatialSpec) { -it / 4 } + fadeIn(stepEffectsSpec, initialAlpha = 0.85f)) togetherWith
-                            (slideOutHorizontally(stepSpatialSpec) { it })
-                    }
-                },
-                label = "editorial_add_account_step",
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-            ) { step ->
-                val stepBackModifier = if (step == AddAccountStep.CREDENTIALS) {
-                    Modifier.graphicsLayer {
-                        val p = backProgress.value
-                        if (p > 0f) {
-                            val s = 1f - p * 0.08f
-                            val isRightEdge = backSwipeEdge == BackEventCompat.EDGE_RIGHT
-                            val dir = if (isRightEdge) -1f else 1f
-                            transformOrigin = TransformOrigin(if (isRightEdge) 0f else 1f, 0.5f)
-                            scaleX = s
-                            scaleY = s
-                            translationX = dir * p * 28.dp.toPx()
-                            alpha = 1f - p * 0.15f
-                        }
-                    }
-                } else {
-                    Modifier
-                }
-                Box(modifier = Modifier.fillMaxSize().then(stepBackModifier)) {
-                when (step) {
-                    AddAccountStep.PROVIDER_SELECTION -> EditorialBentoProviderStep(
-                        onChooseProvider = { provider ->
-                            viewModel.selectProvider(provider)
-                            advancedExpanded = provider == EmailProvider.CUSTOM
-                            currentStep = AddAccountStep.CREDENTIALS
-                        },
-                    )
-
-                    AddAccountStep.CREDENTIALS -> EditorialCredentialsStep(
-                        state = state,
-                        passwordVisible = passwordVisible,
-                        onTogglePasswordVisible = { passwordVisible = !passwordVisible },
-                        smtpPasswordVisible = smtpPasswordVisible,
-                        onToggleSmtpPasswordVisible = { smtpPasswordVisible = !smtpPasswordVisible },
-                        advancedExpanded = advancedExpanded,
-                        onToggleAdvanced = { advancedExpanded = !advancedExpanded },
-                        onOpenGuide = { showGuideSheet = true },
-                        onChangeProvider = { currentStep = AddAccountStep.PROVIDER_SELECTION },
-                        viewModel = viewModel,
-                    )
-                }
-                }
-            }
+            EditorialCredentialsStep(
+                state = state,
+                passwordVisible = passwordVisible,
+                onTogglePasswordVisible = { passwordVisible = !passwordVisible },
+                smtpPasswordVisible = smtpPasswordVisible,
+                onToggleSmtpPasswordVisible = { smtpPasswordVisible = !smtpPasswordVisible },
+                advancedExpanded = advancedExpanded,
+                onToggleAdvanced = { advancedExpanded = !advancedExpanded },
+                onOpenGuide = { showGuideSheet = true },
+                onChangeProvider = onNavigateBack,
+                callbacks = AddAccountFormCallbacks(
+                    onUpdateEmail = viewModel::updateEmail,
+                    onUpdatePassword = viewModel::updatePassword,
+                    onUpdateDisplayName = viewModel::updateDisplayName,
+                    onUpdateUsername = viewModel::updateUsername,
+                    onUpdateImapHost = viewModel::updateImapHost,
+                    onUpdateImapPort = viewModel::updateImapPort,
+                    onUpdateImapSecurity = viewModel::updateImapSecurity,
+                    onUpdateSmtpHost = viewModel::updateSmtpHost,
+                    onUpdateSmtpPort = viewModel::updateSmtpPort,
+                    onUpdateSmtpSecurity = viewModel::updateSmtpSecurity,
+                    onSetUseSeparateSmtpCredentials = viewModel::setUseSeparateSmtpCredentials,
+                    onUpdateSmtpUsername = viewModel::updateSmtpUsername,
+                    onUpdateSmtpPassword = viewModel::updateSmtpPassword,
+                    onDiscoverServers = viewModel::discoverServers,
+                    onTestConnection = viewModel::testConnection,
+                    onConnectManual = viewModel::connectManual,
+                    onStartOAuthSignIn = viewModel::startOAuthSignIn,
+                    onSetShowManualServerFields = viewModel::setShowManualServerFields,
+                ),
+            )
         }
     }
 }
 
 @Composable
-private fun EditorialBentoProviderStep(
+internal fun EditorialStepHeader(
+    stepNumber: Int,
+    backProgress: Float,
+    onBack: () -> Unit,
+) {
+    val displayedStep = if (stepNumber == 2 && backProgress > 0.5f) 1 else stepNumber
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 10.dp, end = 24.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                contentDescription = stringResource(R.string.settings_back),
+                tint = MaterialTheme.colorScheme.onSurface,
+            )
+        }
+
+        Text(
+            text = stringResource(R.string.account_step_editorial, displayedStep),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.5.sp,
+                letterSpacing = 1.8.sp,
+                fontFeatureSettings = "tnum",
+                fontWeight = FontWeight.Medium,
+            ),
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+        )
+    }
+}
+
+private data class ProviderRowSpec(
+    val provider: EmailProvider,
+    val labelRes: Int,
+    val domain: String,
+)
+
+@Composable
+internal fun EditorialBentoProviderStep(
     onChooseProvider: (EmailProvider) -> Unit,
 ) {
+    val providers = remember {
+        listOf(
+            ProviderRowSpec(EmailProvider.GOOGLE, EmailProvider.GOOGLE.displayNameRes, "gmail.com"),
+            ProviderRowSpec(EmailProvider.QQ_MAIL, EmailProvider.QQ_MAIL.displayNameRes, "qq.com"),
+            ProviderRowSpec(EmailProvider.NETEASE_163, R.string.account_provider_netease163_short, "163.com"),
+            ProviderRowSpec(EmailProvider.MICROSOFT, EmailProvider.MICROSOFT.displayNameRes, "outlook.com"),
+            ProviderRowSpec(EmailProvider.FASTMAIL, EmailProvider.FASTMAIL.displayNameRes, "fastmail.com"),
+            ProviderRowSpec(EmailProvider.ICLOUD, R.string.account_provider_icloud_short, "icloud.com"),
+        )
+    }
+    val hairline = insetHairlineColor()
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(horizontal = 24.dp, vertical = 16.dp),
     ) {
         Text(
             text = stringResource(R.string.account_step1_title),
-            style = MaterialTheme.typography.headlineLarge.copy(
+            style = MaterialTheme.typography.headlineMedium.copy(
+                fontSize = 28.sp,
                 fontWeight = FontWeight.SemiBold,
-                letterSpacing = (-0.5).sp,
+                letterSpacing = (-0.6).sp,
             ),
             color = MaterialTheme.colorScheme.onSurface,
         )
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(20.dp))
 
-        // Top Row: 2 featured 124.dp expressive tiles (Google + QQ Mail)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            FeaturedBentoTile(
-                iconRes = EmailProvider.GOOGLE.iconRes(),
-                label = stringResource(EmailProvider.GOOGLE.displayNameRes),
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                onClick = { onChooseProvider(EmailProvider.GOOGLE) },
-                modifier = Modifier.weight(1f),
-            )
-            FeaturedBentoTile(
-                iconRes = EmailProvider.QQ_MAIL.iconRes(),
-                label = stringResource(EmailProvider.QQ_MAIL.displayNameRes),
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                onClick = { onChooseProvider(EmailProvider.QQ_MAIL) },
-                modifier = Modifier.weight(1f),
-            )
-        }
-
-        // Middle 2x2 compact hairline tiles (163 | Microsoft, Fastmail | iCloud)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            CompactBentoTile(
-                iconRes = EmailProvider.NETEASE_163.iconRes(),
-                label = stringResource(R.string.account_provider_netease163_short),
-                onClick = { onChooseProvider(EmailProvider.NETEASE_163) },
-                modifier = Modifier.weight(1f),
-            )
-            CompactBentoTile(
-                iconRes = EmailProvider.MICROSOFT.iconRes(),
-                label = stringResource(EmailProvider.MICROSOFT.displayNameRes),
-                onClick = { onChooseProvider(EmailProvider.MICROSOFT) },
-                modifier = Modifier.weight(1f),
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            CompactBentoTile(
-                iconRes = EmailProvider.FASTMAIL.iconRes(),
-                label = stringResource(EmailProvider.FASTMAIL.displayNameRes),
-                onClick = { onChooseProvider(EmailProvider.FASTMAIL) },
-                modifier = Modifier.weight(1f),
-            )
-            CompactBentoTile(
-                iconRes = EmailProvider.ICLOUD.iconRes(),
-                label = stringResource(R.string.account_provider_icloud_short),
-                onClick = { onChooseProvider(EmailProvider.ICLOUD) },
-                modifier = Modifier.weight(1f),
-            )
-        }
-
-        // Bottom full-width Custom IMAP / SMTP strip (64.dp, tactile paper card)
+        // Unified grouped paper card — zero double-boxed inner icon squares
         Surface(
-            shape = StationeryTileShape,
+            shape = GroupedCardShape,
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = thingsPaperBorder(),
-            shadowElevation = thingsPaperShadowElevation(),
+            border = machinedPaperRim(),
+            shadowElevation = machinedPaperElevation(),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                providers.forEachIndexed { index, spec ->
+                    ProviderListRow(
+                        iconRes = spec.provider.iconRes(),
+                        label = stringResource(spec.labelRes),
+                        domain = spec.domain,
+                        onClick = { onChooseProvider(spec.provider) },
+                    )
+                    if (index < providers.lastIndex) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 56.dp),
+                            thickness = 0.5.dp,
+                            color = hairline,
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        // Quiet secondary Custom IMAP / SMTP card
+        Surface(
+            shape = GroupedCardShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = machinedPaperRim(),
+            shadowElevation = machinedPaperElevation(),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp)
-                .clip(StationeryTileShape)
+                .clip(GroupedCardShape)
                 .clickable { onChooseProvider(EmailProvider.CUSTOM) },
         ) {
             Row(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
+                    .height(64.dp)
                     .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                Box(
+                    modifier = Modifier.size(26.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(MaterialTheme.colorScheme.surface),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(EmailProvider.CUSTOM.iconRes()),
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
+                    Icon(
+                        painter = painterResource(EmailProvider.CUSTOM.iconRes()),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                ) {
                     Text(
                         text = stringResource(EmailProvider.CUSTOM.displayNameRes),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Medium),
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
                         color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = stringResource(EmailProvider.CUSTOM.subtitleRes),
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.34f),
+                    modifier = Modifier.size(16.dp),
                 )
             }
         }
+
+        Spacer(modifier = Modifier.height(OpenMailboxSpacing.xl))
     }
 }
 
 @Composable
-private fun FeaturedBentoTile(
+private fun ProviderListRow(
     @DrawableRes iconRes: Int,
     label: String,
-    containerColor: Color,
-    contentColor: Color,
+    domain: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    Surface(
-        shape = StationeryFeaturedTileShape,
-        color = containerColor,
-        border = thingsPaperBorder(),
-        shadowElevation = thingsPaperShadowElevation(),
-        modifier = modifier
-            .height(124.dp)
-            .clip(StationeryFeaturedTileShape)
-            .clickable(onClick = onClick),
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(60.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(18.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
+        Box(
+            modifier = Modifier.size(26.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surface),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = painterResource(iconRes),
-                        contentDescription = null,
-                        tint = contentColor,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-                Icon(
-                    imageVector = Icons.Rounded.NorthEast,
-                    contentDescription = null,
-                    tint = contentColor.copy(alpha = 0.7f),
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = contentColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+            Icon(
+                painter = painterResource(iconRes),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.86f),
+                modifier = Modifier.size(19.dp),
             )
         }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge.copy(
+                fontSize = 15.5.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = domain,
+            style = MaterialTheme.typography.bodySmall.copy(
+                fontSize = 13.sp,
+            ),
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+            maxLines = 1,
+        )
+        Icon(
+            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.30f),
+            modifier = Modifier.size(15.dp),
+        )
     }
 }
 
 @Composable
-private fun CompactBentoTile(
-    @DrawableRes iconRes: Int,
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(
-        shape = StationeryTileShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = thingsPaperBorder(),
-        shadowElevation = thingsPaperShadowElevation(),
-        modifier = modifier
-            .height(76.dp)
-            .clip(StationeryTileShape)
-            .clickable(onClick = onClick),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painter = painterResource(iconRes),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun EditorialCredentialsStep(
+internal fun EditorialCredentialsStep(
     state: AddAccountUiState,
     passwordVisible: Boolean,
     onTogglePasswordVisible: () -> Unit,
@@ -621,7 +557,7 @@ private fun EditorialCredentialsStep(
     onToggleAdvanced: () -> Unit,
     onOpenGuide: () -> Unit,
     onChangeProvider: () -> Unit,
-    viewModel: AddAccountViewModel,
+    callbacks: AddAccountFormCallbacks,
 ) {
     val providerDisplayName = stringResource(state.provider.displayNameRes)
     val resolvedError = state.errorText?.let { loc ->
@@ -633,298 +569,386 @@ private fun EditorialCredentialsStep(
         else stringResource(loc.resId, *loc.args.toTypedArray())
     } ?: state.connectionTestMessage
 
-    val fieldColors = OutlinedTextFieldDefaults.colors(
-        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-        focusedBorderColor = MaterialTheme.colorScheme.primary,
+    val showPrimaryOAuth = (state.provider.supportsOAuth && !state.provider.defaultToAppPassword) ||
+        state.discoveredOAuthIssuer != null
+    val scrollState = rememberScrollState()
+    val hairline = insetHairlineColor()
+    val (ctaContainer, ctaContent) = primaryCtaColors()
+    val dockTopHairline = MaterialTheme.colorScheme.onSurface.copy(
+        alpha = if (scrollState.canScrollForward) 0.08f else 0f,
     )
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        // Editorial provider emblem + large provider title + quiet Change button
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painter = painterResource(state.provider.iconRes()),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-            Text(
-                text = providerDisplayName,
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.5).sp,
-                ),
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = onChangeProvider) {
-                Text(stringResource(R.string.account_provider_change))
-            }
-        }
+    val serverSummary = if (state.imapHost.isNotBlank()) {
+        "${state.imapHost} · ${state.imapPort} · ${state.imapSecurity.name}"
+    } else {
+        stringResource(R.string.account_advanced_server_unconfigured)
+    }
 
-        // Error Banner (only when present)
-        AnimatedVisibility(
-            visible = resolvedError != null,
-            enter = PureMailMotion.expandEnter(),
-            exit = PureMailMotion.shrinkExit(),
+    Column(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(scrollState)
+                .padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.errorContainer,
+            // Calm provider header with neutral machined badge
+            Row(
                 modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row(
-                    modifier = Modifier.padding(OpenMailboxSpacing.md),
-                    verticalAlignment = Alignment.CenterVertically,
+                Surface(
+                    shape = ProviderHeaderBadgeShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = machinedPaperRim(),
+                    shadowElevation = machinedPaperElevation(),
+                    modifier = Modifier.size(42.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ErrorOutline,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                    Text(
-                        text = resolvedError.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painter = painterResource(state.provider.iconRes()),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
                 }
-            }
-        }
-
-        // Connection Test Success Banner (only when present)
-        AnimatedVisibility(
-            visible = resolvedConnectionTest != null,
-            enter = PureMailMotion.expandEnter(),
-            exit = PureMailMotion.shrinkExit(),
-        ) {
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(
-                    modifier = Modifier.padding(OpenMailboxSpacing.md),
-                    verticalAlignment = Alignment.CenterVertically,
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
                     Text(
-                        text = resolvedConnectionTest.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        text = providerDisplayName,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.4).sp,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = stringResource(state.provider.subtitleRes),
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-            }
-        }
-
-        // Tactile Editorial Fields (18.dp radius, surfaceContainerLow fill)
-        OutlinedTextField(
-            value = state.email,
-            onValueChange = viewModel::updateEmail,
-            label = { Text(stringResource(R.string.account_email_address_label)) },
-            placeholder = { Text(stringResource(R.string.account_email_address_placeholder)) },
-            singleLine = true,
-            shape = RoundedCornerShape(18.dp),
-            colors = fieldColors,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Email,
-                imeAction = ImeAction.Next,
-            ),
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        // OAuth primary action for OAuth-first providers (Microsoft) or discovered OAuth
-        val showPrimaryOAuth = (state.provider.supportsOAuth && !state.provider.defaultToAppPassword) ||
-            state.discoveredOAuthIssuer != null
-        if (showPrimaryOAuth) {
-            Button(
-                onClick = viewModel::startOAuthSignIn,
-                enabled = !state.isBusy,
-                shape = CircleShape,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp),
-            ) {
-                if (state.isConnecting) {
-                    ExpressiveLoadingIndicator(
-                        size = 20.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                    Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                } else {
-                    Icon(
-                        imageVector = Icons.Rounded.OpenInBrowser,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                }
-                Text(
-                    text = if (state.provider.supportsOAuth) {
-                        stringResource(R.string.account_continue_with_provider, providerDisplayName)
-                    } else {
-                        stringResource(R.string.account_sign_in_server_oauth)
-                    },
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            }
-
-            if (state.provider.supportsOAuth) {
                 TextButton(
-                    onClick = { viewModel.setShowManualServerFields(!state.showManualServerFields) },
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                    onClick = onChangeProvider,
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 ) {
                     Text(
-                        text = if (state.showManualServerFields) {
-                            stringResource(R.string.account_hide_manual_setup)
-                        } else {
-                            stringResource(R.string.account_use_manual_setup)
-                        },
+                        text = stringResource(R.string.account_provider_change),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
-        }
 
-        AnimatedVisibility(
-            visible = state.showManualServerFields,
-            enter = PureMailMotion.expandEnter(),
-            exit = PureMailMotion.shrinkExit(),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                if (state.provider == EmailProvider.CUSTOM) {
-                    FilledTonalButton(
-                        onClick = viewModel::discoverServers,
-                        enabled = !state.isBusy && state.email.isNotBlank(),
-                        shape = CircleShape,
-                        modifier = Modifier.fillMaxWidth(),
+            // Error Banner
+            AnimatedVisibility(
+                visible = resolvedError != null,
+                enter = PureMailMotion.expandEnter(),
+                exit = PureMailMotion.shrinkExit(),
+            ) {
+                Surface(
+                    shape = StationeryInputShape,
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (state.isDiscovering) {
-                            ExpressiveLoadingIndicator(size = 18.dp)
-                            Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                            Text(stringResource(R.string.account_discovering_servers))
-                        } else {
-                            Icon(
-                                imageVector = Icons.Rounded.AutoFixHigh,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = resolvedError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                }
+            }
+
+            // Success Banner
+            AnimatedVisibility(
+                visible = resolvedConnectionTest != null,
+                enter = PureMailMotion.expandEnter(),
+                exit = PureMailMotion.shrinkExit(),
+            ) {
+                Surface(
+                    shape = StationeryInputShape,
+                    color = MaterialTheme.colorScheme.tertiaryContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            text = resolvedConnectionTest.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        )
+                    }
+                }
+            }
+
+            // Primary borderless grouped credentials card
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    shape = GroupedCardShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = machinedPaperRim(),
+                    shadowElevation = machinedPaperElevation(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        GroupedInputRow(
+                            label = stringResource(R.string.account_email_address_label),
+                            value = state.email,
+                            onValueChange = callbacks.onUpdateEmail,
+                            placeholder = stringResource(R.string.account_email_address_placeholder),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Email,
+                                imeAction = if (state.showManualServerFields) ImeAction.Next else ImeAction.Done,
+                            ),
+                        )
+
+                        if (state.showManualServerFields) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 16.dp),
+                                thickness = 0.5.dp,
+                                color = hairline,
                             )
-                            Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                            Text(stringResource(R.string.account_autodiscover_button))
+                            GroupedInputRow(
+                                label = stringResource(R.string.account_auth_type_password),
+                                value = state.password,
+                                onValueChange = callbacks.onUpdatePassword,
+                                placeholder = "••••••••",
+                                visualTransformation = if (passwordVisible) {
+                                    VisualTransformation.None
+                                } else {
+                                    PasswordVisualTransformation()
+                                },
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Password,
+                                    imeAction = ImeAction.Done,
+                                ),
+                                keyboardActions = KeyboardActions(
+                                    onDone = {
+                                        if (!state.isBusy && state.email.isNotBlank() && state.password.isNotBlank()) {
+                                            callbacks.onConnectManual()
+                                        }
+                                    },
+                                ),
+                                trailing = {
+                                    IconButton(
+                                        onClick = onTogglePasswordVisible,
+                                        modifier = Modifier.size(36.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = if (passwordVisible) {
+                                                Icons.Rounded.VisibilityOff
+                                            } else {
+                                                Icons.Rounded.Visibility
+                                            },
+                                            contentDescription = if (passwordVisible) {
+                                                stringResource(R.string.account_hide_password_cd)
+                                            } else {
+                                                stringResource(R.string.account_show_password_cd)
+                                            },
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                            modifier = Modifier.size(19.dp),
+                                        )
+                                    }
+                                },
+                            )
                         }
                     }
                 }
 
-                // Generic Password field (NO "App Password" label; silent space-stripping for Google)
-                OutlinedTextField(
-                    value = state.password,
-                    onValueChange = viewModel::updatePassword,
-                    label = { Text(stringResource(R.string.account_auth_type_password)) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(18.dp),
-                    colors = fieldColors,
-                    visualTransformation = if (passwordVisible) {
-                        VisualTransformation.None
-                    } else {
-                        PasswordVisualTransformation()
-                    },
-                    trailingIcon = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = onTogglePasswordVisible) {
-                                Icon(
-                                    imageVector = if (passwordVisible) {
-                                        Icons.Rounded.VisibilityOff
-                                    } else {
-                                        Icons.Rounded.Visibility
-                                    },
-                                    contentDescription = if (passwordVisible) {
-                                        stringResource(R.string.account_hide_password_cd)
-                                    } else {
-                                        stringResource(R.string.account_show_password_cd)
-                                    },
-                                )
-                            }
-                            if (state.provider.credentialHintRes != null) {
-                                IconButton(onClick = onOpenGuide) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
-                                        contentDescription = stringResource(R.string.account_guide_title),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    },
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Password,
-                        imeAction = ImeAction.Done,
-                    ),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                if (state.showManualServerFields && state.provider.credentialHintRes != null) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onOpenGuide)
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.account_guide_title),
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
 
-                // Quiet hairline-bordered collapsible Advanced row
+            // OAuth info strip when OAuth-first and manual fields hidden
+            AnimatedVisibility(
+                visible = showPrimaryOAuth && !state.showManualServerFields,
+                enter = PureMailMotion.expandEnter(),
+                exit = PureMailMotion.shrinkExit(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.OpenInBrowser,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(17.dp),
+                    )
+                    Text(
+                        text = stringResource(
+                            state.provider.credentialHintRes ?: R.string.account_provider_microsoft_hint,
+                        ),
+                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            // Auto-discover row for Custom IMAP / SMTP
+            if (state.showManualServerFields && state.provider == EmailProvider.CUSTOM) {
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = GroupedCardShape,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
-                    ),
+                    border = machinedPaperRim(),
+                    shadowElevation = machinedPaperElevation(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(GroupedCardShape)
+                        .clickable(enabled = !state.isBusy && state.email.isNotBlank()) {
+                            callbacks.onDiscoverServers()
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        if (state.isDiscovering) {
+                            ExpressiveLoadingIndicator(size = 16.dp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.account_discovering_servers),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoFixHigh,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface.copy(
+                                    alpha = if (state.email.isNotBlank()) 0.9f else 0.38f,
+                                ),
+                                modifier = Modifier.size(17.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.account_autodiscover_button),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                                color = MaterialTheme.colorScheme.onSurface.copy(
+                                    alpha = if (state.email.isNotBlank()) 0.9f else 0.38f,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Borderless grouped Advanced Settings card (zero triple-nested boxes!)
+            if (state.showManualServerFields) {
+                Surface(
+                    shape = GroupedCardShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = machinedPaperRim(),
+                    shadowElevation = machinedPaperElevation(),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(20.dp))
                                 .clickable(onClick = onToggleAdvanced)
-                                .padding(horizontal = 18.dp, vertical = 14.dp),
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Tune,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = stringResource(R.string.account_advanced_server_title),
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            Column(
                                 modifier = Modifier.weight(1f),
-                            )
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.account_advanced_server_title),
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = serverSummary,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 12.sp,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                             Icon(
-                                imageVector = if (advancedExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                imageVector = if (advancedExpanded) {
+                                    Icons.Rounded.ExpandLess
+                                } else {
+                                    Icons.Rounded.ExpandMore
+                                },
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                modifier = Modifier.size(19.dp),
                             )
                         }
 
@@ -933,115 +957,128 @@ private fun EditorialCredentialsStep(
                             enter = PureMailMotion.expandEnter(),
                             exit = PureMailMotion.shrinkExit(),
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 18.dp, end = 18.dp, bottom = 18.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                OutlinedTextField(
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                HorizontalDivider(thickness = 0.5.dp, color = hairline)
+                                GroupedInputRow(
+                                    label = stringResource(R.string.account_your_name_label),
                                     value = state.displayName,
-                                    onValueChange = viewModel::updateDisplayName,
-                                    label = { Text(stringResource(R.string.account_your_name_label)) },
-                                    placeholder = { Text(stringResource(R.string.account_your_name_placeholder)) },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(16.dp),
-                                    modifier = Modifier.fillMaxWidth(),
+                                    onValueChange = callbacks.onUpdateDisplayName,
+                                    placeholder = stringResource(R.string.account_your_name_placeholder),
                                 )
-
-                                OutlinedTextField(
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 16.dp),
+                                    thickness = 0.5.dp,
+                                    color = hairline,
+                                )
+                                GroupedInputRow(
+                                    label = stringResource(R.string.account_username_optional_label),
                                     value = state.username,
-                                    onValueChange = viewModel::updateUsername,
-                                    label = { Text(stringResource(R.string.account_username_optional_label)) },
-                                    placeholder = { Text(state.email.ifBlank { stringResource(R.string.account_username_default_placeholder) }) },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(16.dp),
-                                    modifier = Modifier.fillMaxWidth(),
+                                    onValueChange = callbacks.onUpdateUsername,
+                                    placeholder = state.email.ifBlank {
+                                        stringResource(R.string.account_username_default_placeholder)
+                                    },
                                 )
 
-                                Text(
-                                    text = stringResource(R.string.account_incoming_imap),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                                ) {
-                                    OutlinedTextField(
-                                        value = state.imapHost,
-                                        onValueChange = viewModel::updateImapHost,
-                                        label = { Text(stringResource(R.string.account_imap_host_label)) },
-                                        placeholder = { Text(stringResource(R.string.account_imap_host_placeholder)) },
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(16.dp),
-                                        modifier = Modifier.weight(2.2f),
+                                // IMAP section
+                                HorizontalDivider(thickness = 0.5.dp, color = hairline)
+                                SectionMiniHeader(stringResource(R.string.account_incoming_imap))
+                                Row(modifier = Modifier.fillMaxWidth()) {
+                                    Box(modifier = Modifier.weight(2.2f)) {
+                                        GroupedInputRow(
+                                            label = stringResource(R.string.account_imap_host_label),
+                                            value = state.imapHost,
+                                            onValueChange = callbacks.onUpdateImapHost,
+                                            placeholder = stringResource(R.string.account_imap_host_placeholder),
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .width(0.5.dp)
+                                            .height(58.dp)
+                                            .align(Alignment.CenterVertically)
+                                            .background(hairline),
                                     )
-                                    OutlinedTextField(
-                                        value = state.imapPort,
-                                        onValueChange = viewModel::updateImapPort,
-                                        label = { Text(stringResource(R.string.account_port_label)) },
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(16.dp),
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        modifier = Modifier.weight(1f),
-                                    )
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        GroupedInputRow(
+                                            label = stringResource(R.string.account_port_label),
+                                            value = state.imapPort,
+                                            onValueChange = callbacks.onUpdateImapPort,
+                                            placeholder = "993",
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        )
+                                    }
                                 }
-
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 16.dp),
+                                    thickness = 0.5.dp,
+                                    color = hairline,
+                                )
                                 SecuritySelectorRow(
                                     selected = state.imapSecurity,
-                                    onSelect = viewModel::updateImapSecurity,
+                                    onSelect = callbacks.onUpdateImapSecurity,
                                 )
 
-                                Text(
-                                    text = stringResource(R.string.account_outgoing_smtp),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                                ) {
-                                    OutlinedTextField(
-                                        value = state.smtpHost,
-                                        onValueChange = viewModel::updateSmtpHost,
-                                        label = { Text(stringResource(R.string.account_smtp_host_label)) },
-                                        placeholder = { Text(stringResource(R.string.account_smtp_host_placeholder)) },
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(16.dp),
-                                        modifier = Modifier.weight(2.2f),
+                                // SMTP section
+                                HorizontalDivider(thickness = 0.5.dp, color = hairline)
+                                SectionMiniHeader(stringResource(R.string.account_outgoing_smtp))
+                                Row(modifier = Modifier.fillMaxWidth()) {
+                                    Box(modifier = Modifier.weight(2.2f)) {
+                                        GroupedInputRow(
+                                            label = stringResource(R.string.account_smtp_host_label),
+                                            value = state.smtpHost,
+                                            onValueChange = callbacks.onUpdateSmtpHost,
+                                            placeholder = stringResource(R.string.account_smtp_host_placeholder),
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .width(0.5.dp)
+                                            .height(58.dp)
+                                            .align(Alignment.CenterVertically)
+                                            .background(hairline),
                                     )
-                                    OutlinedTextField(
-                                        value = state.smtpPort,
-                                        onValueChange = viewModel::updateSmtpPort,
-                                        label = { Text(stringResource(R.string.account_port_label)) },
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(16.dp),
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        modifier = Modifier.weight(1f),
-                                    )
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        GroupedInputRow(
+                                            label = stringResource(R.string.account_port_label),
+                                            value = state.smtpPort,
+                                            onValueChange = callbacks.onUpdateSmtpPort,
+                                            placeholder = "465",
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        )
+                                    }
                                 }
-
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 16.dp),
+                                    thickness = 0.5.dp,
+                                    color = hairline,
+                                )
                                 SecuritySelectorRow(
                                     selected = state.smtpSecurity,
-                                    onSelect = viewModel::updateSmtpSecurity,
+                                    onSelect = callbacks.onUpdateSmtpSecurity,
                                 )
 
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(start = 16.dp),
+                                    thickness = 0.5.dp,
+                                    color = hairline,
+                                )
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Text(
                                         text = stringResource(R.string.account_separate_smtp_credentials),
-                                        style = MaterialTheme.typography.bodyMedium,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
                                         color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.weight(1f),
                                     )
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     Switch(
                                         checked = state.useSeparateSmtpCredentials,
-                                        onCheckedChange = viewModel::setUseSeparateSmtpCredentials,
+                                        onCheckedChange = callbacks.onSetUseSeparateSmtpCredentials,
                                     )
                                 }
 
@@ -1050,28 +1087,39 @@ private fun EditorialCredentialsStep(
                                     enter = PureMailMotion.expandEnter(),
                                     exit = PureMailMotion.shrinkExit(),
                                 ) {
-                                    Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm)) {
-                                        OutlinedTextField(
-                                            value = state.smtpUsername,
-                                            onValueChange = viewModel::updateSmtpUsername,
-                                            label = { Text(stringResource(R.string.account_smtp_username_label)) },
-                                            singleLine = true,
-                                            shape = RoundedCornerShape(16.dp),
-                                            modifier = Modifier.fillMaxWidth(),
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(start = 16.dp),
+                                            thickness = 0.5.dp,
+                                            color = hairline,
                                         )
-                                        OutlinedTextField(
+                                        GroupedInputRow(
+                                            label = stringResource(R.string.account_smtp_username_label),
+                                            value = state.smtpUsername,
+                                            onValueChange = callbacks.onUpdateSmtpUsername,
+                                            placeholder = state.email.ifBlank { "name@example.com" },
+                                        )
+                                        HorizontalDivider(
+                                            modifier = Modifier.padding(start = 16.dp),
+                                            thickness = 0.5.dp,
+                                            color = hairline,
+                                        )
+                                        GroupedInputRow(
+                                            label = stringResource(R.string.account_smtp_password_label),
                                             value = state.smtpPassword,
-                                            onValueChange = viewModel::updateSmtpPassword,
-                                            label = { Text(stringResource(R.string.account_smtp_password_label)) },
-                                            singleLine = true,
-                                            shape = RoundedCornerShape(16.dp),
+                                            onValueChange = callbacks.onUpdateSmtpPassword,
+                                            placeholder = "••••••••",
                                             visualTransformation = if (smtpPasswordVisible) {
                                                 VisualTransformation.None
                                             } else {
                                                 PasswordVisualTransformation()
                                             },
-                                            trailingIcon = {
-                                                IconButton(onClick = onToggleSmtpPasswordVisible) {
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                            trailing = {
+                                                IconButton(
+                                                    onClick = onToggleSmtpPasswordVisible,
+                                                    modifier = Modifier.size(36.dp),
+                                                ) {
                                                     Icon(
                                                         imageVector = if (smtpPasswordVisible) {
                                                             Icons.Rounded.VisibilityOff
@@ -1079,79 +1127,264 @@ private fun EditorialCredentialsStep(
                                                             Icons.Rounded.Visibility
                                                         },
                                                         contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                                        modifier = Modifier.size(19.dp),
                                                     )
                                                 }
                                             },
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                            modifier = Modifier.fillMaxWidth(),
                                         )
                                     }
                                 }
 
-                                OutlinedButton(
-                                    onClick = viewModel::testConnection,
-                                    enabled = !state.isBusy,
-                                    shape = CircleShape,
-                                    modifier = Modifier.fillMaxWidth(),
+                                HorizontalDivider(thickness = 0.5.dp, color = hairline)
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .clickable(enabled = !state.isBusy) {
+                                            callbacks.onTestConnection()
+                                        },
+                                    contentAlignment = Alignment.Center,
                                 ) {
                                     if (state.isTestingConnection) {
-                                        ExpressiveLoadingIndicator(size = 18.dp)
+                                        ExpressiveLoadingIndicator(size = 17.dp)
                                     } else {
-                                        Text(stringResource(R.string.account_test_button))
+                                        Text(
+                                            text = stringResource(R.string.account_test_button),
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Medium,
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
                                     }
                                 }
                             }
                         }
                     }
                 }
+            }
+        }
 
-                Spacer(modifier = Modifier.height(4.dp))
-
-                // Prominent 56.dp pill Connect CTA
+        // Anchored crisp bottom action dock
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    drawLine(
+                        color = dockTopHairline,
+                        start = Offset(0f, 0f),
+                        end = Offset(size.width, 0f),
+                        strokeWidth = 0.5.dp.toPx(),
+                    )
+                }
+                .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            if (showPrimaryOAuth && !state.showManualServerFields) {
                 Button(
-                    onClick = viewModel::connectManual,
+                    onClick = callbacks.onStartOAuthSignIn,
                     enabled = !state.isBusy,
-                    shape = CircleShape,
+                    shape = PrimaryActionShape,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.primary,
-                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        containerColor = ctaContainer,
+                        contentColor = ctaContent,
                     ),
+                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(56.dp),
+                        .height(52.dp),
                 ) {
                     if (state.isConnecting) {
-                        ExpressiveLoadingIndicator(
-                            size = 20.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
+                        ExpressiveLoadingIndicator(size = 18.dp, color = ctaContent)
+                        Spacer(modifier = Modifier.width(8.dp))
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.OpenInBrowser,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp),
                         )
-                        Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                        Text(stringResource(R.string.account_connecting))
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    Text(
+                        text = if (state.provider.supportsOAuth) {
+                            stringResource(R.string.account_continue_with_provider, providerDisplayName)
+                        } else {
+                            stringResource(R.string.account_sign_in_server_oauth)
+                        },
+                        style = MaterialTheme.typography.titleSmall.copy(
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                    )
+                }
+
+                if (state.provider.supportsOAuth) {
+                    TextButton(
+                        onClick = { callbacks.onSetShowManualServerFields(true) },
+                        shape = PrimaryActionShape,
+                        modifier = Modifier.height(42.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.account_use_manual_setup),
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else {
+                Button(
+                    onClick = callbacks.onConnectManual,
+                    enabled = !state.isBusy,
+                    shape = PrimaryActionShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ctaContainer,
+                        contentColor = ctaContent,
+                    ),
+                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp),
+                ) {
+                    if (state.isConnecting) {
+                        ExpressiveLoadingIndicator(size = 18.dp, color = ctaContent)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(R.string.account_connecting),
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                        )
                     } else {
                         Text(
                             text = stringResource(R.string.account_connect_button),
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
                         )
                     }
                 }
 
-                // Quiet OAuth link for Google
-                if (state.provider.supportsOAuth && state.provider.defaultToAppPassword) {
-                    TextButton(
-                        onClick = viewModel::startOAuthSignIn,
-                        enabled = !state.isBusy,
-                        modifier = Modifier.align(Alignment.CenterHorizontally),
-                    ) {
-                        Text(
-                            text = stringResource(R.string.account_use_google_oauth_instead),
-                            style = MaterialTheme.typography.labelMedium,
-                        )
+                when {
+                    state.provider.supportsOAuth && state.provider.defaultToAppPassword -> {
+                        TextButton(
+                            onClick = callbacks.onStartOAuthSignIn,
+                            enabled = !state.isBusy,
+                            shape = PrimaryActionShape,
+                            modifier = Modifier.height(42.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.account_use_google_oauth_instead),
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    state.provider.supportsOAuth && !state.provider.defaultToAppPassword -> {
+                        TextButton(
+                            onClick = { callbacks.onSetShowManualServerFields(false) },
+                            shape = PrimaryActionShape,
+                            modifier = Modifier.height(42.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.account_hide_manual_setup),
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+}
 
-        Spacer(modifier = Modifier.height(OpenMailboxSpacing.xl))
+@Composable
+private fun SectionMiniHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.4.sp,
+        ),
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp),
+    )
+}
+
+@Composable
+private fun GroupedInputRow(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = if (trailing != null) 8.dp else 16.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                color = scheme.onSurfaceVariant.copy(alpha = 0.78f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Box(modifier = Modifier.fillMaxWidth()) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontSize = 15.5.sp,
+                        ),
+                        color = scheme.onSurfaceVariant.copy(alpha = 0.40f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = 15.5.sp,
+                        color = scheme.onSurface,
+                        fontFeatureSettings = if (keyboardOptions.keyboardType == KeyboardType.Number) "tnum" else null,
+                    ),
+                    cursorBrush = SolidColor(scheme.onSurface),
+                    visualTransformation = visualTransformation,
+                    keyboardOptions = keyboardOptions,
+                    keyboardActions = keyboardActions,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        trailing?.invoke()
     }
 }
 
@@ -1169,6 +1402,7 @@ private fun ProviderHelpBottomSheet(
         EmailProvider.QQ_MAIL -> R.string.account_guide_open_qq to "https://mail.qq.com"
         else -> null
     }
+    val (ctaContainer, ctaContent) = primaryCtaColors()
 
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1195,52 +1429,93 @@ private fun ProviderHelpBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 24.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text(
-                text = stringResource(
-                    if (provider == EmailProvider.GOOGLE) {
-                        R.string.account_google_guide_title
-                    } else {
-                        provider.displayNameRes
-                    },
-                ),
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = machinedPaperRim(),
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            painter = painterResource(provider.iconRes()),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(
+                        if (provider == EmailProvider.GOOGLE) {
+                            R.string.account_google_guide_title
+                        } else {
+                            provider.displayNameRes
+                        },
+                    ),
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.3).sp,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
 
-            if (provider == EmailProvider.GOOGLE) {
-                Text(
-                    text = stringResource(R.string.account_google_guide_step1),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = stringResource(R.string.account_google_guide_step2),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = stringResource(R.string.account_google_guide_step3),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                provider.credentialHintRes?.let { hintRes ->
-                    Text(
-                        text = stringResource(hintRes),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            Surface(
+                shape = GroupedCardShape,
+                color = thingsSheetItemContainerColor(),
+                border = machinedPaperRim(),
+                shadowElevation = machinedPaperElevation(),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    if (provider == EmailProvider.GOOGLE) {
+                        Text(
+                            text = stringResource(R.string.account_google_guide_step1),
+                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.account_google_guide_step2),
+                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            text = stringResource(R.string.account_google_guide_step3),
+                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    } else {
+                        provider.credentialHintRes?.let { hintRes ->
+                            Text(
+                                text = stringResource(hintRes),
+                                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
                 }
             }
 
             if (directLink != null) {
-                Spacer(modifier = Modifier.height(6.dp))
-                FilledTonalButton(
+                Button(
                     onClick = { onOpenUrl(directLink.second) },
-                    shape = CircleShape,
+                    shape = PrimaryActionShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ctaContainer,
+                        contentColor = ctaContent,
+                    ),
+                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(50.dp),
@@ -1248,17 +1523,20 @@ private fun ProviderHelpBottomSheet(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                         contentDescription = null,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(17.dp),
                     )
-                    Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = stringResource(directLink.first),
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }
@@ -1268,24 +1546,61 @@ private fun SecuritySelectorRow(
     selected: Security,
     onSelect: (Security) -> Unit,
 ) {
+    val isLight = MaterialTheme.colorScheme.surface.luminance() >= 0.5f
+    val thumbColor = if (isLight) {
+        MaterialTheme.colorScheme.surfaceContainerLowest
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHighest
+    }
+
     Row(
-        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(
             text = stringResource(R.string.account_security_label),
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        FilterChip(
-            selected = selected == Security.TLS,
-            onClick = { onSelect(Security.TLS) },
-            label = { Text(stringResource(R.string.account_security_tls)) },
-        )
-        FilterChip(
-            selected = selected == Security.START_TLS,
-            onClick = { onSelect(Security.START_TLS) },
-            label = { Text(stringResource(R.string.account_security_starttls)) },
-        )
+
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainer)
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            listOf(
+                Security.TLS to R.string.account_security_tls,
+                Security.START_TLS to R.string.account_security_starttls,
+            ).forEach { (security, labelRes) ->
+                val isSelected = selected == security
+                Surface(
+                    shape = CircleShape,
+                    color = if (isSelected) thumbColor else Color.Transparent,
+                    shadowElevation = if (isSelected && isLight) 1.dp else 0.dp,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { onSelect(security) },
+                ) {
+                    Text(
+                        text = stringResource(labelRes),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontSize = 12.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        ),
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
     }
 }

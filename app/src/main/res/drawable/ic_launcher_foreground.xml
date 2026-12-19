@@ -7,56 +7,57 @@
     android:viewportHeight="108">
 
     <!--
-        Minimalist rounded-stroke envelope (44x32dp, r=7.5dp) centered with generous breathing room
-        inside the 66dp adaptive safe zone, rendered in a luminous blue-green gradient.
+        Sculpted layered frosted-white envelope matching PureMailAppIconBadge / assets/icon.png 1:1.
+        Centered 46x35.88dp (r=8.79dp) comfortably inside the 66dp adaptive icon safe zone.
     -->
     <group>
-        <clip-path android:pathData="M39.5,38 L68.5,38 A7.5,7.5 0 0,1 76,45.5 L76,62.5 A7.5,7.5 0 0,1 68.5,70 L39.5,70 A7.5,7.5 0 0,1 32,62.5 L32,45.5 A7.5,7.5 0 0,1 39.5,38 Z" />
+        <clip-path android:pathData="M39.79,36.06 L68.21,36.06 A8.79,8.79 0 0,1 77.0,44.85 L77.0,63.15 A8.79,8.79 0 0,1 68.21,71.94 L39.79,71.94 A8.79,8.79 0 0,1 31.0,63.15 L31.0,44.85 A8.79,8.79 0 0,1 39.79,36.06 Z" />
 
-        <!-- Subtle translucent seafoam wash inside upper V-flap -->
-        <path
-            android:fillColor="#1F14B8A6"
-            android:pathData="M32,38 L76,38 L76,42.5 L54,56.2 L32,42.5 Z" />
+        <!-- Translucent back glass body -->
+        <path android:pathData="M31.0,36.06 L77.0,36.06 L77.0,71.94 L31.0,71.94 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:startX="54"
+                    android:startY="36.06"
+                    android:endX="54"
+                    android:endY="71.94"
+                    android:type="linear">
+                    <item android:offset="0" android:color="#9EFFFFFF" />
+                    <item android:offset="1" android:color="#6BFFFFFF" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Overlapping luminous front fold with soft curved valley -->
+        <path android:pathData="M29.0,42.88 L48.71,53.39 Q54.0,55.80 59.29,53.39 L79.0,42.88 L79.0,74.0 L29.0,74.0 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:startX="31.0"
+                    android:startY="71.94"
+                    android:endX="77.0"
+                    android:endY="42.88"
+                    android:type="linear">
+                    <item android:offset="0" android:color="#E6FFFFFF" />
+                    <item android:offset="1" android:color="#C7FFFFFF" />
+                </gradient>
+            </aapt:attr>
+        </path>
     </group>
 
-    <!-- Outer rounded envelope frame -->
+    <!-- Subtle frosted rim sheen along outer envelope silhouette -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M39.5,38 L68.5,38 A7.5,7.5 0 0,1 76,45.5 L76,62.5 A7.5,7.5 0 0,1 68.5,70 L39.5,70 A7.5,7.5 0 0,1 32,62.5 L32,45.5 A7.5,7.5 0 0,1 39.5,38 Z"
-        android:strokeWidth="4.2"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round">
+        android:pathData="M39.79,36.81 L68.21,36.81 A8.04,8.04 0 0,1 76.25,44.85 L76.25,63.15 A8.04,8.04 0 0,1 68.21,71.19 L39.79,71.19 A8.04,8.04 0 0,1 31.75,63.15 L31.75,44.85 A8.04,8.04 0 0,1 39.79,36.81 Z"
+        android:strokeWidth="1.5">
         <aapt:attr name="android:strokeColor">
             <gradient
-                android:startX="32"
-                android:startY="38"
-                android:endX="76"
-                android:endY="70"
+                android:startX="54"
+                android:startY="36.06"
+                android:endX="54"
+                android:endY="71.94"
                 android:type="linear">
-                <item android:offset="0" android:color="#FF0284C7" />
-                <item android:offset="0.55" android:color="#FF0D9488" />
-                <item android:offset="1" android:color="#FF14B8A6" />
-            </gradient>
-        </aapt:attr>
-    </path>
-
-    <!-- Inner rounded V-flap -->
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M34.2,42.2 L51.4,54.4 Q54,56.2 56.6,54.4 L73.8,42.2"
-        android:strokeWidth="4.2"
-        android:strokeLineCap="round"
-        android:strokeLineJoin="round">
-        <aapt:attr name="android:strokeColor">
-            <gradient
-                android:startX="32"
-                android:startY="38"
-                android:endX="76"
-                android:endY="70"
-                android:type="linear">
-                <item android:offset="0" android:color="#FF0284C7" />
-                <item android:offset="0.55" android:color="#FF0D9488" />
-                <item android:offset="1" android:color="#FF14B8A6" />
+                <item android:offset="0" android:color="#B8FFFFFF" />
+                <item android:offset="1" android:color="#47FFFFFF" />
             </gradient>
         </aapt:attr>
     </path>

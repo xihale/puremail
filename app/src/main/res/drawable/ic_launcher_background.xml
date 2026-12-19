@@ -6,17 +6,17 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Crisp airy white adaptive icon canvas with a whisper of seafoam sheen -->
+    <!-- Luminous azure-sky adaptive icon canvas matching PureMailAppIconBadge / assets/icon.png 1:1 -->
     <path android:pathData="M0,0h108v108h-108z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:startX="0"
-                android:startY="0"
-                android:endX="108"
-                android:endY="108"
+                android:startX="54"
+                android:startY="18"
+                android:endX="54"
+                android:endY="90"
                 android:type="linear">
-                <item android:offset="0" android:color="#FFFFFFFF" />
-                <item android:offset="1" android:color="#FFF2FAF9" />
+                <item android:offset="0" android:color="#FF0083CA" />
+                <item android:offset="1" android:color="#FF1CAFFF" />
             </gradient>
         </aapt:attr>
     </path>

@@ -216,14 +216,14 @@
     <!-- Onboarding -->
     <string name="onboarding_brand_name">PureMail</string>
     <string name="onboarding_welcome_title">PureMail</string>
-    <string name="onboarding_welcome_subtitle">纯粹、轻快的原生邮箱</string>
-    <string name="onboarding_editorial_headline">纯粹、私密的\n原生邮箱</string>
+    <string name="onboarding_welcome_subtitle">轻快、简约的原生邮箱</string>
+    <string name="onboarding_editorial_headline">PureMail</string>
     <string name="onboarding_import_backup">从备份恢复</string>
     <string name="onboarding_import_backup_subtitle">导入已加密备份中的账号与偏好设置</string>
     <string name="onboarding_add_account_cta">添加邮箱</string>
-    <string name="onboarding_feature_local">100% 本地存储</string>
-    <string name="onboarding_feature_direct">直连 IMAP / SMTP</string>
-    <string name="onboarding_feature_backup">加密 .ombak 备份</string>
+    <string name="onboarding_feature_local">本地存储</string>
+    <string name="onboarding_feature_direct">可选自建中转</string>
+    <string name="onboarding_feature_backup">加密备份</string>
     <string name="onboarding_privacy_footer">凭据仅加密保存在本地设备 · AGPL-3.0</string>
 
     <!-- ==================== Inbox, Drawer, Filters, Reminders & Thread ==================== -->

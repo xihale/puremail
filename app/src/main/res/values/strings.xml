@@ -216,14 +216,14 @@
     <!-- Onboarding -->
     <string name="onboarding_brand_name">PureMail</string>
     <string name="onboarding_welcome_title">PureMail</string>
-    <string name="onboarding_welcome_subtitle">Pure, fast native mail</string>
-    <string name="onboarding_editorial_headline">Pure, private\nnative mail</string>
+    <string name="onboarding_welcome_subtitle">Fast, minimal native mail</string>
+    <string name="onboarding_editorial_headline">PureMail</string>
     <string name="onboarding_import_backup">Restore Backup</string>
     <string name="onboarding_import_backup_subtitle">Import accounts &amp; settings from an encrypted backup</string>
     <string name="onboarding_add_account_cta">Add Email</string>
-    <string name="onboarding_feature_local">100% On-Device Storage</string>
-    <string name="onboarding_feature_direct">Direct IMAP &amp; SMTP</string>
-    <string name="onboarding_feature_backup">Encrypted .ombak Backups</string>
+    <string name="onboarding_feature_local">On-device</string>
+    <string name="onboarding_feature_direct">Optional relay</string>
+    <string name="onboarding_feature_backup">Encrypted backup</string>
     <string name="onboarding_privacy_footer">Credentials stay encrypted on your device · AGPL-3.0</string>
 
     <!-- ==================== Inbox, Drawer, Filters, Reminders & Thread ==================== -->

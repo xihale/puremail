@@ -16,7 +16,8 @@ import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SecretStore
 import top.xihale.puremail.data.SettingsRepository
-import top.xihale.puremail.feature.accounts.AddAccountScreen
+import top.xihale.puremail.feature.accounts.AddAccountCredentialsScreen
+import top.xihale.puremail.feature.accounts.AddAccountProviderScreen
 import top.xihale.puremail.feature.accounts.EmailProvider
 import top.xihale.puremail.feature.attachment.AttachmentPreviewScreen
 import top.xihale.puremail.feature.compose.ComposeInitialParams
@@ -53,6 +54,11 @@ sealed interface Route {
 
     @Serializable
     data class AddAccount(
+        val providerName: String = EmailProvider.GOOGLE.name,
+    ) : Route
+
+    @Serializable
+    data class AddAccountCredentials(
         val providerName: String = EmailProvider.GOOGLE.name,
     ) : Route
 
@@ -188,13 +194,22 @@ fun PureMailRouteContent(
             }
 
             is Route.AddAccount -> {
+                AddAccountProviderScreen(
+                    onNavigateBack = onNavigateBack,
+                    onSelectProvider = { provider ->
+                        onNavigate(Route.AddAccountCredentials(provider.name))
+                    },
+                )
+            }
+
+            is Route.AddAccountCredentials -> {
                 val initialProvider = runCatching { EmailProvider.valueOf(route.providerName) }
                     .getOrDefault(EmailProvider.GOOGLE)
                 val oauthCallbackUrl by RouteLaunchState.pendingOAuthCallback.collectAsStateWithLifecycle()
                 LaunchedEffect(Unit) {
                     RouteLaunchState.pendingReauthAccountId = null
                 }
-                AddAccountScreen(
+                AddAccountCredentialsScreen(
                     mailRepository = mailRepository,
                     initialProvider = initialProvider,
                     oauthCallbackUrl = oauthCallbackUrl,

@@ -168,7 +168,7 @@ class MainActivity : FragmentActivity() {
                     openRoute(Route.SettingsAccountDetail(accountId = reauthAccountId))
                 } else {
                     RouteLaunchState.pendingOAuthCallback.value = action.url
-                    openRoute(Route.AddAccount())
+                    openRoute(Route.AddAccountCredentials())
                 }
             }
             is AppLaunchAction.OpenCompose -> {
