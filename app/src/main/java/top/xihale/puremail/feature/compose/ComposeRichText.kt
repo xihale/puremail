@@ -493,16 +493,31 @@ class ComposeMarkdownVisualTransformation(
         textGeometricTransform = TextGeometricTransform(skewX = ComposeRichText.CJK_ITALIC_SKEW_X),
     )
 
+    private val boldStyle = SpanStyle(fontWeight = FontWeight.Bold)
+    private val markerStyle = SpanStyle(color = markerColor)
+    private val linkStyle = SpanStyle(
+        color = linkColor,
+        textDecoration = TextDecoration.Underline,
+    )
+    private val bulletStyle = SpanStyle(color = linkColor, fontWeight = FontWeight.Bold)
+
     override fun filter(text: AnnotatedString): TransformedText {
         val raw = text.text
         if (raw.isEmpty()) {
             return TransformedText(text, OffsetMapping.Identity)
         }
 
-        val boldItalicMatches = ComposeRichText.BOLD_ITALIC_REGEX.findAll(raw).toList()
-        val boldMatches = ComposeRichText.BOLD_REGEX.findAll(raw).toList()
-        val italicMatches = ComposeRichText.ITALIC_REGEX.findAll(raw).toList()
-        val linkMatches = ComposeRichText.LINK_REGEX.findAll(raw).toList()
+        val hasAsterisk = raw.indexOf('*') >= 0
+        val hasBracket = raw.indexOf('[') >= 0
+        val hasBullet = raw.startsWith("- ") || raw.indexOf("\n- ") >= 0
+        if (!hasAsterisk && !hasBracket && !hasBullet) {
+            return TransformedText(text, OffsetMapping.Identity)
+        }
+
+        val boldItalicMatches = if (hasAsterisk) ComposeRichText.BOLD_ITALIC_REGEX.findAll(raw).toList() else emptyList()
+        val boldMatches = if (hasAsterisk) ComposeRichText.BOLD_REGEX.findAll(raw).toList() else emptyList()
+        val italicMatches = if (hasAsterisk) ComposeRichText.ITALIC_REGEX.findAll(raw).toList() else emptyList()
+        val linkMatches = if (hasBracket) ComposeRichText.LINK_REGEX.findAll(raw).toList() else emptyList()
 
         val hidden = BooleanArray(raw.length)
         val spans = mutableListOf<Triple<Int, Int, SpanStyle>>()
@@ -520,7 +535,7 @@ class ComposeMarkdownVisualTransformation(
             if (!hidden[s] && !hidden[e - 1]) {
                 hidden[s] = true; hidden[s + 1] = true
                 hidden[e - 2] = true; hidden[e - 1] = true
-                spans.add(Triple(s + 2, e - 2, SpanStyle(fontWeight = FontWeight.Bold)))
+                spans.add(Triple(s + 2, e - 2, boldStyle))
             }
         }
         for (m in italicMatches) {
@@ -539,32 +554,25 @@ class ComposeMarkdownVisualTransformation(
             if (labelGroup != null) {
                 val ls = labelGroup.range.first
                 val le = labelGroup.range.last + 1
-                spans.add(Triple(s, ls, SpanStyle(color = markerColor)))
-                spans.add(
-                    Triple(
-                        ls,
-                        le,
-                        SpanStyle(
-                            color = linkColor,
-                            textDecoration = TextDecoration.Underline,
-                        ),
-                    ),
-                )
-                spans.add(Triple(le, e, SpanStyle(color = markerColor)))
+                spans.add(Triple(s, ls, markerStyle))
+                spans.add(Triple(ls, le, linkStyle))
+                spans.add(Triple(le, e, markerStyle))
             }
         }
 
         // Detect `- ` bullets at line starts (1:1 replacement with `• `)
-        val bulletIndices = mutableSetOf<Int>()
-        var linePos = 0
-        while (linePos < raw.length) {
-            if (raw.startsWith("- ", startIndex = linePos)) {
-                bulletIndices.add(linePos)
-                spans.add(Triple(linePos, linePos + 1, SpanStyle(color = linkColor, fontWeight = FontWeight.Bold)))
+        val bulletIndices = if (hasBullet) mutableSetOf<Int>() else null
+        if (bulletIndices != null) {
+            var linePos = 0
+            while (linePos < raw.length) {
+                if (raw.startsWith("- ", startIndex = linePos)) {
+                    bulletIndices.add(linePos)
+                    spans.add(Triple(linePos, linePos + 1, bulletStyle))
+                }
+                val nextNl = raw.indexOf('\n', linePos)
+                if (nextNl < 0) break
+                linePos = nextNl + 1
             }
-            val nextNl = raw.indexOf('\n', linePos)
-            if (nextNl < 0) break
-            linePos = nextNl + 1
         }
 
         // Build transformed string + exact bidirectional offset maps
@@ -576,7 +584,7 @@ class ComposeMarkdownVisualTransformation(
             origToTrans[i] = tIdx
             if (!hidden[i]) {
                 transToOrigList.add(i)
-                out.append(if (i in bulletIndices) '•' else raw[i])
+                out.append(if (bulletIndices != null && i in bulletIndices) '•' else raw[i])
                 tIdx++
             }
         }
@@ -593,15 +601,17 @@ class ComposeMarkdownVisualTransformation(
         }
 
         // Dim any remaining unmatched `*` markers so empty `**` / `*` pairs stay unobtrusive
-        var idx = 0
-        while (idx < raw.length) {
-            if (!hidden[idx] && raw[idx] == '*') {
-                val ts = origToTrans[idx]
-                if (ts < tIdx) {
-                    builder.addStyle(SpanStyle(color = markerColor), ts, ts + 1)
+        if (hasAsterisk) {
+            var idx = 0
+            while (idx < raw.length) {
+                if (!hidden[idx] && raw[idx] == '*') {
+                    val ts = origToTrans[idx]
+                    if (ts < tIdx) {
+                        builder.addStyle(markerStyle, ts, ts + 1)
+                    }
                 }
+                idx++
             }
-            idx++
         }
 
         val transToOrig = transToOrigList.toIntArray()

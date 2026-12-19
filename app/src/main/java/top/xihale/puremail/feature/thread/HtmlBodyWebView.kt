@@ -2,6 +2,7 @@ package top.xihale.puremail.feature.thread
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.MutableContextWrapper
 import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.view.MotionEvent
@@ -27,6 +28,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -45,9 +47,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import top.xihale.puremail.ui.motion.PureMailMotion
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
+import java.util.ArrayDeque
 import java.util.Locale
 
 private val MIN_INITIAL_HEIGHT_DP = 96.dp
@@ -56,6 +61,8 @@ internal const val MAX_MEASURED_HEIGHT_CSS_PX = 20_000
 private val MIN_MEASURED_HEIGHT_DP = MIN_MEASURED_HEIGHT_CSS_PX.dp
 private val MAX_MEASURED_HEIGHT_DP = MAX_MEASURED_HEIGHT_CSS_PX.dp
 private const val READY_FALLBACK_DELAY_MS = 350L
+private const val ASYNC_STYLE_HTML_THRESHOLD_CHARS = 8_192
+private const val MAX_POOLED_WEBVIEWS = 2
 private const val MAX_MOBILE_HORIZONTAL_PADDING_PX = 8
 private const val CLAMPED_HORIZONTAL_PADDING_PX = 0
 
@@ -196,14 +203,37 @@ fun HtmlBodyWebView(
         },
     )
 
-    val wrappedHtml = remember(html, allowRemoteImages, renderMode, themePalette) {
-        buildStyledHtmlDocument(
-            bodyHtml = html,
-            allowRemoteImages = allowRemoteImages,
-            renderMode = renderMode,
-            palette = themePalette,
-        )
+    val syncWrappedHtml = remember(html, allowRemoteImages, renderMode, themePalette) {
+        if (html.length < ASYNC_STYLE_HTML_THRESHOLD_CHARS) {
+            buildStyledHtmlDocument(
+                bodyHtml = html,
+                allowRemoteImages = allowRemoteImages,
+                renderMode = renderMode,
+                palette = themePalette,
+            )
+        } else {
+            null
+        }
     }
+    val asyncWrappedHtml by produceState<String?>(
+        initialValue = null,
+        key1 = renderKey,
+        key2 = syncWrappedHtml != null,
+    ) {
+        if (syncWrappedHtml != null) {
+            value = null
+            return@produceState
+        }
+        value = withContext(Dispatchers.Default) {
+            buildStyledHtmlDocument(
+                bodyHtml = html,
+                allowRemoteImages = allowRemoteImages,
+                renderMode = renderMode,
+                palette = themePalette,
+            )
+        }
+    }
+    val wrappedHtml = syncWrappedHtml ?: asyncWrappedHtml
 
     var webViewRef by remember { mutableStateOf<AutoSizingWebView?>(null) }
     val currentScrollingProvider by rememberUpdatedState(isParentScrollingProvider)
@@ -245,7 +275,7 @@ fun HtmlBodyWebView(
                     .height(contentHeightDp)
                     .graphicsLayer { alpha = contentAlphaState.value },
                 factory = { ctx ->
-                    AutoSizingWebView(ctx).apply {
+                    HtmlWebViewPool.acquire(ctx).apply {
                         webViewRef = this
                         layoutParams = ViewGroup.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -360,12 +390,16 @@ fun HtmlBodyWebView(
                                 }
                             }
                         }
-                        tag = renderKey
-                        loadHtmlDocument(wrappedHtml)
+                        if (wrappedHtml != null) {
+                            tag = renderKey
+                            loadHtmlDocument(wrappedHtml)
+                        } else {
+                            tag = null
+                        }
                     }
                 },
                 update = { webView ->
-                    if (webView.tag != renderKey) {
+                    if (wrappedHtml != null && webView.tag != renderKey) {
                         webView.setBackgroundColor(webViewBgColorArgb)
                         webView.settings.apply {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -388,7 +422,7 @@ fun HtmlBodyWebView(
                     if (webViewRef === webView) {
                         webViewRef = null
                     }
-                    webView.cleanup()
+                    HtmlWebViewPool.release(webView)
                 },
             )
         }
@@ -629,6 +663,21 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
         deferredRecheckRunnable = null
     }
 
+    fun resetForPool() {
+        onContentHeightChanged = null
+        cancelPendingChecks()
+        loadGeneration += 1L
+        lastReportedContentHeight = 0
+        isParentScrolling = false
+        pendingRecheckAfterScroll = false
+        tag = null
+        webViewClient = BLANK_WEB_VIEW_CLIENT
+        stopLoading()
+        loadUrl("about:blank")
+        clearHistory()
+        (parent as? ViewGroup)?.removeView(this)
+    }
+
     fun cleanup() {
         isDestroyed = true
         onContentHeightChanged = null
@@ -644,7 +693,42 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
         private const val SCROLL_IDLE_RECHECK_DELAY_MS = 80L
         private val HEIGHT_RECHECK_DELAYS_MS = longArrayOf(60L, 220L, 600L, 1200L, 2400L)
         private val TAP_RECHECK_DELAYS_MS = longArrayOf(80L, 240L)
+        private val BLANK_WEB_VIEW_CLIENT = WebViewClient()
     }
+}
+
+private object HtmlWebViewPool {
+    private val pool = ArrayDeque<AutoSizingWebView>(MAX_POOLED_WEBVIEWS)
+
+    fun acquire(activityContext: Context): AutoSizingWebView {
+        val recycled = pool.pollFirst()
+        if (recycled != null) {
+            (recycled.context as? MutableContextWrapper)?.baseContext = activityContext
+            return recycled
+        }
+        return AutoSizingWebView(MutableContextWrapper(activityContext))
+    }
+
+    fun release(webView: AutoSizingWebView) {
+        val appContext = webView.context.applicationContext
+        if (pool.size >= MAX_POOLED_WEBVIEWS) {
+            webView.cleanup()
+            return
+        }
+        webView.resetForPool()
+        (webView.context as? MutableContextWrapper)?.baseContext = appContext
+        pool.addLast(webView)
+    }
+
+    fun clear() {
+        while (pool.isNotEmpty()) {
+            pool.removeFirst().cleanup()
+        }
+    }
+}
+
+internal fun clearHtmlWebViewPool() {
+    HtmlWebViewPool.clear()
 }
 
 internal fun shouldHandleExternalNavigation(url: String?, hasGesture: Boolean): Boolean =
@@ -1763,39 +1847,40 @@ private fun hasVisibleContentBefore(html: String, index: Int): Boolean {
     return STRIP_NON_VISIBLE_HTML_REGEX.replace(prefix, "").isNotBlank()
 }
 
+private val QUOTE_START_REGEXES = arrayOf(
+    GMAIL_QUOTE_DIV_REGEX,
+    GMAIL_QUOTE_BLOCKQUOTE_REGEX,
+    APPLE_MAIL_QUOTE_REGEX,
+    OUTLOOK_QUOTE_REGEX,
+    QQ_ORIGINAL_QUOTE_REGEX,
+    QQ_MODERN_ORIGINAL_QUOTE_REGEX,
+    EN_ON_WROTE_QUOTE_REGEX,
+    ZH_ON_WROTE_QUOTE_REGEX,
+)
+
 internal fun collapseQuotedReplies(bodyHtml: String): String {
     if (bodyHtml.contains("class=\"om-quote\"", ignoreCase = true)) {
         return bodyHtml
     }
-    val candidateIndex = listOf(
-        GMAIL_QUOTE_DIV_REGEX,
-        GMAIL_QUOTE_BLOCKQUOTE_REGEX,
-        APPLE_MAIL_QUOTE_REGEX,
-        OUTLOOK_QUOTE_REGEX,
-        QQ_ORIGINAL_QUOTE_REGEX,
-        QQ_MODERN_ORIGINAL_QUOTE_REGEX,
-        EN_ON_WROTE_QUOTE_REGEX,
-        ZH_ON_WROTE_QUOTE_REGEX,
-    ).mapNotNull { regex ->
-        regex.find(bodyHtml)?.range?.first
-    }.filter { idx ->
-        hasVisibleContentBefore(bodyHtml, idx)
-    }.minOrNull() ?: return bodyHtml
+    var candidateIndex = Int.MAX_VALUE
+    for (regex in QUOTE_START_REGEXES) {
+        val matchIndex = regex.find(bodyHtml)?.range?.first ?: continue
+        if (matchIndex < candidateIndex && hasVisibleContentBefore(bodyHtml, matchIndex)) {
+            candidateIndex = matchIndex
+        }
+    }
+    if (candidateIndex == Int.MAX_VALUE) return bodyHtml
 
     val closingBodyMatch = CLOSING_BODY_TAG_REGEX.find(bodyHtml, startIndex = candidateIndex)
     val endIndex = closingBodyMatch?.range?.first ?: bodyHtml.length
     if (endIndex <= candidateIndex) return bodyHtml
 
-    val beforeQuote = bodyHtml.substring(0, candidateIndex)
-    val quotedPart = bodyHtml.substring(candidateIndex, endIndex)
-    val afterQuote = bodyHtml.substring(endIndex)
-
     return buildString(bodyHtml.length + 96) {
-        append(beforeQuote)
+        append(bodyHtml, 0, candidateIndex)
         append("""<details class="om-quote"><summary class="om-quote-btn">•••</summary>""")
-        append(quotedPart)
+        append(bodyHtml, candidateIndex, endIndex)
         append("</details>")
-        append(afterQuote)
+        append(bodyHtml, endIndex, bodyHtml.length)
     }
 }
 

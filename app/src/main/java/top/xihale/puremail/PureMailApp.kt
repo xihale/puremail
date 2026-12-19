@@ -2,6 +2,7 @@ package top.xihale.puremail
 
 import android.app.Activity
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.os.Bundle
 import android.util.Log
@@ -16,6 +17,7 @@ import top.xihale.puremail.data.AppContainer
 import top.xihale.puremail.data.DefaultAppContainer
 import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.data.cache.CacheManager
+import top.xihale.puremail.feature.thread.clearHtmlWebViewPool
 import java.io.File
 import top.xihale.puremail.system.PureMailShortcuts
 import top.xihale.puremail.system.PureMailSyncTileService
@@ -195,6 +197,18 @@ class PureMailApp : Application(), Configuration.Provider, SingletonImageLoader.
             delay(3_000L)
             runSuspendCatching { container.cacheManager.enforceQuotas() }
         }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+            clearHtmlWebViewPool()
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        clearHtmlWebViewPool()
     }
 
     private data class SyncModeKey(
