@@ -460,15 +460,11 @@ async fn http_connect_tunnel(stream: &mut TcpStream, host: &str, port: u16) -> R
         "CONNECT {authority_host}:{port} HTTP/1.1\r\nHost: {authority_host}:{port}\r\nProxy-Connection: Keep-Alive\r\n\r\n"
     );
     stream.write_all(request.as_bytes()).await.map_err(network)?;
-    // Read byte-by-byte until CRLFCRLF so we never consume bytes from the tunneled TLS/IMAP stream.
-    let mut response = Vec::with_capacity(128);
-    while !response.ends_with(b"\r\n\r\n") {
-        let byte = stream.read_u8().await.map_err(network)?;
-        response.push(byte);
-        if response.len() > 16 * 1024 {
-            return Err(Error::Network("proxy CONNECT response too large".into()));
-        }
-    }
+    // Peek chunks so we never over-read bytes belonging to the tunneled TLS/IMAP stream.
+    let response = read_until_delimiter(stream, b"\r\n\r\n", 16 * 1024, || {
+        Error::Network("proxy CONNECT response too large".into())
+    })
+    .await?;
     let status_line = String::from_utf8_lossy(&response)
         .lines()
         .next()
@@ -482,14 +478,65 @@ async fn http_connect_tunnel(stream: &mut TcpStream, host: &str, port: u16) -> R
     Ok(())
 }
 
-async fn read_line(tcp: &mut TcpStream) -> Result<String> {
-    let mut line = Vec::new();
-    while !line.ends_with(b"\r\n") {
-        line.push(tcp.read_u8().await.map_err(network)?);
-        if line.len() > 8192 {
-            return Err(Error::Server("response line too long".into()));
+async fn read_until_delimiter(
+    stream: &mut TcpStream,
+    delimiter: &[u8],
+    max_len: usize,
+    too_large: impl Fn() -> Error,
+) -> Result<Vec<u8>> {
+    let mut out = Vec::with_capacity(delimiter.len().max(128));
+    let mut buf = [0u8; 1024];
+    loop {
+        let peeked = stream.peek(&mut buf).await.map_err(network)?;
+        if peeked == 0 {
+            return Err(Error::Network("unexpected EOF".into()));
+        }
+        let search_start = out.len().saturating_sub(delimiter.len().saturating_sub(1));
+        let mut combined_end = None;
+        let overlap = out.len() - search_start;
+        // Check if delimiter completes within the peeked slice (including across prior boundary).
+        let take_max = peeked.min(max_len.saturating_sub(out.len()));
+        if take_max == 0 {
+            return Err(too_large());
+        }
+        if overlap > 0 {
+            let mut probe = Vec::with_capacity(overlap + take_max);
+            probe.extend_from_slice(&out[search_start..]);
+            probe.extend_from_slice(&buf[..take_max]);
+            if let Some(pos) = probe
+                .windows(delimiter.len())
+                .position(|window| window == delimiter)
+            {
+                let consumed = (pos + delimiter.len()).saturating_sub(overlap);
+                combined_end = Some(consumed);
+            }
+        } else if let Some(pos) = buf[..take_max]
+            .windows(delimiter.len())
+            .position(|window| window == delimiter)
+        {
+            combined_end = Some(pos + delimiter.len());
+        }
+        let to_read = combined_end.unwrap_or(take_max);
+        let start = out.len();
+        out.resize(start + to_read, 0);
+        stream
+            .read_exact(&mut out[start..start + to_read])
+            .await
+            .map_err(network)?;
+        if combined_end.is_some() {
+            return Ok(out);
+        }
+        if out.len() >= max_len {
+            return Err(too_large());
         }
     }
+}
+
+async fn read_line(tcp: &mut TcpStream) -> Result<String> {
+    let line = read_until_delimiter(tcp, b"\r\n", 8192, || {
+        Error::Server("response line too long".into())
+    })
+    .await?;
     Ok(String::from_utf8_lossy(&line).trim_end().to_owned())
 }
 

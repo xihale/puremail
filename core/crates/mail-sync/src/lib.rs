@@ -1537,16 +1537,18 @@ impl InboxWatch {
 }
 
 fn post_one_click(url: &str) -> Result<()> {
-    mail_auth::ensure_tls_provider();
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(UNSUBSCRIBE_TIMEOUT))
-        .build()
-        .into();
-    agent
+    let response = mail_auth::http_agent(url, UNSUBSCRIBE_TIMEOUT)
         .post(url)
         .send_form([("List-Unsubscribe", "One-Click")])
-        .map(|_| ())
-        .map_err(|error| Error::Network(error.to_string()))
+        .map_err(|error| Error::Network(error.to_string()))?;
+    if response.status().is_success() {
+        Ok(())
+    } else {
+        Err(Error::Network(format!(
+            "HTTP {}",
+            response.status().as_u16()
+        )))
+    }
 }
 
 fn read_attachments(attachments: &[OutgoingAttachment]) -> Result<Vec<AttachmentContent>> {

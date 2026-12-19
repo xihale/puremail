@@ -127,6 +127,10 @@ internal object ThreadRowDisplayCache {
             extractedCode = extractedCode,
         ).also { cache.put(key, it) }
     }
+
+    fun clear() {
+        cache.evictAll()
+    }
 }
 
 /**
@@ -716,6 +720,12 @@ private val previewSnippetCache = object : LinkedHashMap<String, String>(
 ) {
     override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
         size > PREVIEW_SNIPPET_CACHE_MAX
+}
+
+internal fun clearPreviewSnippetCache() {
+    synchronized(previewSnippetCacheLock) {
+        previewSnippetCache.clear()
+    }
 }
 
 private fun isPreviewWhitespaceOrInvisible(ch: Char): Boolean =

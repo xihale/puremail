@@ -316,7 +316,7 @@ class DataStoreSettingsRepository(
 
     private val json = Json {
         ignoreUnknownKeys = true
-        encodeDefaults = true
+        encodeDefaults = false
     }
 
     private val _settings = MutableStateFlow(UserSettings())

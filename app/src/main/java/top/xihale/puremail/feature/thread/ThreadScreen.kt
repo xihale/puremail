@@ -101,11 +101,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.platform.LocalHapticFeedback
+import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -410,6 +409,7 @@ fun ThreadScreen(
                                     inviteAnswer = settings.inviteAnswers[email.id],
                                     showContactPicture = settings.contactPictures,
                                     timeFormat = settings.timeFormat,
+                                    hapticsEnabled = settings.hapticsEnabled,
                                     isParentScrollingProvider = { listState.isScrollInProgress },
                                     onToggleExpand = { viewModel.toggleExpand(email.id) },
                                     onOpenCategory = viewModel::openCategorySheet,
@@ -598,6 +598,7 @@ private fun MessageCard(
     inviteAnswer: String?,
     showContactPicture: Boolean,
     timeFormat: TimeFormatPreference,
+    hapticsEnabled: Boolean,
     isParentScrollingProvider: () -> Boolean,
     onToggleExpand: () -> Unit,
     onOpenCategory: () -> Unit,
@@ -629,7 +630,7 @@ private fun MessageCard(
     var messageMenuExpanded by remember { mutableStateOf(false) }
     val recipientsChevronRotation = animateFloatAsState(
         targetValue = if (showRecipients) 180f else 0f,
-        animationSpec = PureMailMotion.fastSpatialSpec(),
+        animationSpec = PureMailMotion.noBounceSpatialSpec(),
         label = "recipientsChevronRotation",
     )
 
@@ -1032,6 +1033,7 @@ private fun MessageCard(
             if (verificationCode != null) {
                 VerificationCodeBannerCard(
                     extracted = verificationCode,
+                    hapticsEnabled = hapticsEnabled,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -1235,11 +1237,12 @@ private fun MessageCard(
 @Composable
 private fun VerificationCodeBannerCard(
     extracted: ExtractedVerificationCode,
+    hapticsEnabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
     var copied by remember(extracted.code) { mutableStateOf(false) }
 
     LaunchedEffect(copied) {
@@ -1297,7 +1300,7 @@ private fun VerificationCodeBannerCard(
                 }
             }
             clipboard?.setPrimaryClip(clip)
-            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            haptics.confirm()
             copied = true
         },
         shape = RoundedCornerShape(16.dp),

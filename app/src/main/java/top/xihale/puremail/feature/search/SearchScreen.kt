@@ -240,6 +240,7 @@ fun SearchScreen(
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
+                        val reduceMotion = LocalReduceMotion.current
                         LazyColumn(
                             contentPadding = PaddingValues(vertical = OpenMailboxSpacing.sm),
                             modifier = Modifier.fillMaxSize(),
@@ -262,7 +263,7 @@ fun SearchScreen(
                             ) { recent ->
                                 Row(
                                     modifier = Modifier
-                                        .animateItem()
+                                        .then(if (reduceMotion) Modifier else Modifier.animateItem())
                                         .fillMaxWidth()
                                         .clickable { viewModel.submitQuery(recent) }
                                         .padding(

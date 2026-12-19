@@ -3,7 +3,6 @@ package top.xihale.puremail.data.cache
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.webkit.WebView
 import coil3.SingletonImageLoader
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -12,6 +11,7 @@ import top.xihale.puremail.data.AccountAvatarRepository
 import top.xihale.puremail.data.BodyPrefetchPolicy
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
+import top.xihale.puremail.feature.thread.clearHtmlWebViewPool
 import java.io.File
 
 data class CacheStorageBreakdown(
@@ -114,11 +114,7 @@ class CacheManager(
         freed += deleteDirectoryContents(sharedIntentsCacheDir)
         runCatching {
             withContext(Dispatchers.Main) {
-                runCatching {
-                    val webView = WebView(appContext)
-                    webView.clearCache(true)
-                    webView.destroy()
-                }
+                clearHtmlWebViewPool()
             }
         }
         webViewCacheDirs().forEach { dir ->

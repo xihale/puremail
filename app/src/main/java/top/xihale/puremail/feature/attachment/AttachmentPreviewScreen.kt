@@ -12,6 +12,7 @@ import android.provider.MediaStore
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -320,11 +321,12 @@ fun AttachmentPreviewScreen(
                         if (imagePath != null) {
                             // Free edge-to-edge zoomable image canvas (no outer box/card)
                             val scale = remember(imagePath) { Animatable(1f) }
-                            var offset by remember(imagePath) { mutableStateOf(Offset.Zero) }
+                            val offset = remember(imagePath) { Animatable(Offset.Zero, Offset.VectorConverter) }
                             var containerSize by remember { mutableStateOf(IntSize.Zero) }
                             var showOverlayActions by remember(imagePath) { mutableStateOf(true) }
                             val reduceMotion = LocalReduceMotion.current
                             val zoomSpec = PureMailMotion.fastSpatialSpec<Float>()
+                            val offsetSpec = PureMailMotion.fastSpatialSpec<Offset>()
 
                             Box(
                                 modifier = Modifier
@@ -336,12 +338,13 @@ fun AttachmentPreviewScreen(
                                             onTap = { showOverlayActions = !showOverlayActions },
                                             onDoubleTap = { tapOffset ->
                                                 if (scale.value > 1.05f) {
-                                                    offset = Offset.Zero
                                                     coroutineScope.launch {
                                                         if (reduceMotion) {
                                                             scale.snapTo(1f)
+                                                            offset.snapTo(Offset.Zero)
                                                         } else {
-                                                            scale.animateTo(1f, animationSpec = zoomSpec)
+                                                            launch { scale.animateTo(1f, animationSpec = zoomSpec) }
+                                                            launch { offset.animateTo(Offset.Zero, animationSpec = offsetSpec) }
                                                         }
                                                     }
                                                 } else {
@@ -352,15 +355,17 @@ fun AttachmentPreviewScreen(
                                                     val rawY = (centerY - tapOffset.y) * (targetScale - 1f)
                                                     val maxX = (containerSize.width * (targetScale - 1f)) / 2f
                                                     val maxY = (containerSize.height * (targetScale - 1f)) / 2f
-                                                    offset = Offset(
+                                                    val targetOffset = Offset(
                                                         x = rawX.coerceIn(-maxX, maxX),
                                                         y = rawY.coerceIn(-maxY, maxY),
                                                     )
                                                     coroutineScope.launch {
                                                         if (reduceMotion) {
                                                             scale.snapTo(targetScale)
+                                                            offset.snapTo(targetOffset)
                                                         } else {
-                                                            scale.animateTo(targetScale, animationSpec = zoomSpec)
+                                                            launch { scale.animateTo(targetScale, animationSpec = zoomSpec) }
+                                                            launch { offset.animateTo(targetOffset, animationSpec = offsetSpec) }
                                                         }
                                                     }
                                                 }
@@ -371,16 +376,21 @@ fun AttachmentPreviewScreen(
                                         detectTransformGestures { _, pan, zoom, _ ->
                                             val newScale = (scale.value * zoom).coerceIn(1f, 5f)
                                             if (newScale <= 1.01f) {
-                                                offset = Offset.Zero
-                                                coroutineScope.launch { scale.snapTo(1f) }
+                                                coroutineScope.launch {
+                                                    scale.snapTo(1f)
+                                                    offset.snapTo(Offset.Zero)
+                                                }
                                             } else {
                                                 val maxX = (containerSize.width * (newScale - 1f)) / 2f
                                                 val maxY = (containerSize.height * (newScale - 1f)) / 2f
-                                                offset = Offset(
-                                                    x = (offset.x + pan.x).coerceIn(-maxX, maxX),
-                                                    y = (offset.y + pan.y).coerceIn(-maxY, maxY),
+                                                val nextOffset = Offset(
+                                                    x = (offset.value.x + pan.x).coerceIn(-maxX, maxX),
+                                                    y = (offset.value.y + pan.y).coerceIn(-maxY, maxY),
                                                 )
-                                                coroutineScope.launch { scale.snapTo(newScale) }
+                                                coroutineScope.launch {
+                                                    scale.snapTo(newScale)
+                                                    offset.snapTo(nextOffset)
+                                                }
                                             }
                                         }
                                     },
@@ -394,8 +404,8 @@ fun AttachmentPreviewScreen(
                                         .graphicsLayer {
                                             scaleX = scale.value
                                             scaleY = scale.value
-                                            translationX = offset.x
-                                            translationY = offset.y
+                                            translationX = offset.value.x
+                                            translationY = offset.value.y
                                         },
                                 )
 

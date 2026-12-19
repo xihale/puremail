@@ -910,15 +910,54 @@ impl Store {
         if match_expression.is_empty() {
             return Ok(Vec::new());
         }
-        let scope = serde_json::to_string(mailbox_ids).unwrap_or_else(|_| "[]".to_owned());
         let connection = self.read();
+        let map_row = |row: &rusqlite::Row<'_>| {
+            Ok(SearchHit {
+                email: email_from_row(row, 0)?,
+                mailbox_id: row.get(16)?,
+            })
+        };
+        if mailbox_ids.is_empty() {
+            let mut statement = connection
+                .prepare_cached(&format!(
+                    "SELECT * FROM (
+                       SELECT {EMAIL_COLUMNS}, e.search_key,
+                         (SELECT em.mailbox_id FROM email_mailbox em JOIN mailbox m ON m.id = em.mailbox_id
+                          WHERE em.email_id = e.id
+                          ORDER BY m.role = 'inbox' DESC LIMIT 1) AS hit_mailbox_id
+                       FROM email e
+                       WHERE e.search_key IN (
+                         SELECT email_fts.rowid
+                         FROM email_fts
+                         CROSS JOIN email fe ON fe.search_key = email_fts.rowid
+                         WHERE email_fts MATCH ?1
+                           AND EXISTS (
+                             SELECT 1 FROM email_mailbox em
+                             WHERE em.email_id = fe.id
+                           )
+                         ORDER BY email_fts.rowid DESC
+                         LIMIT ?2))
+                     WHERE hit_mailbox_id IS NOT NULL
+                     ORDER BY search_key DESC LIMIT ?2"
+                ))
+                .storage()?;
+            return statement
+                .query_map(params![match_expression, limit], map_row)
+                .storage()?
+                .collect::<rusqlite::Result<_>>()
+                .storage();
+        }
+        let scope = serde_json::to_string(mailbox_ids).unwrap_or_else(|_| "[]".to_owned());
         let mut statement = connection
             .prepare_cached(&format!(
-                "SELECT * FROM (
+                "WITH scoped_mailboxes(id) AS MATERIALIZED (
+                   SELECT value FROM json_each(?3)
+                 )
+                 SELECT * FROM (
                    SELECT {EMAIL_COLUMNS}, e.search_key,
                      (SELECT em.mailbox_id FROM email_mailbox em JOIN mailbox m ON m.id = em.mailbox_id
                       WHERE em.email_id = e.id
-                        AND (?3 = '[]' OR em.mailbox_id IN (SELECT value FROM json_each(?3)))
+                        AND em.mailbox_id IN (SELECT id FROM scoped_mailboxes)
                       ORDER BY m.role = 'inbox' DESC LIMIT 1) AS hit_mailbox_id
                    FROM email e
                    WHERE e.search_key IN (
@@ -929,7 +968,7 @@ impl Store {
                        AND EXISTS (
                          SELECT 1 FROM email_mailbox em
                          WHERE em.email_id = fe.id
-                           AND (?3 = '[]' OR em.mailbox_id IN (SELECT value FROM json_each(?3)))
+                           AND em.mailbox_id IN (SELECT id FROM scoped_mailboxes)
                        )
                      ORDER BY email_fts.rowid DESC
                      LIMIT ?2))
@@ -938,12 +977,7 @@ impl Store {
             ))
             .storage()?;
         statement
-            .query_map(params![match_expression, limit, scope], |row| {
-                Ok(SearchHit {
-                    email: email_from_row(row, 0)?,
-                    mailbox_id: row.get(16)?,
-                })
-            })
+            .query_map(params![match_expression, limit, scope], map_row)
             .storage()?
             .collect::<rusqlite::Result<_>>()
             .storage()

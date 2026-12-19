@@ -67,6 +67,7 @@ interface AppContainer {
 
     suspend fun setInstantPushEnabled(enabled: Boolean)
     fun reconcileBackgroundSync(settings: UserSettings = settingsRepository.settings.value)
+    fun trimMemoryIfInitialized(clearAll: Boolean = false)
 }
 
 class DefaultAppContainer(context: Context) : AppContainer {
@@ -117,7 +118,11 @@ class DefaultAppContainer(context: Context) : AppContainer {
         )
     }
 
+    @Volatile
+    private var mailRepositoryInitialized = false
+
     override val mailRepository: MailRepository by lazy {
+        mailRepositoryInitialized = true
         MailRepository(
             gateway = gateway,
             secretStore = secretStore,
@@ -160,6 +165,15 @@ class DefaultAppContainer(context: Context) : AppContainer {
             settings = settings,
             mailRepository = mailRepository,
         )
+    }
+
+    override fun trimMemoryIfInitialized(clearAll: Boolean) {
+        if (!mailRepositoryInitialized) return
+        if (clearAll) {
+            mailRepository.memoryCache.clearAll()
+        } else {
+            mailRepository.memoryCache.clearBodies()
+        }
     }
 }
 

@@ -126,9 +126,7 @@ fun AccountAvatar(
                     contentScale = ContentScale.Crop,
                     onSuccess = { imageLoaded = true },
                     onError = { imageLoaded = false },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(CircleShape),
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
         }

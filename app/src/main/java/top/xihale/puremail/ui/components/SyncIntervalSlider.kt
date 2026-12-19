@@ -1,10 +1,6 @@
 package top.xihale.puremail.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -31,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import top.xihale.puremail.R
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.icons.WarningAmber
+import top.xihale.puremail.ui.motion.PureMailMotion
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -174,8 +171,8 @@ fun SyncIntervalSlider(
 
         AnimatedVisibility(
             visible = enabled && warning != SyncBatteryWarning.NONE,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically(),
+            enter = PureMailMotion.expandEnter(),
+            exit = PureMailMotion.shrinkExit(),
         ) {
             val containerColor = when (warning) {
                 SyncBatteryWarning.HIGH -> scheme.errorContainer

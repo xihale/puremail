@@ -1,7 +1,6 @@
 package top.xihale.puremail.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -11,6 +10,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -105,82 +105,98 @@ fun PureMailLogo(
         color = containerColor,
         border = border,
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = this.size.width
-            val h = this.size.height
-            val envW = w * 0.86f
-            val envH = envW * 0.78f
-            val left = (w - envW) / 2f
-            val top = (h - envH) / 2f
-            val right = left + envW
-            val bottom = top + envH
-            val cx = w / 2f
-            val cr = envH * 0.245f
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val w = this.size.width
+                    val h = this.size.height
+                    val envW = w * 0.86f
+                    val envH = envW * 0.78f
+                    val left = (w - envW) / 2f
+                    val top = (h - envH) / 2f
+                    val right = left + envW
+                    val bottom = top + envH
+                    val cx = w / 2f
+                    val cr = envH * 0.245f
 
-            val outerFrame = Path().apply {
-                addRoundRect(
-                    RoundRect(
-                        rect = Rect(left = left, top = top, right = right, bottom = bottom),
-                        cornerRadius = CornerRadius(cr, cr),
-                    ),
-                )
-            }
+                    val outerFrame = Path().apply {
+                        addRoundRect(
+                            RoundRect(
+                                rect = Rect(left = left, top = top, right = right, bottom = bottom),
+                                cornerRadius = CornerRadius(cr, cr),
+                            ),
+                        )
+                    }
 
-            // Soft curved overlapping lower fold matching `assets/icon.png`
-            val sideY = top + envH * 0.19f
-            val valleyY = top + envH * 0.525f
-            val frontFold = Path().apply {
-                moveTo(left - 2f, sideY)
-                lineTo(cx - envW * 0.115f, valleyY - envH * 0.042f)
-                quadraticTo(
-                    cx,
-                    valleyY + envH * 0.025f,
-                    cx + envW * 0.115f,
-                    valleyY - envH * 0.042f,
-                )
-                lineTo(right + 2f, sideY)
-                lineTo(right + 2f, bottom + 2f)
-                lineTo(left - 2f, bottom + 2f)
-                close()
-            }
+                    // Soft curved overlapping lower fold matching `assets/icon.png`
+                    val sideY = top + envH * 0.19f
+                    val valleyY = top + envH * 0.525f
+                    val frontFold = Path().apply {
+                        moveTo(left - 2f, sideY)
+                        lineTo(cx - envW * 0.115f, valleyY - envH * 0.042f)
+                        quadraticTo(
+                            cx,
+                            valleyY + envH * 0.025f,
+                            cx + envW * 0.115f,
+                            valleyY - envH * 0.042f,
+                        )
+                        lineTo(right + 2f, sideY)
+                        lineTo(right + 2f, bottom + 2f)
+                        lineTo(left - 2f, bottom + 2f)
+                        close()
+                    }
 
-            clipPath(outerFrame) {
-                // Translucent back glass body
-                drawRect(
-                    brush = Brush.verticalGradient(
+                    val backBrush = Brush.verticalGradient(
                         colors = listOf(backTopColor, backBottomColor),
                         startY = top,
                         endY = bottom,
-                    ),
-                    topLeft = Offset(left, top),
-                    size = Size(envW, envH),
-                )
-
-                // Overlapping luminous front fold
-                drawPath(
-                    path = frontFold,
-                    brush = Brush.linearGradient(
+                    )
+                    val frontBrush = Brush.linearGradient(
                         colors = listOf(frontTopColor, frontBottomColor),
                         start = Offset(left, bottom),
                         end = Offset(right, sideY),
-                    ),
-                )
-            }
+                    )
+                    val strokeW = (envW * 0.032f).coerceAtLeast(1f)
+                    val rimBrush = Brush.verticalGradient(
+                        colors = listOf(rimTopColor, rimBottomColor),
+                        startY = top,
+                        endY = bottom,
+                    )
+                    val rimStroke = Stroke(width = strokeW)
+                    val envTopLeft = Offset(left, top)
+                    val envSize = Size(envW, envH)
+                    val rimTopLeft = Offset(left + strokeW / 2f, top + strokeW / 2f)
+                    val rimSize = Size(envW - strokeW, envH - strokeW)
+                    val rimCorner = CornerRadius(cr - strokeW / 2f, cr - strokeW / 2f)
 
-            // Subtle frosted rim sheen along outer envelope silhouette
-            val strokeW = (envW * 0.032f).coerceAtLeast(1f)
-            drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(rimTopColor, rimBottomColor),
-                    startY = top,
-                    endY = bottom,
-                ),
-                topLeft = Offset(left + strokeW / 2f, top + strokeW / 2f),
-                size = Size(envW - strokeW, envH - strokeW),
-                cornerRadius = CornerRadius(cr - strokeW / 2f, cr - strokeW / 2f),
-                style = Stroke(width = strokeW),
-            )
-        }
+                    onDrawBehind {
+                        clipPath(outerFrame) {
+                            // Translucent back glass body
+                            drawRect(
+                                brush = backBrush,
+                                topLeft = envTopLeft,
+                                size = envSize,
+                            )
+
+                            // Overlapping luminous front fold
+                            drawPath(
+                                path = frontFold,
+                                brush = frontBrush,
+                            )
+                        }
+
+                        // Subtle frosted rim sheen along outer envelope silhouette
+                        drawRoundRect(
+                            brush = rimBrush,
+                            topLeft = rimTopLeft,
+                            size = rimSize,
+                            cornerRadius = rimCorner,
+                            style = rimStroke,
+                        )
+                    }
+                },
+        )
     }
 }
 
@@ -215,15 +231,20 @@ fun PureMailAppIconBadge(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center,
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(IconBgTop, IconBgBottom),
-                        startY = 0f,
-                        endY = this.size.height,
-                    ),
-                )
-            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val bgBrush = Brush.verticalGradient(
+                            colors = listOf(IconBgTop, IconBgBottom),
+                            startY = 0f,
+                            endY = this.size.height,
+                        )
+                        onDrawBehind {
+                            drawRect(brush = bgBrush)
+                        }
+                    },
+            )
             PureMailLogo(
                 size = size * 0.72f,
                 frostedWhite = true,

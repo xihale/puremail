@@ -675,6 +675,7 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
         stopLoading()
         loadUrl("about:blank")
         clearHistory()
+        onPause()
         (parent as? ViewGroup)?.removeView(this)
     }
 
@@ -704,6 +705,7 @@ private object HtmlWebViewPool {
         val recycled = pool.pollFirst()
         if (recycled != null) {
             (recycled.context as? MutableContextWrapper)?.baseContext = activityContext
+            recycled.onResume()
             return recycled
         }
         return AutoSizingWebView(MutableContextWrapper(activityContext))

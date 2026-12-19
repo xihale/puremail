@@ -5,10 +5,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import top.xihale.puremail.ui.motion.PureMailMotion
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -339,8 +336,8 @@ fun PermissionSetupScreen(
                 // Step 2: Background delivery choice (only shown when notifications are enabled)
                 AnimatedVisibility(
                     visible = notificationsEnabled,
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically(),
+                    enter = PureMailMotion.expandEnter(),
+                    exit = PureMailMotion.shrinkExit(),
                 ) {
                     Column {
                         Spacer(modifier = Modifier.height(24.dp))

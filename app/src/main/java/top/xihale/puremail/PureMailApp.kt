@@ -17,6 +17,8 @@ import top.xihale.puremail.data.AppContainer
 import top.xihale.puremail.data.DefaultAppContainer
 import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.data.cache.CacheManager
+import top.xihale.puremail.feature.inbox.ThreadRowDisplayCache
+import top.xihale.puremail.feature.inbox.clearPreviewSnippetCache
 import top.xihale.puremail.feature.thread.clearHtmlWebViewPool
 import java.io.File
 import top.xihale.puremail.system.PureMailShortcuts
@@ -204,12 +206,23 @@ class PureMailApp : Application(), Configuration.Provider, SingletonImageLoader.
         super.onTrimMemory(level)
         if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
             clearHtmlWebViewPool()
+            ThreadRowDisplayCache.clear()
+            clearPreviewSnippetCache()
+            if (::container.isInitialized) {
+                @Suppress("DEPRECATION")
+                container.trimMemoryIfInitialized(clearAll = level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
+            }
         }
     }
 
     override fun onLowMemory() {
         super.onLowMemory()
         clearHtmlWebViewPool()
+        ThreadRowDisplayCache.clear()
+        clearPreviewSnippetCache()
+        if (::container.isInitialized) {
+            container.trimMemoryIfInitialized(clearAll = true)
+        }
     }
 
     private data class SyncModeKey(

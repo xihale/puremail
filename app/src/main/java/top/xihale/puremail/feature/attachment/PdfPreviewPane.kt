@@ -1,11 +1,14 @@
 package top.xihale.puremail.feature.attachment
 
+import android.app.ActivityManager
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -48,6 +51,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +78,7 @@ import kotlin.math.roundToInt
 private const val DEFAULT_PDF_ASPECT_RATIO = 1f / 1.414f
 private const val MAX_PDF_BITMAP_DIMENSION_PX = 2048
 private const val MAX_PDF_CACHE_BYTES = 24 * 1024 * 1024
+private const val LOW_RAM_PDF_CACHE_BYTES = 10 * 1024 * 1024
 
 internal fun isPdfAttachment(filename: String, mimeType: String): Boolean {
     val cleanMime = mimeType.substringBefore(';').trim()
@@ -111,6 +116,7 @@ internal sealed interface PdfOpenFailure {
 private class PdfDocumentSession private constructor(
     private val fileDescriptor: ParcelFileDescriptor,
     private val renderer: PdfRenderer,
+    maxCacheBytes: Int,
 ) {
     val pageCount: Int = renderer.pageCount
     private val mutex = Mutex()
@@ -118,7 +124,7 @@ private class PdfDocumentSession private constructor(
     @Volatile
     private var closed: Boolean = false
 
-    private val bitmapCache = object : LruCache<Int, Bitmap>(MAX_PDF_CACHE_BYTES) {
+    private val bitmapCache = object : LruCache<Int, Bitmap>(maxCacheBytes) {
         override fun sizeOf(key: Int, value: Bitmap): Int = value.allocationByteCount
     }
 
@@ -192,7 +198,7 @@ private class PdfDocumentSession private constructor(
     companion object {
         private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-        fun open(file: File): PdfDocumentSession {
+        fun open(file: File, maxCacheBytes: Int = MAX_PDF_CACHE_BYTES): PdfDocumentSession {
             val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
             return try {
                 val renderer = PdfRenderer(fd)
@@ -201,7 +207,7 @@ private class PdfDocumentSession private constructor(
                     runCatching { fd.close() }
                     throw IllegalStateException("PDF has no pages")
                 }
-                PdfDocumentSession(fd, renderer)
+                PdfDocumentSession(fd, renderer, maxCacheBytes = maxCacheBytes)
             } catch (err: Throwable) {
                 runCatching { fd.close() }
                 throw err
@@ -216,19 +222,25 @@ internal fun PdfPreviewPane(
     onFallback: (PdfOpenFailure) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val density = LocalDensity.current
     val reduceMotion = LocalReduceMotion.current
     val zoomSpec = PureMailMotion.fastSpatialSpec<Float>()
+    val offsetSpec = PureMailMotion.fastSpatialSpec<Offset>()
+    val maxCacheBytes = remember(context) {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        if (am?.isLowRamDevice == true) LOW_RAM_PDF_CACHE_BYTES else MAX_PDF_CACHE_BYTES
+    }
 
     var session by remember(filePath) { mutableStateOf<PdfDocumentSession?>(null) }
     var isOpening by remember(filePath) { mutableStateOf(true) }
     val pageAspects = remember(filePath) { mutableStateMapOf<Int, Float>() }
 
-    LaunchedEffect(filePath) {
+    LaunchedEffect(filePath, maxCacheBytes) {
         isOpening = true
         val opened = withContext(Dispatchers.IO) {
-            runCatching { PdfDocumentSession.open(File(filePath)) }
+            runCatching { PdfDocumentSession.open(File(filePath), maxCacheBytes = maxCacheBytes) }
         }
         opened.onSuccess { doc ->
             session = doc
@@ -264,7 +276,7 @@ internal fun PdfPreviewPane(
     val doc = activeSession ?: return
     val listState = rememberLazyListState()
     val scale = remember(filePath) { Animatable(1f) }
-    var offset by remember(filePath) { mutableStateOf(Offset.Zero) }
+    val offset = remember(filePath) { Animatable(Offset.Zero, Offset.VectorConverter) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
 
     val targetWidthPx = remember(containerSize.width, density) {
@@ -289,12 +301,13 @@ internal fun PdfPreviewPane(
                 detectTapGestures(
                     onDoubleTap = { tapOffset ->
                         if (scale.value > 1.05f) {
-                            offset = Offset.Zero
                             coroutineScope.launch {
                                 if (reduceMotion) {
                                     scale.snapTo(1f)
+                                    offset.snapTo(Offset.Zero)
                                 } else {
-                                    scale.animateTo(1f, animationSpec = zoomSpec)
+                                    launch { scale.animateTo(1f, animationSpec = zoomSpec) }
+                                    launch { offset.animateTo(Offset.Zero, animationSpec = offsetSpec) }
                                 }
                             }
                         } else {
@@ -305,15 +318,17 @@ internal fun PdfPreviewPane(
                             val rawY = (centerY - tapOffset.y) * (targetScale - 1f)
                             val maxX = (containerSize.width * (targetScale - 1f)) / 2f
                             val maxY = (containerSize.height * (targetScale - 1f)) / 2f
-                            offset = Offset(
+                            val targetOffset = Offset(
                                 x = rawX.coerceIn(-maxX, maxX),
                                 y = rawY.coerceIn(-maxY, maxY),
                             )
                             coroutineScope.launch {
                                 if (reduceMotion) {
                                     scale.snapTo(targetScale)
+                                    offset.snapTo(targetOffset)
                                 } else {
-                                    scale.animateTo(targetScale, animationSpec = zoomSpec)
+                                    launch { scale.animateTo(targetScale, animationSpec = zoomSpec) }
+                                    launch { offset.animateTo(targetOffset, animationSpec = offsetSpec) }
                                 }
                             }
                         }
@@ -334,16 +349,21 @@ internal fun PdfPreviewPane(
                             val shouldConsume = pointerCount >= 2 || zoomed || newScale > 1.02f
                             if (shouldConsume) {
                                 if (newScale <= 1.01f) {
-                                    offset = Offset.Zero
-                                    coroutineScope.launch { scale.snapTo(1f) }
+                                    coroutineScope.launch {
+                                        scale.snapTo(1f)
+                                        offset.snapTo(Offset.Zero)
+                                    }
                                 } else {
                                     val maxX = (containerSize.width * (newScale - 1f)) / 2f
                                     val maxY = (containerSize.height * (newScale - 1f)) / 2f
-                                    offset = Offset(
-                                        x = (offset.x + panChange.x).coerceIn(-maxX, maxX),
-                                        y = (offset.y + panChange.y).coerceIn(-maxY, maxY),
+                                    val nextOffset = Offset(
+                                        x = (offset.value.x + panChange.x).coerceIn(-maxX, maxX),
+                                        y = (offset.value.y + panChange.y).coerceIn(-maxY, maxY),
                                     )
-                                    coroutineScope.launch { scale.snapTo(newScale) }
+                                    coroutineScope.launch {
+                                        scale.snapTo(newScale)
+                                        offset.snapTo(nextOffset)
+                                    }
                                 }
                                 event.changes.forEach { change ->
                                     if (change.positionChanged()) {
@@ -369,8 +389,8 @@ internal fun PdfPreviewPane(
                 .graphicsLayer {
                     scaleX = scale.value
                     scaleY = scale.value
-                    translationX = offset.x
-                    translationY = offset.y
+                    translationX = offset.value.x
+                    translationY = offset.value.y
                 },
         ) {
             items(
@@ -457,8 +477,9 @@ private fun PdfPageItem(
         val currentBitmap = bitmap
         when {
             currentBitmap != null && !currentBitmap.isRecycled -> {
+                val imageBitmap = remember(currentBitmap) { currentBitmap.asImageBitmap() }
                 Image(
-                    bitmap = currentBitmap.asImageBitmap(),
+                    bitmap = imageBitmap,
                     contentDescription = stringResource(R.string.attach_pdf_page_cd, pageIndex + 1),
                     contentScale = ContentScale.Fit,
                     modifier = Modifier

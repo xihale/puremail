@@ -2,7 +2,7 @@ pub mod graph;
 mod http;
 pub mod oauth;
 
-pub use http::ensure_tls_provider;
+pub use http::{agent as http_agent, ensure_tls_provider};
 pub mod server;
 
 use std::time::Duration;
@@ -114,12 +114,10 @@ pub async fn discover(email: &str) -> Result<ServerConfig> {
 }
 
 fn fetch(url: &str) -> Option<String> {
-    http::ensure_tls_provider();
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(HTTP_TIMEOUT))
-        .build()
-        .into();
-    let mut response = agent.get(url).call().ok()?;
+    let mut response = http::agent(url, HTTP_TIMEOUT).get(url).call().ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
     http::read_body(&mut response, http::MAX_RESPONSE_BYTES).ok()
 }
 

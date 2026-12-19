@@ -53,6 +53,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -510,25 +512,35 @@ private fun DrawerRowItem(
     modifier: Modifier = Modifier,
     unreadCount: Int = 0,
 ) {
-    val selectionProgress by animateFloatAsState(
+    val selectionProgress = animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
         animationSpec = PureMailMotion.fastEffectsSpec(),
         label = "drawerItemSelection",
     )
     val scheme = MaterialTheme.colorScheme
-    val containerColor = lerp(Color.Transparent, scheme.primaryContainer, selectionProgress)
-    val iconColor = lerp(scheme.onSurfaceVariant, scheme.onPrimaryContainer, selectionProgress)
-    val textColor = lerp(scheme.onSurface, scheme.onPrimaryContainer, selectionProgress)
-    val badgeColor = lerp(scheme.onSurfaceVariant, scheme.onPrimaryContainer, selectionProgress)
+    val selectedContainerColor = scheme.primaryContainer
+    val iconColor = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+    val textColor = if (selected) scheme.onPrimaryContainer else scheme.onSurface
+    val badgeColor = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant
 
     Surface(
         onClick = onClick,
         shape = CircleShape,
-        color = containerColor,
+        color = Color.Transparent,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = OpenMailboxSpacing.md)
-            .height(44.dp),
+            .height(44.dp)
+            .drawBehind {
+                val p = selectionProgress.value.coerceIn(0f, 1f)
+                if (p > 0.01f) {
+                    val radius = size.height / 2f
+                    drawRoundRect(
+                        color = lerp(Color.Transparent, selectedContainerColor, p),
+                        cornerRadius = CornerRadius(radius, radius),
+                    )
+                }
+            },
     ) {
         Row(
             modifier = Modifier
