@@ -1172,28 +1172,54 @@ private fun FormatToggleButton(
     }
 }
 
+private const val MAX_COMPOSE_ATTACHMENT_BYTES = 26_214_400L // Matches core mail_model::MAX_ATTACHMENTS_BYTES (25 MiB)
+
+private fun sanitizeAttachmentFilename(raw: String?): String {
+    val cleaned = raw
+        ?.substringAfterLast('/')
+        ?.substringAfterLast('\\')
+        ?.trim()
+        ?.filterNot { it.code < 0x20 }
+    return cleaned?.takeIf { it.isNotBlank() && it != "." && it != ".." } ?: "attachment"
+}
+
 private fun copyUriToAttachmentCache(context: Context, uri: Uri): OutgoingAttachment? {
     val resolver = context.contentResolver
     val mimeType = resolver.getType(uri) ?: "application/octet-stream"
-    var filename = "attachment"
+    var rawFilename: String? = null
     resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
         if (cursor.moveToFirst()) {
             val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
             if (idx >= 0) {
-                cursor.getString(idx)?.takeIf { it.isNotBlank() }?.let { filename = it }
+                rawFilename = cursor.getString(idx)
             }
         }
     }
+    val filename = sanitizeAttachmentFilename(rawFilename)
     val dir = File(context.cacheDir, "compose_attachments").apply { mkdirs() }
     val dest = File(dir, "${UUID.randomUUID()}_$filename")
     return runCatching {
         resolver.openInputStream(uri)?.use { input ->
-            dest.outputStream().use { output -> input.copyTo(output) }
+            dest.outputStream().use { output ->
+                val buffer = ByteArray(16 * 1024)
+                var total = 0L
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    total += read
+                    if (total > MAX_COMPOSE_ATTACHMENT_BYTES) {
+                        throw IllegalStateException("Attachment exceeds limit")
+                    }
+                    output.write(buffer, 0, read)
+                }
+            }
         } ?: return null
         OutgoingAttachment(
             path = dest.absolutePath,
             filename = filename,
             mimeType = mimeType,
         )
+    }.onFailure {
+        dest.delete()
     }.getOrNull()
 }
