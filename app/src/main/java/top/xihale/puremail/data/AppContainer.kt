@@ -82,7 +82,6 @@ class DefaultAppContainer(context: Context) : AppContainer {
         LazyMailCoreGateway(scope = applicationScope) {
             val dataDir = File(appContext.filesDir, "mail-core").apply { mkdirs() }
             runCatching {
-                systemProxyObserver.start()
                 NativeMailCoreGateway.open(dataDir.absolutePath)
             }.getOrElse { error ->
                 if (BuildConfig.DEBUG) {
@@ -127,6 +126,7 @@ class DefaultAppContainer(context: Context) : AppContainer {
             scope = applicationScope,
             accountAvatarRepository = accountAvatarRepository,
             onSyncReconcileRequested = { reconcileBackgroundSync() },
+            onBeforeUnlock = { systemProxyObserver.start() },
         )
     }
 

@@ -68,6 +68,7 @@ class MailRepository(
     ioDispatcher: CoroutineDispatcher? = null,
     private val accountAvatarRepository: AccountAvatarRepository? = null,
     private val onSyncReconcileRequested: (() -> Unit)? = null,
+    private val onBeforeUnlock: (() -> Unit)? = null,
 ) {
     internal val applicationScope: CoroutineScope
         get() = scope
@@ -127,24 +128,34 @@ class MailRepository(
         bootMutex.withLock {
             if (_isBooted.value) return
             withContext(ioDispatcher) {
-                settingsRepository.isLoaded.first { it }
                 if (eventJob == null) {
                     eventJob = scope.launch(ioDispatcher) {
                         gateway.events.collect { event -> handleCoreEvent(event) }
                     }
                 }
-                val loadedAccounts = gateway.listAccounts()
-                val ordered = applyAccountOrder(loadedAccounts, settingsRepository.settings.value.accountOrder)
-                _accounts.value = ordered
-
-                coroutineScope {
-                    if (prefetchUi) {
-                        launch { accountAvatarRepository?.loadCached(ordered) }
+                val ordered = coroutineScope {
+                    // Overlap DataStore settings read with native core initialization and SQLite reads.
+                    val settingsDeferred = async {
+                        settingsRepository.isLoaded.first { it }
+                        settingsRepository.settings.value
                     }
+                    val accountsDeferred = async { gateway.listAccounts() }
                     val mailboxesDeferred = async { gateway.listMailboxes(null) }
-                    val initialPageDeferred = if (prefetchUi && ordered.isNotEmpty()) {
+
+                    val currentSettings = settingsDeferred.await()
+                    val loadedAccounts = accountsDeferred.await()
+                    val orderedAccounts = applyAccountOrder(loadedAccounts, currentSettings.accountOrder)
+                    _accounts.value = orderedAccounts
+
+                    if (prefetchUi && orderedAccounts.isNotEmpty()) {
+                        // Cached avatars stream in reactively and must not delay the first inbox frame.
+                        scope.launch(ioDispatcher) {
+                            accountAvatarRepository?.loadCached(orderedAccounts)
+                        }
+                    }
+
+                    val initialPageDeferred = if (prefetchUi && orderedAccounts.isNotEmpty()) {
                         async {
-                            val currentSettings = settingsRepository.settings.value
                             val filter = if (currentSettings.filterEnabled) {
                                 currentSettings.filterCriteria.toThreadFilter()
                             } else {
@@ -178,14 +189,20 @@ class MailRepository(
                             page,
                         )
                     }
+                    orderedAccounts
                 }
 
                 if (ordered.isNotEmpty()) {
                     unlockJob = scope.launch(ioDispatcher) {
+                        onBeforeUnlock?.invoke()
                         unlockAllAccounts(ordered)
                         if (prefetchUi) {
                             accountAvatarRepository?.refreshInBackground(ordered)
                         }
+                    }
+                } else {
+                    scope.launch(ioDispatcher) {
+                        onBeforeUnlock?.invoke()
                     }
                 }
 
