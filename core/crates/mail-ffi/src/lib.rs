@@ -136,6 +136,7 @@ pub struct Mailbox {
     pub selectable: bool,
     pub total_count: u32,
     pub unread_count: u32,
+    pub remote_unfetched_unread: u32,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -612,6 +613,7 @@ impl From<mail_model::Mailbox> for Mailbox {
             selectable: mailbox.selectable,
             total_count: mailbox.total_count,
             unread_count: mailbox.unread_count,
+            remote_unfetched_unread: mailbox.remote_unfetched_unread,
         }
     }
 }

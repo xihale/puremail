@@ -90,19 +90,104 @@ impl Store {
             .storage()
     }
 
+    pub fn local_unread_count(&self, mailbox_id: i64) -> Result<u32> {
+        let connection = self.read();
+        connection
+            .query_row(
+                "SELECT COUNT(*) FROM email_mailbox em
+                 JOIN email e ON e.id = em.email_id
+                 WHERE em.mailbox_id = ?1 AND e.is_seen = 0",
+                [mailbox_id],
+                |row| row.get(0),
+            )
+            .storage()
+    }
+
+    pub fn ignored_uids(&self, mailbox_id: i64) -> Result<Vec<u32>> {
+        let connection = self.read();
+        let mut statement = connection
+            .prepare_cached("SELECT uid FROM ignored_uid WHERE mailbox_id = ?1")
+            .storage()?;
+        statement
+            .query_map([mailbox_id], |row| row.get(0))
+            .storage()?
+            .collect::<rusqlite::Result<_>>()
+            .storage()
+    }
+
+    pub fn ignore_uids(&self, mailbox_id: i64, uids: &[u32], reason: &str) -> Result<()> {
+        if uids.is_empty() {
+            return Ok(());
+        }
+        self.write(|transaction| {
+            let mut statement = transaction
+                .prepare_cached(
+                    "INSERT INTO ignored_uid (mailbox_id, uid, reason) VALUES (?1, ?2, ?3)
+                     ON CONFLICT (mailbox_id, uid) DO UPDATE SET reason = excluded.reason",
+                )
+                .storage()?;
+            for uid in uids {
+                statement
+                    .execute(params![mailbox_id, uid, reason])
+                    .storage()?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn clear_ignored_uids(&self, mailbox_id: i64) -> Result<()> {
+        self.write(|transaction| {
+            transaction
+                .execute("DELETE FROM ignored_uid WHERE mailbox_id = ?1", [mailbox_id])
+                .storage()?;
+            Ok(())
+        })
+    }
+
+    pub fn prune_ignored_uids(&self, mailbox_id: i64, uids: &[u32]) -> Result<()> {
+        if uids.is_empty() {
+            return Ok(());
+        }
+        self.write(|transaction| {
+            let mut statement = transaction
+                .prepare_cached("DELETE FROM ignored_uid WHERE mailbox_id = ?1 AND uid = ?2")
+                .storage()?;
+            for uid in uids {
+                statement.execute(params![mailbox_id, uid]).storage()?;
+            }
+            Ok(())
+        })
+    }
+
     pub fn insert_messages(
         &self,
         account_id: &str,
         mailbox_id: i64,
         messages: &[FetchedMessage],
     ) -> Result<()> {
+        self.insert_messages_tracking_duplicates(account_id, mailbox_id, messages)?;
+        Ok(())
+    }
+
+    pub fn insert_messages_tracking_duplicates(
+        &self,
+        account_id: &str,
+        mailbox_id: i64,
+        messages: &[FetchedMessage],
+    ) -> Result<Vec<u32>> {
         self.write(|transaction| {
             let mut touched_threads = HashSet::new();
+            let mut rejected_duplicate_uids = Vec::new();
             let account_email: String = transaction
                 .query_row(
                     "SELECT email FROM account WHERE id = ?1",
                     [account_id],
                     |row| row.get(0),
+                )
+                .storage()?;
+            let mut existing_link = transaction
+                .prepare_cached(
+                    "SELECT uid FROM email_mailbox WHERE mailbox_id = ?1 AND email_id = ?2",
                 )
                 .storage()?;
             let mut link_mailbox = transaction
@@ -132,16 +217,30 @@ impl Store {
                         inserted
                     }
                 };
+                let previous_uid: Option<u32> = if existing.is_some() {
+                    existing_link
+                        .query_row(params![mailbox_id, email_id], |row| row.get(0))
+                        .optional()
+                        .storage()?
+                        .flatten()
+                } else {
+                    None
+                };
+                let kept_older_duplicate = previous_uid.is_some_and(|uid| uid > message.uid);
                 link_mailbox
                     .execute(params![mailbox_id, email_id, message.uid])
                     .storage()?;
-                if existing.is_some() {
+                if kept_older_duplicate {
+                    rejected_duplicate_uids.push(message.uid);
+                } else if existing.is_some() {
                     apply_flags(transaction, email_id, message.flags)?;
                 }
                 touched_threads.insert(thread_id);
             }
+            drop(existing_link);
             drop(link_mailbox);
-            refresh_threads(transaction, &touched_threads)
+            refresh_threads(transaction, &touched_threads)?;
+            Ok(rejected_duplicate_uids)
         })
     }
 
@@ -180,6 +279,14 @@ impl Store {
                 let email_id: Option<i64> =
                     statement.query_row(params![mailbox_id, uid], |row| row.get(0)).optional().storage()?;
                 email_ids.extend(email_id);
+            }
+            if !email_ids.is_empty() {
+                transaction
+                    .execute(
+                        "DELETE FROM ignored_uid WHERE mailbox_id = ?1 AND reason = 'duplicate'",
+                        [mailbox_id],
+                    )
+                    .storage()?;
             }
             remove_orphans(transaction, &email_ids)
         })

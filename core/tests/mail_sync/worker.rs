@@ -174,3 +174,37 @@ fn crash_while_smtp_sending_does_not_requeue_duplicate_send() {
 
     assert!(store.due_operations("alice", i64::MAX).unwrap().is_empty());
 }
+
+#[test]
+fn reconciled_inbox_unread_handles_duplicates_truncation_and_search_errors() {
+    // Duplicate/deleted/cross-folder unseen UIDs resolved: match local_unseen (0).
+    assert_eq!(reconciled_inbox_unread(2, 0, Some(0)), 0);
+    // Genuine unread emails fetched locally.
+    assert_eq!(reconciled_inbox_unread(2, 2, Some(0)), 2);
+    // Large backlog: truncated extra unseen UIDs stay counted.
+    assert_eq!(reconciled_inbox_unread(120, 50, Some(70)), 120);
+    // Capped at server_unseen when local stale count exceeds server.
+    assert_eq!(reconciled_inbox_unread(1, 3, Some(0)), 1);
+    // Server reports 0 unseen.
+    assert_eq!(reconciled_inbox_unread(0, 2, Some(0)), 0);
+    // SEARCH UNSEEN failed: keep server-reported count.
+    assert_eq!(reconciled_inbox_unread(2, 0, None), 2);
+}
+
+#[test]
+fn reconciled_sync_counts_separates_unread_from_unfetched_across_mailboxes() {
+    // INBOX duplicate / deleted / cross-folder unseen UIDs resolved: zero banner, zero badge.
+    assert_eq!(reconciled_sync_counts(true, 7929, 2, 2012, 0, Some(0)), (0, 0));
+    // INBOX genuine unread fetched locally: badge=2, banner=0.
+    assert_eq!(reconciled_sync_counts(true, 50, 2, 50, 2, Some(0)), (2, 0));
+    // INBOX large backlog: 50 fetched, 70 still unfetched on server.
+    assert_eq!(reconciled_sync_counts(true, 500, 120, 100, 50, Some(70)), (120, 70));
+    // INBOX SEARCH UNSEEN error: surface remaining gap explicitly.
+    assert_eq!(reconciled_sync_counts(true, 50, 2, 50, 0, None), (2, 2));
+    // Non-INBOX (e.g. Gmail Spam) after zombie cleanup: exact match, banner always 0.
+    assert_eq!(reconciled_sync_counts(false, 99, 97, 99, 97, None), (97, 0));
+    // Non-INBOX partial window: keep server unseen, never trigger inbox banner.
+    assert_eq!(reconciled_sync_counts(false, 200, 15, 50, 2, None), (15, 0));
+    // Non-INBOX server says 0 unseen.
+    assert_eq!(reconciled_sync_counts(false, 10, 0, 10, 3, None), (0, 0));
+}

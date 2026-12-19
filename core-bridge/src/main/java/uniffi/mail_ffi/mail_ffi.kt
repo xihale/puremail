@@ -3813,6 +3813,8 @@ data class Mailbox (
     var `totalCount`: kotlin.UInt
     , 
     var `unreadCount`: kotlin.UInt
+    , 
+    var `remoteUnfetchedUnread`: kotlin.UInt
     
 ){
     
@@ -3838,6 +3840,7 @@ public object FfiConverterTypeMailbox: FfiConverterRustBuffer<Mailbox> {
             FfiConverterBoolean.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
         )
     }
 
@@ -3850,7 +3853,8 @@ public object FfiConverterTypeMailbox: FfiConverterRustBuffer<Mailbox> {
             FfiConverterOptionalTypeMailboxRole.allocationSize(value.`role`) +
             FfiConverterBoolean.allocationSize(value.`selectable`) +
             FfiConverterUInt.allocationSize(value.`totalCount`) +
-            FfiConverterUInt.allocationSize(value.`unreadCount`)
+            FfiConverterUInt.allocationSize(value.`unreadCount`) +
+            FfiConverterUInt.allocationSize(value.`remoteUnfetchedUnread`)
     )
 
     override fun write(value: Mailbox, buf: ByteBuffer) {
@@ -3863,6 +3867,7 @@ public object FfiConverterTypeMailbox: FfiConverterRustBuffer<Mailbox> {
             FfiConverterBoolean.write(value.`selectable`, buf)
             FfiConverterUInt.write(value.`totalCount`, buf)
             FfiConverterUInt.write(value.`unreadCount`, buf)
+            FfiConverterUInt.write(value.`remoteUnfetchedUnread`, buf)
     }
 }
 

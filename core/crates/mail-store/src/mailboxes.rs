@@ -5,9 +5,9 @@ use rusqlite::{OptionalExtension, Row, params};
 
 use crate::{StorageResult, Store};
 
-const MAILBOX_BASE_COLUMNS: &str = "m.id, m.account_id, m.remote_name, m.name, m.depth, m.role, m.selectable, m.total_count, m.unread_count";
+const MAILBOX_BASE_COLUMNS: &str = "m.id, m.account_id, m.remote_name, m.name, m.depth, m.role, m.selectable, m.total_count, m.unread_count, m.remote_unfetched_unread";
 
-const MAILBOX_COLUMNS: &str = "m.id, m.account_id, m.remote_name, m.name, m.depth, m.role, m.selectable, m.total_count, m.unread_count, \
+const MAILBOX_COLUMNS: &str = "m.id, m.account_id, m.remote_name, m.name, m.depth, m.role, m.selectable, m.total_count, m.unread_count, m.remote_unfetched_unread, \
      (SELECT p.id FROM mailbox p WHERE p.account_id = m.account_id AND p.depth + 1 = m.depth \
         AND length(m.remote_name) > length(p.remote_name) + 1 \
         AND substr(m.remote_name, 1, length(p.remote_name)) = p.remote_name \
@@ -41,6 +41,7 @@ fn mailbox_from_row_without_parent(row: &Row) -> rusqlite::Result<Mailbox> {
         selectable: row.get(6)?,
         total_count: row.get(7)?,
         unread_count: row.get(8)?,
+        remote_unfetched_unread: row.get(9)?,
     })
 }
 
@@ -78,7 +79,7 @@ fn mailbox_from_row(row: &Row) -> rusqlite::Result<Mailbox> {
         remote_name: row.get(2)?,
         name: row.get(3)?,
         depth: row.get(4)?,
-        parent_id: row.get(9)?,
+        parent_id: row.get(10)?,
         role: row
             .get::<_, Option<String>>(5)?
             .as_deref()
@@ -86,6 +87,7 @@ fn mailbox_from_row(row: &Row) -> rusqlite::Result<Mailbox> {
         selectable: row.get(6)?,
         total_count: row.get(7)?,
         unread_count: row.get(8)?,
+        remote_unfetched_unread: row.get(9)?,
     })
 }
 
@@ -294,6 +296,41 @@ impl Store {
                     "UPDATE mailbox SET total_count = ?2, unread_count = ?3
                      WHERE id = ?1 AND (total_count != ?2 OR unread_count != ?3)",
                     params![mailbox_id, total_count, unread_count],
+                )
+                .storage()?;
+            Ok(changed > 0)
+        })
+    }
+
+    pub fn set_mailbox_total_count(&self, mailbox_id: i64, total_count: u32) -> Result<bool> {
+        self.write(|transaction| {
+            let changed = transaction
+                .execute(
+                    "UPDATE mailbox SET total_count = ?2
+                     WHERE id = ?1 AND total_count != ?2",
+                    params![mailbox_id, total_count],
+                )
+                .storage()?;
+            Ok(changed > 0)
+        })
+    }
+
+    pub fn set_mailbox_sync_counts(
+        &self,
+        mailbox_id: i64,
+        total_count: u32,
+        unread_count: u32,
+        remote_unfetched_unread: u32,
+    ) -> Result<bool> {
+        self.write(|transaction| {
+            let changed = transaction
+                .execute(
+                    "UPDATE mailbox
+                     SET total_count = ?2, unread_count = ?3, remote_unfetched_unread = ?4
+                     WHERE id = ?1 AND (
+                         total_count != ?2 OR unread_count != ?3 OR remote_unfetched_unread != ?4
+                     )",
+                    params![mailbox_id, total_count, unread_count, remote_unfetched_unread],
                 )
                 .storage()?;
             Ok(changed > 0)

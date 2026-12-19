@@ -436,16 +436,14 @@ fun MailboxScreen(
                         )
                     }
 
-                    val scopedInboxUnread = when (val scope = uiState.scope) {
-                        is ThreadScope.Unified -> mailboxes.filter { it.role == MailboxRole.INBOX }.sumOf { it.unreadCount }
-                        is ThreadScope.Mailbox -> mailboxes.firstOrNull { it.id == scope.mailboxId && it.role == MailboxRole.INBOX }?.unreadCount ?: 0
+                    val scopedUnfetchedUnread = when (val scope = uiState.scope) {
+                        is ThreadScope.Unified -> mailboxes.filter { it.role == MailboxRole.INBOX }.sumOf { it.remoteUnfetchedUnread }
+                        is ThreadScope.Mailbox -> mailboxes.firstOrNull { it.id == scope.mailboxId && it.role == MailboxRole.INBOX }?.remoteUnfetchedUnread ?: 0
                     }
                     val showRemoteUnreadBanner = !uiState.isLoading &&
                         !settings.filterEnabled &&
                         uiState.threads.isNotEmpty() &&
-                        scopedInboxUnread > 0 &&
-                        uiState.threads.none { it.unreadCount > 0 } &&
-                        uiState.unreadCategories.isEmpty()
+                        scopedUnfetchedUnread > 0
                     AnimatedVisibility(
                         visible = showRemoteUnreadBanner,
                         enter = PureMailMotion.expandEnter(),
@@ -477,7 +475,7 @@ fun MailboxScreen(
                                         modifier = Modifier.size(16.dp),
                                     )
                                     Text(
-                                        text = stringResource(R.string.inbox_remote_unread_banner, scopedInboxUnread),
+                                        text = stringResource(R.string.inbox_remote_unread_banner, scopedUnfetchedUnread),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                                         maxLines = 1,
@@ -692,7 +690,7 @@ fun MailboxScreen(
                                             settings.filterCriteria.accountIds.isEmpty() ||
                                                 mb.accountId in settings.filterCriteria.accountIds
                                         }
-                                        .sumOf { it.unreadCount }
+                                        .sumOf { it.remoteUnfetchedUnread }
                                 } else {
                                     0
                                 }

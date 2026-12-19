@@ -445,6 +445,7 @@ private fun FfiMailbox.toDomain(): Mailbox = Mailbox(
     selectable = selectable,
     totalCount = totalCount.toInt(),
     unreadCount = unreadCount.toInt(),
+    remoteUnfetchedUnread = remoteUnfetchedUnread.toInt(),
 )
 
 private fun FfiAddress.toDomain(): Address = Address(name = name, email = email)

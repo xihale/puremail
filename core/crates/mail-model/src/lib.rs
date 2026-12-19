@@ -201,6 +201,7 @@ pub struct Mailbox {
     pub selectable: bool,
     pub total_count: u32,
     pub unread_count: u32,
+    pub remote_unfetched_unread: u32,
 }
 
 #[derive(Debug, Clone)]

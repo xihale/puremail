@@ -41,6 +41,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0021_recompute_has_attachment.sql"),
     include_str!("migrations/0022_perf_indexes.sql"),
     include_str!("migrations/0023_body_cache_meta.sql"),
+    include_str!("migrations/0024_sync_integrity.sql"),
 ];
 
 pub struct Store {

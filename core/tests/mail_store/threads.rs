@@ -265,6 +265,66 @@ fn a_flag_set_on_any_copy_of_a_message_is_kept() {
 }
 
 #[test]
+fn older_duplicate_uid_in_same_mailbox_keeps_newer_uid_and_flags() {
+    let (store, _directory, inbox, _) = setup();
+    let mut newer = message(200, "sender@x", &[], 2_000, true);
+    newer.headers.message_id = Some("dup-id@x".into());
+    store.insert_messages("alice", inbox, &[newer]).unwrap();
+    assert_eq!(store.local_unread_count(inbox).unwrap(), 0);
+
+    // Older duplicate copy arrives with unseen flag; newer UID 200 and seen=true must win
+    // and rejected older UID is returned so sync can record it in ignored_uid.
+    let mut older = message(100, "sender@x", &[], 1_000, false);
+    older.headers.message_id = Some("dup-id@x".into());
+    let rejected = store
+        .insert_messages_tracking_duplicates("alice", inbox, &[older])
+        .unwrap();
+    assert_eq!(rejected, vec![100]);
+    assert_eq!(store.local_uids(inbox).unwrap(), vec![200]);
+    assert_eq!(store.local_unread_count(inbox).unwrap(), 0);
+
+    // Persisting rejected duplicate UID prevents re-fetching it until canonical copy is removed.
+    store.ignore_uids(inbox, &rejected, "duplicate").unwrap();
+    assert_eq!(store.ignored_uids(inbox).unwrap(), vec![100]);
+
+    // Updating total_count alone must preserve both reconciled unread_count and remote_unfetched_unread.
+    store.set_mailbox_sync_counts(inbox, 10, 0, 3).unwrap();
+    assert!(store.set_mailbox_total_count(inbox, 11).unwrap());
+    let mb = store.mailbox(inbox).unwrap();
+    assert_eq!(mb.total_count, 11);
+    assert_eq!(mb.unread_count, 0);
+    assert_eq!(mb.remote_unfetched_unread, 3);
+
+    // Deleting canonical UID 200 clears duplicate ignores so UID 100 can be re-evaluated.
+    store.remove_uids(inbox, &[200]).unwrap();
+    assert!(store.ignored_uids(inbox).unwrap().is_empty());
+
+    // Re-inserting UID 100 now succeeds and reflects its unseen flag.
+    let mut restored = message(100, "sender@x", &[], 1_000, false);
+    restored.headers.message_id = Some("dup-id@x".into());
+    assert!(
+        store
+            .insert_messages_tracking_duplicates("alice", inbox, &[restored])
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(store.local_uids(inbox).unwrap(), vec![100]);
+    assert_eq!(store.local_unread_count(inbox).unwrap(), 1);
+
+    // Newer duplicate UID with unseen flag replaces UID and updates flags.
+    let mut newest = message(300, "sender@x", &[], 3_000, true);
+    newest.headers.message_id = Some("dup-id@x".into());
+    assert!(
+        store
+            .insert_messages_tracking_duplicates("alice", inbox, &[newest])
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(store.local_uids(inbox).unwrap(), vec![300]);
+    assert_eq!(store.local_unread_count(inbox).unwrap(), 0);
+}
+
+#[test]
 fn removed_uids_delete_orphan_emails_and_search_finds_the_rest() {
     let (store, _directory, inbox, _) = setup();
     store

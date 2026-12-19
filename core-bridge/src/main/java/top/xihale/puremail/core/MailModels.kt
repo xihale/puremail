@@ -83,6 +83,7 @@ data class Mailbox(
     val selectable: Boolean = true,
     val totalCount: Int = 0,
     val unreadCount: Int = 0,
+    val remoteUnfetchedUnread: Int = 0,
 )
 
 data class Address(

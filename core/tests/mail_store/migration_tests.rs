@@ -142,3 +142,36 @@ fn migration_0022_creates_perf_indexes_and_has_local_uids_works() {
         assert!(exists, "missing expected index {expected_index}");
     }
 }
+
+#[test]
+fn migration_0024_adds_remote_unfetched_unread_and_ignored_uid_without_losing_data() {
+    let directory =
+        std::env::temp_dir().join(format!("mail-store-mig24-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("mail.db");
+    let _ = std::fs::remove_file(&path);
+    {
+        let connection = Connection::open(&path).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..23]).unwrap();
+        connection
+            .execute_batch(
+                r#"INSERT INTO account (id, email, display_name, username, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, color, created_at)
+                     VALUES ('a', 'a@x.org', 'A', 'a', 'h', 993, 'tls', 'h', 465, 'tls', 0, 0);
+                   INSERT INTO mailbox (id, account_id, remote_name, name, role, total_count, unread_count)
+                     VALUES (1, 'a', 'INBOX', 'INBOX', 'inbox', 42, 2);"#,
+            )
+            .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    let mb = store.mailbox(1).unwrap();
+    assert_eq!(mb.total_count, 42);
+    assert_eq!(mb.unread_count, 2);
+    assert_eq!(mb.remote_unfetched_unread, 0);
+    store.ignore_uids(1, &[10, 11], "duplicate").unwrap();
+    assert_eq!(store.ignored_uids(1).unwrap(), vec![10, 11]);
+    store.prune_ignored_uids(1, &[10]).unwrap();
+    assert_eq!(store.ignored_uids(1).unwrap(), vec![11]);
+    store.clear_ignored_uids(1).unwrap();
+    assert!(store.ignored_uids(1).unwrap().is_empty());
+    std::fs::remove_dir_all(&directory).ok();
+}

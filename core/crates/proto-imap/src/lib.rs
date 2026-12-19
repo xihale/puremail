@@ -756,7 +756,7 @@ impl ImapConnection {
         let uids = search_complete(
             &mut self.session,
             &mut self.poisoned,
-            "UNSEEN".to_owned(),
+            "UNSEEN UNDELETED".to_owned(),
         )
         .await?;
         Ok(uids.into_iter().collect())
