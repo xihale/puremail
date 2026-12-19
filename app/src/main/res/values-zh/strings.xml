@@ -240,6 +240,10 @@
     <string name="inbox_empty_title">全部已处理</string>
     <string name="inbox_empty_filtered_subtitle">请尝试调整或清除当前筛选条件。</string>
     <string name="inbox_empty_subtitle">下拉刷新以检查新邮件。</string>
+    <string name="inbox_empty_remote_unread_title">当前窗口暂无未读邮件</string>
+    <string name="inbox_empty_remote_unread_subtitle">服务端仍有 %1$d 封未读邮件，可能早于当前已同步的时间范围。</string>
+    <string name="inbox_remote_unread_banner">服务端仍有 %1$d 封未读邮件未同步</string>
+    <string name="inbox_remote_unread_sync_action">同步</string>
     <string name="inbox_select_conversation">选择一封邮件开始阅读</string>
     <string name="inbox_clear_filters">清除筛选</string>
     <string name="inbox_action_archive">归档</string>
@@ -276,6 +280,7 @@
     <string name="drawer_sync_offline">离线</string>
     <string name="drawer_sync_error">同步出错</string>
     <string name="drawer_sync_synced">已同步</string>
+    <string name="drawer_cd_sync_all">全部重新同步</string>
     <string name="drawer_cd_expand_folders">展开文件夹</string>
     <string name="drawer_cd_collapse_folders">折叠文件夹</string>
     <string name="drawer_reconnect_banner">需要重新登录 · 点击重连</string>

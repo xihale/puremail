@@ -108,7 +108,11 @@ impl Store {
             let mut link_mailbox = transaction
                 .prepare_cached(
                     "INSERT INTO email_mailbox (mailbox_id, email_id, uid) VALUES (?1, ?2, ?3)
-                     ON CONFLICT (mailbox_id, email_id) DO UPDATE SET uid = excluded.uid",
+                     ON CONFLICT (mailbox_id, email_id) DO UPDATE SET uid = CASE
+                         WHEN email_mailbox.uid IS NULL OR excluded.uid > email_mailbox.uid
+                         THEN excluded.uid
+                         ELSE email_mailbox.uid
+                     END",
                 )
                 .storage()?;
             for message in messages {

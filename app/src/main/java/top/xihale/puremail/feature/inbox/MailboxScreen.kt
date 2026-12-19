@@ -121,6 +121,7 @@ import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.Mailbox
+import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.data.FilterCriteria
 import top.xihale.puremail.data.MailRepository
@@ -435,6 +436,69 @@ fun MailboxScreen(
                         )
                     }
 
+                    val scopedInboxUnread = when (val scope = uiState.scope) {
+                        is ThreadScope.Unified -> mailboxes.filter { it.role == MailboxRole.INBOX }.sumOf { it.unreadCount }
+                        is ThreadScope.Mailbox -> mailboxes.firstOrNull { it.id == scope.mailboxId && it.role == MailboxRole.INBOX }?.unreadCount ?: 0
+                    }
+                    val showRemoteUnreadBanner = !uiState.isLoading &&
+                        !settings.filterEnabled &&
+                        uiState.threads.isNotEmpty() &&
+                        scopedInboxUnread > 0 &&
+                        uiState.threads.none { it.unreadCount > 0 } &&
+                        uiState.unreadCategories.isEmpty()
+                    AnimatedVisibility(
+                        visible = showRemoteUnreadBanner,
+                        enter = PureMailMotion.expandEnter(),
+                        exit = PureMailMotion.shrinkExit(),
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = OpenMailboxSpacing.md, vertical = OpenMailboxSpacing.xs),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = OpenMailboxSpacing.md, end = OpenMailboxSpacing.xs, top = 4.dp, bottom = 4.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Inbox,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(16.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.inbox_remote_unread_banner, scopedInboxUnread),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { viewModel.refresh() },
+                                    enabled = !uiState.isRefreshing,
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            if (uiState.isRefreshing) R.string.drawer_sync_syncing else R.string.inbox_remote_unread_sync_action,
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     PullToRefreshBox(
                         isRefreshing = uiState.isRefreshing,
                         onRefresh = {
@@ -443,10 +507,12 @@ fun MailboxScreen(
                         },
                         state = pullToRefreshState,
                         indicator = {
-                            PullToRefreshDefaults.LoadingIndicator(
+                            PullToRefreshDefaults.Indicator(
                                 state = pullToRefreshState,
                                 isRefreshing = uiState.isRefreshing,
                                 modifier = Modifier.align(Alignment.TopCenter),
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                color = MaterialTheme.colorScheme.primary,
                             )
                         },
                         modifier = Modifier.weight(1f),
@@ -609,30 +675,64 @@ fun MailboxScreen(
                             if (uiState.isLoading && uiState.threads.isEmpty()) {
                                 FullScreenExpressiveLoading(message = stringResource(R.string.inbox_loading_conversations))
                             } else if (uiState.threads.isEmpty()) {
-                                EmptyState(
-                                    icon = Icons.Outlined.Inbox,
-                                    title = stringResource(
-                                        if (settings.filterEnabled) {
-                                            R.string.inbox_empty_filtered_title
+                                val onlyUnreadOrAccount = settings.filterEnabled &&
+                                    settings.filterCriteria.unread &&
+                                    !settings.filterCriteria.flagged &&
+                                    !settings.filterCriteria.toMe &&
+                                    !settings.filterCriteria.ccMe &&
+                                    !settings.filterCriteria.withAttachment &&
+                                    settings.filterCriteria.since == null
+                                val remoteUnreadCount = if (onlyUnreadOrAccount) {
+                                    val scopedMailboxes = when (val scope = uiState.scope) {
+                                        is ThreadScope.Unified -> mailboxes.filter { it.role == MailboxRole.INBOX }
+                                        is ThreadScope.Mailbox -> listOfNotNull(mailboxes.firstOrNull { it.id == scope.mailboxId })
+                                    }
+                                    scopedMailboxes
+                                        .filter { mb ->
+                                            settings.filterCriteria.accountIds.isEmpty() ||
+                                                mb.accountId in settings.filterCriteria.accountIds
+                                        }
+                                        .sumOf { it.unreadCount }
+                                } else {
+                                    0
+                                }
+                                if (remoteUnreadCount > 0 && uiState.isLoadingOlderFromServer) {
+                                    FullScreenExpressiveLoading(message = stringResource(R.string.inbox_loading_older))
+                                } else if (remoteUnreadCount > 0) {
+                                    EmptyState(
+                                        icon = Icons.Outlined.Inbox,
+                                        title = stringResource(R.string.inbox_empty_remote_unread_title),
+                                        subtitle = stringResource(R.string.inbox_empty_remote_unread_subtitle, remoteUnreadCount),
+                                        actionLabel = stringResource(R.string.inbox_load_older_action),
+                                        onAction = viewModel::loadOlderExplicitly,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else {
+                                    EmptyState(
+                                        icon = Icons.Outlined.Inbox,
+                                        title = stringResource(
+                                            if (settings.filterEnabled) {
+                                                R.string.inbox_empty_filtered_title
+                                            } else {
+                                                R.string.inbox_empty_title
+                                            },
+                                        ),
+                                        subtitle = stringResource(
+                                            if (settings.filterEnabled) {
+                                                R.string.inbox_empty_filtered_subtitle
+                                            } else {
+                                                R.string.inbox_empty_subtitle
+                                            },
+                                        ),
+                                        actionLabel = if (settings.filterEnabled) {
+                                            stringResource(R.string.inbox_clear_filters)
                                         } else {
-                                            R.string.inbox_empty_title
+                                            null
                                         },
-                                    ),
-                                    subtitle = stringResource(
-                                        if (settings.filterEnabled) {
-                                            R.string.inbox_empty_filtered_subtitle
-                                        } else {
-                                            R.string.inbox_empty_subtitle
-                                        },
-                                    ),
-                                    actionLabel = if (settings.filterEnabled) {
-                                        stringResource(R.string.inbox_clear_filters)
-                                    } else {
-                                        null
-                                    },
-                                    onAction = if (settings.filterEnabled) viewModel::clearFilter else null,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
+                                        onAction = if (settings.filterEnabled) viewModel::clearFilter else null,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
                             }
                         }
                     }
@@ -858,6 +958,7 @@ private fun MailboxDrawerHost(
         onReconnectAccount = onReconnectAccount,
         onAddAccount = onAddAccount,
         onOpenSettings = onOpenSettings,
+        onSyncAll = viewModel::syncAll,
     )
 }
 

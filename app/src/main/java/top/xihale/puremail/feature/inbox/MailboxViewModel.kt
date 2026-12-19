@@ -32,6 +32,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -284,8 +285,20 @@ class MailboxViewModel(
     }
 
     fun refresh() {
-        val expectedGeneration = scopeGeneration
         val targetScope = _uiState.value.scope
+        val accountId = when (targetScope) {
+            is ThreadScope.Unified -> null
+            is ThreadScope.Mailbox -> mailboxes.value.firstOrNull { it.id == targetScope.mailboxId }?.accountId
+        }
+        performRefresh(accountId)
+    }
+
+    fun syncAll() {
+        performRefresh(accountId = null)
+    }
+
+    private fun performRefresh(accountId: String?) {
+        val expectedGeneration = scopeGeneration
         consecutiveEmptyOlderFetches = 0
         loadJob?.cancel()
         loadJob = null
@@ -301,19 +314,53 @@ class MailboxViewModel(
                     errorMessageRes = null,
                 )
             }
+            val startMs = System.currentTimeMillis()
             try {
-                val accountId = when (targetScope) {
-                    is ThreadScope.Unified -> null
-                    is ThreadScope.Mailbox -> mailboxes.value.firstOrNull { it.id == targetScope.mailboxId }?.accountId
+                val targetAccountIds = if (accountId != null) {
+                    listOf(accountId)
+                } else {
+                    accounts.value.map { it.id }
                 }
                 invalidateUnreadCategoriesCache()
                 runSuspendCatching { mailRepository.syncNow(accountId) }
+                awaitSyncCycle(
+                    targetAccountIds = targetAccountIds,
+                    startTimeoutMs = REFRESH_SYNC_START_TIMEOUT_MS,
+                    finishTimeoutMs = REFRESH_SYNC_FINISH_TIMEOUT_MS,
+                    expectedGeneration = expectedGeneration,
+                )
                 if (scopeGeneration == expectedGeneration) {
                     loadThreadsSuspend(showLoading = false, expectedGeneration = expectedGeneration)
+                }
+                val remainingMs = MIN_REFRESH_INDICATOR_MS - (System.currentTimeMillis() - startMs)
+                if (remainingMs > 0L && scopeGeneration == expectedGeneration) {
+                    delay(remainingMs)
                 }
             } finally {
                 if (scopeGeneration == expectedGeneration) {
                     _uiState.update { it.copy(isRefreshing = false) }
+                }
+            }
+        }
+    }
+
+    private suspend fun awaitSyncCycle(
+        targetAccountIds: Collection<String>,
+        startTimeoutMs: Long,
+        finishTimeoutMs: Long,
+        expectedGeneration: Long,
+    ) {
+        if (targetAccountIds.isEmpty()) return
+        val enteredSyncing = withTimeoutOrNull(startTimeoutMs) {
+            syncStates.first { states ->
+                targetAccountIds.any { id -> states[id] is SyncStatus.Syncing }
+            }
+            true
+        } ?: false
+        if (enteredSyncing && scopeGeneration == expectedGeneration) {
+            withTimeoutOrNull(finishTimeoutMs) {
+                syncStates.first { states ->
+                    targetAccountIds.none { id -> states[id] is SyncStatus.Syncing }
                 }
             }
         }
@@ -438,22 +485,26 @@ class MailboxViewModel(
 
                 // Wait briefly for the Rust sync worker to enter Syncing (or emit mailboxChanges),
                 // then wait for it to finish syncing the older time window.
-                if (targetAccountIds.isNotEmpty()) {
-                    val enteredSyncing = withTimeoutOrNull(OLDER_SYNC_START_TIMEOUT_MS) {
-                        syncStates.first { states ->
-                            targetAccountIds.any { id -> states[id] is SyncStatus.Syncing }
-                        }
-                        true
-                    } ?: false
-                    if (enteredSyncing && scopeGeneration == expectedGeneration) {
-                        withTimeoutOrNull(OLDER_SYNC_FINISH_TIMEOUT_MS) {
-                            syncStates.first { states ->
-                                targetAccountIds.none { id -> states[id] is SyncStatus.Syncing }
-                            }
-                        }
-                    }
-                }
+                awaitSyncCycle(
+                    targetAccountIds = targetAccountIds,
+                    startTimeoutMs = OLDER_SYNC_START_TIMEOUT_MS,
+                    finishTimeoutMs = OLDER_SYNC_FINISH_TIMEOUT_MS,
+                    expectedGeneration = expectedGeneration,
+                )
                 if (scopeGeneration != expectedGeneration) return@launch
+
+                val failedStatus = targetAccountIds
+                    .mapNotNull { id -> syncStates.value[id] as? SyncStatus.Failed }
+                    .firstOrNull()
+                if (failedStatus != null) {
+                    _uiState.update {
+                        it.copy(
+                            pagination = PaginationState.Idle,
+                            errorMessage = failedStatus.message,
+                        )
+                    }
+                    return@launch
+                }
 
                 loadThreadsSuspend(
                     showLoading = false,
@@ -532,6 +583,39 @@ class MailboxViewModel(
             }
             if (scopeGeneration != expectedGeneration) return
             result.onSuccess { page ->
+                val mergedThreads = if (isInboxScope(targetScope) && !filter.unread) {
+                    val scopedUnreadCount = when (targetScope) {
+                        is ThreadScope.Unified -> mailboxes.value
+                            .filter { it.role == MailboxRole.INBOX }
+                            .sumOf { it.unreadCount }
+                        is ThreadScope.Mailbox -> mailboxes.value
+                            .firstOrNull { it.id == targetScope.mailboxId }
+                            ?.unreadCount ?: 0
+                    }
+                    val pageUnreadCount = page.threads.sumOf { it.unreadCount }
+                    val unreadThreads = if (page.nextCursor != null && scopedUnreadCount > pageUnreadCount) {
+                        runSuspendCatching {
+                            mailRepository.listThreads(
+                                scope = targetScope,
+                                filter = filter.copy(unread = true),
+                                category = category,
+                                cursor = null,
+                                limit = DEFAULT_PAGE_SIZE,
+                            )
+                        }.getOrNull()?.threads.orEmpty()
+                    } else {
+                        page.threads.filter { it.unreadCount > 0 }
+                    }
+                    if (unreadThreads.isNotEmpty()) {
+                        val unreadKeys = unreadThreads.mapTo(HashSet()) { it.key }
+                        unreadThreads + page.threads.filter { it.key !in unreadKeys }
+                    } else {
+                        page.threads
+                    }
+                } else {
+                    page.threads
+                }
+                if (scopeGeneration != expectedGeneration) return
                 _uiState.update { current ->
                     if (scopeGeneration != expectedGeneration ||
                         current.scope != targetScope ||
@@ -539,9 +623,9 @@ class MailboxViewModel(
                     ) {
                         return@update current
                     }
-                    val validKeys = page.threads.mapTo(HashSet()) { it.key }
+                    val validKeys = mergedThreads.mapTo(HashSet()) { it.key }
                     current.copy(
-                        threads = page.threads,
+                        threads = mergedThreads,
                         nextCursor = page.nextCursor,
                         selectedThreadKeys = current.selectedThreadKeys.intersect(validKeys),
                         isLoading = false,
@@ -1036,6 +1120,9 @@ class MailboxViewModel(
         const val MAX_EMPTY_OLDER_WINDOWS = 2
         const val OLDER_SYNC_START_TIMEOUT_MS = 600L
         const val OLDER_SYNC_FINISH_TIMEOUT_MS = 15_000L
+        const val REFRESH_SYNC_START_TIMEOUT_MS = 1_500L
+        const val REFRESH_SYNC_FINISH_TIMEOUT_MS = 30_000L
+        const val MIN_REFRESH_INDICATOR_MS = 350L
         const val PREFETCH_TOP_THREADS = 6
     }
 }

@@ -162,18 +162,22 @@ impl Worker {
                 self.sync(targets, force).await;
             }
             Command::LoadOlder { mailbox_id } => {
-                if let Ok(mut state) = self.store.mailbox_sync_state(mailbox_id) {
-                    let start = state
+                if let Ok(previous) = self.store.mailbox_sync_state(mailbox_id) {
+                    let mut next = previous.clone();
+                    let start = next
                         .sync_since
                         .unwrap_or_else(|| now_millis() - SYNC_WINDOW_MS);
-                    state.sync_since = Some(start - SYNC_WINDOW_MS);
-                    state.synced_at = None;
+                    next.sync_since = Some(start - SYNC_WINDOW_MS);
+                    next.synced_at = None;
                     if self
                         .store
-                        .save_mailbox_sync_state(mailbox_id, &state)
+                        .save_mailbox_sync_state(mailbox_id, &next)
                         .is_ok()
                     {
                         self.sync(Some(vec![mailbox_id]), true).await;
+                        if self.failed {
+                            let _ = self.store.save_mailbox_sync_state(mailbox_id, &previous);
+                        }
                     }
                 }
             }
@@ -561,7 +565,15 @@ impl Worker {
             .await?
             .into_iter()
             .collect();
-        let removed: Vec<u32> = local_uids.difference(&server_uids).copied().collect();
+        let min_since_uid = server_uids.iter().copied().min();
+        let removed: Vec<u32> = match min_since_uid {
+            Some(min_uid) => local_uids
+                .difference(&server_uids)
+                .copied()
+                .filter(|uid| *uid >= min_uid)
+                .collect(),
+            None => local_uids.difference(&server_uids).copied().collect(),
+        };
         self.store.remove_uids(mailbox.id, &removed)?;
         let held = operations::held_uids(
             &self.store,
@@ -575,6 +587,29 @@ impl Worker {
             .copied()
             .collect();
         new_uids.sort_unstable_by(|left, right| right.cmp(left));
+        if mailbox.role == Some(MailboxRole::Inbox) && status.unseen > 0 {
+            if let Ok(unseen_uids) = self
+                .with_imap(Some(remote_name), async |connection| {
+                    connection.search_unseen().await
+                })
+                .await
+            {
+                let existing: HashSet<u32> = new_uids.iter().copied().collect();
+                let mut extra_unseen: Vec<u32> = unseen_uids
+                    .into_iter()
+                    .filter(|uid| {
+                        !local_uids.contains(uid) && !held.contains(uid) && !existing.contains(uid)
+                    })
+                    .collect();
+                extra_unseen.sort_unstable_by(|left, right| right.cmp(left));
+                extra_unseen.truncate(FETCH_BATCH_SIZE);
+                if !extra_unseen.is_empty() {
+                    let mut prioritized = extra_unseen;
+                    prioritized.extend(new_uids);
+                    new_uids = prioritized;
+                }
+            }
+        }
         let unfinished = page.is_some_and(|page| new_uids.len() > page);
         if let Some(page) = page {
             new_uids.truncate(page);

@@ -240,6 +240,10 @@
     <string name="inbox_empty_title">All caught up</string>
     <string name="inbox_empty_filtered_subtitle">Try adjusting or clearing your active filters.</string>
     <string name="inbox_empty_subtitle">Pull down to check for new messages.</string>
+    <string name="inbox_empty_remote_unread_title">No synced unread messages</string>
+    <string name="inbox_empty_remote_unread_subtitle">%1$d unread message(s) remain on the server and may be older than the synced window.</string>
+    <string name="inbox_remote_unread_banner">%1$d unread message(s) not synced yet</string>
+    <string name="inbox_remote_unread_sync_action">Sync</string>
     <string name="inbox_select_conversation">Select a conversation to read</string>
     <string name="inbox_clear_filters">Clear filters</string>
     <string name="inbox_action_archive">Archive</string>
@@ -276,6 +280,7 @@
     <string name="drawer_sync_offline">Offline</string>
     <string name="drawer_sync_error">Sync error</string>
     <string name="drawer_sync_synced">Synced</string>
+    <string name="drawer_cd_sync_all">Sync all accounts</string>
     <string name="drawer_cd_expand_folders">Expand folders</string>
     <string name="drawer_cd_collapse_folders">Collapse folders</string>
     <string name="drawer_reconnect_banner">Sign in required · Tap to reconnect</string>

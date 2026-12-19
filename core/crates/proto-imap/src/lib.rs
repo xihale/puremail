@@ -703,6 +703,16 @@ impl ImapConnection {
         Ok(uids.into_iter().collect())
     }
 
+    pub async fn search_unseen(&mut self) -> Result<Vec<u32>> {
+        let uids = search_complete(
+            &mut self.session,
+            &mut self.poisoned,
+            "UNSEEN".to_owned(),
+        )
+        .await?;
+        Ok(uids.into_iter().collect())
+    }
+
     pub async fn fetch_summaries(&mut self, uids: &[u32]) -> Result<Vec<FetchedSummary>> {
         let hosts_without_bodystructure = || {
             HOSTS_WITHOUT_BODYSTRUCTURE

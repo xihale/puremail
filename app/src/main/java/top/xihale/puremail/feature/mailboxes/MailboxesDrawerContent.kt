@@ -37,9 +37,11 @@ import androidx.compose.material.icons.outlined.ReportGmailerrorred
 import androidx.compose.material.icons.outlined.Send
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.Sync
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.Surface
@@ -96,6 +98,7 @@ fun MailboxesDrawerContent(
     modifier: Modifier = Modifier,
     accountAvatars: Map<String, String> = emptyMap(),
     isDrawerVisible: Boolean = true,
+    onSyncAll: (() -> Unit)? = null,
 ) {
     val unifiedUnreadCount = remember(mailboxes) {
         mailboxes
@@ -125,9 +128,10 @@ fun MailboxesDrawerContent(
             DrawerHeader(
                 syncStates = syncStates,
                 animateSyncIndicator = isDrawerVisible,
+                onSyncAll = onSyncAll,
                 modifier = Modifier.padding(
                     start = OpenMailboxSpacing.lg,
-                    end = OpenMailboxSpacing.lg,
+                    end = OpenMailboxSpacing.sm,
                     top = OpenMailboxSpacing.lg,
                     bottom = OpenMailboxSpacing.md,
                 ),
@@ -254,6 +258,7 @@ fun MailboxesDrawerContent(
 private fun DrawerHeader(
     syncStates: Map<String, SyncStatus>,
     animateSyncIndicator: Boolean = true,
+    onSyncAll: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val aggregateStatus = remember(syncStates) {
@@ -290,12 +295,24 @@ private fun DrawerHeader(
                 color = MaterialTheme.colorScheme.onSurface,
             )
         }
-        AnimatedVisibility(
-            visible = animateSyncIndicator && aggregateStatus != AggregateSyncState.IDLE,
-            enter = PureMailMotion.fadeEnter(),
-            exit = PureMailMotion.fadeExit(),
-        ) {
-            SyncStatusPill(state = lastVisibleStatus)
+        if (animateSyncIndicator && aggregateStatus != AggregateSyncState.IDLE) {
+            SyncStatusPill(
+                state = lastVisibleStatus,
+                onClick = if (lastVisibleStatus == AggregateSyncState.SYNCING) null else onSyncAll,
+                modifier = Modifier.padding(end = OpenMailboxSpacing.sm),
+            )
+        } else if (onSyncAll != null) {
+            IconButton(
+                onClick = onSyncAll,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Sync,
+                    contentDescription = stringResource(R.string.drawer_cd_sync_all),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
     }
 }
@@ -310,6 +327,7 @@ private enum class AggregateSyncState {
 @Composable
 private fun SyncStatusPill(
     state: AggregateSyncState,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val containerColor = when (state) {
@@ -324,7 +342,11 @@ private fun SyncStatusPill(
     Surface(
         shape = CircleShape,
         color = containerColor,
-        modifier = modifier,
+        modifier = if (onClick != null) {
+            modifier.clip(CircleShape).clickable(onClick = onClick)
+        } else {
+            modifier
+        },
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
