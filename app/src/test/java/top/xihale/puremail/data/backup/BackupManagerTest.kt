@@ -357,4 +357,82 @@ class BackupManagerTest {
         }.exceptionOrNull()
         assertTrue(thrown is BackupCryptoException.CorruptFile)
     }
+
+    @Test
+    fun `importBackup preserves device-local setupGuideCompleted and permission choices`() = runTest {
+        val srcGateway = FakeMailCoreGateway(seedSampleData = false)
+        val srcSecrets = InMemorySecretStore()
+        val srcSettings = InMemorySettingsRepository(
+            UserSettings(
+                setupGuideCompleted = false,
+                notificationsEnabled = true,
+                backgroundSyncEnabled = true,
+                backgroundSyncIntervalMinutes = 30,
+            ),
+        )
+        val srcRepo = MailRepository(srcGateway, srcSecrets, srcSettings, UndoManager(backgroundScope), backgroundScope)
+        srcRepo.boot()
+        srcRepo.addAccount(
+            config = AccountConfig(
+                email = "restore@example.com",
+                displayName = "Restore",
+                username = "restore@example.com",
+                imap = ServerEndpoint("imap.example.com", 993, Security.TLS),
+                smtp = ServerEndpoint("smtp.example.com", 465, Security.TLS),
+            ),
+            secret = "secret-1",
+        )
+        runCurrent()
+
+        val backupBytes = ByteArrayOutputStream().use { out ->
+            BackupManager(srcRepo, srcSettings, srcSecrets).exportBackup(out, "pass", includeCredentials = true)
+            out.toByteArray()
+        }
+
+        // MERGE preserves completed guide and user's fresh device-local choices
+        val mergeSettings = InMemorySettingsRepository(
+            UserSettings(
+                setupGuideCompleted = true,
+                notificationsEnabled = false,
+                backgroundSyncEnabled = false,
+                backgroundSyncIntervalMinutes = 10,
+            ),
+        )
+        val mergeRepo = MailRepository(
+            FakeMailCoreGateway(seedSampleData = false),
+            InMemorySecretStore(),
+            mergeSettings,
+            UndoManager(backgroundScope),
+            backgroundScope,
+        )
+        mergeRepo.boot()
+        runCurrent()
+        BackupManager(mergeRepo, mergeSettings, InMemorySecretStore()).importBackup(
+            ByteArrayInputStream(backupBytes),
+            "pass",
+            ConflictPolicy.MERGE,
+        )
+        assertTrue(mergeSettings.settings.value.setupGuideCompleted)
+        assertFalse(mergeSettings.settings.value.notificationsEnabled)
+        assertFalse(mergeSettings.settings.value.backgroundSyncEnabled)
+        assertEquals(10, mergeSettings.settings.value.backgroundSyncIntervalMinutes)
+
+        // OVERWRITE also never resets setupGuideCompleted back to false
+        val overwriteSettings = InMemorySettingsRepository(UserSettings(setupGuideCompleted = true))
+        val overwriteRepo = MailRepository(
+            FakeMailCoreGateway(seedSampleData = false),
+            InMemorySecretStore(),
+            overwriteSettings,
+            UndoManager(backgroundScope),
+            backgroundScope,
+        )
+        overwriteRepo.boot()
+        runCurrent()
+        BackupManager(overwriteRepo, overwriteSettings, InMemorySecretStore()).importBackup(
+            ByteArrayInputStream(backupBytes),
+            "pass",
+            ConflictPolicy.OVERWRITE,
+        )
+        assertTrue(overwriteSettings.settings.value.setupGuideCompleted)
+    }
 }

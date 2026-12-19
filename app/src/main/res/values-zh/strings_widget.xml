@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_inbox_label">PureMail 收件箱</string>
-    <string name="widget_inbox_description">一眼浏览未读邮件、快速打开最近会话或一键撰写邮件。</string>
+    <string name="widget_inbox_description">浏览未读邮件与最近会话</string>
     <string name="widget_inbox_title">收件箱</string>
     <string name="widget_unread_count_badge">%1$d 封未读</string>
     <string name="widget_unread_zero">全部已读</string>

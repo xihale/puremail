@@ -186,7 +186,8 @@ class PureMailApp : Application(), Configuration.Provider, SingletonImageLoader.
                 container.settingsRepository.settings
                     .map(SyncModeKey::from)
                     .distinctUntilChanged()
-                    .collect {
+                    .collect { key ->
+                        if (!key.setupGuideCompleted) return@collect
                         runSuspendCatching {
                             container.reconcileBackgroundSync(container.settingsRepository.settings.value)
                         }
@@ -212,14 +213,20 @@ class PureMailApp : Application(), Configuration.Provider, SingletonImageLoader.
     }
 
     private data class SyncModeKey(
+        val setupGuideCompleted: Boolean,
         val notificationsEnabled: Boolean,
+        val backgroundSyncEnabled: Boolean,
+        val backgroundSyncIntervalMinutes: Int,
         val pushEnabled: Boolean,
         val pushRelayEnabled: Boolean,
         val unifiedPushEndpoint: String,
     ) {
         companion object {
             fun from(settings: UserSettings) = SyncModeKey(
+                setupGuideCompleted = settings.setupGuideCompleted,
                 notificationsEnabled = settings.notificationsEnabled,
+                backgroundSyncEnabled = settings.backgroundSyncEnabled,
+                backgroundSyncIntervalMinutes = settings.backgroundSyncIntervalMinutes,
                 pushEnabled = settings.pushEnabled,
                 pushRelayEnabled = settings.pushRelayEnabled,
                 unifiedPushEndpoint = settings.unifiedPushEndpoint,

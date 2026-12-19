@@ -30,7 +30,9 @@ class BootReceiver : BroadcastReceiver() {
                 withTimeoutOrNull(SETTINGS_LOAD_TIMEOUT_MS) {
                     container.settingsRepository.isLoaded.first { it }
                 }
-                container.reconcileBackgroundSync()
+                if (container.settingsRepository.settings.value.setupGuideCompleted) {
+                    container.reconcileBackgroundSync()
+                }
             } finally {
                 pending.finish()
             }

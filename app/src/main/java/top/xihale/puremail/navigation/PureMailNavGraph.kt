@@ -4,9 +4,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -25,6 +27,9 @@ import top.xihale.puremail.feature.compose.ComposeMode
 import top.xihale.puremail.feature.compose.ComposeScreen
 import top.xihale.puremail.feature.inbox.MailboxScreen
 import top.xihale.puremail.feature.onboarding.OnboardingScreen
+import top.xihale.puremail.feature.onboarding.PermissionSetupScreen
+import top.xihale.puremail.feature.settings.BackupImportDialogs
+import top.xihale.puremail.feature.settings.rememberBackupImportController
 import top.xihale.puremail.feature.search.SearchScreen
 import top.xihale.puremail.feature.settings.AboutSettingsScreen
 import top.xihale.puremail.feature.settings.AccessibilitySettingsScreen
@@ -51,6 +56,11 @@ import top.xihale.puremail.feature.thread.ThreadScreen
 sealed interface Route {
     @Serializable
     data object Onboarding : Route
+
+    @Serializable
+    data class PermissionSetup(
+        val fromSettings: Boolean = false,
+    ) : Route
 
     @Serializable
     data class AddAccount(
@@ -134,9 +144,7 @@ sealed interface Route {
     data object SettingsAccessibility : Route
 
     @Serializable
-    data class SettingsBackup(
-        val fromOnboarding: Boolean = false,
-    ) : Route
+    data object SettingsBackup : Route
 
     @Serializable
     data object SettingsSecurity : Route
@@ -183,13 +191,41 @@ fun PureMailRouteContent(
     ) {
         when (route) {
             Route.Onboarding -> {
+                val accounts by mailRepository.accounts.collectAsStateWithLifecycle()
+                val snackbarHostState = remember { SnackbarHostState() }
+                val importController = rememberBackupImportController(
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    secretStore = secretStore,
+                    snackbarHostState = snackbarHostState,
+                    onRestoreCompletedWithAccounts = onResetToRoot,
+                )
                 OnboardingScreen(
                     onSelectProvider = { provider ->
                         onNavigate(Route.AddAccount(provider.name))
                     },
-                    onImportBackup = {
-                        onNavigate(Route.SettingsBackup(fromOnboarding = true))
+                    onImportBackup = { importController.launchPicker() },
+                    isImportingBackup = importController.isBusy,
+                    snackbarHostState = snackbarHostState,
+                )
+                BackupImportDialogs(
+                    controller = importController,
+                    hasExistingAccounts = accounts.isNotEmpty(),
+                    showResultInDialog = true,
+                    onOpenAddAccount = { provider ->
+                        onNavigate(Route.AddAccount(provider.name))
                     },
+                    onContinueToInbox = onResetToRoot,
+                )
+            }
+
+            is Route.PermissionSetup -> {
+                PermissionSetupScreen(
+                    settingsRepository = settingsRepository,
+                    fromSettings = route.fromSettings,
+                    onOpenPushRelay = { onNavigate(Route.SettingsPushRelay) },
+                    onCompleted = onNavigateBack,
+                    onNavigateBack = if (route.fromSettings) onNavigateBack else null,
                 )
             }
 
@@ -405,7 +441,7 @@ fun PureMailRouteContent(
                     onOpenNotifications = { onNavigate(Route.SettingsNotifications) },
                     onOpenPushRelay = { onNavigate(Route.SettingsPushRelay) },
                     onOpenAccessibility = { onNavigate(Route.SettingsAccessibility) },
-                    onOpenBackup = { onNavigate(Route.SettingsBackup()) },
+                    onOpenBackup = { onNavigate(Route.SettingsBackup) },
                     onOpenSecurity = { onNavigate(Route.SettingsSecurity) },
                     onOpenStorage = { onNavigate(Route.SettingsStorage) },
                     onOpenAbout = { onNavigate(Route.SettingsAbout) },
@@ -498,6 +534,7 @@ fun PureMailRouteContent(
                     settingsRepository = settingsRepository,
                     onNavigateBack = onNavigateBack,
                     onOpenPushRelay = { onNavigate(Route.SettingsPushRelay) },
+                    onOpenSetupGuide = { onNavigate(Route.PermissionSetup(fromSettings = true)) },
                     viewModel = settingsViewModel,
                 )
             }
@@ -521,17 +558,15 @@ fun PureMailRouteContent(
                 )
             }
 
-            is Route.SettingsBackup -> {
+            Route.SettingsBackup -> {
                 BackupSettingsScreen(
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
                     secretStore = secretStore,
-                    fromOnboarding = route.fromOnboarding,
                     onNavigateBack = onNavigateBack,
                     onOpenAddAccount = { provider ->
                         onNavigate(Route.AddAccount(provider.name))
                     },
-                    onRestoreCompletedWithAccounts = if (route.fromOnboarding) onResetToRoot else null,
                 )
             }
 

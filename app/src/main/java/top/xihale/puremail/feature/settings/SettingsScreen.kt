@@ -93,8 +93,14 @@ fun SettingsScreen(
     }
     val notificationsSubtitle = when {
         !state.settings.notificationsEnabled -> stringResource(R.string.settings_notifications_off)
+        state.settings.pushRelayEnabled && state.settings.unifiedPushEndpoint.isNotBlank() ->
+            stringResource(R.string.settings_notifications_on_relay)
         state.settings.pushEnabled -> stringResource(R.string.settings_notifications_on_push)
-        else -> stringResource(R.string.settings_notifications_on_periodic)
+        state.settings.backgroundSyncEnabled -> stringResource(
+            R.string.settings_notifications_on_periodic_interval,
+            state.settings.backgroundSyncIntervalMinutes,
+        )
+        else -> stringResource(R.string.settings_notifications_on_manual)
     }
     val authIssuesCount = state.authRequiredAccountIds.size
 

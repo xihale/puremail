@@ -23,11 +23,14 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.feature.compose.ComposeInitialParams
 import top.xihale.puremail.feature.compose.ComposeMode
+import top.xihale.puremail.feature.onboarding.PermissionSetupScreen
 import top.xihale.puremail.navigation.AppLaunchAction
 import top.xihale.puremail.navigation.PureMailRouteContent
 import top.xihale.puremail.navigation.PureMailWindowHost
@@ -97,6 +100,27 @@ class MainActivity : FragmentActivity() {
                         modifier = Modifier
                             .fillMaxSize()
                             .background(MaterialTheme.colorScheme.surface),
+                    )
+                    return@PureMailWindowHost
+                }
+
+                val setupGuideCompletedFlow = remember {
+                    container.settingsRepository.settings
+                        .map { it.setupGuideCompleted }
+                        .distinctUntilChanged()
+                }
+                val setupGuideCompleted by setupGuideCompletedFlow.collectAsStateWithLifecycle(
+                    initialValue = container.settingsRepository.settings.value.setupGuideCompleted,
+                )
+
+                if (!setupGuideCompleted) {
+                    PermissionSetupScreen(
+                        settingsRepository = container.settingsRepository,
+                        fromSettings = false,
+                        onOpenPushRelay = { openRoute(Route.SettingsPushRelay) },
+                        onCompleted = {
+                            container.reconcileBackgroundSync(container.settingsRepository.settings.value)
+                        },
                     )
                     return@PureMailWindowHost
                 }

@@ -137,6 +137,14 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setNotificationsEnabled(enabled) }
     }
 
+    fun setBackgroundSyncEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setBackgroundSyncEnabled(enabled) }
+    }
+
+    fun setBackgroundSyncIntervalMinutes(minutes: Int) {
+        viewModelScope.launch { settingsRepository.setBackgroundSyncIntervalMinutes(minutes) }
+    }
+
     fun setPushEnabled(enabled: Boolean) {
         viewModelScope.launch {
             mailRepository.setInstantPushEnabled(enabled)

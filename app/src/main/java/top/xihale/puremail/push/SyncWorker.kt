@@ -134,7 +134,8 @@ class SyncScheduler(private val context: Context) {
      * - Notifications disabled -> stop FGS, disable IDLE watch, cancel periodic sync.
      * - UnifiedPush / PushRelay active -> stop FGS, disable IDLE watch, 6h safety fallback only.
      * - Instant Push (IMAP IDLE FGS) -> sync PushPreferences, start FGS, enable IDLE watch, cancel periodic sync.
-     * - Polling mode -> stop FGS, disable IDLE watch, 30m battery-friendly periodic sync.
+     * - Polling mode (backgroundSyncEnabled) -> stop FGS, disable IDLE watch, 30m battery-friendly periodic sync.
+     * - Manual only -> stop FGS, disable IDLE watch, cancel periodic sync.
      */
     fun reconcile(
         settings: UserSettings,
@@ -142,17 +143,8 @@ class SyncScheduler(private val context: Context) {
     ) {
         PushAlarmReceiver.cancel(appContext)
 
-        if (!settings.notificationsEnabled) {
-            PushPreferences.setEnabled(appContext, false)
-            PushService.stop(appContext)
-            mailRepository?.setBackgroundWatch(false)
-            cancelPeriodicSync()
-            return
-        }
-
-        val pushRelayActive = settings.pushRelayEnabled && settings.unifiedPushEndpoint.isNotBlank()
-        when {
-            pushRelayActive -> {
+        when (resolveBackgroundDeliveryMode(settings)) {
+            BackgroundDeliveryMode.UNIFIED_PUSH -> {
                 PushPreferences.setEnabled(appContext, false)
                 PushService.stop(appContext)
                 mailRepository?.setBackgroundWatch(false)
@@ -161,7 +153,7 @@ class SyncScheduler(private val context: Context) {
                     forceUpdate = true,
                 )
             }
-            settings.pushEnabled -> {
+            BackgroundDeliveryMode.INSTANT_PUSH -> {
                 PushPreferences.setEnabled(appContext, true)
                 try {
                     PushService.start(appContext)
@@ -171,14 +163,26 @@ class SyncScheduler(private val context: Context) {
                 mailRepository?.setBackgroundWatch(true)
                 cancelPeriodicSync()
             }
-            else -> {
+            BackgroundDeliveryMode.PERIODIC_POLL -> {
                 PushPreferences.setEnabled(appContext, false)
                 PushService.stop(appContext)
                 mailRepository?.setBackgroundWatch(false)
-                schedulePeriodicSync(
-                    intervalMinutes = DEFAULT_POLLING_INTERVAL_MINUTES,
-                    forceUpdate = true,
-                )
+                val intervalMinutes = settings.backgroundSyncIntervalMinutes.coerceIn(1, 60).toLong()
+                if (intervalMinutes < WORK_MANAGER_MIN_INTERVAL_MINUTES) {
+                    cancelPeriodicSync()
+                    PushAlarmReceiver.schedule(appContext, intervalMinutes)
+                } else {
+                    schedulePeriodicSync(
+                        intervalMinutes = intervalMinutes,
+                        forceUpdate = true,
+                    )
+                }
+            }
+            BackgroundDeliveryMode.OFF -> {
+                PushPreferences.setEnabled(appContext, false)
+                PushService.stop(appContext)
+                mailRepository?.setBackgroundWatch(false)
+                cancelPeriodicSync()
             }
         }
     }
@@ -235,6 +239,7 @@ class SyncScheduler(private val context: Context) {
     }
 
     companion object {
+        const val WORK_MANAGER_MIN_INTERVAL_MINUTES = 15L
         const val DEFAULT_POLLING_INTERVAL_MINUTES = 30L
         const val PUSH_RELAY_FALLBACK_INTERVAL_MINUTES = 360L
 

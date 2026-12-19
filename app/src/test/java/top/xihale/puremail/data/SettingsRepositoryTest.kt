@@ -1,6 +1,8 @@
 package top.xihale.puremail.data
 
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.ui.components.SyncBatteryWarning
+import top.xihale.puremail.ui.components.SyncIntervalOptions
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -65,5 +67,59 @@ class SettingsRepositoryTest {
         repo.setReduceMotion(true)
         repo.resetAll()
         assertEquals(UserSettings(), repo.settings.value)
+    }
+
+    @Test
+    fun `setup guide choices persist notification, background sync, and completion state`() = runTest {
+        val repo = InMemorySettingsRepository()
+        assertFalse(repo.settings.value.setupGuideCompleted)
+        assertTrue(repo.settings.value.backgroundSyncEnabled)
+
+        repo.applySetupGuideChoices(
+            notificationsEnabled = true,
+            backgroundSyncEnabled = false,
+            pushEnabled = false,
+        )
+        val afterUnifiedPush = repo.settings.value
+        assertTrue(afterUnifiedPush.setupGuideCompleted)
+        assertTrue(afterUnifiedPush.notificationsEnabled)
+        assertFalse(afterUnifiedPush.backgroundSyncEnabled)
+        assertFalse(afterUnifiedPush.pushEnabled)
+
+        repo.setBackgroundSyncEnabled(true)
+        assertTrue(repo.settings.value.backgroundSyncEnabled)
+
+        repo.setSetupGuideCompleted(false)
+        assertFalse(repo.settings.value.setupGuideCompleted)
+    }
+
+    @Test
+    fun `background sync interval clamps minimum 1 minute and reports battery warnings`() = runTest {
+        val repo = InMemorySettingsRepository()
+        assertEquals(30, repo.settings.value.backgroundSyncIntervalMinutes)
+
+        repo.setBackgroundSyncIntervalMinutes(0)
+        assertEquals(1, repo.settings.value.backgroundSyncIntervalMinutes)
+
+        repo.setBackgroundSyncIntervalMinutes(120)
+        assertEquals(60, repo.settings.value.backgroundSyncIntervalMinutes)
+
+        repo.applySetupGuideChoices(
+            notificationsEnabled = true,
+            backgroundSyncEnabled = true,
+            pushEnabled = false,
+            backgroundSyncIntervalMinutes = 1,
+        )
+        assertEquals(1, repo.settings.value.backgroundSyncIntervalMinutes)
+
+        assertEquals(1, SyncIntervalOptions.MIN_MINUTES)
+        assertEquals(0, SyncIntervalOptions.indexOfMinutes(1))
+        assertEquals(6, SyncIntervalOptions.indexOfMinutes(30))
+        assertEquals(8, SyncIntervalOptions.indexOfMinutes(60))
+        assertEquals(SyncBatteryWarning.HIGH, SyncIntervalOptions.batteryWarningLevel(1))
+        assertEquals(SyncBatteryWarning.HIGH, SyncIntervalOptions.batteryWarningLevel(5))
+        assertEquals(SyncBatteryWarning.MODERATE, SyncIntervalOptions.batteryWarningLevel(10))
+        assertEquals(SyncBatteryWarning.NONE, SyncIntervalOptions.batteryWarningLevel(15))
+        assertEquals(SyncBatteryWarning.NONE, SyncIntervalOptions.batteryWarningLevel(60))
     }
 }

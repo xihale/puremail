@@ -343,6 +343,8 @@ class BackupManager(
                         silencedAccountIds = remappedSilenced,
                         accountOrder = remappedOrder,
                         filterCriteria = archive.settings.filterCriteria.copy(accountIds = emptyList()),
+                        // Device-local permission/setup state must never be overwritten by a backup.
+                        setupGuideCompleted = current.setupGuideCompleted,
                     )
                 }
                 ConflictPolicy.MERGE -> {
@@ -355,6 +357,23 @@ class BackupManager(
                         silencedAccountIds = current.silencedAccountIds + remappedSilenced,
                         accountOrder = mergedOrder,
                         filterCriteria = current.filterCriteria,
+                        // Device-local permission/setup choices made on this device take precedence.
+                        setupGuideCompleted = current.setupGuideCompleted,
+                        notificationsEnabled = if (current.setupGuideCompleted) {
+                            current.notificationsEnabled
+                        } else {
+                            archive.settings.notificationsEnabled
+                        },
+                        backgroundSyncEnabled = if (current.setupGuideCompleted) {
+                            current.backgroundSyncEnabled
+                        } else {
+                            archive.settings.backgroundSyncEnabled
+                        },
+                        backgroundSyncIntervalMinutes = if (current.setupGuideCompleted) {
+                            current.backgroundSyncIntervalMinutes
+                        } else {
+                            archive.settings.backgroundSyncIntervalMinutes
+                        },
                     )
                 }
                 ConflictPolicy.SKIP -> {

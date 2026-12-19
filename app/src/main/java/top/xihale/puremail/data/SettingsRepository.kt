@@ -103,7 +103,10 @@ data class UserSettings(
     val accountNames: Map<String, String> = emptyMap(),
     val identities: Map<String, List<AccountIdentity>> = emptyMap(),
     val notificationsEnabled: Boolean = true,
+    val backgroundSyncEnabled: Boolean = true,
+    val backgroundSyncIntervalMinutes: Int = 30,
     val pushEnabled: Boolean = false,
+    val setupGuideCompleted: Boolean = false,
     val silencedAccountIds: Set<String> = emptySet(),
     val notificationCategories: Set<Category> = setOf(Category.PRIMARY, Category.TRANSACTIONS),
     val categoriesEnabled: Boolean = true,
@@ -184,7 +187,27 @@ interface SettingsRepository {
     }
 
     suspend fun setNotificationsEnabled(enabled: Boolean) = update { it.copy(notificationsEnabled = enabled) }
+    suspend fun setBackgroundSyncEnabled(enabled: Boolean) = update { it.copy(backgroundSyncEnabled = enabled) }
+    suspend fun setBackgroundSyncIntervalMinutes(minutes: Int) = update {
+        it.copy(backgroundSyncIntervalMinutes = minutes.coerceIn(1, 60))
+    }
     suspend fun setPushEnabled(enabled: Boolean) = update { it.copy(pushEnabled = enabled) }
+    suspend fun setSetupGuideCompleted(completed: Boolean) = update { it.copy(setupGuideCompleted = completed) }
+    suspend fun applySetupGuideChoices(
+        notificationsEnabled: Boolean,
+        backgroundSyncEnabled: Boolean,
+        pushEnabled: Boolean,
+        backgroundSyncIntervalMinutes: Int? = null,
+    ) = update {
+        it.copy(
+            notificationsEnabled = notificationsEnabled,
+            backgroundSyncEnabled = backgroundSyncEnabled,
+            pushEnabled = pushEnabled,
+            backgroundSyncIntervalMinutes = backgroundSyncIntervalMinutes?.coerceIn(1, 60)
+                ?: it.backgroundSyncIntervalMinutes,
+            setupGuideCompleted = true,
+        )
+    }
 
     suspend fun setAccountSilenced(accountId: String, silenced: Boolean) = update { current ->
         val updated = current.silencedAccountIds.toMutableSet()

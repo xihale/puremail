@@ -16,11 +16,16 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,6 +59,8 @@ import top.xihale.puremail.ui.motion.PureMailMotion
 fun OnboardingScreen(
     onSelectProvider: (EmailProvider) -> Unit,
     onImportBackup: () -> Unit = {},
+    isImportingBackup: Boolean = false,
+    snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
     modifier: Modifier = Modifier,
 ) {
     val isLandscape = isLandscapeOrientation()
@@ -62,6 +69,7 @@ fun OnboardingScreen(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = scheme.surface,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         contentWindowInsets = WindowInsets(0),
     ) { innerPadding ->
         if (isLandscape) {
@@ -95,6 +103,7 @@ fun OnboardingScreen(
                     OnboardingActions(
                         onAddAccount = { onSelectProvider(EmailProvider.GOOGLE) },
                         onImportBackup = onImportBackup,
+                        isImportingBackup = isImportingBackup,
                     )
                 }
             }
@@ -117,6 +126,7 @@ fun OnboardingScreen(
                 OnboardingActions(
                     onAddAccount = { onSelectProvider(EmailProvider.GOOGLE) },
                     onImportBackup = onImportBackup,
+                    isImportingBackup = isImportingBackup,
                     modifier = Modifier.padding(bottom = 24.dp),
                 )
             }
@@ -188,6 +198,7 @@ private fun HeroMarkAndCopy(compact: Boolean) {
 private fun OnboardingActions(
     onAddAccount: () -> Unit,
     onImportBackup: () -> Unit,
+    isImportingBackup: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -224,10 +235,19 @@ private fun OnboardingActions(
 
         TextButton(
             onClick = onImportBackup,
+            enabled = !isImportingBackup,
             shape = CircleShape,
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             modifier = Modifier.height(42.dp),
         ) {
+            if (isImportingBackup) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = scheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+            }
             Text(
                 text = stringResource(R.string.onboarding_import_backup),
                 style = MaterialTheme.typography.labelLarge.copy(

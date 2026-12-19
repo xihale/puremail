@@ -38,6 +38,14 @@ import top.xihale.puremail.ui.icons.Schedule
 import top.xihale.puremail.ui.icons.SwipeLeft
 import top.xihale.puremail.ui.icons.SwipeRight
 import top.xihale.puremail.ui.icons.Sync
+import top.xihale.puremail.ui.icons.Tune
+import top.xihale.puremail.push.isIgnoringBatteryOptimizations
+import top.xihale.puremail.push.requestIgnoreBatteryOptimizations
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import top.xihale.puremail.ui.components.SyncIntervalSlider
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -429,15 +437,34 @@ fun NotificationsSettingsScreen(
     settingsRepository: SettingsRepository,
     onNavigateBack: () -> Unit,
     onOpenPushRelay: () -> Unit = {},
+    onOpenSetupGuide: () -> Unit = {},
     modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = viewModel(
         factory = SettingsViewModel.factory(mailRepository, settingsRepository),
     ),
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val settings = state.settings
     var pickingQuietStart by remember { mutableStateOf(false) }
     var pickingQuietEnd by remember { mutableStateOf(false) }
+    var batteryIgnored by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
+    val relayActive = settings.pushRelayEnabled && settings.unifiedPushEndpoint.isNotBlank()
+    val showIntervalSlider = settings.notificationsEnabled && settings.backgroundSyncEnabled && !settings.pushEnabled && !relayActive
+    var sliderMinutes by remember(settings.backgroundSyncIntervalMinutes) {
+        mutableStateOf(settings.backgroundSyncIntervalMinutes)
+    }
+
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                batteryIgnored = isIgnoringBatteryOptimizations(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     if (pickingQuietStart) {
         HourPickerDialog(
@@ -488,10 +515,11 @@ fun NotificationsSettingsScreen(
 
             SectionHeader(stringResource(R.string.settings_notifications_section_delivery))
             SectionCard(
-                itemCount = 3,
+                itemCount = if (showIntervalSlider) 6 else 5,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
-                when (index) {
+                val adjustedIndex = if (!showIntervalSlider && index >= 2) index + 1 else index
+                when (adjustedIndex) {
                     0 -> SectionSwitchItem(
                         title = stringResource(R.string.settings_notifications_enable_title),
                         subtitle = stringResource(R.string.settings_notifications_enable_subtitle),
@@ -500,14 +528,49 @@ fun NotificationsSettingsScreen(
                         onCheckedChange = viewModel::setNotificationsEnabled,
                     )
                     1 -> SectionSwitchItem(
+                        title = stringResource(R.string.settings_notifications_bg_sync_title),
+                        subtitle = if (relayActive) {
+                            stringResource(R.string.settings_notifications_bg_sync_subtitle_relay)
+                        } else if (!batteryIgnored && settings.backgroundSyncEnabled && settings.notificationsEnabled) {
+                            stringResource(R.string.settings_notifications_bg_sync_subtitle_battery)
+                        } else {
+                            stringResource(R.string.settings_notifications_bg_sync_subtitle)
+                        },
+                        icon = Icons.Rounded.Schedule,
+                        checked = settings.backgroundSyncEnabled,
+                        onCheckedChange = { checked ->
+                            viewModel.setBackgroundSyncEnabled(checked)
+                            if (checked && !batteryIgnored) {
+                                requestIgnoreBatteryOptimizations(context)
+                            }
+                        },
+                        enabled = settings.notificationsEnabled && !settings.pushEnabled && !relayActive,
+                    )
+                    2 -> SyncIntervalSlider(
+                        selectedMinutes = sliderMinutes,
+                        onMinutesChange = { sliderMinutes = it },
+                        onMinutesChangeFinished = {
+                            viewModel.setBackgroundSyncIntervalMinutes(sliderMinutes)
+                        },
+                        modifier = Modifier.padding(
+                            horizontal = OpenMailboxSpacing.lg,
+                            vertical = OpenMailboxSpacing.md,
+                        ),
+                    )
+                    3 -> SectionSwitchItem(
                         title = stringResource(R.string.settings_notifications_push_title),
                         subtitle = stringResource(R.string.settings_notifications_push_subtitle),
                         icon = Icons.Rounded.Sync,
                         checked = settings.pushEnabled,
-                        onCheckedChange = viewModel::setPushEnabled,
-                        enabled = settings.notificationsEnabled,
+                        onCheckedChange = { checked ->
+                            viewModel.setPushEnabled(checked)
+                            if (checked && !batteryIgnored) {
+                                requestIgnoreBatteryOptimizations(context)
+                            }
+                        },
+                        enabled = settings.notificationsEnabled && !relayActive,
                     )
-                    else -> SectionItem(
+                    4 -> SectionItem(
                         title = stringResource(R.string.settings_notifications_relay_title),
                         subtitle = if (settings.pushRelayEnabled && settings.pushRelayUrl.isNotBlank()) {
                             stringResource(R.string.settings_notifications_relay_subtitle_on, settings.pushRelayUrl)
@@ -516,6 +579,12 @@ fun NotificationsSettingsScreen(
                         },
                         icon = Icons.Rounded.CloudSync,
                         onClick = onOpenPushRelay,
+                    )
+                    else -> SectionItem(
+                        title = stringResource(R.string.settings_notifications_setup_guide_title),
+                        subtitle = stringResource(R.string.settings_notifications_setup_guide_subtitle),
+                        icon = Icons.Rounded.Tune,
+                        onClick = onOpenSetupGuide,
                     )
                 }
             }

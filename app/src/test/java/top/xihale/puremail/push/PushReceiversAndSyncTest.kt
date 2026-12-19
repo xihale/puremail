@@ -7,6 +7,7 @@ import org.junit.Test
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.NewMessage
+import top.xihale.puremail.data.UserSettings
 
 class PushReceiversAndSyncTest {
 
@@ -141,5 +142,51 @@ class PushReceiversAndSyncTest {
         // Acknowledge after notification succeeds
         queue.acknowledge(setOf("email-1", "email-2"))
         assertTrue(queue.snapshot().isEmpty())
+    }
+
+    @Test
+    fun resolveBackgroundDeliveryMode_respectsNotificationsRelayPushAndAutoRefresh() {
+        assertEquals(
+            BackgroundDeliveryMode.OFF,
+            resolveBackgroundDeliveryMode(UserSettings(notificationsEnabled = false, backgroundSyncEnabled = true)),
+        )
+        assertEquals(
+            BackgroundDeliveryMode.OFF,
+            resolveBackgroundDeliveryMode(UserSettings(notificationsEnabled = true, backgroundSyncEnabled = false)),
+        )
+        assertEquals(
+            BackgroundDeliveryMode.PERIODIC_POLL,
+            resolveBackgroundDeliveryMode(UserSettings(notificationsEnabled = true, backgroundSyncEnabled = true)),
+        )
+        assertEquals(
+            BackgroundDeliveryMode.INSTANT_PUSH,
+            resolveBackgroundDeliveryMode(
+                UserSettings(notificationsEnabled = true, backgroundSyncEnabled = true, pushEnabled = true),
+            ),
+        )
+        assertEquals(
+            BackgroundDeliveryMode.UNIFIED_PUSH,
+            resolveBackgroundDeliveryMode(
+                UserSettings(
+                    notificationsEnabled = true,
+                    backgroundSyncEnabled = false,
+                    pushEnabled = true,
+                    pushRelayEnabled = true,
+                    unifiedPushEndpoint = "https://ntfy.sh/up_test",
+                ),
+            ),
+        )
+        // Without a registered endpoint, relay falls back to backgroundSync / manual setting
+        assertEquals(
+            BackgroundDeliveryMode.OFF,
+            resolveBackgroundDeliveryMode(
+                UserSettings(
+                    notificationsEnabled = true,
+                    backgroundSyncEnabled = false,
+                    pushRelayEnabled = true,
+                    unifiedPushEndpoint = "",
+                ),
+            ),
+        )
     }
 }

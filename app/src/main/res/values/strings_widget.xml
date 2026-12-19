@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="widget_inbox_label">PureMail Inbox</string>
-    <string name="widget_inbox_description">Glance at unread mail, open recent threads, or compose in one tap.</string>
+    <string name="widget_inbox_description">Recent &amp; unread mail</string>
     <string name="widget_inbox_title">Inbox</string>
     <string name="widget_unread_count_badge">%1$d unread</string>
     <string name="widget_unread_zero">All caught up</string>
