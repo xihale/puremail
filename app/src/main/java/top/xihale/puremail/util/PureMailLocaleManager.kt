@@ -26,7 +26,7 @@ object PureMailLocaleManager {
         sdkInt >= Build.VERSION_CODES.TIRAMISU
 
     fun getCurrentLanguage(context: Context): AppLanguage {
-        if (!isSupported()) return AppLanguage.SYSTEM
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return AppLanguage.SYSTEM
         val localeManager = context.getSystemService(LocaleManager::class.java)
             ?: return AppLanguage.SYSTEM
         val locales = localeManager.applicationLocales
@@ -36,7 +36,7 @@ object PureMailLocaleManager {
     }
 
     fun setLanguage(context: Context, language: AppLanguage) {
-        if (!isSupported()) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val localeManager = context.getSystemService(LocaleManager::class.java) ?: return
         localeManager.applicationLocales = if (language.languageTag == null) {
             LocaleList.getEmptyLocaleList()

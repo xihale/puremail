@@ -142,7 +142,8 @@ tasks.matching { task ->
 
 kotlin {
     compilerOptions {
-        freeCompilerArgs.add("-Xbackend-threads=0")
+        // Avoid excessive GC/thread contention from -Xbackend-threads=0 on high-core hosts.
+        freeCompilerArgs.add("-Xbackend-threads=4")
     }
 }
 
@@ -170,7 +171,7 @@ dependencies {
     implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.compose.animation)
     implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.material.icons.extended)
+    implementation(libs.androidx.compose.material.icons.core)
 
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.datastore.preferences)

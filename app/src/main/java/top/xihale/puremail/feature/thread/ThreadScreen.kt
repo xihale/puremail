@@ -37,28 +37,28 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.Article
-import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
-import androidx.compose.material.icons.automirrored.outlined.Forward
-import androidx.compose.material.icons.automirrored.outlined.Label
-import androidx.compose.material.icons.automirrored.outlined.Reply
-import androidx.compose.material.icons.automirrored.outlined.ReplyAll
+import top.xihale.puremail.ui.icons.Article
+import top.xihale.puremail.ui.icons.DriveFileMove
+import top.xihale.puremail.ui.icons.Forward
+import top.xihale.puremail.ui.icons.Label
+import top.xihale.puremail.ui.icons.Reply
+import top.xihale.puremail.ui.icons.ReplyAll
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.Alarm
-import androidx.compose.material.icons.outlined.Archive
-import androidx.compose.material.icons.outlined.AttachFile
-import androidx.compose.material.icons.outlined.Code
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.HideImage
+import top.xihale.puremail.ui.icons.Alarm
+import top.xihale.puremail.ui.icons.Archive
+import top.xihale.puremail.ui.icons.AttachFile
+import top.xihale.puremail.ui.icons.Code
+import top.xihale.puremail.ui.icons.DeleteOutline
+import top.xihale.puremail.ui.icons.ExpandMore
+import top.xihale.puremail.ui.icons.HideImage
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.MarkEmailUnread
+import top.xihale.puremail.ui.icons.MarkEmailUnread
 import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.StarOutline
-import androidx.compose.material.icons.outlined.Unsubscribe
-import androidx.compose.material.icons.outlined.Web
+import top.xihale.puremail.ui.icons.StarOutline
+import top.xihale.puremail.ui.icons.Unsubscribe
+import top.xihale.puremail.ui.icons.Web
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.ContentCopy
+import top.xihale.puremail.ui.icons.ContentCopy
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -638,7 +638,7 @@ private fun MessageCard(
         html.isNullOrBlank() || HtmlComplexityClassifier.canRenderNatively(html)
     }
     val isWebViewEmail = !html.isNullOrBlank() && !canRenderNatively
-    val hasPlainTextOption = isWebViewEmail && !body?.text.isNullOrBlank()
+    val hasPlainTextOption = isWebViewEmail && !body.text.isNullOrBlank()
     val hasRenderModeOption = isWebViewEmail
     val hasViewMenuOptions = hasPlainTextOption || hasRenderModeOption
 

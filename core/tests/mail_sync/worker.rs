@@ -149,7 +149,7 @@ async fn smtp_send_marks_sent_before_append_so_retries_do_not_duplicate() {
         },
     )
     .await;
-    assert_eq!(second.unwrap(), true);
+    assert!(second.unwrap());
     assert_eq!(smtp_calls.load(Ordering::SeqCst), 1);
     assert_eq!(append_calls.load(Ordering::SeqCst), 2);
 }

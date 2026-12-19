@@ -1614,10 +1614,11 @@ pub(crate) fn find_cached_contained_file(directory: &Path, subdir: &str) -> Opti
     let entries = std::fs::read_dir(&canonical_parent).ok()?;
     for entry in entries.flatten() {
         let path = entry.path();
-        if let Ok(meta) = std::fs::symlink_metadata(&path) {
-            if meta.file_type().is_file() && meta.len() > 0 {
-                return Some(path.to_string_lossy().into_owned());
-            }
+        if let Ok(meta) = std::fs::symlink_metadata(&path)
+            && meta.file_type().is_file()
+            && meta.len() > 0
+        {
+            return Some(path.to_string_lossy().into_owned());
         }
     }
     None

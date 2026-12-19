@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- UniFFI 0.31 guards java.lang.ref.Cleaner with Class.forName() and falls back to UniffiJnaCleaner. -->
+    <issue id="NewApi">
+        <ignore path="src/main/java/uniffi/mail_ffi/mail_ffi.kt" />
+    </issue>
+</lint>

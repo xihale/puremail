@@ -31,10 +31,10 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.ErrorOutline
+import top.xihale.puremail.ui.icons.OpenInNew
+import top.xihale.puremail.ui.icons.Description
+import top.xihale.puremail.ui.icons.Download
+import top.xihale.puremail.ui.icons.ErrorOutline
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -505,7 +505,7 @@ fun AttachmentPreviewScreen(
                                                     .padding(OpenMailboxSpacing.lg),
                                             ) {
                                                 Text(
-                                                    text = screenState.textPreview!!,
+                                                    text = screenState.textPreview,
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     color = MaterialTheme.colorScheme.onSurface,
                                                 )

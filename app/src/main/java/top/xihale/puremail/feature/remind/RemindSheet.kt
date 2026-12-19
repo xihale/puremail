@@ -13,11 +13,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AlarmOff
-import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.Schedule
-import androidx.compose.material.icons.outlined.WbSunny
-import androidx.compose.material.icons.outlined.Weekend
+import top.xihale.puremail.ui.icons.AlarmOff
+import top.xihale.puremail.ui.icons.CalendarMonth
+import top.xihale.puremail.ui.icons.Schedule
+import top.xihale.puremail.ui.icons.WbSunny
+import top.xihale.puremail.ui.icons.Weekend
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
