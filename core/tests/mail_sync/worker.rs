@@ -231,6 +231,10 @@ struct FakeImap {
     fail_search_unseen: bool,
     mailboxes: BTreeMap<String, FakeMailbox>,
     fetched_summary_uids: Vec<u32>,
+    search_since_calls: usize,
+    search_unseen_calls: usize,
+    status_calls: usize,
+    select_calls: usize,
 }
 
 impl FakeImap {
@@ -240,6 +244,10 @@ impl FakeImap {
             fail_search_unseen: false,
             mailboxes: BTreeMap::new(),
             fetched_summary_uids: Vec::new(),
+            search_since_calls: 0,
+            search_unseen_calls: 0,
+            status_calls: 0,
+            select_calls: 0,
         }
     }
 
@@ -277,10 +285,12 @@ fn parse_uid_set(set: &str) -> HashSet<u32> {
 
 impl MailboxSyncClient for FakeImap {
     async fn status(&mut self, remote_name: &str) -> Result<(MailboxStatus, bool)> {
+        self.status_calls += 1;
         Ok((self.status_of(remote_name), self.condstore))
     }
 
     async fn select(&mut self, remote_name: &str) -> Result<MailboxStatus> {
+        self.select_calls += 1;
         Ok(self.status_of(remote_name))
     }
 
@@ -294,6 +304,7 @@ impl MailboxSyncClient for FakeImap {
     }
 
     async fn search_since(&mut self, remote_name: &str, since_millis: i64) -> Result<Vec<u32>> {
+        self.search_since_calls += 1;
         let mb = &self.mailboxes[remote_name];
         Ok(mb
             .messages
@@ -304,6 +315,7 @@ impl MailboxSyncClient for FakeImap {
     }
 
     async fn search_unseen(&mut self, remote_name: &str) -> Result<Vec<u32>> {
+        self.search_unseen_calls += 1;
         if self.fail_search_unseen {
             return Err(Error::Server("SEARCH failed".into()));
         }
@@ -488,6 +500,12 @@ async fn e2e_deleted_unseen_message_produces_zero_banner_and_zero_unread() {
     assert_eq!(after.unread_count, 0);
     assert_eq!(after.remote_unfetched_unread, 0);
     assert!(store.local_uids(inbox.id).unwrap().is_empty());
+    assert_eq!(store.ignored_uids(inbox.id).unwrap(), vec![1]);
+
+    // Subsequent forced refresh MUST NOT re-fetch the ignored deleted UID.
+    imap.fetched_summary_uids.clear();
+    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(imap.fetched_summary_uids.is_empty());
 }
 
 #[tokio::test]
@@ -689,4 +707,168 @@ async fn e2e_uidvalidity_reset_clears_ignored_uids_and_rebuilds() {
     assert!(store.ignored_uids(inbox.id).unwrap().is_empty());
     assert_eq!(store.local_uids(inbox.id).unwrap(), vec![1]);
     assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 1);
+}
+
+#[tokio::test]
+async fn e2e_inbox_with_local_mail_defers_raw_unseen_when_synced_at_is_cleared() {
+    let (store, events, inbox, _) = setup_fake_sync();
+    let now = now_millis();
+    let mut imap = FakeImap::new();
+    let mut mb = FakeMailbox {
+        uid_validity: 1,
+        uid_next: 201,
+        ..Default::default()
+    };
+    mb.messages.insert(
+        100,
+        FakeMsg {
+            uid: 100,
+            message_id: "dup@x",
+            received_at: now - 60 * ONE_DAY_MS,
+            flags: mail_model::Flags::default(),
+        },
+    );
+    mb.messages.insert(
+        200,
+        FakeMsg {
+            uid: 200,
+            message_id: "dup@x",
+            received_at: now - ONE_DAY_MS,
+            flags: mail_model::Flags {
+                seen: true,
+                ..Default::default()
+            },
+        },
+    );
+    imap.mailboxes.insert("INBOX".into(), mb);
+
+    // Initial sync resolves duplicate unseen UID 100 -> unread_count = 0.
+    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 0);
+
+    // Simulate DrainOperations/LoadOlder clearing synced_at and having a pending op:
+    // sync MUST NOT clobber unread_count back to raw server status.unseen (1).
+    let mut st = store.mailbox_sync_state(inbox.id).unwrap();
+    st.synced_at = None;
+    store.save_mailbox_sync_state(inbox.id, &st).unwrap();
+    store
+        .enqueue_operation("alice", "set_keywords", "{}", &[], 0)
+        .unwrap();
+
+    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 0);
+}
+
+#[tokio::test]
+async fn e2e_deleting_unrelated_email_does_not_refetch_other_duplicate_uids() {
+    let (store, events, inbox, _) = setup_fake_sync();
+    let now = now_millis();
+    let mut imap = FakeImap::new();
+    let mut mb = FakeMailbox {
+        uid_validity: 1,
+        uid_next: 301,
+        ..Default::default()
+    };
+    mb.messages.insert(
+        100,
+        FakeMsg {
+            uid: 100,
+            message_id: "dup@x",
+            received_at: now - 60 * ONE_DAY_MS,
+            flags: mail_model::Flags::default(),
+        },
+    );
+    mb.messages.insert(
+        200,
+        FakeMsg {
+            uid: 200,
+            message_id: "dup@x",
+            received_at: now - ONE_DAY_MS,
+            flags: mail_model::Flags {
+                seen: true,
+                ..Default::default()
+            },
+        },
+    );
+    mb.messages.insert(
+        300,
+        FakeMsg {
+            uid: 300,
+            message_id: "other@x",
+            received_at: now - ONE_DAY_MS,
+            flags: mail_model::Flags {
+                seen: true,
+                ..Default::default()
+            },
+        },
+    );
+    imap.mailboxes.insert("INBOX".into(), mb);
+
+    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert_eq!(store.ignored_uids(inbox.id).unwrap(), vec![100]);
+    assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 0);
+
+    // Deleting unrelated UID 300 MUST NOT clear or re-fetch duplicate UID 100.
+    imap.fetched_summary_uids.clear();
+    imap.mailboxes.get_mut("INBOX").unwrap().messages.remove(&300);
+    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert_eq!(store.ignored_uids(inbox.id).unwrap(), vec![100]);
+    assert!(imap.fetched_summary_uids.is_empty());
+    assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 0);
+}
+
+#[tokio::test]
+async fn e2e_paged_sync_reuses_scan_without_rescanning_mailbox() {
+    let (store, events, inbox, _) = setup_fake_sync();
+    let now = now_millis();
+    let mut imap = FakeImap::new();
+    let mut mb = FakeMailbox {
+        uid_validity: 1,
+        uid_next: 70,
+        ..Default::default()
+    };
+    for uid in 1..=65u32 {
+        let mid: &'static str = Box::leak(format!("m{uid}@x").into_boxed_str());
+        mb.messages.insert(
+            uid,
+            FakeMsg {
+                uid,
+                message_id: mid,
+                received_at: now - ONE_DAY_MS + uid as i64 * 1000,
+                flags: mail_model::Flags {
+                    seen: uid != 1,
+                    ..Default::default()
+                },
+            },
+        );
+    }
+    imap.mailboxes.insert("INBOX".into(), mb);
+
+    let pending = sync_mailbox_step_with(
+        &mut imap,
+        &store,
+        &events,
+        "alice",
+        &inbox,
+        true,
+        Some(FETCH_BATCH_SIZE),
+    )
+    .await
+    .unwrap()
+    .expect("65 messages should leave a pending second pass");
+    assert_eq!(pending.remaining_uids.len(), 15);
+    assert_eq!(imap.status_calls, 1);
+    assert_eq!(imap.select_calls, 1);
+    assert_eq!(imap.search_since_calls, 1);
+    assert_eq!(imap.search_unseen_calls, 1);
+
+    finish_mailbox_sync_with(&mut imap, &store, &events, "alice", &inbox, pending)
+        .await
+        .unwrap();
+    // Pass 2 must NOT re-run status/select/search_since/search_unseen.
+    assert_eq!(imap.status_calls, 1);
+    assert_eq!(imap.select_calls, 1);
+    assert_eq!(imap.search_since_calls, 1);
+    assert_eq!(imap.search_unseen_calls, 1);
+    assert_eq!(store.local_uid_count(inbox.id).unwrap(), 65);
 }

@@ -365,12 +365,37 @@ impl Worker {
         if !self.has_secret() {
             return;
         }
+        struct SyncStatusGuard {
+            events: Events,
+            account_id: String,
+            last_synced_at: Option<i64>,
+            finished: bool,
+        }
+        impl Drop for SyncStatusGuard {
+            fn drop(&mut self) {
+                if !self.finished {
+                    self.events.emit(CoreEvent::SyncState {
+                        account_id: std::mem::take(&mut self.account_id),
+                        status: SyncStatus::Idle {
+                            last_synced_at: self.last_synced_at,
+                        },
+                    });
+                }
+            }
+        }
         self.set_status(SyncStatus::Syncing);
+        let mut guard = SyncStatusGuard {
+            events: self.events.clone(),
+            account_id: self.account.id.clone(),
+            last_synced_at: self.synced_at,
+            finished: false,
+        };
         let reused = self.connection.is_some();
         let mut result = self.sync_once(mailbox_ids.clone(), force).await;
         if reused && self.connection.is_none() && matches!(result, Err(Error::Network(_))) {
             result = self.sync_once(mailbox_ids.clone(), force).await;
         }
+        guard.finished = true;
         match result {
             Ok(()) => {
                 self.failed = false;
@@ -394,15 +419,15 @@ impl Worker {
         let mut unfinished = Vec::new();
         let targets = self.targets(mailbox_ids)?;
         for mailbox in &targets {
-            if !self
-                .sync_mailbox(mailbox, force, Some(FETCH_BATCH_SIZE))
+            if let Some(pending) = self
+                .sync_mailbox_step(mailbox, force, Some(FETCH_BATCH_SIZE))
                 .await?
             {
-                unfinished.push(mailbox);
+                unfinished.push((mailbox, pending));
             }
         }
-        for mailbox in unfinished {
-            self.sync_mailbox(mailbox, force, None).await?;
+        for (mailbox, pending) in unfinished {
+            self.finish_mailbox_sync(mailbox, pending).await?;
         }
         for mailbox in &targets {
             if mailbox.role == Some(MailboxRole::Inbox) {
@@ -497,16 +522,27 @@ impl Worker {
         Ok(())
     }
 
-    async fn sync_mailbox(
+    async fn sync_mailbox_step(
         &mut self,
         mailbox: &Mailbox,
         force: bool,
         page: Option<usize>,
-    ) -> Result<bool> {
+    ) -> Result<Option<PendingMailboxSync>> {
         let store = Arc::clone(&self.store);
         let events = self.events.clone();
         let account_id = self.account.id.clone();
-        sync_mailbox_with(self, &store, &events, &account_id, mailbox, force, page).await
+        sync_mailbox_step_with(self, &store, &events, &account_id, mailbox, force, page).await
+    }
+
+    async fn finish_mailbox_sync(
+        &mut self,
+        mailbox: &Mailbox,
+        pending: PendingMailboxSync,
+    ) -> Result<()> {
+        let store = Arc::clone(&self.store);
+        let events = self.events.clone();
+        let account_id = self.account.id.clone();
+        finish_mailbox_sync_with(self, &store, &events, &account_id, mailbox, pending).await
     }
 
 
@@ -1207,6 +1243,58 @@ impl MailboxSyncClient for Worker {
     }
 }
 
+struct PendingMailboxSync {
+    status: MailboxStatus,
+    selected: MailboxStatus,
+    condstore: bool,
+    same_validity: bool,
+    window_start: i64,
+    state: MailboxSyncState,
+    local_uids: HashSet<u32>,
+    server_uids: HashSet<u32>,
+    removed_any: bool,
+    older_flag_updates: Vec<(u32, mail_model::Flags)>,
+    unfetched_unseen: Option<u32>,
+    remaining_uids: Vec<u32>,
+}
+
+async fn fetch_summary_batches_with<C: MailboxSyncClient>(
+    client: &mut C,
+    store: &Store,
+    events: &Events,
+    account_id: &str,
+    mailbox: &Mailbox,
+    uids: &[u32],
+) -> Result<()> {
+    let remote_name = mailbox.remote_name.as_str();
+    for batch in uids.chunks(FETCH_BATCH_SIZE) {
+        let summaries = client.fetch_summaries(remote_name, batch).await?;
+        let mut deleted_uids = Vec::new();
+        let messages: Vec<FetchedMessage> = summaries
+            .into_iter()
+            .filter_map(|summary| {
+                if summary.flags.deleted {
+                    deleted_uids.push(summary.uid);
+                    None
+                } else {
+                    Some(fetched_message(summary))
+                }
+            })
+            .collect();
+        if !deleted_uids.is_empty() {
+            store.ignore_uids(mailbox.id, &deleted_uids, "deleted")?;
+        }
+        let rejected_duplicates =
+            store.insert_messages_tracking_duplicates(account_id, mailbox.id, &messages)?;
+        if messages.len() > rejected_duplicates.len() {
+            events.mailboxes_changed([mailbox.id]);
+        }
+        client.yield_urgent().await;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
 async fn sync_mailbox_with<C: MailboxSyncClient>(
     client: &mut C,
     store: &Store,
@@ -1216,6 +1304,20 @@ async fn sync_mailbox_with<C: MailboxSyncClient>(
     force: bool,
     page: Option<usize>,
 ) -> Result<bool> {
+    Ok(sync_mailbox_step_with(client, store, events, account_id, mailbox, force, page)
+        .await?
+        .is_none())
+}
+
+async fn sync_mailbox_step_with<C: MailboxSyncClient>(
+    client: &mut C,
+    store: &Store,
+    events: &Events,
+    account_id: &str,
+    mailbox: &Mailbox,
+    force: bool,
+    page: Option<usize>,
+) -> Result<Option<PendingMailboxSync>> {
     let remote_name = mailbox.remote_name.as_str();
     let (status, condstore) = client.status(remote_name).await?;
     let state = store.mailbox_sync_state(mailbox.id)?;
@@ -1243,10 +1345,10 @@ async fn sync_mailbox_with<C: MailboxSyncClient>(
         if store.set_mailbox_total_count(mailbox.id, status.messages)? {
             events.mailboxes_changed([mailbox.id]);
         }
-        return Ok(true);
+        return Ok(None);
     }
-    let defer_inbox_unread =
-        mailbox.role == Some(MailboxRole::Inbox) && state.synced_at.is_some();
+    let defer_inbox_unread = mailbox.role == Some(MailboxRole::Inbox)
+        && (state.synced_at.is_some() || local_count > 0);
     let counts_changed = if defer_inbox_unread {
         store.set_mailbox_total_count(mailbox.id, status.messages)?
     } else {
@@ -1319,7 +1421,7 @@ async fn sync_mailbox_with<C: MailboxSyncClient>(
         for uid in &removed {
             local_uids.remove(uid);
         }
-        ignored_uids.clear();
+        ignored_uids = store.ignored_uids(mailbox.id)?.into_iter().collect();
     }
     if let Some(min_uid) = min_since_uid {
         let stale_ignored: Vec<u32> = ignored_uids
@@ -1377,27 +1479,58 @@ async fn sync_mailbox_with<C: MailboxSyncClient>(
             }
         }
     }
-    let unfinished = page.is_some_and(|page| new_uids.len() > page);
-    if let Some(page) = page {
-        new_uids.truncate(page);
+    let remaining_uids = match page {
+        Some(limit) if new_uids.len() > limit => new_uids.split_off(limit),
+        _ => Vec::new(),
+    };
+    fetch_summary_batches_with(client, store, events, account_id, mailbox, &new_uids).await?;
+    let pending = PendingMailboxSync {
+        status,
+        selected,
+        condstore,
+        same_validity,
+        window_start,
+        state,
+        local_uids,
+        server_uids,
+        removed_any: !removed.is_empty(),
+        older_flag_updates,
+        unfetched_unseen,
+        remaining_uids,
+    };
+    if !pending.remaining_uids.is_empty() {
+        return Ok(Some(pending));
     }
-    for batch in new_uids.chunks(FETCH_BATCH_SIZE) {
-        let summaries = client.fetch_summaries(remote_name, batch).await?;
-        let messages: Vec<FetchedMessage> = summaries
-            .into_iter()
-            .filter(|summary| !summary.flags.deleted)
-            .map(fetched_message)
-            .collect();
-        let rejected_duplicates =
-            store.insert_messages_tracking_duplicates(account_id, mailbox.id, &messages)?;
-        if !rejected_duplicates.is_empty() {
-            store.ignore_uids(mailbox.id, &rejected_duplicates, "duplicate")?;
-        }
-        events.mailboxes_changed([mailbox.id]);
-        client.yield_urgent().await;
-    }
-    if unfinished {
-        return Ok(false);
+    finish_mailbox_sync_with(client, store, events, account_id, mailbox, pending).await?;
+    Ok(None)
+}
+
+async fn finish_mailbox_sync_with<C: MailboxSyncClient>(
+    client: &mut C,
+    store: &Store,
+    events: &Events,
+    account_id: &str,
+    mailbox: &Mailbox,
+    pending: PendingMailboxSync,
+) -> Result<()> {
+    let remote_name = mailbox.remote_name.as_str();
+    let PendingMailboxSync {
+        status,
+        selected,
+        condstore,
+        same_validity,
+        window_start,
+        state,
+        local_uids,
+        server_uids,
+        removed_any,
+        older_flag_updates,
+        unfetched_unseen,
+        remaining_uids,
+    } = pending;
+    if !remaining_uids.is_empty() {
+        fetch_summary_batches_with(client, store, events, account_id, mailbox, &remaining_uids)
+            .await?;
     }
 
     let known_uids: Vec<u32> = local_uids.intersection(&server_uids).copied().collect();
@@ -1405,8 +1538,13 @@ async fn sync_mailbox_with<C: MailboxSyncClient>(
     let flag_updates = match changed_since {
         Some(modseq) => client.fetch_flags(remote_name, "1:*", Some(modseq)).await?,
         None if !known_uids.is_empty() => {
-            let set = uid_set(&known_uids);
-            client.fetch_flags(remote_name, &set, None).await?
+            let mut collected = Vec::new();
+            for chunk in known_uids.chunks(UID_CHECK_BATCH_SIZE) {
+                let set = uid_set(chunk);
+                collected.extend(client.fetch_flags(remote_name, &set, None).await?);
+                client.yield_urgent().await;
+            }
+            collected
         }
         None => Vec::new(),
     };
@@ -1415,7 +1553,7 @@ async fn sync_mailbox_with<C: MailboxSyncClient>(
         .map(|update| (update.uid, update.flags))
         .collect();
     updates.extend(older_flag_updates);
-    let mut changed = !removed.is_empty();
+    let mut changed = removed_any;
     let unverified = store.unverified_attachment_uids(mailbox.id)?;
     for batch in unverified.chunks(100) {
         let updates = match client.fetch_has_attachments(remote_name, batch).await {
@@ -1468,7 +1606,7 @@ async fn sync_mailbox_with<C: MailboxSyncClient>(
     if changed {
         events.mailboxes_changed([mailbox.id]);
     }
-    Ok(true)
+    Ok(())
 }
 
 #[cfg(test)]

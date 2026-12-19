@@ -231,6 +231,15 @@ impl Store {
                        END",
                 )
                 .storage()?;
+            let mut ignore_duplicate = transaction
+                .prepare_cached(
+                    "INSERT INTO ignored_uid (mailbox_id, uid, reason, canonical_email_id)
+                     VALUES (?1, ?2, 'duplicate', ?3)
+                     ON CONFLICT (mailbox_id, uid) DO UPDATE SET
+                       reason = excluded.reason,
+                       canonical_email_id = excluded.canonical_email_id",
+                )
+                .storage()?;
             for message in messages {
                 let existing = find_by_message_id(transaction, account_id, message)?;
                 let (email_id, thread_id) = match existing {
@@ -258,6 +267,7 @@ impl Store {
                     None
                 };
                 let kept_older_duplicate = previous_uid.is_some_and(|uid| uid > message.uid);
+                let displaced_older_uid = previous_uid.filter(|&uid| uid < message.uid);
                 let flags = Flags {
                     deleted: false,
                     ..message.flags
@@ -274,14 +284,25 @@ impl Store {
                     ])
                     .storage()?;
                 if kept_older_duplicate {
+                    ignore_duplicate
+                        .execute(params![mailbox_id, message.uid, email_id])
+                        .storage()?;
                     rejected_duplicate_uids.push(message.uid);
-                } else if existing.is_some() {
-                    sync_email_flag_projection(transaction, email_id)?;
+                } else {
+                    if let Some(old_uid) = displaced_older_uid {
+                        ignore_duplicate
+                            .execute(params![mailbox_id, old_uid, email_id])
+                            .storage()?;
+                    }
+                    if existing.is_some() {
+                        sync_email_flag_projection(transaction, email_id)?;
+                    }
                 }
                 touched_threads.insert(thread_id);
             }
             drop(existing_link);
             drop(link_mailbox);
+            drop(ignore_duplicate);
             refresh_threads(transaction, &touched_threads)?;
             Ok(rejected_duplicate_uids)
         })
@@ -351,12 +372,19 @@ impl Store {
                 email_ids.extend(email_id);
             }
             if !email_ids.is_empty() {
-                transaction
-                    .execute(
-                        "DELETE FROM ignored_uid WHERE mailbox_id = ?1 AND reason = 'duplicate'",
-                        [mailbox_id],
+                let mut clear_duplicate = transaction
+                    .prepare_cached(
+                        "DELETE FROM ignored_uid
+                         WHERE mailbox_id = ?1
+                           AND reason = 'duplicate'
+                           AND (canonical_email_id IS NULL OR canonical_email_id = ?2)",
                     )
                     .storage()?;
+                for email_id in &email_ids {
+                    clear_duplicate
+                        .execute(params![mailbox_id, email_id])
+                        .storage()?;
+                }
             }
             remove_orphans(transaction, &email_ids)
         })

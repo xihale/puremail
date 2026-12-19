@@ -209,3 +209,69 @@ fn migration_0025_copies_existing_flags_into_email_mailbox_and_isolates_updates(
     assert_eq!(store.local_unread_count(2).unwrap(), 0);
     std::fs::remove_dir_all(&directory).ok();
 }
+
+#[test]
+fn migration_0026_scopes_duplicate_ignores_to_canonical_email_id() {
+    let directory =
+        std::env::temp_dir().join(format!("mail-store-mig26-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("mail.db");
+    let _ = std::fs::remove_file(&path);
+    {
+        let connection = Connection::open(&path).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..25]).unwrap();
+        connection
+            .execute_batch(
+                r#"INSERT INTO account (id, email, display_name, username, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, color, created_at)
+                     VALUES ('a', 'a@x.org', 'A', 'a', 'h', 993, 'tls', 'h', 465, 'tls', 0, 0);
+                   INSERT INTO mailbox (id, account_id, remote_name, name, role) VALUES (1, 'a', 'INBOX', 'INBOX', 'inbox');
+                   INSERT INTO ignored_uid (mailbox_id, uid, reason) VALUES (1, 99, 'duplicate');"#,
+            )
+            .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.ignored_uids(1).unwrap(), vec![99]);
+
+    let make = |uid: u32, mid: &str, seen: bool| mail_model::FetchedMessage {
+        uid,
+        flags: mail_model::Flags {
+            seen,
+            ..Default::default()
+        },
+        internal_date: Some(1_000 + uid as i64),
+        size: 100,
+        headers: mail_model::ParsedHeaders {
+            message_id: Some(mid.into()),
+            subject: Some(mid.into()),
+            ..Default::default()
+        },
+    };
+    // Insert canonical UID 200 and older duplicate UID 100 for msg A, plus unrelated UID 300.
+    store
+        .insert_messages_tracking_duplicates("a", 1, &[make(200, "a@x", true), make(300, "b@x", true)])
+        .unwrap();
+    assert_eq!(
+        store
+            .insert_messages_tracking_duplicates("a", 1, &[make(100, "a@x", false)])
+            .unwrap(),
+        vec![100]
+    );
+    // Higher UID 400 displacing older UID 300 records UID 300 atomically with msg B's email_id.
+    assert!(
+        store
+            .insert_messages_tracking_duplicates("a", 1, &[make(400, "b@x", true)])
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(store.ignored_uids(1).unwrap(), vec![99, 100, 300]);
+
+    // Deleting unrelated canonical UID 400 clears legacy NULL (99) and its own dup (300),
+    // but keeps msg A's duplicate ignore (100) intact!
+    store.remove_uids(1, &[400]).unwrap();
+    assert_eq!(store.ignored_uids(1).unwrap(), vec![100]);
+
+    // Deleting msg A's canonical UID 200 clears UID 100.
+    store.remove_uids(1, &[200]).unwrap();
+    assert!(store.ignored_uids(1).unwrap().is_empty());
+    std::fs::remove_dir_all(&directory).ok();
+}
