@@ -207,6 +207,11 @@
     <string name="attach_error_file_not_found">未找到附件文件</string>
     <string name="attach_error_create_download">无法创建下载条目</string>
     <string name="attach_error_open_download_stream">无法打开下载输出流</string>
+    <string name="attach_pdf_page_indicator">%1$d / %2$d</string>
+    <string name="attach_pdf_page_cd">PDF 第 %1$d 页</string>
+    <string name="attach_pdf_page_render_failed">无法渲染此页</string>
+    <string name="attach_pdf_encrypted_hint">此 PDF 受密码保护，请使用其他应用打开查看。</string>
+    <string name="attach_pdf_preview_unavailable">无法内联预览此 PDF，请使用其他应用打开查看。</string>
 
     <!-- Onboarding -->
     <string name="onboarding_brand_name">PureMail</string>

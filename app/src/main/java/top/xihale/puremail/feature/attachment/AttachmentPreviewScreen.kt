@@ -98,6 +98,7 @@ private sealed interface AttachmentPreviewUiState {
         val savedPath: String,
         val imagePath: String?,
         val textPreview: String?,
+        val isPdf: Boolean,
     ) : AttachmentPreviewUiState
 }
 
@@ -126,12 +127,24 @@ fun AttachmentPreviewScreen(
     var savedFilePath by remember(emailId, emlFilePath, attachmentIndex) { mutableStateOf<String?>(null) }
     var imagePreviewPath by remember(emailId, emlFilePath, attachmentIndex) { mutableStateOf<String?>(null) }
     var textPreview by remember(emailId, emlFilePath, attachmentIndex) { mutableStateOf<String?>(null) }
+    var pdfFallback by remember(emailId, emlFilePath, attachmentIndex) { mutableStateOf<PdfOpenFailure?>(null) }
     var isLoading by remember(emailId, emlFilePath, attachmentIndex) { mutableStateOf(true) }
     var errorMessage by remember(emailId, emlFilePath, attachmentIndex) { mutableStateOf<String?>(null) }
+
+    val isPdf = remember(filename, mimeType) { isPdfAttachment(filename, mimeType) }
+    val effectiveMimeType = remember(isPdf, mimeType) {
+        val cleanMime = mimeType.substringBefore(';').trim()
+        if (isPdf && (cleanMime.isBlank() || cleanMime.equals("application/octet-stream", ignoreCase = true))) {
+            "application/pdf"
+        } else {
+            mimeType
+        }
+    }
 
     LaunchedEffect(emailId, emlFilePath, attachmentIndex) {
         isLoading = true
         errorMessage = null
+        pdfFallback = null
         val destDir = File(context.cacheDir, "attachments").apply { mkdirs() }
         runCatching {
             val path = when {
@@ -187,6 +200,7 @@ fun AttachmentPreviewScreen(
             savedPath = savedFilePath!!,
             imagePath = imagePreviewPath,
             textPreview = textPreview,
+            isPdf = isPdf,
         )
     }
 
@@ -235,7 +249,7 @@ fun AttachmentPreviewScreen(
                             onClick = {
                                 coroutineScope.launch {
                                     val saved = withContext(Dispatchers.IO) {
-                                        saveToDownloads(context, path, filename, mimeType)
+                                        saveToDownloads(context, path, filename, effectiveMimeType)
                                     }
                                     saved.onSuccess { (displayName, uri) ->
                                         val result = snackbarHostState.showSnackbar(
@@ -244,7 +258,7 @@ fun AttachmentPreviewScreen(
                                             duration = SnackbarDuration.Short,
                                         )
                                         if (result == SnackbarResult.ActionPerformed) {
-                                            openUriExternally(context, uri, mimeType)
+                                            openUriExternally(context, uri, effectiveMimeType)
                                         }
                                     }.onFailure { err ->
                                         snackbarHostState.showSnackbar(
@@ -447,11 +461,19 @@ fun AttachmentPreviewScreen(
                             }
                         }
                     } else {
+                        val showInlinePdf = screenState.isPdf && pdfFallback == null
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(OpenMailboxSpacing.lg),
-                            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.lg),
+                                .padding(
+                                    start = if (showInlinePdf) 0.dp else OpenMailboxSpacing.lg,
+                                    end = if (showInlinePdf) 0.dp else OpenMailboxSpacing.lg,
+                                    top = if (showInlinePdf) 0.dp else OpenMailboxSpacing.lg,
+                                    bottom = OpenMailboxSpacing.lg,
+                                ),
+                            verticalArrangement = Arrangement.spacedBy(
+                                if (showInlinePdf) OpenMailboxSpacing.sm else OpenMailboxSpacing.lg,
+                            ),
                         ) {
                             Box(
                                 modifier = Modifier
@@ -460,6 +482,14 @@ fun AttachmentPreviewScreen(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 when {
+                                    showInlinePdf -> {
+                                        PdfPreviewPane(
+                                            filePath = path,
+                                            onFallback = { failure -> pdfFallback = failure },
+                                            modifier = Modifier.fillMaxSize(),
+                                        )
+                                    }
+
                                     screenState.textPreview != null -> {
                                         Surface(
                                             shape = StationeryTileShape,
@@ -513,7 +543,7 @@ fun AttachmentPreviewScreen(
                                                 val binaryFileLabel = stringResource(R.string.attach_binary_file)
                                                 Text(
                                                     text = buildString {
-                                                        append(mimeType.ifBlank { binaryFileLabel })
+                                                        append(effectiveMimeType.ifBlank { binaryFileLabel })
                                                         if (sizeBytes > 0.0) {
                                                             append(" · ")
                                                             append(formatFileSize(sizeBytes))
@@ -522,6 +552,18 @@ fun AttachmentPreviewScreen(
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 )
+                                                val hintRes = when (pdfFallback) {
+                                                    PdfOpenFailure.Encrypted -> R.string.attach_pdf_encrypted_hint
+                                                    PdfOpenFailure.Unsupported -> R.string.attach_pdf_preview_unavailable
+                                                    null -> null
+                                                }
+                                                if (hintRes != null) {
+                                                    Text(
+                                                        text = stringResource(hintRes),
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -529,12 +571,16 @@ fun AttachmentPreviewScreen(
                             }
 
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        horizontal = if (showInlinePdf) OpenMailboxSpacing.lg else 0.dp,
+                                    ),
                                 horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
                             ) {
                                 OutlinedButton(
                                     onClick = {
-                                        val ok = shareAttachmentFile(context, path, mimeType, filename)
+                                        val ok = shareAttachmentFile(context, path, effectiveMimeType, filename)
                                         if (!ok) {
                                             coroutineScope.launch {
                                                 snackbarHostState.showSnackbar(resources.getString(R.string.attach_error_share_failed))
@@ -556,7 +602,7 @@ fun AttachmentPreviewScreen(
                                 }
                                 Button(
                                     onClick = {
-                                        val ok = openAttachmentExternally(context, path, mimeType)
+                                        val ok = openAttachmentExternally(context, path, effectiveMimeType)
                                         if (!ok) {
                                             coroutineScope.launch {
                                                 snackbarHostState.showSnackbar(resources.getString(R.string.attach_error_no_app))

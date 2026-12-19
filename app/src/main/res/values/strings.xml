@@ -207,6 +207,11 @@
     <string name="attach_error_file_not_found">Attachment file not found</string>
     <string name="attach_error_create_download">Unable to create download entry</string>
     <string name="attach_error_open_download_stream">Unable to open download stream</string>
+    <string name="attach_pdf_page_indicator">%1$d / %2$d</string>
+    <string name="attach_pdf_page_cd">PDF page %1$d</string>
+    <string name="attach_pdf_page_render_failed">Couldn\'t render this page</string>
+    <string name="attach_pdf_encrypted_hint">This PDF is password-protected. Open it with another app to view.</string>
+    <string name="attach_pdf_preview_unavailable">Inline preview unavailable for this PDF. Open it with another app to view.</string>
 
     <!-- Onboarding -->
     <string name="onboarding_brand_name">PureMail</string>
