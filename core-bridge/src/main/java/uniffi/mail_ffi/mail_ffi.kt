@@ -665,6 +665,8 @@ internal object IntegrityCheckingUniffiLib {
         uniffiCheckContractApiVersion(this)
         uniffiCheckApiChecksums(this)
     }
+    external fun uniffi_mail_ffi_checksum_func_set_http_proxy(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_eventlistener_on_event(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_add_account(
@@ -914,6 +916,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_unsubscribe(`ptr`: Long,`emailId
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_update_servers(`ptr`: Long,`accountId`: RustBuffer.ByValue,`servers`: RustBuffer.ByValue,`secret`: RustBuffer.ByValue,`smtpSecret`: RustBuffer.ByValue,
 ): Long
+external fun uniffi_mail_ffi_fn_func_set_http_proxy(`host`: RustBuffer.ByValue,`port`: Int,`exclusionList`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
+): Unit
 external fun ffi_mail_ffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
 external fun ffi_mail_ffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: UniffiRustCallStatus, 
@@ -1033,6 +1037,9 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
+    if (lib.uniffi_mail_ffi_checksum_func_set_http_proxy() != 14293) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_mail_ffi_checksum_method_eventlistener_on_event() != 64818) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -6206,5 +6213,14 @@ public object FfiConverterSequenceTypeKeyword: FfiConverterRustBuffer<List<Keywo
 
 
 
+ fun `setHttpProxy`(`host`: kotlin.String?, `port`: kotlin.UInt, `exclusionList`: List<kotlin.String>)
+        = 
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_mail_ffi_fn_func_set_http_proxy(
+    
+        FfiConverterOptionalString.lower(`host`),FfiConverterUInt.lower(`port`),FfiConverterSequenceString.lower(`exclusionList`),_status)
+}
+    
+    
 
 

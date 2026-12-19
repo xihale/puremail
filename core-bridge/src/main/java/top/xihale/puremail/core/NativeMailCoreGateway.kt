@@ -73,6 +73,18 @@ class NativeMailCoreGateway private constructor(
             val core = mapErrors { MailCore.open(dataDirectory) }
             return NativeMailCoreGateway(core, ioDispatcher)
         }
+
+        fun setHttpProxy(
+            host: String?,
+            port: Int,
+            exclusionList: List<String>,
+        ) {
+            uniffi.mail_ffi.setHttpProxy(
+                host = host,
+                port = port.coerceAtLeast(0).toUInt(),
+                exclusionList = exclusionList,
+            )
+        }
     }
 
     override suspend fun discover(email: String): ServerConfig =

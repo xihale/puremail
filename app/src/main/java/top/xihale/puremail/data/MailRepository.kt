@@ -407,10 +407,16 @@ class MailRepository(
     suspend fun threadEmails(threadId: String, contextMailboxId: String? = null): List<EmailSummary> =
         withContext(ioDispatcher) { gateway.threadEmails(threadId, contextMailboxId) }
 
+    fun cachedBody(emailId: String): RenderedBody? = memoryCache.getBody(emailId)
+
     suspend fun body(emailId: String): RenderedBody {
         memoryCache.getBody(emailId)?.let { return it }
         return withContext(ioDispatcher) {
-            val loaded = gateway.body(emailId)
+            val loaded = runSuspendCatching { gateway.body(emailId) }
+                .onFailure { err ->
+                    Log.w(TAG, "Failed to fetch body for emailId=$emailId: ${err.message}")
+                }
+                .getOrThrow()
             memoryCache.putBody(emailId, loaded)
             loaded
         }

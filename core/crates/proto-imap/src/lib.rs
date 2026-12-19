@@ -18,6 +18,7 @@ use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::rustls::pki_types::ServerName;
 
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(12);
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(45);
 const NOOP_TIMEOUT: Duration = Duration::from_secs(10);
 const SLOW_UPLINK_BYTES_PER_SECOND: u64 = 32 * 1024;
@@ -367,12 +368,12 @@ where
 async fn open_client(
     endpoint: &ServerEndpoint,
 ) -> Result<async_imap::Client<TlsStream<TcpStream>>> {
-    let stream = tokio::time::timeout(NETWORK_TIMEOUT, open_tls_stream(endpoint))
+    let stream = tokio::time::timeout(CONNECT_TIMEOUT, open_tls_stream(endpoint))
         .await
-        .map_err(|_| Error::Network("timed out".into()))??;
+        .map_err(|_| Error::Network("connect timed out".into()))??;
     let mut client = async_imap::Client::new(stream);
     if endpoint.security == Security::Tls {
-        timed(async {
+        timed_within(CONNECT_TIMEOUT, async {
             client
                 .read_response()
                 .await
@@ -408,9 +409,7 @@ pub async fn connect(
 }
 
 async fn open_tls_stream(endpoint: &ServerEndpoint) -> Result<TlsStream<TcpStream>> {
-    let mut tcp = TcpStream::connect((endpoint.host.as_str(), endpoint.port))
-        .await
-        .map_err(network)?;
+    let mut tcp = connect_tcp_stream(&endpoint.host, endpoint.port).await?;
     tcp.set_nodelay(true).map_err(network)?;
     if endpoint.security == Security::StartTls {
         read_line(&mut tcp).await?;
@@ -431,6 +430,56 @@ async fn open_tls_stream(endpoint: &ServerEndpoint) -> Result<TlsStream<TcpStrea
         .connect(server_name, tcp)
         .await
         .map_err(network)
+}
+
+async fn connect_tcp_stream(host: &str, port: u16) -> Result<TcpStream> {
+    let Some(proxy) = mail_model::http_proxy_for(host, port) else {
+        return TcpStream::connect((host, port)).await.map_err(network);
+    };
+    let mut stream = match TcpStream::connect((proxy.host.as_str(), proxy.port)).await {
+        Ok(stream) => stream,
+        Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
+            return TcpStream::connect((host, port)).await.map_err(network);
+        }
+        Err(error) => return Err(network(error)),
+    };
+    http_connect_tunnel(&mut stream, host, port).await?;
+    Ok(stream)
+}
+
+async fn http_connect_tunnel(stream: &mut TcpStream, host: &str, port: u16) -> Result<()> {
+    if host.is_empty() || host.bytes().any(|b| b <= b' ' || b == 0x7f) {
+        return Err(Error::InvalidInput("invalid proxy target host".into()));
+    }
+    let authority_host = if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    };
+    let request = format!(
+        "CONNECT {authority_host}:{port} HTTP/1.1\r\nHost: {authority_host}:{port}\r\nProxy-Connection: Keep-Alive\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes()).await.map_err(network)?;
+    // Read byte-by-byte until CRLFCRLF so we never consume bytes from the tunneled TLS/IMAP stream.
+    let mut response = Vec::with_capacity(128);
+    while !response.ends_with(b"\r\n\r\n") {
+        let byte = stream.read_u8().await.map_err(network)?;
+        response.push(byte);
+        if response.len() > 16 * 1024 {
+            return Err(Error::Network("proxy CONNECT response too large".into()));
+        }
+    }
+    let status_line = String::from_utf8_lossy(&response)
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .trim_end()
+        .to_owned();
+    let status_code = status_line.split_whitespace().nth(1).unwrap_or_default();
+    if status_code != "200" {
+        return Err(Error::Network(format!("proxy CONNECT failed: {status_line}")));
+    }
+    Ok(())
 }
 
 async fn read_line(tcp: &mut TcpStream) -> Result<String> {
@@ -1973,5 +2022,65 @@ mod regression_tests {
             MAX_BODYSTRUCTURE_DEPTH
         ));
         assert!(preview_in(quoted.as_bytes()).is_some());
+    }
+
+    #[tokio::test]
+    async fn http_connect_tunnel_preserves_stream_and_checks_status() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut req = Vec::new();
+            while !req.ends_with(b"\r\n\r\n") {
+                req.push(socket.read_u8().await.unwrap());
+            }
+            let req_text = String::from_utf8(req).unwrap();
+            assert!(req_text.starts_with("CONNECT imap.gmail.com:993 HTTP/1.1\r\n"));
+            assert!(req_text.contains("Host: imap.gmail.com:993\r\n"));
+            socket
+                .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n* OK Gimap ready\r\n")
+                .await
+                .unwrap();
+        });
+
+        let mut client = TcpStream::connect(addr).await.unwrap();
+        http_connect_tunnel(&mut client, "imap.gmail.com", 993)
+            .await
+            .unwrap();
+        let banner = read_line(&mut client).await.unwrap();
+        assert_eq!(banner, "* OK Gimap ready");
+        server.await.unwrap();
+
+        let err_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let err_addr = err_listener.local_addr().unwrap();
+        let err_server = tokio::spawn(async move {
+            let (mut socket, _) = err_listener.accept().await.unwrap();
+            let mut req = Vec::new();
+            while !req.ends_with(b"\r\n\r\n") {
+                req.push(socket.read_u8().await.unwrap());
+            }
+            socket
+                .write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n")
+                .await
+                .unwrap();
+        });
+
+        let mut err_client = TcpStream::connect(err_addr).await.unwrap();
+        let err = http_connect_tunnel(&mut err_client, "imap.gmail.com", 993)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, Error::Network(msg) if msg.contains("403")));
+        err_server.await.unwrap();
+
+        let listener2 = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr2 = listener2.local_addr().unwrap();
+        let mut client2 = TcpStream::connect(addr2).await.unwrap();
+        assert!(matches!(
+            http_connect_tunnel(&mut client2, "imap.gmail.com\r\nX-Injected: 1", 993).await,
+            Err(Error::InvalidInput(_))
+        ));
     }
 }

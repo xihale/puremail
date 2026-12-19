@@ -87,6 +87,12 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
+        <activity
+            android:name=".navigation.RouteActivity"
+            android:exported="false"
+            android:theme="@style/Theme.PureMail"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- Disable automatic WorkManager and EmojiCompat startup initializers;
              WorkManager initializes lazily via Configuration.Provider on PureMailApp. -->
         <provider

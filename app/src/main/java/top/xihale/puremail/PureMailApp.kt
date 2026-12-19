@@ -1,7 +1,9 @@
 package top.xihale.puremail
 
+import android.app.Activity
 import android.app.Application
 import android.content.Context
+import android.os.Bundle
 import android.util.Log
 import androidx.work.Configuration
 import coil3.ImageLoader
@@ -33,6 +35,15 @@ class PureMailApp : Application(), Configuration.Provider, SingletonImageLoader.
         private set
 
     private val deferredInitStarted = AtomicBoolean(false)
+    private var startedActivityCount = 0
+    private var isMailForegrounded = false
+
+    fun notifyMailForegroundIfStarted() {
+        if (startedActivityCount <= 0 || isMailForegrounded) return
+        if (!container.mailRepository.isBooted.value) return
+        isMailForegrounded = true
+        container.mailRepository.onForeground()
+    }
 
     override fun newImageLoader(context: Context): ImageLoader {
         val imageCacheDir = File(context.cacheDir, CacheManager.DIR_IMAGE_CACHE)
@@ -59,6 +70,49 @@ class PureMailApp : Application(), Configuration.Provider, SingletonImageLoader.
     override fun onCreate() {
         super.onCreate()
         container = DefaultAppContainer(this)
+
+        registerActivityLifecycleCallbacks(
+            object : ActivityLifecycleCallbacks {
+                override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+                override fun onActivityResumed(activity: Activity) = Unit
+                override fun onActivityPaused(activity: Activity) = Unit
+                override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+                override fun onActivityDestroyed(activity: Activity) = Unit
+
+                override fun onActivityStarted(activity: Activity) {
+                    val wasBackgrounded = startedActivityCount == 0
+                    startedActivityCount++
+                    if (wasBackgrounded) {
+                        val settingsLoaded = container.settingsRepository.isLoaded.value
+                        val settings = container.settingsRepository.settings.value
+                        if (settingsLoaded) {
+                            container.appLockManager.onAppForegrounded(
+                                enabled = settings.appLockEnabled,
+                                timeoutSeconds = settings.appLockTimeoutSeconds,
+                            )
+                        }
+                        if (container.mailRepository.isBooted.value) {
+                            notifyMailForegroundIfStarted()
+                        }
+                    }
+                }
+
+                override fun onActivityStopped(activity: Activity) {
+                    startedActivityCount = (startedActivityCount - 1).coerceAtLeast(0)
+                    if (startedActivityCount == 0 && !activity.isChangingConfigurations) {
+                        isMailForegrounded = false
+                        val settings = container.settingsRepository.settings.value
+                        if (settings.appLockEnabled && settings.appLockTimeoutSeconds <= 0) {
+                            container.appLockManager.lockNow()
+                        } else {
+                            container.appLockManager.onAppBackgrounded()
+                        }
+                        container.secretStore.clearCache()
+                        container.mailRepository.onBackground()
+                    }
+                }
+            },
+        )
 
         // Eagerly kickstart DataStore settings read so it overlaps with MainActivity creation
         // instead of waiting for MainActivity.onCreate's splash-screen predicate.

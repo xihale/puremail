@@ -1,6 +1,8 @@
 package top.xihale.puremail.feature.inbox
 
 import top.xihale.puremail.core.FakeMailCoreGateway
+import top.xihale.puremail.core.MailCoreGateway
+import top.xihale.puremail.core.RenderedBody
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
@@ -12,6 +14,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -96,5 +99,47 @@ class ThreadViewModelTest {
         calVm.clearReminder()
         advanceUntilIdle()
         assertEquals(null, calVm.uiState.value.reminder.remindAt)
+    }
+
+    @Test
+    fun bodyFailureKeepsHeadersVisibleAndRetryRecovers() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        var failBody = true
+        val flakyGateway = object : MailCoreGateway by delegate {
+            override suspend fun body(emailId: String): RenderedBody {
+                if (failBody) throw RuntimeException("connect timed out")
+                return delegate.body(emailId)
+            }
+        }
+        val settings = InMemorySettingsRepository()
+        val undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L)
+        val repo = MailRepository(
+            gateway = flakyGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = undoManager,
+            scope = backgroundScope,
+        )
+        repo.boot()
+
+        val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+        advanceUntilIdle()
+
+        val failedState = vm.uiState.value
+        assertFalse(failedState.isLoading)
+        assertEquals(2, failedState.emails.size)
+        assertNull(failedState.errorMessage)
+        assertNull(failedState.bodies["102"])
+        assertEquals("connect timed out", failedState.bodyErrors["102"])
+        assertFalse("102" in failedState.loadingBodyIds)
+
+        failBody = false
+        vm.retryBody("102")
+        advanceUntilIdle()
+
+        val recoveredState = vm.uiState.value
+        assertNull(recoveredState.bodyErrors["102"])
+        assertNotNull(recoveredState.bodies["102"])
+        assertNotNull(recoveredState.bodyMeta["102"])
     }
 }

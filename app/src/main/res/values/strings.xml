@@ -349,6 +349,9 @@
     <string name="thread_menu_remind_me">Remind me</string>
     <string name="thread_menu_export_source">Export message source (.eml)</string>
     <string name="thread_loading_conversation">Loading conversation…</string>
+    <string name="thread_loading_body">Loading message…</string>
+    <string name="thread_error_load_body">Failed to load message body</string>
+    <string name="thread_retry">Retry</string>
     <string name="thread_unavailable_title">Conversation unavailable</string>
     <string name="thread_unavailable_subtitle">This conversation may have been moved or deleted.</string>
     <string name="thread_cd_unflag_conversation">Unflag conversation</string>

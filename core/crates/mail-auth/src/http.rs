@@ -25,10 +25,18 @@ pub fn ensure_tls_provider() {
 
 pub(crate) fn agent(url: &str, timeout: Duration) -> ureq::Agent {
     ensure_tls_provider();
-    let builder = ureq::Agent::config_builder()
+    let mut builder = ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
         .http_status_as_error(false)
         .max_redirects(0);
+    if let Some(proxy_url) = url::Url::parse(url).ok().and_then(|parsed| {
+        let host = parsed.host_str()?;
+        let port = parsed.port_or_known_default()?;
+        mail_model::http_proxy_url_for(host, port)
+    }) && let Ok(proxy) = ureq::Proxy::new(&proxy_url)
+    {
+        builder = builder.proxy(Some(proxy));
+    }
     #[cfg(feature = "test-ca")]
     let builder = {
         let local = url::Url::parse(url).ok().is_some_and(|url| {

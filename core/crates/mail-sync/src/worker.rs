@@ -204,8 +204,12 @@ impl Worker {
     async fn handle_urgent(&mut self, command: Command) {
         match command {
             Command::FetchBody { email_id, reply } => {
+                if reply.is_closed() {
+                    return;
+                }
+                let reused = self.connection.is_some();
                 let mut result = self.fetch_body(email_id).await;
-                if retry_on_new_connection(&result) {
+                if reused && !reply.is_closed() && retry_on_new_connection(&result) {
                     self.connection = None;
                     result = self.fetch_body(email_id).await;
                 }
@@ -220,10 +224,14 @@ impl Worker {
                 directory,
                 reply,
             } => {
+                if reply.is_closed() {
+                    return;
+                }
+                let reused = self.connection.is_some();
                 let mut result = self
                     .save_attachment(email_id, index, directory.clone())
                     .await;
-                if retry_on_new_connection(&result) {
+                if reused && !reply.is_closed() && retry_on_new_connection(&result) {
                     self.connection = None;
                     result = self.save_attachment(email_id, index, directory).await;
                 }
@@ -237,8 +245,12 @@ impl Worker {
                 directory,
                 reply,
             } => {
+                if reply.is_closed() {
+                    return;
+                }
+                let reused = self.connection.is_some();
                 let mut result = self.save_source(email_id, directory.clone()).await;
-                if retry_on_new_connection(&result) {
+                if reused && !reply.is_closed() && retry_on_new_connection(&result) {
                     self.connection = None;
                     result = self.save_source(email_id, directory).await;
                 }

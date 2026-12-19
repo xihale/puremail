@@ -66,6 +66,7 @@ data class ThreadUiState(
     val bodies: Map<String, RenderedBody> = emptyMap(),
     val bodyMeta: Map<String, PreparedBodyMeta> = emptyMap(),
     val loadingBodyIds: Set<String> = emptySet(),
+    val bodyErrors: Map<String, String> = emptyMap(),
     val expandedEmailIds: Set<String> = emptySet(),
     val remoteImagesAllowedIds: Set<String> = emptySet(),
     val unsubscribedEmailIds: Set<String> = emptySet(),
@@ -125,9 +126,9 @@ class ThreadViewModel(
                         val emails = emailsDeferred.await()
                         val latest = emails.lastOrNull()
                         val initialBodyResult = latest?.let { email ->
-                            runSuspendCatching {
-                                email.id to fetchPreparedBody(email.id, email.subject)
-                            }.getOrNull()
+                            mailRepository.cachedBody(email.id)?.let { body ->
+                                email.id to (body to prepareBodyMeta(body, email.subject))
+                            }
                         }
                         Triple(emails, reminderDeferred.await(), initialBodyResult)
                     }
@@ -185,11 +186,10 @@ class ThreadViewModel(
         }
     }
 
-    private suspend fun fetchPreparedBody(
-        emailId: String,
+    private fun prepareBodyMeta(
+        body: RenderedBody,
         emailSubject: String?,
-    ): Pair<RenderedBody, PreparedBodyMeta> {
-        val body = mailRepository.body(emailId)
+    ): PreparedBodyMeta {
         val html = body.html
         val canRenderNatively = html.isNullOrBlank() ||
             HtmlComplexityClassifier.canRenderNatively(html)
@@ -198,10 +198,23 @@ class ThreadViewModel(
             text = body.text,
             html = html,
         )
-        return body to PreparedBodyMeta(
+        return PreparedBodyMeta(
             canRenderNatively = canRenderNatively,
             verificationCode = verificationCode,
         )
+    }
+
+    private suspend fun fetchPreparedBody(
+        emailId: String,
+        emailSubject: String?,
+    ): Pair<RenderedBody, PreparedBodyMeta> {
+        val body = mailRepository.body(emailId)
+        return body to prepareBodyMeta(body, emailSubject)
+    }
+
+    fun retryBody(emailId: String) {
+        _uiState.update { it.copy(bodyErrors = it.bodyErrors - emailId) }
+        loadBody(emailId)
     }
 
     private fun loadBody(emailId: String) {
@@ -210,7 +223,12 @@ class ThreadViewModel(
             ?.takeIf { it.isNotBlank() }
             ?: _uiState.value.latestEmail?.subject
         viewModelScope.launch {
-            _uiState.update { it.copy(loadingBodyIds = it.loadingBodyIds + emailId) }
+            _uiState.update {
+                it.copy(
+                    loadingBodyIds = it.loadingBodyIds + emailId,
+                    bodyErrors = it.bodyErrors - emailId,
+                )
+            }
             runSuspendCatching {
                 withContext(ioDispatcher) {
                     fetchPreparedBody(emailId, emailSubject)
@@ -222,6 +240,7 @@ class ThreadViewModel(
                             bodies = it.bodies + (emailId to body),
                             bodyMeta = it.bodyMeta + (emailId to meta),
                             loadingBodyIds = it.loadingBodyIds - emailId,
+                            bodyErrors = it.bodyErrors - emailId,
                         )
                     }
                 }
@@ -229,7 +248,7 @@ class ThreadViewModel(
                     _uiState.update {
                         it.copy(
                             loadingBodyIds = it.loadingBodyIds - emailId,
-                            errorMessage = err.message,
+                            bodyErrors = it.bodyErrors + (emailId to err.message.orEmpty()),
                         )
                     }
                 }

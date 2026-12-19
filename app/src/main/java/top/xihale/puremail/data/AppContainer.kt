@@ -76,10 +76,13 @@ class DefaultAppContainer(context: Context) : AppContainer {
     override val applicationScope: CoroutineScope =
         CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    private val systemProxyObserver = SystemProxyObserver(appContext)
+
     override val gateway: MailCoreGateway by lazy {
         LazyMailCoreGateway(scope = applicationScope) {
             val dataDir = File(appContext.filesDir, "mail-core").apply { mkdirs() }
             runCatching {
+                systemProxyObserver.start()
                 NativeMailCoreGateway.open(dataDir.absolutePath)
             }.getOrElse { error ->
                 if (BuildConfig.DEBUG) {

@@ -1,6 +1,8 @@
 mod category;
+mod proxy;
 
 pub use category::{CLASSIFIER_VERSION, Category, SendingSignals, classify};
+pub use proxy::{HttpProxy, http_proxy_for, http_proxy_url_for, set_http_proxy};
 
 use serde::{Deserialize, Serialize};
 

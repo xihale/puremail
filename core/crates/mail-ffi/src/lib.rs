@@ -1471,6 +1471,22 @@ impl MailCore {
     }
 }
 
+#[uniffi::export]
+pub fn set_http_proxy(host: Option<String>, port: u32, exclusion_list: Vec<String>) {
+    let proxy = match (
+        host.filter(|value| !value.trim().is_empty()),
+        u16::try_from(port).ok().filter(|value| *value > 0),
+    ) {
+        (Some(host), Some(port)) => Some(mail_model::HttpProxy {
+            host,
+            port,
+            exclusion_list,
+        }),
+        _ => None,
+    };
+    mail_model::set_http_proxy(proxy);
+}
+
 fn validated_directory(directory: &str) -> CoreResult<PathBuf> {
     if directory.is_empty() || directory.contains('\0') {
         return Err(CoreError::InvalidInput {

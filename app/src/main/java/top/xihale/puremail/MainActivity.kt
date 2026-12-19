@@ -1,64 +1,51 @@
 package top.xihale.puremail
 
-import android.animation.ValueAnimator
 import android.content.Intent
-import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.view.WindowManager
-import androidx.activity.SystemBarStyle
-import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
-import top.xihale.puremail.core.OutgoingAttachment
-import top.xihale.puremail.data.ThemePreference
-import top.xihale.puremail.feature.compose.ComposeInitialParams
-import top.xihale.puremail.feature.compose.ComposeMode
-import top.xihale.puremail.navigation.AppLaunchAction
-import top.xihale.puremail.navigation.PureMailNavGraph
-import top.xihale.puremail.push.NotificationHelper
-import top.xihale.puremail.security.AppLockOverlay
-import top.xihale.puremail.system.PureMailShortcuts
-import top.xihale.puremail.theme.PureMailTheme
-import top.xihale.puremail.util.runSuspendCatching
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import top.xihale.puremail.core.OutgoingAttachment
+import top.xihale.puremail.feature.compose.ComposeInitialParams
+import top.xihale.puremail.feature.compose.ComposeMode
+import top.xihale.puremail.navigation.AppLaunchAction
+import top.xihale.puremail.navigation.PureMailRouteContent
+import top.xihale.puremail.navigation.PureMailWindowHost
+import top.xihale.puremail.navigation.Route
+import top.xihale.puremail.navigation.RouteActivity
+import top.xihale.puremail.navigation.RouteLaunchState
+import top.xihale.puremail.push.NotificationHelper
+import top.xihale.puremail.system.PureMailShortcuts
+import top.xihale.puremail.util.runSuspendCatching
 import java.io.File
 import java.util.UUID
 
 class MainActivity : FragmentActivity() {
 
     private val pendingAction = MutableStateFlow<AppLaunchAction?>(null)
-    private var isForegrounded = false
 
-    private val container get() = (application as PureMailApp).container
+    private val app get() = application as PureMailApp
+    private val container get() = app.container
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val splashScreen = installSplashScreen()
@@ -83,108 +70,49 @@ class MainActivity : FragmentActivity() {
         intent?.let(::handleIncomingIntent)
 
         setContent {
-            val initialWindowSettings = remember {
-                MainActivityWindowSettings.from(container.settingsRepository.settings.value)
-            }
-            val windowSettingsFlow = remember {
-                container.settingsRepository.settings
-                    .map(MainActivityWindowSettings::from)
-                    .distinctUntilChanged()
-            }
-            val windowSettings by windowSettingsFlow.collectAsStateWithLifecycle(
-                initialValue = initialWindowSettings,
-            )
-            val settingsLoaded by container.settingsRepository.isLoaded.collectAsStateWithLifecycle()
-            val action by pendingAction.collectAsStateWithLifecycle()
-            val isLocked by container.appLockManager.isLocked.collectAsStateWithLifecycle()
-            val isBooted by container.mailRepository.isBooted.collectAsStateWithLifecycle()
-
-            var systemAnimatorsEnabled by remember { mutableStateOf(ValueAnimator.areAnimatorsEnabled()) }
-            val lifecycleOwner = LocalLifecycleOwner.current
-            DisposableEffect(lifecycleOwner) {
-                val observer = LifecycleEventObserver { _, event ->
-                    if (event == Lifecycle.Event.ON_RESUME) {
-                        systemAnimatorsEnabled = ValueAnimator.areAnimatorsEnabled()
-                    }
-                }
-                lifecycleOwner.lifecycle.addObserver(observer)
-                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-            }
-
-            val systemInDarkTheme = isSystemInDarkTheme()
-            val darkTheme = when (windowSettings.themePreference) {
-                ThemePreference.SYSTEM -> systemInDarkTheme
-                ThemePreference.LIGHT -> false
-                ThemePreference.DARK -> true
-            }
-
-            DisposableEffect(darkTheme) {
-                enableEdgeToEdge(
-                    statusBarStyle = SystemBarStyle.auto(
-                        lightScrim = Color.TRANSPARENT,
-                        darkScrim = Color.TRANSPARENT,
-                    ) { darkTheme },
-                    navigationBarStyle = SystemBarStyle.auto(
-                        lightScrim = DefaultLightScrim,
-                        darkScrim = DefaultDarkScrim,
-                    ) { darkTheme },
-                )
-                onDispose {}
-            }
-
-            ReportDrawnWhen { isBooted && settingsLoaded }
-
-            LaunchedEffect(isBooted) {
-                if (!isBooted) return@LaunchedEffect
-                // Let the first inbox frames settle before kicking off background IMAP sync.
-                delay(350L)
-                dispatchForegroundIfStarted()
-            }
-
-            LaunchedEffect(settingsLoaded, windowSettings.appLockEnabled) {
-                if (!settingsLoaded) return@LaunchedEffect
-                container.appLockManager.onAppForegrounded(
-                    enabled = windowSettings.appLockEnabled,
-                    timeoutSeconds = windowSettings.appLockTimeoutSeconds,
-                )
-            }
-
-            val secureWindow = shouldSecureWindow(
-                settingsLoaded = settingsLoaded,
-                appLockEnabled = windowSettings.appLockEnabled,
-                hideAppInRecents = windowSettings.hideAppInRecents,
-            )
-            LaunchedEffect(secureWindow) {
-                applyWindowSecurityFlag(secureWindow)
-            }
-
-            PureMailTheme(
-                themePreference = windowSettings.themePreference,
-                dynamicColor = windowSettings.dynamicColor,
-                pureDark = windowSettings.pureDark,
-                reduceMotion = windowSettings.reduceMotion || !systemAnimatorsEnabled,
+            PureMailWindowHost(
+                activity = this,
+                container = container,
+                reportDrawnWhenReady = true,
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.surface),
-                ) {
-                    if (settingsLoaded && !(isLocked && windowSettings.appLockEnabled)) {
-                        PureMailNavGraph(
-                            mailRepository = container.mailRepository,
-                            settingsRepository = container.settingsRepository,
-                            pendingAction = action,
-                            onActionConsumed = { pendingAction.value = null },
-                            secretStore = container.secretStore,
-                        )
-                    }
-                    if (settingsLoaded && isLocked && windowSettings.appLockEnabled) {
-                        AppLockOverlay(
-                            activity = this@MainActivity,
-                            onUnlocked = { container.appLockManager.unlock() },
-                        )
-                    }
+                val isBooted by container.mailRepository.isBooted.collectAsStateWithLifecycle()
+                val action by pendingAction.collectAsStateWithLifecycle()
+
+                LaunchedEffect(isBooted) {
+                    if (!isBooted) return@LaunchedEffect
+                    // Let the first inbox frames settle before kicking off background IMAP sync.
+                    delay(350L)
+                    app.notifyMailForegroundIfStarted()
                 }
+
+                LaunchedEffect(isBooted, action) {
+                    if (!isBooted) return@LaunchedEffect
+                    val currentAction = action ?: return@LaunchedEffect
+                    dispatchLaunchAction(currentAction)
+                    pendingAction.value = null
+                }
+
+                if (!isBooted) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.surface),
+                    )
+                    return@PureMailWindowHost
+                }
+
+                val rootRoute = remember {
+                    if (container.mailRepository.accounts.value.isEmpty()) Route.Onboarding else Route.Mailbox
+                }
+                PureMailRouteContent(
+                    route = rootRoute,
+                    mailRepository = container.mailRepository,
+                    settingsRepository = container.settingsRepository,
+                    secretStore = container.secretStore,
+                    onNavigate = { route -> openRoute(route) },
+                    onNavigateBack = { finish() },
+                    onResetToRoot = { recreate() },
+                )
             }
         }
 
@@ -212,37 +140,67 @@ class MainActivity : FragmentActivity() {
                 hideAppInRecents = settings.hideAppInRecents,
             ),
         )
-        if (settingsLoaded) {
-            container.appLockManager.onAppForegrounded(
-                enabled = settings.appLockEnabled,
-                timeoutSeconds = settings.appLockTimeoutSeconds,
-            )
-        }
-        if (container.mailRepository.isBooted.value) {
-            dispatchForegroundIfStarted()
-        }
     }
 
-    override fun onStop() {
-        super.onStop()
-        if (!isChangingConfigurations) {
-            isForegrounded = false
-            val settings = container.settingsRepository.settings.value
-            if (settings.appLockEnabled && settings.appLockTimeoutSeconds <= 0) {
-                container.appLockManager.lockNow()
+    @Suppress("DEPRECATION")
+    private fun openRoute(route: Route) {
+        startActivity(RouteActivity.createIntent(this, route))
+        if (container.settingsRepository.settings.value.reduceMotion) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                overrideActivityTransition(
+                    OVERRIDE_TRANSITION_OPEN,
+                    android.R.anim.fade_in,
+                    android.R.anim.fade_out,
+                )
             } else {
-                container.appLockManager.onAppBackgrounded()
+                overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
             }
-            container.secretStore.clearCache()
-            container.mailRepository.onBackground()
         }
     }
 
-    private fun dispatchForegroundIfStarted() {
-        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
-        if (!container.mailRepository.isBooted.value || isForegrounded) return
-        isForegrounded = true
-        container.mailRepository.onForeground()
+    private fun dispatchLaunchAction(action: AppLaunchAction) {
+        when (action) {
+            is AppLaunchAction.OAuthCallback -> {
+                val reauthAccountId = RouteLaunchState.pendingReauthAccountId
+                if (reauthAccountId != null) {
+                    RouteLaunchState.pendingReauthAccountId = null
+                    RouteLaunchState.pendingReauthCallback.value = reauthAccountId to action.url
+                    openRoute(Route.SettingsAccountDetail(accountId = reauthAccountId))
+                } else {
+                    RouteLaunchState.pendingOAuthCallback.value = action.url
+                    openRoute(Route.AddAccount())
+                }
+            }
+            is AppLaunchAction.OpenCompose -> {
+                if (container.mailRepository.accounts.value.isNotEmpty()) {
+                    RouteLaunchState.pendingComposePrefill = action.params
+                    openRoute(
+                        Route.Compose(
+                            mode = action.params.mode.name,
+                            accountId = action.params.accountId,
+                            replyToEmailId = action.params.replyToEmailId,
+                            threadId = action.params.threadId,
+                            mailboxId = action.params.mailboxId,
+                            mailtoUri = action.params.mailtoUri,
+                            prefillSubject = action.params.prefillSubject,
+                            prefillBody = action.params.prefillBody,
+                        ),
+                    )
+                }
+            }
+            is AppLaunchAction.OpenThread -> {
+                openRoute(Route.Thread(threadId = action.threadId, mailboxId = action.mailboxId))
+            }
+            is AppLaunchAction.OpenMessageFile -> {
+                openRoute(Route.MessageFile(filePath = action.filePath))
+            }
+            is AppLaunchAction.OpenSearch -> {
+                if (container.mailRepository.accounts.value.isNotEmpty()) {
+                    openRoute(Route.Search(mailboxId = action.mailboxId))
+                }
+            }
+            AppLaunchAction.OpenInbox -> Unit
+        }
     }
 
     private fun applyWindowSecurityFlag(secure: Boolean) {
@@ -411,38 +369,11 @@ class MainActivity : FragmentActivity() {
     }
 
     companion object {
-        private val DefaultLightScrim = Color.argb(0xe6, 0xFF, 0xFF, 0xFF)
-        private val DefaultDarkScrim = Color.argb(0x80, 0x1b, 0x1b, 0x1b)
-
         private val OAUTH_SCHEMES = setOf(
             "puremail",
             "top.xihale.puremail",
             "com.googleusercontent.apps.894628345620-n02dmit6km3lipioghk4r6unjnmr5l98",
         )
-    }
-}
-
-@Immutable
-private data class MainActivityWindowSettings(
-    val themePreference: ThemePreference,
-    val dynamicColor: Boolean,
-    val pureDark: Boolean,
-    val reduceMotion: Boolean,
-    val appLockEnabled: Boolean,
-    val appLockTimeoutSeconds: Int,
-    val hideAppInRecents: Boolean,
-) {
-    companion object {
-        fun from(settings: top.xihale.puremail.data.UserSettings): MainActivityWindowSettings =
-            MainActivityWindowSettings(
-                themePreference = settings.themePreference,
-                dynamicColor = settings.dynamicColor,
-                pureDark = settings.pureDark,
-                reduceMotion = settings.reduceMotion,
-                appLockEnabled = settings.appLockEnabled,
-                appLockTimeoutSeconds = settings.appLockTimeoutSeconds,
-                hideAppInRecents = settings.hideAppInRecents,
-            )
     }
 }
 

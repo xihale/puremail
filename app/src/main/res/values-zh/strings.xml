@@ -349,6 +349,9 @@
     <string name="thread_menu_remind_me">稍后提醒</string>
     <string name="thread_menu_export_source">导出邮件源码 (.eml)</string>
     <string name="thread_loading_conversation">正在加载会话…</string>
+    <string name="thread_loading_body">正在加载正文…</string>
+    <string name="thread_error_load_body">正文加载失败</string>
+    <string name="thread_retry">重试</string>
     <string name="thread_unavailable_title">无法查看此会话</string>
     <string name="thread_unavailable_subtitle">此会话可能已被移动或删除。</string>
     <string name="thread_cd_unflag_conversation">取消会话星标</string>

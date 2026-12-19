@@ -391,6 +391,7 @@ fun ThreadScreen(
                                 val body = uiState.bodies[email.id]
                                 val bodyMeta = uiState.bodyMeta[email.id]
                                 val isBodyLoading = email.id in uiState.loadingBodyIds
+                                val bodyError = uiState.bodyErrors[email.id]
                                 val allowRemoteImages = settings.loadRemoteImages ||
                                     email.id in uiState.remoteImagesAllowedIds
 
@@ -402,6 +403,7 @@ fun ThreadScreen(
                                     isExpanded = isExpanded,
                                     canCollapse = uiState.emails.size > 1,
                                     isBodyLoading = isBodyLoading,
+                                    bodyError = bodyError,
                                     allowRemoteImages = allowRemoteImages,
                                     isUnsubscribing = uiState.unsubscribingEmailId == email.id,
                                     isUnsubscribed = email.id in uiState.unsubscribedEmailIds,
@@ -415,6 +417,7 @@ fun ThreadScreen(
                                     onUnsubscribe = { viewModel.unsubscribe(email.id) },
                                     onAnswerInvite = { answer -> viewModel.answerCalendarInvite(email.id, answer) },
                                     onOpenAttachment = { attachment -> onOpenAttachment(email.id, attachment) },
+                                    onRetryBody = { viewModel.retryBody(email.id) },
                                 )
                             }
                         }
@@ -587,6 +590,7 @@ private fun MessageCard(
     isExpanded: Boolean,
     canCollapse: Boolean,
     isBodyLoading: Boolean,
+    bodyError: String? = null,
     allowRemoteImages: Boolean,
     isUnsubscribing: Boolean,
     isUnsubscribed: Boolean,
@@ -600,6 +604,7 @@ private fun MessageCard(
     onUnsubscribe: () -> Unit,
     onAnswerInvite: (String) -> Unit,
     onOpenAttachment: (Attachment) -> Unit,
+    onRetryBody: () -> Unit = {},
 ) {
     val unknownSender = stringResource(R.string.inbox_unknown_sender)
     val yesterdayLabel = stringResource(R.string.inbox_yesterday)
@@ -1037,13 +1042,85 @@ private fun MessageCard(
             // Message body (full-bleed editorial width)
             when {
                 isBodyLoading -> {
-                    Box(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = OpenMailboxSpacing.lg),
-                        contentAlignment = Alignment.Center,
+                            .padding(horizontal = 16.dp, vertical = OpenMailboxSpacing.md),
+                        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                     ) {
-                        ExpressiveLoadingIndicator(size = 32.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                        ) {
+                            ExpressiveLoadingIndicator(size = 24.dp)
+                            Text(
+                                text = stringResource(R.string.thread_loading_body),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        val previewText = email.preview?.takeIf { it.isNotBlank() }
+                        if (previewText != null) {
+                            Text(
+                                text = previewText,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 15.5.sp,
+                                    lineHeight = 24.sp,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                bodyError != null -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = OpenMailboxSpacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                            ) {
+                                Text(
+                                    text = bodyError.ifBlank { stringResource(R.string.thread_error_load_body) },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(
+                                    onClick = onRetryBody,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(32.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.thread_retry),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                    )
+                                }
+                            }
+                        }
+                        val previewText = email.preview?.takeIf { it.isNotBlank() }
+                        if (previewText != null) {
+                            Text(
+                                text = previewText,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 15.5.sp,
+                                    lineHeight = 24.sp,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
                 body != null -> {

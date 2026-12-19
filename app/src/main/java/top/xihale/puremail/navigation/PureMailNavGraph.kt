@@ -1,36 +1,18 @@
 package top.xihale.puremail.navigation
 
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.navigation.NavBackStackEntry
-import androidx.navigation.NavDestination
-import androidx.navigation.NavDestination.Companion.hasRoute
-import androidx.navigation.NavHostController
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.rememberNavController
-import androidx.navigation.toRoute
-import top.xihale.puremail.PureMailApp
-import top.xihale.puremail.theme.LocalReduceMotion
+import kotlinx.serialization.Serializable
 import top.xihale.puremail.core.OutgoingAttachment
-import top.xihale.puremail.data.AndroidKeystoreSecretStore
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SecretStore
 import top.xihale.puremail.data.SettingsRepository
@@ -60,11 +42,11 @@ import top.xihale.puremail.feature.settings.SettingsViewModel
 import top.xihale.puremail.feature.settings.StorageSettingsScreen
 import top.xihale.puremail.feature.thread.MessageFileScreen
 import top.xihale.puremail.feature.thread.ThreadScreen
-import kotlinx.serialization.Serializable
 
 /**
- * Type-safe Jetpack Compose Navigation routes for OpenMailbox.
+ * Type-safe routes passed across [top.xihale.puremail.MainActivity] and [RouteActivity].
  */
+@Serializable
 sealed interface Route {
     @Serializable
     data object Onboarding : Route
@@ -172,669 +154,405 @@ sealed interface AppLaunchAction {
     data object OpenInbox : AppLaunchAction
 }
 
-private enum class NavMotionFamily {
-    SharedAxisX,
-    FadeThrough,
-    ModalRise,
-}
-
-private fun NavDestination.motionFamily(): NavMotionFamily = when {
-    hasRoute<Route.Search>() -> NavMotionFamily.FadeThrough
-    hasRoute<Route.Compose>() ||
-        hasRoute<Route.Attachment>() ||
-        hasRoute<Route.MessageFile>() -> NavMotionFamily.ModalRise
-    else -> NavMotionFamily.SharedAxisX
-}
-
-private fun resolveEnterTransition(
-    target: NavDestination,
-    reduceMotion: Boolean,
-    motionScheme: MotionScheme,
-): EnterTransition = when (target.motionFamily()) {
-    NavMotionFamily.FadeThrough -> NavTransitions.fadeThroughEnter(reduceMotion, motionScheme)
-    NavMotionFamily.ModalRise -> NavTransitions.modalRiseEnter(reduceMotion, motionScheme)
-    NavMotionFamily.SharedAxisX -> NavTransitions.sharedAxisXEnter(reduceMotion, motionScheme)
-}
-
-private fun resolveExitTransition(
-    initial: NavDestination,
-    target: NavDestination,
-    reduceMotion: Boolean,
-    motionScheme: MotionScheme,
-): ExitTransition = when (target.motionFamily()) {
-    NavMotionFamily.FadeThrough -> NavTransitions.fadeThroughExit(reduceMotion, motionScheme)
-    NavMotionFamily.ModalRise -> if (initial.motionFamily() == NavMotionFamily.ModalRise) {
-        NavTransitions.modalForwardExit(reduceMotion, motionScheme)
-    } else {
-        NavTransitions.modalBackgroundExit(reduceMotion, motionScheme)
-    }
-    NavMotionFamily.SharedAxisX -> NavTransitions.sharedAxisXExit(reduceMotion, motionScheme)
-}
-
-private fun resolvePopEnterTransition(
-    initial: NavDestination,
-    reduceMotion: Boolean,
-    motionScheme: MotionScheme,
-): EnterTransition = when (initial.motionFamily()) {
-    NavMotionFamily.FadeThrough -> NavTransitions.fadeThroughPopEnter(reduceMotion, motionScheme)
-    NavMotionFamily.ModalRise -> NavTransitions.modalBackgroundEnter(reduceMotion, motionScheme)
-    NavMotionFamily.SharedAxisX -> NavTransitions.sharedAxisXPopEnter(reduceMotion, motionScheme)
-}
-
-private fun resolvePopExitTransition(
-    initial: NavDestination,
-    reduceMotion: Boolean,
-    motionScheme: MotionScheme,
-): ExitTransition = when (initial.motionFamily()) {
-    NavMotionFamily.FadeThrough -> NavTransitions.fadeThroughPopExit(reduceMotion, motionScheme)
-    NavMotionFamily.ModalRise -> NavTransitions.modalRisePopExit(reduceMotion, motionScheme)
-    NavMotionFamily.SharedAxisX -> NavTransitions.sharedAxisXPopExit(reduceMotion, motionScheme)
-}
-
 /**
- * Root Compose NavHost connecting Onboarding, AddAccount, Mailbox/Inbox, Search, Thread,
- * MessageFile, Attachment, Compose, and Settings + all 9 Settings sub-screens.
+ * Renders a single [Route] inside either [top.xihale.puremail.MainActivity] (root)
+ * or [RouteActivity] (pushed destinations), letting Android's WindowManager drive
+ * genuine cross-Activity predictive back animations.
  */
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-fun PureMailNavGraph(
+fun PureMailRouteContent(
+    route: Route,
     mailRepository: MailRepository,
     settingsRepository: SettingsRepository,
-    pendingAction: AppLaunchAction?,
-    onActionConsumed: () -> Unit,
+    secretStore: SecretStore,
+    onNavigate: (Route) -> Unit,
+    onNavigateBack: () -> Unit,
+    onResetToRoot: () -> Unit,
     modifier: Modifier = Modifier,
-    secretStore: SecretStore? = null,
 ) {
-    val resolvedSecretStore = secretStore ?: run {
-        val appContext = LocalContext.current.applicationContext
-        remember(appContext) {
-            (appContext as? PureMailApp)?.container?.secretStore
-                ?: AndroidKeystoreSecretStore(appContext)
-        }
-    }
-    val isBooted by mailRepository.isBooted.collectAsStateWithLifecycle()
-
-    if (!isBooted) {
-        Box(
-            modifier = modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.surface),
-        )
-        return
-    }
-
-    val navController = rememberNavController()
-    val startDestination: Route = remember {
-        if (mailRepository.accounts.value.isEmpty()) Route.Onboarding else Route.Mailbox
-    }
-    val reduceMotion = LocalReduceMotion.current
-    val motionScheme = MaterialTheme.motionScheme
-
-    var pendingOAuthCallback by remember { mutableStateOf<String?>(null) }
-    var pendingReauthAccountId by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingReauthCallback by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var pendingComposePrefill by remember { mutableStateOf<ComposeInitialParams?>(null) }
-
-    LaunchedEffect(pendingAction) {
-        when (val action = pendingAction) {
-            null -> Unit
-            is AppLaunchAction.OAuthCallback -> {
-                val reauthAccountId = pendingReauthAccountId
-                if (reauthAccountId != null) {
-                    pendingReauthAccountId = null
-                    pendingReauthCallback = reauthAccountId to action.url
-                    navController.navigate(Route.SettingsAccountDetail(accountId = reauthAccountId)) {
-                        launchSingleTop = true
-                    }
-                } else {
-                    pendingOAuthCallback = action.url
-                    // Ensure AddAccountScreen is visible if not already on it
-                    navController.navigate(Route.AddAccount()) {
-                        launchSingleTop = true
-                    }
-                }
-                onActionConsumed()
-            }
-            is AppLaunchAction.OpenCompose -> {
-                if (mailRepository.accounts.value.isNotEmpty()) {
-                    pendingComposePrefill = action.params
-                    navController.navigate(
-                        Route.Compose(
-                            mode = action.params.mode.name,
-                            accountId = action.params.accountId,
-                            replyToEmailId = action.params.replyToEmailId,
-                            threadId = action.params.threadId,
-                            mailboxId = action.params.mailboxId,
-                            mailtoUri = action.params.mailtoUri,
-                            prefillSubject = action.params.prefillSubject,
-                            prefillBody = action.params.prefillBody,
-                        ),
-                    ) {
-                        launchSingleTop = true
-                    }
-                }
-                onActionConsumed()
-            }
-            is AppLaunchAction.OpenThread -> {
-                navController.navigate(
-                    Route.Thread(threadId = action.threadId, mailboxId = action.mailboxId),
-                ) {
-                    launchSingleTop = true
-                }
-                onActionConsumed()
-            }
-            is AppLaunchAction.OpenMessageFile -> {
-                navController.navigate(Route.MessageFile(filePath = action.filePath)) {
-                    launchSingleTop = true
-                }
-                onActionConsumed()
-            }
-            is AppLaunchAction.OpenSearch -> {
-                if (mailRepository.accounts.value.isNotEmpty()) {
-                    navController.navigate(Route.Search(mailboxId = action.mailboxId)) {
-                        launchSingleTop = true
-                    }
-                }
-                onActionConsumed()
-            }
-            AppLaunchAction.OpenInbox -> {
-                if (mailRepository.accounts.value.isNotEmpty()) {
-                    navController.navigate(Route.Mailbox) {
-                        popUpTo(navController.graph.startDestinationId) {
-                            inclusive = false
-                        }
-                        launchSingleTop = true
-                    }
-                }
-                onActionConsumed()
-            }
-        }
-    }
-
-    NavHost(
-        navController = navController,
-        startDestination = startDestination,
-        enterTransition = {
-            resolveEnterTransition(targetState.destination, reduceMotion, motionScheme)
-        },
-        exitTransition = {
-            resolveExitTransition(
-                initial = initialState.destination,
-                target = targetState.destination,
-                reduceMotion = reduceMotion,
-                motionScheme = motionScheme,
-            )
-        },
-        popEnterTransition = {
-            resolvePopEnterTransition(initialState.destination, reduceMotion, motionScheme)
-        },
-        popExitTransition = {
-            resolvePopExitTransition(initialState.destination, reduceMotion, motionScheme)
-        },
-        modifier = modifier.background(MaterialTheme.colorScheme.surface),
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface),
     ) {
-        composable<Route.Onboarding> {
-            OnboardingScreen(
-                onSelectProvider = { provider ->
-                    navController.navigate(Route.AddAccount(provider.name))
-                },
-                onImportBackup = {
-                    navController.navigate(Route.SettingsBackup(fromOnboarding = true))
-                },
-            )
-        }
-
-        composable<Route.AddAccount> { entry ->
-            val route = entry.toRoute<Route.AddAccount>()
-            val initialProvider = runCatching { EmailProvider.valueOf(route.providerName) }
-                .getOrDefault(EmailProvider.GOOGLE)
-            LaunchedEffect(Unit) {
-                pendingReauthAccountId = null
+        when (route) {
+            Route.Onboarding -> {
+                OnboardingScreen(
+                    onSelectProvider = { provider ->
+                        onNavigate(Route.AddAccount(provider.name))
+                    },
+                    onImportBackup = {
+                        onNavigate(Route.SettingsBackup(fromOnboarding = true))
+                    },
+                )
             }
-            AddAccountScreen(
-                mailRepository = mailRepository,
-                initialProvider = initialProvider,
-                oauthCallbackUrl = pendingOAuthCallback,
-                onOAuthCallbackConsumed = { pendingOAuthCallback = null },
-                onNavigateBack = { navController.popBackStack() },
-                onAccountAdded = {
-                    navController.navigate(Route.Mailbox) {
-                        popUpTo(0) { inclusive = true }
-                        launchSingleTop = true
-                    }
-                },
-            )
-        }
 
-        composable<Route.Mailbox> {
-            MailboxScreen(
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-                onOpenThread = { threadId, mailboxId ->
-                    navController.navigate(Route.Thread(threadId = threadId, mailboxId = mailboxId))
-                },
-                onOpenSearch = { mailboxId ->
-                    navController.navigate(Route.Search(mailboxId = mailboxId))
-                },
-                onOpenCompose = { accountId ->
-                    pendingComposePrefill = null
-                    navController.navigate(Route.Compose(accountId = accountId))
-                },
-                onAddAccount = {
-                    navController.navigate(Route.AddAccount(EmailProvider.GOOGLE.name))
-                },
-                onReconnectAccount = { accountId ->
-                    navController.navigate(Route.SettingsAccountDetail(accountId = accountId))
-                },
-                onOpenSettings = {
-                    navController.navigate(Route.Settings)
-                },
-                onReply = { threadId, mailboxId, emailId, replyAll ->
-                    pendingComposePrefill = null
-                    navController.navigate(
-                        Route.Compose(
-                            mode = if (replyAll) ComposeMode.REPLY_ALL.name else ComposeMode.REPLY.name,
-                            replyToEmailId = emailId,
-                            threadId = threadId,
-                            mailboxId = mailboxId,
-                        ),
-                    )
-                },
-                onForward = { threadId, mailboxId, emailId ->
-                    pendingComposePrefill = null
-                    navController.navigate(
-                        Route.Compose(
-                            mode = ComposeMode.FORWARD.name,
-                            replyToEmailId = emailId,
-                            threadId = threadId,
-                            mailboxId = mailboxId,
-                        ),
-                    )
-                },
-                onOpenAttachment = { emailId, attachment ->
-                    navController.navigate(
-                        Route.Attachment(
-                            emailId = emailId,
-                            attachmentIndex = attachment.index,
-                            filename = attachment.filename,
-                            mimeType = attachment.mimeType,
-                            sizeBytes = attachment.size,
-                        ),
-                    )
-                },
-            )
-        }
-
-        composable<Route.Search> { entry ->
-            val route = entry.toRoute<Route.Search>()
-            SearchScreen(
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-                initialMailboxId = route.mailboxId,
-                onBack = { navController.popBackStack() },
-                onOpenThread = { threadId, mailboxId ->
-                    navController.navigate(Route.Thread(threadId = threadId, mailboxId = mailboxId))
-                },
-            )
-        }
-
-        composable<Route.Thread> { entry ->
-            val route = entry.toRoute<Route.Thread>()
-            ThreadScreen(
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-                threadId = route.threadId,
-                mailboxId = route.mailboxId,
-                onBack = { navController.popBackStack() },
-                onReply = { emailId, replyAll ->
-                    pendingComposePrefill = null
-                    navController.navigate(
-                        Route.Compose(
-                            mode = if (replyAll) ComposeMode.REPLY_ALL.name else ComposeMode.REPLY.name,
-                            replyToEmailId = emailId,
-                            threadId = route.threadId,
-                            mailboxId = route.mailboxId,
-                        ),
-                    )
-                },
-                onForward = { emailId ->
-                    pendingComposePrefill = null
-                    navController.navigate(
-                        Route.Compose(
-                            mode = ComposeMode.FORWARD.name,
-                            replyToEmailId = emailId,
-                            threadId = route.threadId,
-                            mailboxId = route.mailboxId,
-                        ),
-                    )
-                },
-                onOpenAttachment = { emailId, attachment ->
-                    navController.navigate(
-                        Route.Attachment(
-                            emailId = emailId,
-                            attachmentIndex = attachment.index,
-                            filename = attachment.filename,
-                            mimeType = attachment.mimeType,
-                            sizeBytes = attachment.size,
-                        ),
-                    )
-                },
-            )
-        }
-
-        composable<Route.MessageFile> { entry ->
-            val route = entry.toRoute<Route.MessageFile>()
-            MessageFileScreen(
-                mailRepository = mailRepository,
-                filePath = route.filePath,
-                onBack = { navController.popBackStack() },
-                onOpenAttachment = { emlPath, attachment ->
-                    navController.navigate(
-                        Route.Attachment(
-                            emailId = null,
-                            attachmentIndex = attachment.index,
-                            filename = attachment.filename,
-                            mimeType = attachment.mimeType,
-                            sizeBytes = attachment.size,
-                            emlFilePath = emlPath,
-                        ),
-                    )
-                },
-            )
-        }
-
-        composable<Route.Attachment> { entry ->
-            val route = entry.toRoute<Route.Attachment>()
-            AttachmentPreviewScreen(
-                mailRepository = mailRepository,
-                emailId = route.emailId,
-                attachmentIndex = route.attachmentIndex,
-                filename = route.filename,
-                mimeType = route.mimeType,
-                sizeBytes = route.sizeBytes,
-                emlFilePath = route.emlFilePath,
-                onBack = { navController.popBackStack() },
-            )
-        }
-
-        composable<Route.Compose> { entry ->
-            val route = entry.toRoute<Route.Compose>()
-            val mode = runCatching { ComposeMode.valueOf(route.mode) }.getOrDefault(ComposeMode.NEW)
-            val richPrefill = remember(entry.id) { pendingComposePrefill }
-            LaunchedEffect(entry.id, richPrefill) {
-                if (richPrefill != null && pendingComposePrefill === richPrefill) {
-                    pendingComposePrefill = null
+            is Route.AddAccount -> {
+                val initialProvider = runCatching { EmailProvider.valueOf(route.providerName) }
+                    .getOrDefault(EmailProvider.GOOGLE)
+                val oauthCallbackUrl by RouteLaunchState.pendingOAuthCallback.collectAsStateWithLifecycle()
+                LaunchedEffect(Unit) {
+                    RouteLaunchState.pendingReauthAccountId = null
                 }
+                AddAccountScreen(
+                    mailRepository = mailRepository,
+                    initialProvider = initialProvider,
+                    oauthCallbackUrl = oauthCallbackUrl,
+                    onOAuthCallbackConsumed = { RouteLaunchState.pendingOAuthCallback.value = null },
+                    onNavigateBack = onNavigateBack,
+                    onAccountAdded = { onResetToRoot() },
+                )
             }
-            val initialParams = richPrefill ?: ComposeInitialParams(
-                mode = mode,
-                accountId = route.accountId,
-                replyToEmailId = route.replyToEmailId,
-                threadId = route.threadId,
-                mailboxId = route.mailboxId,
-                mailtoUri = route.mailtoUri,
-                prefillSubject = route.prefillSubject,
-                prefillBody = route.prefillBody,
-                sharedAttachments = emptyList<OutgoingAttachment>(),
-            )
-            ComposeScreen(
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-                initialParams = initialParams,
-                onNavigateBack = { navController.popBackStack() },
-            )
-        }
 
-        composable<Route.Settings> { entry ->
-            val settingsViewModel = rememberSharedSettingsViewModel(
-                navController = navController,
-                currentEntry = entry,
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-            )
-            SettingsScreen(
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-                onNavigateBack = { navController.popBackStack() },
-                onOpenAccounts = { navController.navigate(Route.SettingsAccounts) },
-                onOpenAppearance = { navController.navigate(Route.SettingsAppearance) },
-                onOpenReading = { navController.navigate(Route.SettingsReading) },
-                onOpenNotifications = { navController.navigate(Route.SettingsNotifications) },
-                onOpenPushRelay = { navController.navigate(Route.SettingsPushRelay) },
-                onOpenAccessibility = { navController.navigate(Route.SettingsAccessibility) },
-                onOpenBackup = { navController.navigate(Route.SettingsBackup()) },
-                onOpenSecurity = { navController.navigate(Route.SettingsSecurity) },
-                onOpenStorage = { navController.navigate(Route.SettingsStorage) },
-                onOpenAbout = { navController.navigate(Route.SettingsAbout) },
-                viewModel = settingsViewModel,
-            )
-        }
+            Route.Mailbox -> {
+                MailboxScreen(
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    onOpenThread = { threadId, mailboxId ->
+                        onNavigate(Route.Thread(threadId = threadId, mailboxId = mailboxId))
+                    },
+                    onOpenSearch = { mailboxId ->
+                        onNavigate(Route.Search(mailboxId = mailboxId))
+                    },
+                    onOpenCompose = { accountId ->
+                        RouteLaunchState.pendingComposePrefill = null
+                        onNavigate(Route.Compose(accountId = accountId))
+                    },
+                    onAddAccount = {
+                        onNavigate(Route.AddAccount(EmailProvider.GOOGLE.name))
+                    },
+                    onReconnectAccount = { accountId ->
+                        onNavigate(Route.SettingsAccountDetail(accountId = accountId))
+                    },
+                    onOpenSettings = {
+                        onNavigate(Route.Settings)
+                    },
+                    onReply = { threadId, mailboxId, emailId, replyAll ->
+                        RouteLaunchState.pendingComposePrefill = null
+                        onNavigate(
+                            Route.Compose(
+                                mode = if (replyAll) ComposeMode.REPLY_ALL.name else ComposeMode.REPLY.name,
+                                replyToEmailId = emailId,
+                                threadId = threadId,
+                                mailboxId = mailboxId,
+                            ),
+                        )
+                    },
+                    onForward = { threadId, mailboxId, emailId ->
+                        RouteLaunchState.pendingComposePrefill = null
+                        onNavigate(
+                            Route.Compose(
+                                mode = ComposeMode.FORWARD.name,
+                                replyToEmailId = emailId,
+                                threadId = threadId,
+                                mailboxId = mailboxId,
+                            ),
+                        )
+                    },
+                    onOpenAttachment = { emailId, attachment ->
+                        onNavigate(
+                            Route.Attachment(
+                                emailId = emailId,
+                                attachmentIndex = attachment.index,
+                                filename = attachment.filename,
+                                mimeType = attachment.mimeType,
+                                sizeBytes = attachment.size,
+                            ),
+                        )
+                    },
+                )
+            }
 
-        composable<Route.SettingsAccounts> { entry ->
-            val settingsViewModel = rememberSharedSettingsViewModel(
-                navController = navController,
-                currentEntry = entry,
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-            )
-            AccountsSettingsScreen(
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-                onNavigateBack = { navController.popBackStack() },
-                onOpenAccountDetail = { accountId ->
-                    navController.navigate(Route.SettingsAccountDetail(accountId = accountId))
-                },
-                onAddAccount = {
-                    navController.navigate(Route.AddAccount(EmailProvider.GOOGLE.name))
-                },
-                viewModel = settingsViewModel,
-            )
-        }
+            is Route.Search -> {
+                SearchScreen(
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    initialMailboxId = route.mailboxId,
+                    onBack = onNavigateBack,
+                    onOpenThread = { threadId, mailboxId ->
+                        onNavigate(Route.Thread(threadId = threadId, mailboxId = mailboxId))
+                    },
+                )
+            }
 
-        composable<Route.SettingsAccountDetail> { entry ->
-            val route = entry.toRoute<Route.SettingsAccountDetail>()
-            val settingsViewModel = rememberSharedSettingsViewModel(
-                navController = navController,
-                currentEntry = entry,
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-            )
-            val matchingReauthUrl = pendingReauthCallback
-                ?.takeIf { it.first == route.accountId }
-                ?.second
-            AccountDetailSettingsScreen(
-                accountId = route.accountId,
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-                onNavigateBack = { navController.popBackStack() },
-                onOpenIdentity = { id -> navController.navigate(Route.SettingsIdentity(id)) },
-                onOpenServers = { id -> navController.navigate(Route.SettingsServers(id)) },
-                reauthCallbackUrl = matchingReauthUrl,
-                onReauthStarted = { id -> pendingReauthAccountId = id },
-                onReauthCallbackConsumed = { pendingReauthCallback = null },
-                viewModel = settingsViewModel,
-            )
-        }
+            is Route.Thread -> {
+                ThreadScreen(
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    threadId = route.threadId,
+                    mailboxId = route.mailboxId,
+                    onBack = onNavigateBack,
+                    onReply = { emailId, replyAll ->
+                        RouteLaunchState.pendingComposePrefill = null
+                        onNavigate(
+                            Route.Compose(
+                                mode = if (replyAll) ComposeMode.REPLY_ALL.name else ComposeMode.REPLY.name,
+                                replyToEmailId = emailId,
+                                threadId = route.threadId,
+                                mailboxId = route.mailboxId,
+                            ),
+                        )
+                    },
+                    onForward = { emailId ->
+                        RouteLaunchState.pendingComposePrefill = null
+                        onNavigate(
+                            Route.Compose(
+                                mode = ComposeMode.FORWARD.name,
+                                replyToEmailId = emailId,
+                                threadId = route.threadId,
+                                mailboxId = route.mailboxId,
+                            ),
+                        )
+                    },
+                    onOpenAttachment = { emailId, attachment ->
+                        onNavigate(
+                            Route.Attachment(
+                                emailId = emailId,
+                                attachmentIndex = attachment.index,
+                                filename = attachment.filename,
+                                mimeType = attachment.mimeType,
+                                sizeBytes = attachment.size,
+                            ),
+                        )
+                    },
+                )
+            }
 
-        composable<Route.SettingsIdentity> { entry ->
-            val route = entry.toRoute<Route.SettingsIdentity>()
-            val settingsViewModel = rememberSharedSettingsViewModel(
-                navController = navController,
-                currentEntry = entry,
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-            )
-            IdentitySettingsScreen(
-                accountId = route.accountId,
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-                onNavigateBack = { navController.popBackStack() },
-                viewModel = settingsViewModel,
-            )
-        }
+            is Route.MessageFile -> {
+                MessageFileScreen(
+                    mailRepository = mailRepository,
+                    filePath = route.filePath,
+                    onBack = onNavigateBack,
+                    onOpenAttachment = { emlPath, attachment ->
+                        onNavigate(
+                            Route.Attachment(
+                                emailId = null,
+                                attachmentIndex = attachment.index,
+                                filename = attachment.filename,
+                                mimeType = attachment.mimeType,
+                                sizeBytes = attachment.size,
+                                emlFilePath = emlPath,
+                            ),
+                        )
+                    },
+                )
+            }
 
-        composable<Route.SettingsServers> { entry ->
-            val route = entry.toRoute<Route.SettingsServers>()
-            val settingsViewModel = rememberSharedSettingsViewModel(
-                navController = navController,
-                currentEntry = entry,
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-            )
-            ServersSettingsScreen(
-                accountId = route.accountId,
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-                onNavigateBack = { navController.popBackStack() },
-                viewModel = settingsViewModel,
-            )
-        }
+            is Route.Attachment -> {
+                AttachmentPreviewScreen(
+                    mailRepository = mailRepository,
+                    emailId = route.emailId,
+                    attachmentIndex = route.attachmentIndex,
+                    filename = route.filename,
+                    mimeType = route.mimeType,
+                    sizeBytes = route.sizeBytes,
+                    emlFilePath = route.emlFilePath,
+                    onBack = onNavigateBack,
+                )
+            }
 
-        composable<Route.SettingsAppearance> { entry ->
-            val settingsViewModel = rememberSharedSettingsViewModel(
-                navController = navController,
-                currentEntry = entry,
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-            )
-            AppearanceSettingsScreen(
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-                onNavigateBack = { navController.popBackStack() },
-                viewModel = settingsViewModel,
-            )
-        }
-
-        composable<Route.SettingsReading> { entry ->
-            val settingsViewModel = rememberSharedSettingsViewModel(
-                navController = navController,
-                currentEntry = entry,
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-            )
-            ReadingSettingsScreen(
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-                onNavigateBack = { navController.popBackStack() },
-                viewModel = settingsViewModel,
-            )
-        }
-
-        composable<Route.SettingsNotifications> { entry ->
-            val settingsViewModel = rememberSharedSettingsViewModel(
-                navController = navController,
-                currentEntry = entry,
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-            )
-            NotificationsSettingsScreen(
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-                onNavigateBack = { navController.popBackStack() },
-                onOpenPushRelay = { navController.navigate(Route.SettingsPushRelay) },
-                viewModel = settingsViewModel,
-            )
-        }
-
-        composable<Route.SettingsPushRelay> {
-            PushRelaySettingsScreen(
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-                secretStore = resolvedSecretStore,
-                onNavigateBack = { navController.popBackStack() },
-            )
-        }
-
-        composable<Route.SettingsAccessibility> { entry ->
-            val settingsViewModel = rememberSharedSettingsViewModel(
-                navController = navController,
-                currentEntry = entry,
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-            )
-            AccessibilitySettingsScreen(
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-                onNavigateBack = { navController.popBackStack() },
-                viewModel = settingsViewModel,
-            )
-        }
-
-        composable<Route.SettingsBackup> { entry ->
-            val route = entry.toRoute<Route.SettingsBackup>()
-            BackupSettingsScreen(
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-                secretStore = resolvedSecretStore,
-                fromOnboarding = route.fromOnboarding,
-                onNavigateBack = { navController.popBackStack() },
-                onOpenAddAccount = { provider ->
-                    navController.navigate(Route.AddAccount(provider.name))
-                },
-                onRestoreCompletedWithAccounts = if (route.fromOnboarding) {
-                    {
-                        navController.navigate(Route.Mailbox) {
-                            popUpTo(0) { inclusive = true }
-                            launchSingleTop = true
-                        }
+            is Route.Compose -> {
+                val mode = runCatching { ComposeMode.valueOf(route.mode) }.getOrDefault(ComposeMode.NEW)
+                val richPrefill = remember(route) { RouteLaunchState.pendingComposePrefill }
+                LaunchedEffect(richPrefill) {
+                    if (richPrefill != null && RouteLaunchState.pendingComposePrefill === richPrefill) {
+                        RouteLaunchState.pendingComposePrefill = null
                     }
-                } else {
-                    null
-                },
-            )
-        }
+                }
+                val initialParams = richPrefill ?: ComposeInitialParams(
+                    mode = mode,
+                    accountId = route.accountId,
+                    replyToEmailId = route.replyToEmailId,
+                    threadId = route.threadId,
+                    mailboxId = route.mailboxId,
+                    mailtoUri = route.mailtoUri,
+                    prefillSubject = route.prefillSubject,
+                    prefillBody = route.prefillBody,
+                    sharedAttachments = emptyList<OutgoingAttachment>(),
+                )
+                ComposeScreen(
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    initialParams = initialParams,
+                    onNavigateBack = onNavigateBack,
+                )
+            }
 
-        composable<Route.SettingsSecurity> { entry ->
-            val settingsViewModel = rememberSharedSettingsViewModel(
-                navController = navController,
-                currentEntry = entry,
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-            )
-            SecuritySettingsScreen(
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-                onNavigateBack = { navController.popBackStack() },
-                viewModel = settingsViewModel,
-            )
-        }
+            Route.Settings -> {
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository)
+                SettingsScreen(
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    onNavigateBack = onNavigateBack,
+                    onOpenAccounts = { onNavigate(Route.SettingsAccounts) },
+                    onOpenAppearance = { onNavigate(Route.SettingsAppearance) },
+                    onOpenReading = { onNavigate(Route.SettingsReading) },
+                    onOpenNotifications = { onNavigate(Route.SettingsNotifications) },
+                    onOpenPushRelay = { onNavigate(Route.SettingsPushRelay) },
+                    onOpenAccessibility = { onNavigate(Route.SettingsAccessibility) },
+                    onOpenBackup = { onNavigate(Route.SettingsBackup()) },
+                    onOpenSecurity = { onNavigate(Route.SettingsSecurity) },
+                    onOpenStorage = { onNavigate(Route.SettingsStorage) },
+                    onOpenAbout = { onNavigate(Route.SettingsAbout) },
+                    viewModel = settingsViewModel,
+                )
+            }
 
-        composable<Route.SettingsStorage> { entry ->
-            val settingsViewModel = rememberSharedSettingsViewModel(
-                navController = navController,
-                currentEntry = entry,
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-            )
-            StorageSettingsScreen(
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-                onNavigateBack = { navController.popBackStack() },
-                viewModel = settingsViewModel,
-            )
-        }
+            Route.SettingsAccounts -> {
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository)
+                AccountsSettingsScreen(
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    onNavigateBack = onNavigateBack,
+                    onOpenAccountDetail = { accountId ->
+                        onNavigate(Route.SettingsAccountDetail(accountId = accountId))
+                    },
+                    onAddAccount = {
+                        onNavigate(Route.AddAccount(EmailProvider.GOOGLE.name))
+                    },
+                    viewModel = settingsViewModel,
+                )
+            }
 
-        composable<Route.SettingsAbout> {
-            AboutSettingsScreen(
-                onNavigateBack = { navController.popBackStack() },
-            )
+            is Route.SettingsAccountDetail -> {
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository)
+                val reauthCallback by RouteLaunchState.pendingReauthCallback.collectAsStateWithLifecycle()
+                val matchingReauthUrl = reauthCallback
+                    ?.takeIf { it.first == route.accountId }
+                    ?.second
+                AccountDetailSettingsScreen(
+                    accountId = route.accountId,
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    onNavigateBack = onNavigateBack,
+                    onOpenIdentity = { id -> onNavigate(Route.SettingsIdentity(id)) },
+                    onOpenServers = { id -> onNavigate(Route.SettingsServers(id)) },
+                    reauthCallbackUrl = matchingReauthUrl,
+                    onReauthStarted = { id -> RouteLaunchState.pendingReauthAccountId = id },
+                    onReauthCallbackConsumed = { RouteLaunchState.pendingReauthCallback.value = null },
+                    viewModel = settingsViewModel,
+                )
+            }
+
+            is Route.SettingsIdentity -> {
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository)
+                IdentitySettingsScreen(
+                    accountId = route.accountId,
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    onNavigateBack = onNavigateBack,
+                    viewModel = settingsViewModel,
+                )
+            }
+
+            is Route.SettingsServers -> {
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository)
+                ServersSettingsScreen(
+                    accountId = route.accountId,
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    onNavigateBack = onNavigateBack,
+                    viewModel = settingsViewModel,
+                )
+            }
+
+            Route.SettingsAppearance -> {
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository)
+                AppearanceSettingsScreen(
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    onNavigateBack = onNavigateBack,
+                    viewModel = settingsViewModel,
+                )
+            }
+
+            Route.SettingsReading -> {
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository)
+                ReadingSettingsScreen(
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    onNavigateBack = onNavigateBack,
+                    viewModel = settingsViewModel,
+                )
+            }
+
+            Route.SettingsNotifications -> {
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository)
+                NotificationsSettingsScreen(
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    onNavigateBack = onNavigateBack,
+                    onOpenPushRelay = { onNavigate(Route.SettingsPushRelay) },
+                    viewModel = settingsViewModel,
+                )
+            }
+
+            Route.SettingsPushRelay -> {
+                PushRelaySettingsScreen(
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    secretStore = secretStore,
+                    onNavigateBack = onNavigateBack,
+                )
+            }
+
+            Route.SettingsAccessibility -> {
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository)
+                AccessibilitySettingsScreen(
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    onNavigateBack = onNavigateBack,
+                    viewModel = settingsViewModel,
+                )
+            }
+
+            is Route.SettingsBackup -> {
+                BackupSettingsScreen(
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    secretStore = secretStore,
+                    fromOnboarding = route.fromOnboarding,
+                    onNavigateBack = onNavigateBack,
+                    onOpenAddAccount = { provider ->
+                        onNavigate(Route.AddAccount(provider.name))
+                    },
+                    onRestoreCompletedWithAccounts = if (route.fromOnboarding) onResetToRoot else null,
+                )
+            }
+
+            Route.SettingsSecurity -> {
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository)
+                SecuritySettingsScreen(
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    onNavigateBack = onNavigateBack,
+                    viewModel = settingsViewModel,
+                )
+            }
+
+            Route.SettingsStorage -> {
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository)
+                StorageSettingsScreen(
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    onNavigateBack = onNavigateBack,
+                    viewModel = settingsViewModel,
+                )
+            }
+
+            Route.SettingsAbout -> {
+                AboutSettingsScreen(
+                    onNavigateBack = onNavigateBack,
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun rememberSharedSettingsViewModel(
-    navController: NavHostController,
-    currentEntry: NavBackStackEntry,
+private fun rememberActivitySettingsViewModel(
     mailRepository: MailRepository,
     settingsRepository: SettingsRepository,
-): SettingsViewModel {
-    val owner = remember(currentEntry) {
-        runCatching { navController.getBackStackEntry<Route.Settings>() }
-            .getOrDefault(currentEntry)
-    }
-    return viewModel(
-        viewModelStoreOwner = owner,
-        factory = SettingsViewModel.factory(mailRepository, settingsRepository),
-    )
-}
+): SettingsViewModel = viewModel(
+    factory = SettingsViewModel.factory(mailRepository, settingsRepository),
+)
