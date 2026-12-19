@@ -235,7 +235,7 @@ fn keywords_and_moves_update_thread_aggregates_and_counts() {
 }
 
 #[test]
-fn a_flag_set_on_any_copy_of_a_message_is_kept() {
+fn flags_are_tracked_independently_per_mailbox() {
     let (store, _directory, inbox, trash) = setup();
     store
         .insert_messages("alice", inbox, &[message(1, "self@x", &[], 1_000, false)])
@@ -244,10 +244,10 @@ fn a_flag_set_on_any_copy_of_a_message_is_kept() {
         .insert_messages("alice", trash, &[message(9, "self@x", &[], 1_000, true)])
         .unwrap();
     store.update_flags(inbox, &[(1, Flags::default())]).unwrap();
-    let unread = |store: &Store| {
+    let unread = |store: &Store, mb: i64| {
         store
             .list_threads(
-                ThreadScope::Mailbox(inbox),
+                ThreadScope::Mailbox(mb),
                 &ThreadFilter::default(),
                 None,
                 None,
@@ -257,11 +257,17 @@ fn a_flag_set_on_any_copy_of_a_message_is_kept() {
             .threads[0]
             .unread_count
     };
-    assert_eq!(unread(&store), 0);
-
-    store.remove_uids(trash, &[9]).unwrap();
-    store.update_flags(inbox, &[(1, Flags::default())]).unwrap();
-    assert_eq!(unread(&store), 1);
+    assert_eq!(unread(&store, inbox), 1);
+    assert_eq!(unread(&store, trash), 0);
+    assert_eq!(store.local_unread_count(inbox).unwrap(), 1);
+    assert_eq!(store.local_unread_count(trash).unwrap(), 0);
+    let thread_id = store
+        .list_threads(ThreadScope::Mailbox(inbox), &ThreadFilter::default(), None, None, 1)
+        .unwrap()
+        .threads[0]
+        .thread_id;
+    assert!(!store.thread_emails(thread_id, Some(inbox)).unwrap()[0].is_seen);
+    assert!(store.thread_emails(thread_id, Some(trash)).unwrap()[0].is_seen);
 }
 
 #[test]
@@ -689,4 +695,61 @@ fn kept_threads_page_in_date_order() {
         }
     }
     assert_eq!(seen, ["Subject 1", "Subject 2", "Subject 3"]);
+}
+
+#[test]
+fn thread_attachment_previews_include_email_id_index_and_size() {
+    let (store, _directory, inbox, _) = setup();
+    store
+        .insert_messages("alice", inbox, &[message(1, "a@x", &[], 1_000, false)])
+        .unwrap();
+    let scope = ThreadScope::Mailbox(inbox);
+    let email_id = store
+        .list_threads(scope, &ThreadFilter::default(), None, None, 10)
+        .unwrap()
+        .threads[0]
+        .latest
+        .id;
+    store
+        .save_body(
+            email_id,
+            &RenderedBody {
+                html: None,
+                text: "See attached".into(),
+                bcc: Vec::new(),
+                has_remote_content: false,
+                attachments: vec![
+                    mail_model::Attachment {
+                        index: 0,
+                        filename: "report.pdf".into(),
+                        mime_type: "application/pdf".into(),
+                        size: 2048,
+                    },
+                    mail_model::Attachment {
+                        index: 2,
+                        filename: "notes.txt".into(),
+                        mime_type: "text/plain".into(),
+                        size: 128,
+                    },
+                ],
+                unsubscribe: None,
+                calendar: None,
+            },
+        )
+        .unwrap();
+
+    let thread = &store
+        .list_threads(scope, &ThreadFilter::default(), None, None, 10)
+        .unwrap()
+        .threads[0];
+    assert_eq!(thread.attachments.len(), 2);
+    assert_eq!(thread.attachments[0].email_id, email_id);
+    assert_eq!(thread.attachments[0].index, 0);
+    assert_eq!(thread.attachments[0].filename, "report.pdf");
+    assert_eq!(thread.attachments[0].mime_type, "application/pdf");
+    assert_eq!(thread.attachments[0].size, 2048);
+    assert_eq!(thread.attachments[1].email_id, email_id);
+    assert_eq!(thread.attachments[1].index, 2);
+    assert_eq!(thread.attachments[1].filename, "notes.txt");
+    assert_eq!(thread.attachments[1].size, 128);
 }

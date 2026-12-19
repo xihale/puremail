@@ -208,3 +208,485 @@ fn reconciled_sync_counts_separates_unread_from_unfetched_across_mailboxes() {
     // Non-INBOX server says 0 unseen.
     assert_eq!(reconciled_sync_counts(false, 10, 0, 10, 3, None), (0, 0));
 }
+
+#[derive(Clone)]
+struct FakeMsg {
+    uid: u32,
+    message_id: &'static str,
+    received_at: i64,
+    flags: mail_model::Flags,
+}
+
+#[derive(Default)]
+struct FakeMailbox {
+    uid_validity: u32,
+    uid_next: u32,
+    highest_modseq: Option<u64>,
+    messages: BTreeMap<u32, FakeMsg>,
+    override_unseen: Option<u32>,
+}
+
+struct FakeImap {
+    condstore: bool,
+    fail_search_unseen: bool,
+    mailboxes: BTreeMap<String, FakeMailbox>,
+    fetched_summary_uids: Vec<u32>,
+}
+
+impl FakeImap {
+    fn new() -> Self {
+        Self {
+            condstore: false,
+            fail_search_unseen: false,
+            mailboxes: BTreeMap::new(),
+            fetched_summary_uids: Vec::new(),
+        }
+    }
+
+    fn status_of(&self, name: &str) -> MailboxStatus {
+        let mb = &self.mailboxes[name];
+        let unseen = mb.override_unseen.unwrap_or_else(|| {
+            mb.messages.values().filter(|m| !m.flags.seen).count() as u32
+        });
+        MailboxStatus {
+            messages: mb.messages.len() as u32,
+            unseen,
+            uid_validity: Some(mb.uid_validity),
+            uid_next: Some(mb.uid_next),
+            highest_modseq: mb.highest_modseq,
+        }
+    }
+}
+
+fn parse_uid_set(set: &str) -> HashSet<u32> {
+    if set == "1:*" {
+        return HashSet::new();
+    }
+    let mut out = HashSet::new();
+    for part in set.split(',').filter(|p| !p.is_empty()) {
+        if let Some((start, end)) = part.split_once(':') {
+            let s: u32 = start.parse().unwrap();
+            let e: u32 = end.parse().unwrap();
+            out.extend(s..=e);
+        } else {
+            out.insert(part.parse().unwrap());
+        }
+    }
+    out
+}
+
+impl MailboxSyncClient for FakeImap {
+    async fn status(&mut self, remote_name: &str) -> Result<(MailboxStatus, bool)> {
+        Ok((self.status_of(remote_name), self.condstore))
+    }
+
+    async fn select(&mut self, remote_name: &str) -> Result<MailboxStatus> {
+        Ok(self.status_of(remote_name))
+    }
+
+    async fn internal_date(&mut self, remote_name: &str, sequence: u32) -> Result<Option<i64>> {
+        let mb = &self.mailboxes[remote_name];
+        Ok(mb
+            .messages
+            .values()
+            .nth(sequence.saturating_sub(1) as usize)
+            .map(|m| m.received_at))
+    }
+
+    async fn search_since(&mut self, remote_name: &str, since_millis: i64) -> Result<Vec<u32>> {
+        let mb = &self.mailboxes[remote_name];
+        Ok(mb
+            .messages
+            .values()
+            .filter(|m| m.received_at >= since_millis)
+            .map(|m| m.uid)
+            .collect())
+    }
+
+    async fn search_unseen(&mut self, remote_name: &str) -> Result<Vec<u32>> {
+        if self.fail_search_unseen {
+            return Err(Error::Server("SEARCH failed".into()));
+        }
+        let mb = &self.mailboxes[remote_name];
+        Ok(mb
+            .messages
+            .values()
+            .filter(|m| !m.flags.seen && !m.flags.deleted)
+            .map(|m| m.uid)
+            .collect())
+    }
+
+    async fn fetch_summaries(
+        &mut self,
+        remote_name: &str,
+        uids: &[u32],
+    ) -> Result<Vec<FetchedSummary>> {
+        self.fetched_summary_uids.extend_from_slice(uids);
+        let mb = &self.mailboxes[remote_name];
+        Ok(uids
+            .iter()
+            .filter_map(|uid| mb.messages.get(uid))
+            .map(|m| FetchedSummary {
+                uid: m.uid,
+                flags: m.flags,
+                internal_date: Some(m.received_at),
+                size: 128,
+                header: format!("Message-ID: <{}>\r\nSubject: Test {}\r\n\r\n", m.message_id, m.uid)
+                    .into_bytes(),
+                text: Vec::new(),
+                preview: Some("preview".into()),
+                has_attachment: Some(false),
+            })
+            .collect())
+    }
+
+    async fn fetch_flags(
+        &mut self,
+        remote_name: &str,
+        set: &str,
+        _changed_since: Option<u64>,
+    ) -> Result<Vec<FlagUpdate>> {
+        let mb = &self.mailboxes[remote_name];
+        let wanted = parse_uid_set(set);
+        Ok(mb
+            .messages
+            .values()
+            .filter(|m| set == "1:*" || wanted.contains(&m.uid))
+            .map(|m| FlagUpdate {
+                uid: m.uid,
+                flags: m.flags,
+            })
+            .collect())
+    }
+
+    async fn fetch_has_attachments(
+        &mut self,
+        _remote_name: &str,
+        uids: &[u32],
+    ) -> Result<Vec<(u32, bool)>> {
+        Ok(uids.iter().map(|uid| (*uid, false)).collect())
+    }
+}
+
+fn setup_fake_sync() -> (Store, Events, Mailbox, Mailbox) {
+    let store = crate::test_support::store();
+    store
+        .insert_account(&crate::test_support::account("alice"))
+        .unwrap();
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                mail_model::RemoteMailbox {
+                    remote_name: "INBOX".into(),
+                    name: "INBOX".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Inbox),
+                    selectable: true,
+                },
+                mail_model::RemoteMailbox {
+                    remote_name: "Sent".into(),
+                    name: "Sent".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Sent),
+                    selectable: true,
+                },
+            ],
+        )
+        .unwrap();
+    let inbox = store.mailbox_by_role("alice", MailboxRole::Inbox).unwrap().unwrap();
+    let sent = store.mailbox_by_role("alice", MailboxRole::Sent).unwrap().unwrap();
+    (store, Events::default(), inbox, sent)
+}
+
+#[tokio::test]
+async fn e2e_duplicate_message_id_in_inbox_is_ignored_and_restored_when_canonical_deleted() {
+    let (store, events, inbox, _) = setup_fake_sync();
+    let now = now_millis();
+    let mut imap = FakeImap::new();
+    let mut mb = FakeMailbox {
+        uid_validity: 1,
+        uid_next: 201,
+        ..Default::default()
+    };
+    // Older duplicate UID 100 (unseen, before window) + newer UID 200 (seen, in window).
+    mb.messages.insert(
+        100,
+        FakeMsg {
+            uid: 100,
+            message_id: "dup@x",
+            received_at: now - 60 * ONE_DAY_MS,
+            flags: mail_model::Flags::default(),
+        },
+    );
+    mb.messages.insert(
+        200,
+        FakeMsg {
+            uid: 200,
+            message_id: "dup@x",
+            received_at: now - ONE_DAY_MS,
+            flags: mail_model::Flags {
+                seen: true,
+                ..Default::default()
+            },
+        },
+    );
+    imap.mailboxes.insert("INBOX".into(), mb);
+
+    // Cycle 1: reconciles unread_count=0, remote_unfetched_unread=0, ignores older UID 100.
+    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    let state1 = store.mailbox(inbox.id).unwrap();
+    assert_eq!(state1.unread_count, 0);
+    assert_eq!(state1.remote_unfetched_unread, 0);
+    assert_eq!(store.local_uids(inbox.id).unwrap(), vec![200]);
+    assert_eq!(store.ignored_uids(inbox.id).unwrap(), vec![100]);
+
+    // Cycle 2 (forced refresh): MUST NOT re-fetch ignored older UID 100.
+    imap.fetched_summary_uids.clear();
+    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(imap.fetched_summary_uids.is_empty());
+    assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 0);
+
+    // Cycle 3: delete canonical UID 200 -> ignored_uid clears -> UID 100 is restored as unseen.
+    let mb = imap.mailboxes.get_mut("INBOX").unwrap();
+    mb.messages.remove(&200);
+    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    let state3 = store.mailbox(inbox.id).unwrap();
+    assert_eq!(store.local_uids(inbox.id).unwrap(), vec![100]);
+    assert_eq!(state3.unread_count, 1);
+    assert_eq!(state3.remote_unfetched_unread, 0);
+    assert!(store.ignored_uids(inbox.id).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn e2e_deleted_unseen_message_produces_zero_banner_and_zero_unread() {
+    let (store, events, inbox, _) = setup_fake_sync();
+    let now = now_millis();
+    let mut imap = FakeImap::new();
+    let mut mb = FakeMailbox {
+        uid_validity: 1,
+        uid_next: 2,
+        ..Default::default()
+    };
+    mb.messages.insert(
+        1,
+        FakeMsg {
+            uid: 1,
+            message_id: "del@x",
+            received_at: now - ONE_DAY_MS,
+            flags: mail_model::Flags {
+                seen: false,
+                deleted: true,
+                ..Default::default()
+            },
+        },
+    );
+    imap.mailboxes.insert("INBOX".into(), mb);
+
+    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    let after = store.mailbox(inbox.id).unwrap();
+    assert_eq!(after.unread_count, 0);
+    assert_eq!(after.remote_unfetched_unread, 0);
+    assert!(store.local_uids(inbox.id).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn e2e_cross_folder_same_message_id_keeps_independent_flags() {
+    let (store, events, inbox, sent) = setup_fake_sync();
+    let now = now_millis();
+    let mut imap = FakeImap::new();
+    let mut inbox_mb = FakeMailbox {
+        uid_validity: 1,
+        uid_next: 2,
+        ..Default::default()
+    };
+    inbox_mb.messages.insert(
+        1,
+        FakeMsg {
+            uid: 1,
+            message_id: "shared@x",
+            received_at: now - ONE_DAY_MS,
+            flags: mail_model::Flags::default(), // unseen in INBOX
+        },
+    );
+    let mut sent_mb = FakeMailbox {
+        uid_validity: 1,
+        uid_next: 10,
+        ..Default::default()
+    };
+    sent_mb.messages.insert(
+        9,
+        FakeMsg {
+            uid: 9,
+            message_id: "shared@x",
+            received_at: now - ONE_DAY_MS,
+            flags: mail_model::Flags {
+                seen: true,
+                ..Default::default()
+            }, // seen in Sent
+        },
+    );
+    imap.mailboxes.insert("INBOX".into(), inbox_mb);
+    imap.mailboxes.insert("Sent".into(), sent_mb);
+
+    // Sync Sent first, then INBOX, then Sent again: each keeps its exact own flag.
+    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, true, None).await.unwrap());
+    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, true, None).await.unwrap());
+
+    assert_eq!(store.local_unread_count(inbox.id).unwrap(), 1);
+    assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 1);
+    assert_eq!(store.mailbox(inbox.id).unwrap().remote_unfetched_unread, 0);
+    assert_eq!(store.local_unread_count(sent.id).unwrap(), 0);
+    assert_eq!(store.mailbox(sent.id).unwrap().unread_count, 0);
+}
+
+#[tokio::test]
+async fn e2e_pre_window_zombie_deletion_self_heals_even_when_condstore_unchanged() {
+    let (store, events, _, sent) = setup_fake_sync();
+    let now = now_millis();
+    let mut imap = FakeImap::new();
+    imap.condstore = true;
+    let mut mb = FakeMailbox {
+        uid_validity: 1,
+        uid_next: 5,
+        highest_modseq: Some(42),
+        ..Default::default()
+    };
+    // Initial sync has 4 messages (2 old, 2 recent).
+    for (uid, age_days) in [(1, 60), (2, 50), (3, 2), (4, 1)] {
+        mb.messages.insert(
+            uid,
+            FakeMsg {
+                uid,
+                message_id: match uid {
+                    1 => "m1@x",
+                    2 => "m2@x",
+                    3 => "m3@x",
+                    _ => "m4@x",
+                },
+                received_at: now - age_days * ONE_DAY_MS,
+                flags: mail_model::Flags::default(),
+            },
+        );
+    }
+    imap.mailboxes.insert("Sent".into(), mb);
+    // Expand sync window to 90 days for initial fetch.
+    let mut st = store.mailbox_sync_state(sent.id).unwrap();
+    st.sync_since = Some(now - 90 * ONE_DAY_MS);
+    store.save_mailbox_sync_state(sent.id, &st).unwrap();
+    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, true, None).await.unwrap());
+    assert_eq!(store.local_uid_count(sent.id).unwrap(), 4);
+
+    // Shrink window back to 30 days and purge oldest UID 1 without bumping modseq or uidnext.
+    let mut st = store.mailbox_sync_state(sent.id).unwrap();
+    st.sync_since = Some(now - 30 * ONE_DAY_MS);
+    store.save_mailbox_sync_state(sent.id, &st).unwrap();
+    imap.mailboxes.get_mut("Sent").unwrap().messages.remove(&1);
+
+    // Even with force=false and unchanged modseq, local_count (4) > status.messages (3) self-heals!
+    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, false, None).await.unwrap());
+    assert_eq!(store.local_uid_count(sent.id).unwrap(), 3);
+    assert_eq!(store.local_uids(sent.id).unwrap(), vec![2, 3, 4]);
+    let after = store.mailbox(sent.id).unwrap();
+    assert_eq!(after.total_count, 3);
+    assert_eq!(after.unread_count, 3);
+}
+
+#[tokio::test]
+async fn e2e_search_unseen_failure_surfaces_gap_then_clears_on_recovery() {
+    let (store, events, inbox, _) = setup_fake_sync();
+    let now = now_millis();
+    let mut imap = FakeImap::new();
+    imap.fail_search_unseen = true;
+    let mut mb = FakeMailbox {
+        uid_validity: 1,
+        uid_next: 3,
+        ..Default::default()
+    };
+    mb.messages.insert(
+        1,
+        FakeMsg {
+            uid: 1,
+            message_id: "old-unseen@x",
+            received_at: now - 60 * ONE_DAY_MS,
+            flags: mail_model::Flags::default(),
+        },
+    );
+    mb.messages.insert(
+        2,
+        FakeMsg {
+            uid: 2,
+            message_id: "recent-seen@x",
+            received_at: now - ONE_DAY_MS,
+            flags: mail_model::Flags {
+                seen: true,
+                ..Default::default()
+            },
+        },
+    );
+    imap.mailboxes.insert("INBOX".into(), mb);
+    // Seed a local seen email inside the 30-day window so initial page expansion does not pull UID 1.
+    let mut st = store.mailbox_sync_state(inbox.id).unwrap();
+    st.sync_since = Some(now - 30 * ONE_DAY_MS);
+    store.save_mailbox_sync_state(inbox.id, &st).unwrap();
+    let seed = fetched_message(FetchedSummary {
+        uid: 2,
+        flags: mail_model::Flags {
+            seen: true,
+            ..Default::default()
+        },
+        internal_date: Some(now - ONE_DAY_MS),
+        size: 128,
+        header: b"Message-ID: <recent-seen@x>\r\nSubject: Recent\r\n\r\n".to_vec(),
+        text: Vec::new(),
+        preview: Some("recent".into()),
+        has_attachment: Some(false),
+    });
+    store.insert_messages("alice", inbox.id, &[seed]).unwrap();
+
+    // Cycle 1: SEARCH UNSEEN fails -> banner surfaces 1 unfetched unread explicitly.
+    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    let failed = store.mailbox(inbox.id).unwrap();
+    assert_eq!(failed.unread_count, 1);
+    assert_eq!(failed.remote_unfetched_unread, 1);
+
+    // Cycle 2: server recovers -> fetches UID 1 -> banner drops to 0.
+    imap.fail_search_unseen = false;
+    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    let recovered = store.mailbox(inbox.id).unwrap();
+    assert_eq!(recovered.unread_count, 1);
+    assert_eq!(recovered.remote_unfetched_unread, 0);
+    assert_eq!(store.local_unread_count(inbox.id).unwrap(), 1);
+}
+
+#[tokio::test]
+async fn e2e_uidvalidity_reset_clears_ignored_uids_and_rebuilds() {
+    let (store, events, inbox, _) = setup_fake_sync();
+    let now = now_millis();
+    let mut imap = FakeImap::new();
+    let mut mb = FakeMailbox {
+        uid_validity: 10,
+        uid_next: 2,
+        ..Default::default()
+    };
+    mb.messages.insert(
+        1,
+        FakeMsg {
+            uid: 1,
+            message_id: "m1@x",
+            received_at: now - ONE_DAY_MS,
+            flags: mail_model::Flags::default(),
+        },
+    );
+    imap.mailboxes.insert("INBOX".into(), mb);
+    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    store.ignore_uids(inbox.id, &[1, 99], "duplicate").unwrap();
+
+    // UIDVALIDITY bumps -> clears ignored_uid and local state, then re-syncs cleanly.
+    imap.mailboxes.get_mut("INBOX").unwrap().uid_validity = 20;
+    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(store.ignored_uids(inbox.id).unwrap().is_empty());
+    assert_eq!(store.local_uids(inbox.id).unwrap(), vec![1]);
+    assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 1);
+}

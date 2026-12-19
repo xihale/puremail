@@ -42,6 +42,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0022_perf_indexes.sql"),
     include_str!("migrations/0023_body_cache_meta.sql"),
     include_str!("migrations/0024_sync_integrity.sql"),
+    include_str!("migrations/0025_per_mailbox_flags.sql"),
 ];
 
 pub struct Store {
@@ -172,6 +173,10 @@ impl<T> StorageResult<T> for rusqlite::Result<T> {
 pub(crate) const EMAIL_COLUMNS: &str = "e.id, e.account_id, e.thread_id, e.subject, e.from_json, e.to_json, \
      e.cc_json, e.preview, e.received_at, e.is_seen, e.is_flagged, e.is_answered, e.has_attachment, \
      e.original_sender, e.reply_to_json";
+
+pub(crate) const SCOPED_EMAIL_COLUMNS: &str = "e.id, e.account_id, e.thread_id, e.subject, e.from_json, e.to_json, \
+     e.cc_json, e.preview, e.received_at, COALESCE(em.is_seen, e.is_seen), COALESCE(em.is_flagged, e.is_flagged), \
+     COALESCE(em.is_answered, e.is_answered), e.has_attachment, e.original_sender, e.reply_to_json";
 
 pub(crate) fn email_from_row(row: &Row, offset: usize) -> rusqlite::Result<EmailSummary> {
     Ok(EmailSummary {

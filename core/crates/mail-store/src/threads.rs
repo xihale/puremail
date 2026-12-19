@@ -8,7 +8,7 @@ use rusqlite::{ToSql, Transaction, params, params_from_iter};
 use serde::Deserialize;
 
 use crate::categories::THREAD_CATEGORY;
-use crate::{EMAIL_COLUMNS, StorageResult, Store, email_from_row};
+use crate::{SCOPED_EMAIL_COLUMNS, StorageResult, Store, email_from_row};
 
 const NO_MAILBOX: i64 = -1;
 const MAX_THREAD_ATTACHMENT_PREVIEWS: usize = 10;
@@ -46,10 +46,10 @@ pub(crate) fn refresh_threads(transaction: &Transaction, thread_ids: &HashSet<i6
                remind_at, reminded)
              SELECT em.mailbox_id, e.thread_id, e.account_id, COALESCE(m.role = 'inbox', 0), e.id,
                max(MAX(e.received_at), COALESCE((SELECT MAX(r.remind_at) FROM {REMINDERS} AND r.surfaced_at IS NOT NULL), 0)),
-               COUNT(*), SUM(1 - e.is_seen), SUM(e.is_flagged) > 0, SUM(e.has_attachment) > 0,
+               COUNT(*), SUM(1 - em.is_seen), SUM(em.is_flagged) > 0, SUM(e.has_attachment) > 0,
                {THREAD_CATEGORY},
                (SELECT MIN(r.remind_at) FROM {REMINDERS} AND r.surfaced_at IS NULL),
-               EXISTS (SELECT 1 FROM {REMINDERS} AND r.surfaced_at IS NOT NULL AND x.is_seen = 0)
+               EXISTS (SELECT 1 FROM {REMINDERS} AND r.surfaced_at IS NOT NULL AND rm.is_seen = 0)
              FROM email e
              JOIN email_mailbox em ON em.email_id = e.id
              JOIN mailbox m ON m.id = em.mailbox_id
@@ -184,8 +184,10 @@ impl Store {
         let filter_sql = filter_sql(filter, &mut values);
         let sql = format!(
             "SELECT mt.rowid, mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
-               mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded, {EMAIL_COLUMNS}
-             FROM mailbox_thread mt JOIN email e ON e.id = mt.latest_email_id
+               mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded, {SCOPED_EMAIL_COLUMNS}
+             FROM mailbox_thread mt
+             JOIN email e ON e.id = mt.latest_email_id
+             LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
              WHERE {scope_filter}
                AND {filter_sql}
                AND (?5 IS NULL OR mt.category = ?5)
@@ -320,11 +322,12 @@ impl Store {
         let connection = self.read();
         let mut statement = connection
             .prepare_cached(&format!(
-                "SELECT {EMAIL_COLUMNS} FROM email e
+                "SELECT {SCOPED_EMAIL_COLUMNS} FROM email e
+                 LEFT JOIN email_mailbox em ON em.mailbox_id = ?2 AND em.email_id = e.id
                  WHERE e.thread_id = ?1 AND EXISTS (
-                   SELECT 1 FROM email_mailbox em JOIN mailbox m ON m.id = em.mailbox_id
-                   WHERE em.email_id = e.id
-                     AND (em.mailbox_id = ?2 OR m.role IS NULL OR m.role NOT IN ('trash', 'junk')))
+                   SELECT 1 FROM email_mailbox xm JOIN mailbox m ON m.id = xm.mailbox_id
+                   WHERE xm.email_id = e.id
+                     AND (xm.mailbox_id = ?2 OR m.role IS NULL OR m.role NOT IN ('trash', 'junk')))
                  ORDER BY e.received_at"
             ))
             .storage()?;

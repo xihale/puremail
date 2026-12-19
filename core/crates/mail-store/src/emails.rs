@@ -25,7 +25,7 @@ const NEW_MAIL: &str = "FROM email e
      JOIN email_mailbox em ON em.email_id = e.id
      JOIN mailbox m ON m.id = em.mailbox_id
      JOIN account a ON a.id = m.account_id
-     WHERE m.account_id = ?1 AND m.role = 'inbox' AND e.is_seen = 0
+     WHERE m.account_id = ?1 AND m.role = 'inbox' AND em.is_seen = 0
        AND e.received_at >= (a.notified_until - 10000) AND e.id > a.notified_email_id";
 
 fn new_mail(connection: &Connection, account_id: &str) -> Result<Vec<NewMessage>> {
@@ -90,13 +90,22 @@ impl Store {
             .storage()
     }
 
+    pub fn local_uid_count(&self, mailbox_id: i64) -> Result<u32> {
+        let connection = self.read();
+        connection
+            .query_row(
+                "SELECT COUNT(*) FROM email_mailbox WHERE mailbox_id = ?1 AND uid IS NOT NULL",
+                [mailbox_id],
+                |row| row.get(0),
+            )
+            .storage()
+    }
+
     pub fn local_unread_count(&self, mailbox_id: i64) -> Result<u32> {
         let connection = self.read();
         connection
             .query_row(
-                "SELECT COUNT(*) FROM email_mailbox em
-                 JOIN email e ON e.id = em.email_id
-                 WHERE em.mailbox_id = ?1 AND e.is_seen = 0",
+                "SELECT COUNT(*) FROM email_mailbox WHERE mailbox_id = ?1 AND is_seen = 0",
                 [mailbox_id],
                 |row| row.get(0),
             )
@@ -192,12 +201,34 @@ impl Store {
                 .storage()?;
             let mut link_mailbox = transaction
                 .prepare_cached(
-                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid) VALUES (?1, ?2, ?3)
-                     ON CONFLICT (mailbox_id, email_id) DO UPDATE SET uid = CASE
+                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen, is_flagged, is_answered, is_draft)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                     ON CONFLICT (mailbox_id, email_id) DO UPDATE SET
+                       uid = CASE
                          WHEN email_mailbox.uid IS NULL OR excluded.uid > email_mailbox.uid
                          THEN excluded.uid
                          ELSE email_mailbox.uid
-                     END",
+                       END,
+                       is_seen = CASE
+                         WHEN email_mailbox.uid IS NULL OR excluded.uid >= email_mailbox.uid
+                         THEN excluded.is_seen
+                         ELSE email_mailbox.is_seen
+                       END,
+                       is_flagged = CASE
+                         WHEN email_mailbox.uid IS NULL OR excluded.uid >= email_mailbox.uid
+                         THEN excluded.is_flagged
+                         ELSE email_mailbox.is_flagged
+                       END,
+                       is_answered = CASE
+                         WHEN email_mailbox.uid IS NULL OR excluded.uid >= email_mailbox.uid
+                         THEN excluded.is_answered
+                         ELSE email_mailbox.is_answered
+                       END,
+                       is_draft = CASE
+                         WHEN email_mailbox.uid IS NULL OR excluded.uid >= email_mailbox.uid
+                         THEN excluded.is_draft
+                         ELSE email_mailbox.is_draft
+                       END",
                 )
                 .storage()?;
             for message in messages {
@@ -227,13 +258,25 @@ impl Store {
                     None
                 };
                 let kept_older_duplicate = previous_uid.is_some_and(|uid| uid > message.uid);
+                let flags = Flags {
+                    deleted: false,
+                    ..message.flags
+                };
                 link_mailbox
-                    .execute(params![mailbox_id, email_id, message.uid])
+                    .execute(params![
+                        mailbox_id,
+                        email_id,
+                        message.uid,
+                        flags.seen,
+                        flags.flagged,
+                        flags.answered,
+                        flags.draft,
+                    ])
                     .storage()?;
                 if kept_older_duplicate {
                     rejected_duplicate_uids.push(message.uid);
                 } else if existing.is_some() {
-                    apply_flags(transaction, email_id, message.flags)?;
+                    sync_email_flag_projection(transaction, email_id)?;
                 }
                 touched_threads.insert(thread_id);
             }
@@ -247,20 +290,47 @@ impl Store {
     pub fn update_flags(&self, mailbox_id: i64, updates: &[(u32, Flags)]) -> Result<bool> {
         self.write(|transaction| {
             let mut touched_threads = HashSet::new();
-            let mut find = transaction
+            let mut update = transaction
                 .prepare_cached(
-                    "SELECT email_id FROM email_mailbox WHERE mailbox_id = ?1 AND uid = ?2",
+                    "UPDATE email_mailbox
+                     SET is_seen = ?3, is_flagged = ?4, is_answered = ?5, is_draft = ?6
+                     WHERE mailbox_id = ?1 AND uid = ?2
+                       AND (is_seen != ?3 OR is_flagged != ?4 OR is_answered != ?5 OR is_draft != ?6)
+                     RETURNING email_id",
                 )
                 .storage()?;
+            let mut find_thread = transaction
+                .prepare_cached("SELECT thread_id FROM email WHERE id = ?1")
+                .storage()?;
             for (uid, flags) in updates {
-                let email_id: Option<i64> = find
-                    .query_row(params![mailbox_id, uid], |row| row.get(0))
+                let incoming = Flags {
+                    deleted: false,
+                    ..*flags
+                };
+                if let Some(email_id) = update
+                    .query_row(
+                        params![
+                            mailbox_id,
+                            uid,
+                            incoming.seen,
+                            incoming.flagged,
+                            incoming.answered,
+                            incoming.draft,
+                        ],
+                        |row| row.get::<_, i64>(0),
+                    )
                     .optional()
-                    .storage()?;
-                if let Some(email_id) = email_id {
-                    touched_threads.extend(apply_flags(transaction, email_id, *flags)?);
+                    .storage()?
+                {
+                    sync_email_flag_projection(transaction, email_id)?;
+                    let thread_id: i64 = find_thread
+                        .query_row([email_id], |row| row.get(0))
+                        .storage()?;
+                    touched_threads.insert(thread_id);
                 }
             }
+            drop(update);
+            drop(find_thread);
             refresh_threads(transaction, &touched_threads)?;
             Ok(!touched_threads.is_empty())
         })
@@ -354,41 +424,42 @@ impl Store {
         add: &[Keyword],
         remove: &[Keyword],
     ) -> Result<Vec<i64>> {
+        if email_ids.is_empty() {
+            return Ok(Vec::new());
+        }
         self.write(|transaction| {
             let mut touched_threads = HashSet::new();
-            let changes = add.iter().map(|keyword| (*keyword, true)).chain(remove.iter().map(|keyword| (*keyword, false)));
+            let mut touched_emails = HashSet::new();
+            let id_list = placeholders(email_ids.len());
+            let changes = add
+                .iter()
+                .map(|keyword| (*keyword, true))
+                .chain(remove.iter().map(|keyword| (*keyword, false)));
             for (keyword, value) in changes {
                 let column = keyword.column();
-                let changed: Vec<(i64, i64)> = transaction
+                let changed_links: Vec<(i64, i64)> = transaction
                     .prepare(&format!(
-                        "UPDATE email SET {column} = ?1 WHERE {column} != ?1 AND id IN ({})
-                         RETURNING id, thread_id",
-                        placeholders(email_ids.len())
+                        "UPDATE email_mailbox SET {column} = ?1
+                         WHERE {column} != ?1 AND email_id IN ({id_list})
+                         RETURNING mailbox_id, email_id"
                     ))
                     .storage()?
                     .query_map(
-                        params_from_iter(std::iter::once(value as i64).chain(email_ids.iter().copied())),
+                        params_from_iter(
+                            std::iter::once(value as i64).chain(email_ids.iter().copied()),
+                        ),
                         |row| Ok((row.get(0)?, row.get(1)?)),
                     )
                     .storage()?
                     .collect::<rusqlite::Result<_>>()
                     .storage()?;
-                if keyword == Keyword::Seen && !changed.is_empty() {
+                if keyword == Keyword::Seen && !changed_links.is_empty() {
                     let delta = if value { -1 } else { 1 };
                     let mut mailbox_deltas: std::collections::HashMap<i64, i64> =
                         std::collections::HashMap::new();
-                    let mut find_mailboxes = transaction
-                        .prepare_cached("SELECT mailbox_id FROM email_mailbox WHERE email_id = ?1")
-                        .storage()?;
-                    for (email_id, _) in &changed {
-                        let rows = find_mailboxes
-                            .query_map([email_id], |row| row.get::<_, i64>(0))
-                            .storage()?;
-                        for mailbox_id in rows {
-                            *mailbox_deltas.entry(mailbox_id.storage()?).or_default() += delta;
-                        }
+                    for (mailbox_id, _) in &changed_links {
+                        *mailbox_deltas.entry(*mailbox_id).or_default() += delta;
                     }
-                    drop(find_mailboxes);
                     let mut update_unread = transaction
                         .prepare_cached(
                             "UPDATE mailbox SET unread_count = MAX(unread_count + ?2, 0) WHERE id = ?1",
@@ -400,8 +471,21 @@ impl Store {
                             .storage()?;
                     }
                 }
-                touched_threads.extend(changed.into_iter().map(|(_, thread_id)| thread_id));
+                for (_, email_id) in changed_links {
+                    touched_emails.insert(email_id);
+                }
             }
+            let mut find_thread = transaction
+                .prepare_cached("SELECT thread_id FROM email WHERE id = ?1")
+                .storage()?;
+            for email_id in touched_emails {
+                sync_email_flag_projection(transaction, email_id)?;
+                let thread_id: i64 = find_thread
+                    .query_row([email_id], |row| row.get(0))
+                    .storage()?;
+                touched_threads.insert(thread_id);
+            }
+            drop(find_thread);
             refresh_threads(transaction, &touched_threads)?;
             mailboxes_of(transaction, email_ids)
         })
@@ -415,10 +499,10 @@ impl Store {
     ) -> Result<Vec<MessageLocation>> {
         self.write(|transaction| {
             let id_list = placeholders(email_ids.len());
-            let sources: Vec<(MessageLocation, bool)> = transaction
+            let sources: Vec<(MessageLocation, Flags)> = transaction
                 .prepare(&format!(
                     "DELETE FROM email_mailbox WHERE mailbox_id = ? AND email_id IN ({id_list})
-                     RETURNING email_id, uid, (SELECT is_seen FROM email WHERE id = email_id)"
+                     RETURNING email_id, uid, is_seen, is_flagged, is_answered, is_draft"
                 ))
                 .storage()?
                 .query_map(
@@ -426,7 +510,13 @@ impl Store {
                     |row| {
                         Ok((
                             MessageLocation { email_id: row.get(0)?, mailbox_id: from_mailbox_id, uid: row.get(1)? },
-                            row.get(2)?,
+                            Flags {
+                                seen: row.get(2)?,
+                                flagged: row.get(3)?,
+                                answered: row.get(4)?,
+                                draft: row.get(5)?,
+                                deleted: false,
+                            },
                         ))
                     },
                 )
@@ -434,19 +524,28 @@ impl Store {
                 .collect::<rusqlite::Result<_>>()
                 .storage()?;
             let moved = sources.len() as i64;
-            let moved_unread = sources.iter().filter(|(_, seen)| !seen).count() as i64;
+            let moved_unread = sources.iter().filter(|(_, flags)| !flags.seen).count() as i64;
             adjust_counts(transaction, from_mailbox_id, -moved, -moved_unread)?;
             let moved_ids: Vec<i64> = sources.iter().map(|(location, _)| location.email_id).collect();
             match to_mailbox_id {
                 Some(target) => {
                     let mut link = transaction
                         .prepare_cached(
-                            "INSERT INTO email_mailbox (mailbox_id, email_id, uid) VALUES (?1, ?2, NULL)
+                            "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen, is_flagged, is_answered, is_draft)
+                             VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6)
                              ON CONFLICT DO NOTHING",
                         )
                         .storage()?;
-                    for email_id in &moved_ids {
-                        link.execute([target, *email_id]).storage()?;
+                    for (location, flags) in &sources {
+                        link.execute(params![
+                            target,
+                            location.email_id,
+                            flags.seen,
+                            flags.flagged,
+                            flags.answered,
+                            flags.draft,
+                        ])
+                        .storage()?;
                     }
                     adjust_counts(transaction, target, moved, moved_unread)?;
                     refresh_threads(transaction, &thread_ids_of(transaction, &moved_ids)?)?;
@@ -524,7 +623,7 @@ impl Store {
                 "SELECT DISTINCT e.id FROM email e
                  JOIN email_mailbox em ON em.email_id = e.id
                  JOIN mailbox m ON m.id = em.mailbox_id
-                 WHERE m.role = 'inbox' AND e.is_seen = 0 AND e.id IN ({})
+                 WHERE m.role = 'inbox' AND em.is_seen = 0 AND e.id IN ({})
                  ORDER BY e.id",
                 placeholders(email_ids.len())
             ))
@@ -875,50 +974,21 @@ fn find_by_message_id(
         .storage()
 }
 
-fn apply_flags(transaction: &Transaction, email_id: i64, incoming: Flags) -> Result<Option<i64>> {
-    let (thread_id, current, copies): (i64, Flags, i64) = transaction
-        .prepare_cached(
-            "SELECT thread_id, is_seen, is_flagged, is_answered, is_draft,
-               (SELECT COUNT(*) FROM email_mailbox WHERE email_id = ?1)
-             FROM email WHERE id = ?1",
-        )
-        .storage()?
-        .query_row([email_id], |row| {
-            let current = Flags {
-                seen: row.get(1)?,
-                flagged: row.get(2)?,
-                answered: row.get(3)?,
-                draft: row.get(4)?,
-                deleted: false,
-            };
-            Ok((row.get(0)?, current, row.get(5)?))
-        })
-        .storage()?;
-    let merged = if copies > 1 {
-        Flags {
-            seen: current.seen || incoming.seen,
-            flagged: current.flagged || incoming.flagged,
-            answered: current.answered || incoming.answered,
-            draft: current.draft || incoming.draft,
-            deleted: false,
-        }
-    } else {
-        Flags {
-            deleted: false,
-            ..incoming
-        }
-    };
-    if merged == current {
-        return Ok(None);
-    }
+fn sync_email_flag_projection(transaction: &Transaction, email_id: i64) -> Result<()> {
     transaction
         .prepare_cached(
-            "UPDATE email SET is_seen = ?2, is_flagged = ?3, is_answered = ?4, is_draft = ?5 WHERE id = ?1",
+            "UPDATE email
+             SET
+               is_seen = COALESCE((SELECT MIN(is_seen) FROM email_mailbox WHERE email_id = ?1), is_seen),
+               is_flagged = COALESCE((SELECT MAX(is_flagged) FROM email_mailbox WHERE email_id = ?1), is_flagged),
+               is_answered = COALESCE((SELECT MAX(is_answered) FROM email_mailbox WHERE email_id = ?1), is_answered),
+               is_draft = COALESCE((SELECT MAX(is_draft) FROM email_mailbox WHERE email_id = ?1), is_draft)
+             WHERE id = ?1",
         )
         .storage()?
-        .execute(params![email_id, merged.seen, merged.flagged, merged.answered, merged.draft])
+        .execute([email_id])
         .storage()?;
-    Ok(Some(thread_id))
+    Ok(())
 }
 
 fn insert_email(

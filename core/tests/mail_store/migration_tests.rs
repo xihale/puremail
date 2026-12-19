@@ -175,3 +175,37 @@ fn migration_0024_adds_remote_unfetched_unread_and_ignored_uid_without_losing_da
     assert!(store.ignored_uids(1).unwrap().is_empty());
     std::fs::remove_dir_all(&directory).ok();
 }
+
+#[test]
+fn migration_0025_copies_existing_flags_into_email_mailbox_and_isolates_updates() {
+    let directory =
+        std::env::temp_dir().join(format!("mail-store-mig25-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("mail.db");
+    let _ = std::fs::remove_file(&path);
+    {
+        let connection = Connection::open(&path).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..24]).unwrap();
+        connection
+            .execute_batch(
+                r#"INSERT INTO account (id, email, display_name, username, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, color, created_at)
+                     VALUES ('a', 'a@x.org', 'A', 'a', 'h', 993, 'tls', 'h', 465, 'tls', 0, 0);
+                   INSERT INTO mailbox (id, account_id, remote_name, name, role) VALUES (1, 'a', 'INBOX', 'INBOX', 'inbox'), (2, 'a', 'Sent', 'Sent', 'sent');
+                   INSERT INTO thread (id, account_id, root) VALUES (1, 'a', 't1');
+                   INSERT INTO email (id, account_id, thread_id, message_id, subject, from_json, to_json, cc_json, reply_to_json, received_at, is_seen, is_flagged)
+                     VALUES (10, 'a', 1, 'm1@x', 'Hi', '[]', '[]', '[]', '[]', 1000, 1, 1);
+                   INSERT INTO email_mailbox (mailbox_id, email_id, uid) VALUES (1, 10, 5), (2, 10, 8);"#,
+            )
+            .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.local_unread_count(1).unwrap(), 0);
+    assert_eq!(store.local_unread_count(2).unwrap(), 0);
+    // Marking INBOX copy unread must not affect Sent copy.
+    store
+        .update_flags(1, &[(5, mail_model::Flags::default())])
+        .unwrap();
+    assert_eq!(store.local_unread_count(1).unwrap(), 1);
+    assert_eq!(store.local_unread_count(2).unwrap(), 0);
+    std::fs::remove_dir_all(&directory).ok();
+}
