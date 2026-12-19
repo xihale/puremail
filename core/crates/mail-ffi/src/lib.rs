@@ -221,8 +221,11 @@ impl From<Category> for mail_model::Category {
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ThreadAttachmentPreview {
+    pub email_id: String,
+    pub index: u32,
     pub filename: String,
     pub mime_type: String,
+    pub size: f64,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -704,8 +707,11 @@ impl From<mail_model::ThreadSummary> for ThreadSummary {
                 .attachments
                 .into_iter()
                 .map(|attachment| ThreadAttachmentPreview {
+                    email_id: attachment.email_id.to_string(),
+                    index: attachment.index,
                     filename: attachment.filename,
                     mime_type: attachment.mime_type,
+                    size: attachment.size as f64,
                 })
                 .collect(),
             last_received_at: thread.last_received_at as f64,

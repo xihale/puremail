@@ -16,9 +16,13 @@ const MAX_THREAD_ATTACHMENT_PREVIEWS: usize = 10;
 #[derive(Deserialize)]
 struct StoredAttachmentMeta {
     #[serde(default)]
+    index: Option<u32>,
+    #[serde(default)]
     filename: String,
     #[serde(default)]
     mime_type: String,
+    #[serde(default)]
+    size: u64,
 }
 
 fn is_ignored_signature_mime(mime_type: &str) -> bool {
@@ -249,7 +253,7 @@ impl Store {
                 .join(", ");
             let mut attach_stmt = connection
                 .prepare(&format!(
-                    "SELECT e.thread_id, eb.attachments_json
+                    "SELECT e.thread_id, e.id, eb.attachments_json
                      FROM email e
                      JOIN email_body eb ON eb.email_id = e.id
                      WHERE e.thread_id IN ({placeholders})
@@ -261,18 +265,22 @@ impl Store {
             let mut seen_by_thread: HashMap<i64, HashSet<(String, String)>> = HashMap::new();
             let rows = attach_stmt
                 .query_map(params_from_iter(attachment_thread_ids.iter()), |row| {
-                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, String>(2)?,
+                    ))
                 })
                 .storage()?;
             for row in rows {
-                let (thread_id, json) = row.storage()?;
+                let (thread_id, email_id, json) = row.storage()?;
                 let list = by_thread.entry(thread_id).or_default();
                 if list.len() >= MAX_THREAD_ATTACHMENT_PREVIEWS {
                     continue;
                 }
                 let seen = seen_by_thread.entry(thread_id).or_default();
                 if let Ok(parsed) = serde_json::from_str::<Vec<StoredAttachmentMeta>>(&json) {
-                    for item in parsed {
+                    for (pos, item) in parsed.into_iter().enumerate() {
                         if list.len() >= MAX_THREAD_ATTACHMENT_PREVIEWS {
                             break;
                         }
@@ -290,8 +298,11 @@ impl Store {
                         );
                         if seen.insert(dedup_key) {
                             list.push(ThreadAttachmentPreview {
+                                email_id,
+                                index: item.index.unwrap_or(pos as u32),
                                 filename,
                                 mime_type,
+                                size: item.size,
                             });
                         }
                     }

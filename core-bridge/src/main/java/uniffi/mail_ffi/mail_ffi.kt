@@ -4286,9 +4286,15 @@ public object FfiConverterTypeSignInRequest: FfiConverterRustBuffer<SignInReques
 
 
 data class ThreadAttachmentPreview (
+    var `emailId`: kotlin.String
+    , 
+    var `index`: kotlin.UInt
+    , 
     var `filename`: kotlin.String
     , 
     var `mimeType`: kotlin.String
+    , 
+    var `size`: kotlin.Double
     
 ){
     
@@ -4306,18 +4312,27 @@ public object FfiConverterTypeThreadAttachmentPreview: FfiConverterRustBuffer<Th
     override fun read(buf: ByteBuffer): ThreadAttachmentPreview {
         return ThreadAttachmentPreview(
             FfiConverterString.read(buf),
+            FfiConverterUInt.read(buf),
             FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterDouble.read(buf),
         )
     }
 
     override fun allocationSize(value: ThreadAttachmentPreview) = (
+            FfiConverterString.allocationSize(value.`emailId`) +
+            FfiConverterUInt.allocationSize(value.`index`) +
             FfiConverterString.allocationSize(value.`filename`) +
-            FfiConverterString.allocationSize(value.`mimeType`)
+            FfiConverterString.allocationSize(value.`mimeType`) +
+            FfiConverterDouble.allocationSize(value.`size`)
     )
 
     override fun write(value: ThreadAttachmentPreview, buf: ByteBuffer) {
+            FfiConverterString.write(value.`emailId`, buf)
+            FfiConverterUInt.write(value.`index`, buf)
             FfiConverterString.write(value.`filename`, buf)
             FfiConverterString.write(value.`mimeType`, buf)
+            FfiConverterDouble.write(value.`size`, buf)
     }
 }
 

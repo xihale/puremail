@@ -269,6 +269,8 @@
     <string name="inbox_verification_code">Verification code</string>
     <string name="inbox_cd_copied_code">Copied verification code</string>
     <string name="inbox_attachment_badge">Attachment</string>
+    <string name="inbox_attachments_sheet_title">Attachments</string>
+    <string name="inbox_cd_more_attachments">View %1$d more attachments</string>
     <string name="inbox_cd_copy_code">Copy verification code</string>
 
     <!-- Mailboxes Drawer -->

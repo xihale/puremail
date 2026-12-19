@@ -280,8 +280,11 @@ pub struct EmailSummary {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreadAttachmentPreview {
+    pub email_id: i64,
+    pub index: u32,
     pub filename: String,
     pub mime_type: String,
+    pub size: u64,
 }
 
 #[derive(Debug, Clone)]

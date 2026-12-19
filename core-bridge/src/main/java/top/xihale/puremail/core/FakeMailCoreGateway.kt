@@ -382,8 +382,17 @@ class FakeMailCoreGateway(
                 isFlagged = sorted.any { it.isFlagged },
                 hasAttachment = sorted.any { it.hasAttachment },
                 attachments = sorted.asReversed()
-                    .flatMap { email -> bodies[email.id]?.attachments.orEmpty() }
-                    .map { ThreadAttachmentPreview(filename = it.filename, mimeType = it.mimeType) }
+                    .flatMap { email ->
+                        bodies[email.id]?.attachments.orEmpty().map { att ->
+                            ThreadAttachmentPreview(
+                                emailId = email.id,
+                                index = att.index,
+                                filename = att.filename,
+                                mimeType = att.mimeType,
+                                size = att.size,
+                            )
+                        }
+                    }
                     .distinctBy { it.filename.lowercase() to it.mimeType.lowercase() }
                     .take(10),
                 lastReceivedAt = latest.receivedAt,

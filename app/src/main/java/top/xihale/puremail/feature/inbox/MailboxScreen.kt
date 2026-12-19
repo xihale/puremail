@@ -97,6 +97,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import top.xihale.puremail.core.Attachment
+import top.xihale.puremail.core.ThreadAttachmentPreview
+import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.feature.thread.ThreadScreen
 import top.xihale.puremail.ui.components.PureMailLogo
 import top.xihale.puremail.ui.components.horizontalCutoutPadding
@@ -201,6 +203,7 @@ fun MailboxScreen(
     val isTwoPane = isTwoPaneLayout() && onReply != null && onForward != null && onOpenAttachment != null
     var selectedDetailThreadId by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedDetailMailboxId by rememberSaveable { mutableStateOf<String?>(null) }
+    var attachmentSheetThread by remember { mutableStateOf<ThreadSummary?>(null) }
 
     PredictiveBackHandler(enabled = uiState.isSelectionMode) { progress ->
         try {
@@ -601,6 +604,13 @@ fun MailboxScreen(
                                             )
                                         }
                                     }
+                                    val onRowShowAttachments = remember(thread, onOpenAttachment) {
+                                        if (onOpenAttachment != null && thread.attachments.size > 2) {
+                                            { attachmentSheetThread = thread }
+                                        } else {
+                                            null
+                                        }
+                                    }
                                     ThreadRow(
                                         thread = thread,
                                         isSelected = isSelected,
@@ -616,6 +626,8 @@ fun MailboxScreen(
                                         onLongClick = onRowLongClick,
                                         onToggleFlag = onRowToggleFlag,
                                         onSwipeAction = onRowSwipeAction,
+                                        onOpenAttachment = onOpenAttachment,
+                                        onShowAttachments = onRowShowAttachments,
                                         modifier = if (reduceMotion) {
                                             Modifier
                                         } else {
@@ -918,6 +930,27 @@ fun MailboxScreen(
             )
         }
         null -> Unit
+    }
+
+    attachmentSheetThread?.let { targetThread ->
+        if (onOpenAttachment != null) {
+            ThreadAttachmentsSheet(
+                thread = targetThread,
+                onSelectAttachment = { attachment ->
+                    attachmentSheetThread = null
+                    onOpenAttachment(
+                        attachment.emailId,
+                        Attachment(
+                            index = attachment.index,
+                            filename = attachment.filename,
+                            mimeType = attachment.mimeType,
+                            size = attachment.size,
+                        ),
+                    )
+                },
+                onDismiss = { attachmentSheetThread = null },
+            )
+        }
     }
 }
 
@@ -1255,6 +1288,127 @@ fun MoveToMailboxSheet(
                             leadingContent = {
                                 Icon(
                                     imageVector = Icons.Outlined.Folder,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            },
+                            colors = ListItemDefaults.colors(
+                                containerColor = Color.Transparent,
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ThreadAttachmentsSheet(
+    thread: ThreadSummary,
+    onSelectAttachment: (ThreadAttachmentPreview) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val fallbackTitle = stringResource(R.string.inbox_attachment_badge)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        shape = StationerySheetShape,
+        containerColor = thingsSheetContainerColor(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding(),
+        ) {
+            Column(
+                modifier = Modifier.padding(
+                    horizontal = OpenMailboxSpacing.xl,
+                    vertical = OpenMailboxSpacing.sm,
+                ),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.inbox_attachments_sheet_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                val subject = thread.latest.subject?.takeIf { it.isNotBlank() }
+                if (subject != null) {
+                    Text(
+                        text = subject,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            LazyColumn(
+                contentPadding = PaddingValues(
+                    start = OpenMailboxSpacing.lg,
+                    end = OpenMailboxSpacing.lg,
+                    top = OpenMailboxSpacing.xs,
+                    bottom = OpenMailboxSpacing.xl,
+                ),
+                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                items(
+                    items = thread.attachments,
+                    key = { "${it.emailId}_${it.index}_${it.filename}" },
+                    contentType = { "thread_attachment" },
+                ) { attachment ->
+                    val display = remember(attachment.filename, attachment.mimeType, fallbackTitle) {
+                        formatAttachmentChipDisplay(
+                            filename = attachment.filename,
+                            mimeType = attachment.mimeType,
+                            fallbackTitle = fallbackTitle,
+                        )
+                    }
+                    val icon = remember(attachment.filename, attachment.mimeType) {
+                        attachmentIconFor(attachment.filename, attachment.mimeType)
+                    }
+                    val meta = remember(display.typeTag, attachment.size) {
+                        listOfNotNull(
+                            display.typeTag,
+                            attachment.size.takeIf { it > 0.0 }?.let(::formatFileSize),
+                        ).joinToString(" · ")
+                    }
+                    Surface(
+                        onClick = { onSelectAttachment(attachment) },
+                        enabled = attachment.emailId.isNotBlank(),
+                        shape = StationeryInputShape,
+                        color = thingsSheetItemContainerColor(),
+                        border = thingsPaperBorder(),
+                        shadowElevation = thingsPaperShadowElevation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        ListItem(
+                            headlineContent = {
+                                Text(
+                                    text = attachment.filename.ifBlank { fallbackTitle },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            supportingContent = if (meta.isNotBlank()) {
+                                {
+                                    Text(
+                                        text = meta,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            leadingContent = {
+                                Icon(
+                                    imageVector = icon,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
                                 )

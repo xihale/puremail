@@ -501,8 +501,11 @@ private fun FfiThreadSummary.toDomain(): ThreadSummary = ThreadSummary(
     hasAttachment = hasAttachment,
     attachments = attachments.map { preview ->
         ThreadAttachmentPreview(
+            emailId = preview.emailId,
+            index = preview.index.toInt(),
             filename = preview.filename,
             mimeType = preview.mimeType,
+            size = preview.size,
         )
     },
     lastReceivedAt = lastReceivedAt,

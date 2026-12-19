@@ -122,8 +122,11 @@ enum class Category {
 }
 
 data class ThreadAttachmentPreview(
+    val emailId: String = "",
+    val index: Int = 0,
     val filename: String,
     val mimeType: String,
+    val size: Double = 0.0,
 )
 
 data class ThreadSummary(

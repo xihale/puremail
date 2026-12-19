@@ -87,7 +87,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import top.xihale.puremail.R
+import top.xihale.puremail.core.Attachment
 import top.xihale.puremail.core.ThreadAttachmentPreview
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.SwipeAction
@@ -157,6 +160,8 @@ fun ThreadRow(
     onSwipeAction: (SwipeAction) -> Unit,
     modifier: Modifier = Modifier,
     isActiveDetail: Boolean = false,
+    onOpenAttachment: ((emailId: String, attachment: Attachment) -> Unit)? = null,
+    onShowAttachments: (() -> Unit)? = null,
 ) {
     val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
     val currentOnSwipeAction by rememberUpdatedState(onSwipeAction)
@@ -247,6 +252,8 @@ fun ThreadRow(
                 haptics.segmentTick()
                 onToggleFlag()
             },
+            onOpenAttachment = onOpenAttachment,
+            onShowAttachments = onShowAttachments,
         )
     }
 }
@@ -269,7 +276,10 @@ private fun ThreadRowContent(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onToggleFlag: () -> Unit,
+    onOpenAttachment: ((emailId: String, attachment: Attachment) -> Unit)?,
+    onShowAttachments: (() -> Unit)?,
 ) {
+    val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
     val isUnread = thread.unreadCount > 0
     val targetContainerColor = when {
         isSelected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
@@ -511,13 +521,47 @@ private fun ThreadRowContent(
                                     val visibleAttachments = thread.attachments.take(MAX_VISIBLE_ATTACHMENT_CHIPS)
                                     val overflowCount = thread.attachments.size - visibleAttachments.size
                                     visibleAttachments.forEach { attachment ->
-                                        AttachmentPreviewChip(attachment = attachment)
+                                        val canOpenAttachment =
+                                            !isSelectionMode &&
+                                                onOpenAttachment != null &&
+                                                attachment.emailId.isNotBlank()
+                                        AttachmentPreviewChip(
+                                            attachment = attachment,
+                                            onClick = if (canOpenAttachment) {
+                                                {
+                                                    haptics.segmentTick()
+                                                    onOpenAttachment(
+                                                        attachment.emailId,
+                                                        Attachment(
+                                                            index = attachment.index,
+                                                            filename = attachment.filename,
+                                                            mimeType = attachment.mimeType,
+                                                            size = attachment.size,
+                                                        ),
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
+                                        )
                                     }
                                     if (overflowCount > 0) {
-                                        AttachmentOverflowPill(count = overflowCount)
+                                        AttachmentOverflowPill(
+                                            count = overflowCount,
+                                            onClick = if (!isSelectionMode && onShowAttachments != null) {
+                                                {
+                                                    haptics.segmentTick()
+                                                    onShowAttachments()
+                                                }
+                                            } else {
+                                                null
+                                            },
+                                        )
                                     }
                                 } else if (thread.hasAttachment) {
-                                    AttachmentBadgePill()
+                                    AttachmentBadgePill(
+                                        onClick = if (!isSelectionMode) onClick else null,
+                                    )
                                 }
                             }
                         }
@@ -961,6 +1005,7 @@ internal fun attachmentIconFor(filename: String, mimeType: String): ImageVector 
 @Composable
 private fun AttachmentPreviewChip(
     attachment: ThreadAttachmentPreview,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val fallbackTitle = stringResource(R.string.inbox_attachment_badge)
@@ -974,13 +1019,7 @@ private fun AttachmentPreviewChip(
     val icon = remember(attachment.filename, attachment.mimeType) {
         attachmentIconFor(attachment.filename, attachment.mimeType)
     }
-
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        modifier = modifier,
-    ) {
+    val chipContent: @Composable () -> Unit = {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1019,40 +1058,77 @@ private fun AttachmentPreviewChip(
             }
         }
     }
+
+    if (onClick != null) {
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            Surface(
+                onClick = onClick,
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = modifier,
+                content = chipContent,
+            )
+        }
+    } else {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = modifier,
+            content = chipContent,
+        )
+    }
 }
 
 @Composable
 private fun AttachmentOverflowPill(
     count: Int,
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier,
-    ) {
+    val description = stringResource(R.string.inbox_cd_more_attachments, count)
+    val pillContent: @Composable () -> Unit = {
         Text(
             text = "+$count",
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = FontWeight.SemiBold,
                 fontFeatureSettings = "tnum",
             ),
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier
+                .padding(horizontal = 8.dp, vertical = 4.dp)
+                .semantics { contentDescription = description },
+        )
+    }
+
+    if (onClick != null) {
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            Surface(
+                onClick = onClick,
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = modifier,
+                content = pillContent,
+            )
+        }
+    } else {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = modifier,
+            content = pillContent,
         )
     }
 }
 
 @Composable
 private fun AttachmentBadgePill(
+    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        modifier = modifier,
-    ) {
+    val pillContent: @Composable () -> Unit = {
         Row(
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -1070,5 +1146,26 @@ private fun AttachmentBadgePill(
                 ),
             )
         }
+    }
+
+    if (onClick != null) {
+        CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
+            Surface(
+                onClick = onClick,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = modifier,
+                content = pillContent,
+            )
+        }
+    } else {
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            modifier = modifier,
+            content = pillContent,
+        )
     }
 }
