@@ -1,0 +1,39 @@
+{
+  "id": "top.xihale.puremail.progress",
+  "meta": {
+    "name": "PureMail 传输进度",
+    "author": "PureMail",
+    "version": 1,
+    "description": "仅匹配 PureMail 传输进度渠道 (progress-live-updates)，避免普通邮件上岛。"
+  },
+  "target_scope": "SPECIFIC_APPS",
+  "target_packages": [
+    "top.xihale.puremail",
+    "top.xihale.puremail.debug"
+  ],
+  "priority": 300,
+  "is_enabled": true,
+  "conditions": {
+    "channel_id": "progress-live-updates"
+  },
+  "engine_mode": "CUSTOM_ISLAND",
+  "behavior_override": {
+    "engine_mode": "CUSTOM_ISLAND",
+    "is_float": false,
+    "is_show_shade": false,
+    "show_on_lockscreen": false,
+    "dismiss_with_original": true
+  },
+  "presentation": {
+    "mode": "STANDARD",
+    "text_slot": {
+      "title_template": "{notif.title}",
+      "subtitle_template": "{notif.text}"
+    },
+    "progress_slot": {
+      "type": "PROGRESS_BAR",
+      "progress_source": "AUTO_DETECT",
+      "show_percentage": true
+    }
+  }
+}

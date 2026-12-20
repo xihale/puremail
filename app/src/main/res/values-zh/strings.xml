@@ -47,7 +47,6 @@
     <string name="notif_otp_content_text">验证码：%1$s · %2$s</string>
     <string name="notif_otp_prefix">验证码：</string>
     <string name="notif_action_copy_otp">复制 %1$s</string>
-    <string name="notif_action_dismiss">关闭</string>
     <string name="notif_pickup_prefix">取件码：</string>
     <string name="notif_pickup_content_text">取件码：%1$s · %2$s</string>
     <string name="notif_pickup_content_text_station">取件码：%1$s · %2$s</string>

@@ -42,18 +42,6 @@ class NotificationActionReceiver : BroadcastReceiver() {
             handleCopyOtp(context, intent)
             return
         }
-        if (action == ACTION_DISMISS) {
-            val emailId = intent.getStringExtra(NotificationHelper.EXTRA_EMAIL_ID)
-            val notificationId = intent.getIntExtra(
-                NotificationHelper.EXTRA_NOTIFICATION_ID,
-                emailId?.let { NotificationHelper.notificationIdForEmail(it) } ?: -1,
-            )
-            if (notificationId >= 0) {
-                val app = context.applicationContext as? PureMailApp
-                app?.container?.notificationHelper?.cancelNotification(notificationId)
-            }
-            return
-        }
 
         val emailId = intent.getStringExtra(NotificationHelper.EXTRA_EMAIL_ID) ?: return
         val mailboxId = intent.getStringExtra(NotificationHelper.EXTRA_MAILBOX_ID)
@@ -142,7 +130,6 @@ class NotificationActionReceiver : BroadcastReceiver() {
         const val ACTION_ARCHIVE = "top.xihale.puremail.NOTIFICATION_ARCHIVE"
         const val ACTION_INLINE_REPLY = "top.xihale.puremail.NOTIFICATION_INLINE_REPLY"
         const val ACTION_COPY_OTP = "top.xihale.puremail.NOTIFICATION_COPY_OTP"
-        const val ACTION_DISMISS = "top.xihale.puremail.NOTIFICATION_DISMISS"
 
         internal const val KEY_ACTION = "action"
         internal const val KEY_EMAIL_ID = "email_id"

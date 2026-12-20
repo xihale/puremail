@@ -491,19 +491,6 @@ class NotificationHelper(private val context: Context) {
             builder
                 .addAction(0, appContext.getString(R.string.action_mark_read), markReadPending)
                 .addAction(0, appContext.getString(R.string.action_archive), archivePending)
-        } else if (isPromoted) {
-            val dismissIntent = Intent(appContext, NotificationActionReceiver::class.java).apply {
-                action = NotificationActionReceiver.ACTION_DISMISS
-                putExtra(EXTRA_EMAIL_ID, email.id)
-                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
-            }
-            val dismissPending = PendingIntent.getBroadcast(
-                appContext,
-                notificationId + 5,
-                dismissIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-            builder.addAction(0, appContext.getString(R.string.notif_action_dismiss), dismissPending)
         }
 
         val notification = builder.build()
@@ -654,23 +641,12 @@ class NotificationHelper(private val context: Context) {
             .setContentIntent(openPending)
 
         if (promoteReminder) {
-            val dismissIntent = Intent(appContext, NotificationActionReceiver::class.java).apply {
-                action = NotificationActionReceiver.ACTION_DISMISS
-                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
-            }
-            val dismissPending = PendingIntent.getBroadcast(
-                appContext,
-                notificationId + 5,
-                dismissIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
             builder
                 .setOngoing(true)
                 .setRequestPromotedOngoing(true)
                 .setShortCriticalText(appContext.getString(R.string.notif_reminder_chip))
                 .setTimeoutAfter(LiveUpdatePolicy.DEFAULT_REMINDER_TIMEOUT_MS)
                 .setGroupSummary(false)
-                .addAction(0, appContext.getString(R.string.notif_action_dismiss), dismissPending)
         }
 
         val notification = builder.build()
