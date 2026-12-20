@@ -9,11 +9,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.serialization.Serializable
+import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SecretStore
@@ -50,7 +52,7 @@ import top.xihale.puremail.feature.thread.MessageFileScreen
 import top.xihale.puremail.feature.thread.ThreadScreen
 
 /**
- * Type-safe routes passed across [top.xihale.puremail.MainActivity] and [RouteActivity].
+ * Type-safe routes used inside the single-Activity [PureMailNavHost].
  */
 @Serializable
 sealed interface Route {
@@ -169,9 +171,132 @@ sealed interface AppLaunchAction {
 }
 
 /**
- * Renders a single [Route] inside either [top.xihale.puremail.MainActivity] (root)
- * or [RouteActivity] (pushed destinations), letting Android's WindowManager drive
- * genuine cross-Activity predictive back animations.
+ * Single-Activity Compose navigation host implementing the Material 3 predictive back spec
+ * via [PredictiveBackNavContainer] (strict z-order, 0.90x scale, dynamic rounded corners,
+ * `(W/20)-8dp` shift, and scrim over the revealed previous page).
+ */
+@Composable
+fun PureMailNavHost(
+    mailRepository: MailRepository,
+    settingsRepository: SettingsRepository,
+    secretStore: SecretStore,
+    pendingAction: AppLaunchAction?,
+    onActionConsumed: () -> Unit,
+    onSetupGuideCompleted: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val reduceMotion = LocalReduceMotion.current
+    val accounts by mailRepository.accounts.collectAsStateWithLifecycle()
+    val settings by settingsRepository.settings.collectAsStateWithLifecycle()
+    val settingsViewModelOwner = LocalViewModelStoreOwner.current
+
+    val initialStartDestination = remember {
+        when {
+            accounts.isEmpty() -> Route.Onboarding
+            !settings.setupGuideCompleted -> Route.PermissionSetup(fromSettings = false)
+            else -> Route.Mailbox
+        }
+    }
+
+    val controller = remember { PureMailBackStackController(initialRoute = initialStartDestination) }
+
+    val navigateTo: (Route) -> Unit = remember(controller) {
+        { route -> controller.push(route) }
+    }
+    val navigateBack: () -> Unit = remember(controller) {
+        { controller.pop() }
+    }
+    val resetToRoot: () -> Unit = remember(controller, mailRepository, settingsRepository) {
+        {
+            val target = when {
+                mailRepository.accounts.value.isEmpty() -> Route.Onboarding
+                !settingsRepository.settings.value.setupGuideCompleted -> {
+                    Route.PermissionSetup(fromSettings = false)
+                }
+                else -> Route.Mailbox
+            }
+            controller.reset(target)
+        }
+    }
+
+    LaunchedEffect(pendingAction) {
+        val action = pendingAction ?: return@LaunchedEffect
+        when (action) {
+            is AppLaunchAction.OAuthCallback -> {
+                val reauthAccountId = RouteLaunchState.pendingReauthAccountId
+                if (reauthAccountId != null) {
+                    RouteLaunchState.pendingReauthAccountId = null
+                    RouteLaunchState.pendingReauthCallback.value = reauthAccountId to action.url
+                    navigateTo(Route.SettingsAccountDetail(accountId = reauthAccountId))
+                } else {
+                    RouteLaunchState.pendingOAuthCallback.value = action.url
+                    navigateTo(Route.AddAccountCredentials())
+                }
+            }
+            is AppLaunchAction.OpenCompose -> {
+                if (mailRepository.accounts.value.isNotEmpty()) {
+                    RouteLaunchState.pendingComposePrefill = action.params
+                    navigateTo(
+                        Route.Compose(
+                            mode = action.params.mode.name,
+                            accountId = action.params.accountId,
+                            replyToEmailId = action.params.replyToEmailId,
+                            threadId = action.params.threadId,
+                            mailboxId = action.params.mailboxId,
+                            mailtoUri = action.params.mailtoUri,
+                            prefillSubject = action.params.prefillSubject,
+                            prefillBody = action.params.prefillBody,
+                        ),
+                    )
+                }
+            }
+            is AppLaunchAction.OpenThread -> {
+                navigateTo(Route.Thread(threadId = action.threadId, mailboxId = action.mailboxId))
+            }
+            is AppLaunchAction.OpenMessageFile -> {
+                navigateTo(Route.MessageFile(filePath = action.filePath))
+            }
+            is AppLaunchAction.OpenSearch -> {
+                if (mailRepository.accounts.value.isNotEmpty()) {
+                    navigateTo(Route.Search(mailboxId = action.mailboxId))
+                }
+            }
+            AppLaunchAction.OpenInbox -> {
+                if (mailRepository.accounts.value.isNotEmpty()) {
+                    resetToRoot()
+                }
+            }
+        }
+        onActionConsumed()
+    }
+
+    PredictiveBackNavContainer(
+        controller = controller,
+        reduceMotion = reduceMotion,
+        modifier = modifier,
+    ) { route ->
+        PureMailRouteContent(
+            route = route,
+            mailRepository = mailRepository,
+            settingsRepository = settingsRepository,
+            secretStore = secretStore,
+            onNavigate = navigateTo,
+            onNavigateBack = {
+                if (route is Route.PermissionSetup && !route.fromSettings) {
+                    onSetupGuideCompleted()
+                    resetToRoot()
+                } else {
+                    navigateBack()
+                }
+            },
+            onResetToRoot = resetToRoot,
+            settingsViewModelOwner = settingsViewModelOwner,
+        )
+    }
+}
+
+/**
+ * Renders a single [Route] inside [PureMailNavHost].
  */
 @Composable
 fun PureMailRouteContent(
@@ -183,6 +308,7 @@ fun PureMailRouteContent(
     onNavigateBack: () -> Unit,
     onResetToRoot: () -> Unit,
     modifier: Modifier = Modifier,
+    settingsViewModelOwner: ViewModelStoreOwner? = null,
 ) {
     Box(
         modifier = modifier
@@ -430,7 +556,7 @@ fun PureMailRouteContent(
             }
 
             Route.Settings -> {
-                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository)
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository, settingsViewModelOwner)
                 SettingsScreen(
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
@@ -450,7 +576,7 @@ fun PureMailRouteContent(
             }
 
             Route.SettingsAccounts -> {
-                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository)
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository, settingsViewModelOwner)
                 AccountsSettingsScreen(
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
@@ -466,7 +592,7 @@ fun PureMailRouteContent(
             }
 
             is Route.SettingsAccountDetail -> {
-                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository)
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository, settingsViewModelOwner)
                 val reauthCallback by RouteLaunchState.pendingReauthCallback.collectAsStateWithLifecycle()
                 val matchingReauthUrl = reauthCallback
                     ?.takeIf { it.first == route.accountId }
@@ -486,7 +612,7 @@ fun PureMailRouteContent(
             }
 
             is Route.SettingsIdentity -> {
-                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository)
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository, settingsViewModelOwner)
                 IdentitySettingsScreen(
                     accountId = route.accountId,
                     mailRepository = mailRepository,
@@ -497,7 +623,7 @@ fun PureMailRouteContent(
             }
 
             is Route.SettingsServers -> {
-                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository)
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository, settingsViewModelOwner)
                 ServersSettingsScreen(
                     accountId = route.accountId,
                     mailRepository = mailRepository,
@@ -508,7 +634,7 @@ fun PureMailRouteContent(
             }
 
             Route.SettingsAppearance -> {
-                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository)
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository, settingsViewModelOwner)
                 AppearanceSettingsScreen(
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
@@ -518,7 +644,7 @@ fun PureMailRouteContent(
             }
 
             Route.SettingsReading -> {
-                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository)
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository, settingsViewModelOwner)
                 ReadingSettingsScreen(
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
@@ -528,7 +654,7 @@ fun PureMailRouteContent(
             }
 
             Route.SettingsNotifications -> {
-                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository)
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository, settingsViewModelOwner)
                 NotificationsSettingsScreen(
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
@@ -549,7 +675,7 @@ fun PureMailRouteContent(
             }
 
             Route.SettingsAccessibility -> {
-                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository)
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository, settingsViewModelOwner)
                 AccessibilitySettingsScreen(
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
@@ -571,7 +697,7 @@ fun PureMailRouteContent(
             }
 
             Route.SettingsSecurity -> {
-                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository)
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository, settingsViewModelOwner)
                 SecuritySettingsScreen(
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
@@ -581,7 +707,7 @@ fun PureMailRouteContent(
             }
 
             Route.SettingsStorage -> {
-                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository)
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository, settingsViewModelOwner)
                 StorageSettingsScreen(
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
@@ -603,6 +729,14 @@ fun PureMailRouteContent(
 private fun rememberActivitySettingsViewModel(
     mailRepository: MailRepository,
     settingsRepository: SettingsRepository,
-): SettingsViewModel = viewModel(
-    factory = SettingsViewModel.factory(mailRepository, settingsRepository),
-)
+    owner: ViewModelStoreOwner? = null,
+): SettingsViewModel = if (owner != null) {
+    viewModel(
+        viewModelStoreOwner = owner,
+        factory = SettingsViewModel.factory(mailRepository, settingsRepository),
+    )
+} else {
+    viewModel(
+        factory = SettingsViewModel.factory(mailRepository, settingsRepository),
+    )
+}

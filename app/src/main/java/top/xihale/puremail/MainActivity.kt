@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
@@ -23,20 +22,14 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.feature.compose.ComposeInitialParams
 import top.xihale.puremail.feature.compose.ComposeMode
-import top.xihale.puremail.feature.onboarding.PermissionSetupScreen
 import top.xihale.puremail.navigation.AppLaunchAction
-import top.xihale.puremail.navigation.PureMailRouteContent
+import top.xihale.puremail.navigation.PureMailNavHost
 import top.xihale.puremail.navigation.PureMailWindowHost
-import top.xihale.puremail.navigation.Route
-import top.xihale.puremail.navigation.RouteActivity
-import top.xihale.puremail.navigation.RouteLaunchState
 import top.xihale.puremail.push.NotificationHelper
 import top.xihale.puremail.system.PureMailShortcuts
 import top.xihale.puremail.util.runSuspendCatching
@@ -88,13 +81,6 @@ class MainActivity : FragmentActivity() {
                     app.notifyMailForegroundIfStarted()
                 }
 
-                LaunchedEffect(isBooted, action) {
-                    if (!isBooted) return@LaunchedEffect
-                    val currentAction = action ?: return@LaunchedEffect
-                    dispatchLaunchAction(currentAction)
-                    pendingAction.value = null
-                }
-
                 if (!isBooted) {
                     Box(
                         modifier = Modifier
@@ -104,49 +90,15 @@ class MainActivity : FragmentActivity() {
                     return@PureMailWindowHost
                 }
 
-                val accounts by container.mailRepository.accounts.collectAsStateWithLifecycle()
-                val setupGuideCompletedFlow = remember {
-                    container.settingsRepository.settings
-                        .map { it.setupGuideCompleted }
-                        .distinctUntilChanged()
-                }
-                val setupGuideCompleted by setupGuideCompletedFlow.collectAsStateWithLifecycle(
-                    initialValue = container.settingsRepository.settings.value.setupGuideCompleted,
-                )
-
-                if (accounts.isEmpty()) {
-                    PureMailRouteContent(
-                        route = Route.Onboarding,
-                        mailRepository = container.mailRepository,
-                        settingsRepository = container.settingsRepository,
-                        secretStore = container.secretStore,
-                        onNavigate = { route -> openRoute(route) },
-                        onNavigateBack = { finish() },
-                        onResetToRoot = { recreate() },
-                    )
-                    return@PureMailWindowHost
-                }
-
-                if (!setupGuideCompleted) {
-                    PermissionSetupScreen(
-                        settingsRepository = container.settingsRepository,
-                        fromSettings = false,
-                        onOpenPushRelay = { openRoute(Route.SettingsPushRelay) },
-                        onCompleted = {
-                            container.reconcileBackgroundSync(container.settingsRepository.settings.value)
-                        },
-                    )
-                    return@PureMailWindowHost
-                }
-
-                PureMailRouteContent(
-                    route = Route.Mailbox,
+                PureMailNavHost(
                     mailRepository = container.mailRepository,
                     settingsRepository = container.settingsRepository,
                     secretStore = container.secretStore,
-                    onNavigate = { route -> openRoute(route) },
-                    onNavigateBack = { finish() },
-                    onResetToRoot = { recreate() },
+                    pendingAction = action,
+                    onActionConsumed = { pendingAction.value = null },
+                    onSetupGuideCompleted = {
+                        container.reconcileBackgroundSync(container.settingsRepository.settings.value)
+                    },
                 )
             }
         }
@@ -175,67 +127,6 @@ class MainActivity : FragmentActivity() {
                 hideAppInRecents = settings.hideAppInRecents,
             ),
         )
-    }
-
-    @Suppress("DEPRECATION")
-    private fun openRoute(route: Route) {
-        startActivity(RouteActivity.createIntent(this, route))
-        if (container.settingsRepository.settings.value.reduceMotion) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                overrideActivityTransition(
-                    OVERRIDE_TRANSITION_OPEN,
-                    android.R.anim.fade_in,
-                    android.R.anim.fade_out,
-                )
-            } else {
-                overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
-            }
-        }
-    }
-
-    private fun dispatchLaunchAction(action: AppLaunchAction) {
-        when (action) {
-            is AppLaunchAction.OAuthCallback -> {
-                val reauthAccountId = RouteLaunchState.pendingReauthAccountId
-                if (reauthAccountId != null) {
-                    RouteLaunchState.pendingReauthAccountId = null
-                    RouteLaunchState.pendingReauthCallback.value = reauthAccountId to action.url
-                    openRoute(Route.SettingsAccountDetail(accountId = reauthAccountId))
-                } else {
-                    RouteLaunchState.pendingOAuthCallback.value = action.url
-                    openRoute(Route.AddAccountCredentials())
-                }
-            }
-            is AppLaunchAction.OpenCompose -> {
-                if (container.mailRepository.accounts.value.isNotEmpty()) {
-                    RouteLaunchState.pendingComposePrefill = action.params
-                    openRoute(
-                        Route.Compose(
-                            mode = action.params.mode.name,
-                            accountId = action.params.accountId,
-                            replyToEmailId = action.params.replyToEmailId,
-                            threadId = action.params.threadId,
-                            mailboxId = action.params.mailboxId,
-                            mailtoUri = action.params.mailtoUri,
-                            prefillSubject = action.params.prefillSubject,
-                            prefillBody = action.params.prefillBody,
-                        ),
-                    )
-                }
-            }
-            is AppLaunchAction.OpenThread -> {
-                openRoute(Route.Thread(threadId = action.threadId, mailboxId = action.mailboxId))
-            }
-            is AppLaunchAction.OpenMessageFile -> {
-                openRoute(Route.MessageFile(filePath = action.filePath))
-            }
-            is AppLaunchAction.OpenSearch -> {
-                if (container.mailRepository.accounts.value.isNotEmpty()) {
-                    openRoute(Route.Search(mailboxId = action.mailboxId))
-                }
-            }
-            AppLaunchAction.OpenInbox -> Unit
-        }
     }
 
     private fun applyWindowSecurityFlag(secure: Boolean) {
