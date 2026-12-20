@@ -7,7 +7,6 @@
     <string name="shortcut_search_long">搜索邮件</string>
     <string name="shortcut_inbox_short">收件箱</string>
     <string name="shortcut_inbox_long">打开收件箱</string>
-    <string name="shortcut_compose_account_long">使用 %1$s 写邮件</string>
 
     <!-- Quick Settings Tile -->
     <string name="qs_tile_sync_label">同步邮件</string>

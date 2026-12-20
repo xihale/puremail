@@ -3,65 +3,10 @@ package top.xihale.puremail.system
 import android.service.quicksettings.Tile
 import org.junit.Assert.assertEquals
 import org.junit.Test
-import top.xihale.puremail.core.Account
-import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
-import top.xihale.puremail.core.Security
-import top.xihale.puremail.core.ServerEndpoint
 
 class SystemEntryPointsTest {
-
-    private fun sampleAccount(
-        id: String = "acc-1",
-        email: String = "alice@example.com",
-        displayName: String = "Alice",
-    ): Account = Account(
-        id = id,
-        email = email,
-        displayName = displayName,
-        username = email,
-        imap = ServerEndpoint("imap.example.com", 993, Security.TLS),
-        smtp = ServerEndpoint("smtp.example.com", 465, Security.TLS),
-        color = 0xFF2D7FF9,
-        authentication = Authentication.PASSWORD,
-    )
-
-    @Test
-    fun `computeDynamicShortcutSlots respects max count and never goes negative`() {
-        assertEquals(0, PureMailShortcuts.computeDynamicShortcutSlots(maxShortcutCount = 0))
-        assertEquals(0, PureMailShortcuts.computeDynamicShortcutSlots(maxShortcutCount = 3))
-        assertEquals(1, PureMailShortcuts.computeDynamicShortcutSlots(maxShortcutCount = 4))
-        assertEquals(2, PureMailShortcuts.computeDynamicShortcutSlots(maxShortcutCount = 5))
-    }
-
-    @Test
-    fun `resolveAccountShortcutShortLabel prefers custom name then displayName then email local part`() {
-        val account = sampleAccount(id = "acc-1", email = "alice@example.com", displayName = "Alice")
-        assertEquals(
-            "Work",
-            PureMailShortcuts.resolveAccountShortcutShortLabel(account, mapOf("acc-1" to "  Work  ")),
-        )
-        assertEquals(
-            "Alice",
-            PureMailShortcuts.resolveAccountShortcutShortLabel(account, emptyMap()),
-        )
-        assertEquals(
-            "alice",
-            PureMailShortcuts.resolveAccountShortcutShortLabel(
-                account.copy(displayName = "   "),
-                emptyMap(),
-            ),
-        )
-        val longName = "VeryLongAccountDisplayNameExceedingLimit"
-        assertEquals(
-            20,
-            PureMailShortcuts.resolveAccountShortcutShortLabel(
-                account.copy(displayName = longName),
-                emptyMap(),
-            ).length,
-        )
-    }
 
     @Test
     fun `countInboxUnread sums only INBOX mailboxes and ignores negative counts`() {

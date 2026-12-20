@@ -140,18 +140,10 @@ class MainActivity : FragmentActivity() {
     private fun handleIncomingIntent(intent: Intent) {
         when (intent.action) {
             PureMailShortcuts.ACTION_SHORTCUT_COMPOSE -> {
-                val accountId = intent.getStringExtra(PureMailShortcuts.EXTRA_ACCOUNT_ID)
-                    ?.takeIf { it.isNotBlank() }
-                val shortcutId = if (accountId != null) {
-                    PureMailShortcuts.dynamicShortcutIdForAccount(accountId)
-                } else {
-                    PureMailShortcuts.STATIC_SHORTCUT_COMPOSE_ID
-                }
-                PureMailShortcuts.reportShortcutUsed(this, shortcutId)
+                PureMailShortcuts.reportShortcutUsed(this, PureMailShortcuts.STATIC_SHORTCUT_COMPOSE_ID)
                 pendingAction.value = AppLaunchAction.OpenCompose(
                     ComposeInitialParams(
                         mode = ComposeMode.NEW,
-                        accountId = accountId,
                     ),
                 )
             }

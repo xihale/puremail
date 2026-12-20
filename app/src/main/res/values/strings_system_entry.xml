@@ -7,7 +7,6 @@
     <string name="shortcut_search_long">Search emails</string>
     <string name="shortcut_inbox_short">Inbox</string>
     <string name="shortcut_inbox_long">Open Inbox</string>
-    <string name="shortcut_compose_account_long">Compose from %1$s</string>
 
     <!-- Quick Settings Tile -->
     <string name="qs_tile_sync_label">Sync Mail</string>

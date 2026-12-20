@@ -124,25 +124,10 @@ class PureMailApp : Application(), Configuration.Provider, SingletonImageLoader.
         // background workers/services (prefetchUi = false) so headless wakes stay lightweight.
         container.settingsRepository.settings
 
-        // Defer dynamic shortcuts and Quick Settings tile Binder IPC past the cold-start window.
+        // Defer clearing legacy dynamic shortcuts past the cold-start window.
         container.applicationScope.launch(Dispatchers.IO) {
             delay(1_500L)
-            combine(
-                container.mailRepository.isBooted,
-                container.mailRepository.accounts,
-                container.settingsRepository.settings
-                    .map { it.accountNames }
-                    .distinctUntilChanged(),
-            ) { isBooted, accounts, customNames ->
-                Triple(isBooted, accounts, customNames)
-            }.distinctUntilChanged().collect { (isBooted, accounts, customNames) ->
-                if (!isBooted) return@collect
-                PureMailShortcuts.updateAccountShortcuts(
-                    context = this@PureMailApp,
-                    accounts = accounts,
-                    customNames = customNames,
-                )
-            }
+            PureMailShortcuts.clearDynamicShortcuts(this@PureMailApp)
         }
 
         // Refresh Quick Settings tile subtitle only when Inbox unread sum or app-lock state changes.
