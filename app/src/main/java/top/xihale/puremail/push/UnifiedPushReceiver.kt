@@ -12,7 +12,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import top.xihale.puremail.BuildConfig
 import top.xihale.puremail.PureMailApp
+import java.net.URI
 import java.security.MessageDigest
 
 /**
@@ -109,12 +111,25 @@ class UnifiedPushReceiver : BroadcastReceiver() {
                         if (settings.pushRelayEnabled && settings.pushRelayUrl.isNotBlank()) {
                             val relayToken = app.container.secretStore.getPushRelayToken().orEmpty()
                             val wakeupKey = app.container.secretStore.getOrCreateUnifiedPushWakeupKey()
-                            PushRelayClient().registerDevice(
+                            val result = PushRelayClient().registerDevice(
                                 serverUrl = settings.pushRelayUrl,
                                 token = relayToken,
                                 endpoint = endpoint,
                                 mode = settings.pushRelayMode,
                                 wakeupKey = wakeupKey,
+                            )
+                            if (result is PushRelayResult.Failure) {
+                                Log.w(
+                                    TAG,
+                                    "Failed to register UnifiedPush endpoint with relay " +
+                                        "(reason=${result.reason}, status=${result.statusCode}, detail=${result.detail})",
+                                )
+                            }
+                        } else {
+                            Log.w(
+                                TAG,
+                                "Skipping relay registration for NEW_ENDPOINT: " +
+                                    "enabled=${settings.pushRelayEnabled}, hasRelayUrl=${settings.pushRelayUrl.isNotBlank()}",
                             )
                         }
                     }
@@ -153,16 +168,24 @@ class UnifiedPushReceiver : BroadcastReceiver() {
                         app.container.reconcileBackgroundSync(settingsRepo.settings.value)
                         if (settings.pushRelayUrl.isNotBlank() && prevEndpoint.isNotBlank()) {
                             val relayToken = app.container.secretStore.getPushRelayToken().orEmpty()
-                            PushRelayClient().unregisterDevice(
+                            val result = PushRelayClient().unregisterDevice(
                                 serverUrl = settings.pushRelayUrl,
                                 token = relayToken,
                                 endpoint = prevEndpoint,
                             )
+                            if (result is PushRelayResult.Failure) {
+                                Log.w(
+                                    TAG,
+                                    "Failed to unregister UnifiedPush endpoint from relay " +
+                                        "(reason=${result.reason}, status=${result.statusCode}, detail=${result.detail})",
+                                )
+                            }
                         }
                     }
 
                     ACTION_REGISTRATION_FAILED -> {
-                        // Distributor reported failure; keep existing state and let user retry from settings.
+                        val reason = intent.getStringExtra(EXTRA_MESSAGE)?.take(200).orEmpty()
+                        Log.w(TAG, "UnifiedPush distributor reported REGISTRATION_FAILED ($reason)")
                     }
                 }
             } catch (e: Exception) {
@@ -381,8 +404,33 @@ class UnifiedPushReceiver : BroadcastReceiver() {
             return senderPackage in installedDistributorPackages
         }
 
-        internal fun isValidEndpointUrl(endpoint: String): Boolean =
-            endpoint.isNotBlank() && PushRelayClient.validateServerUrl(endpoint) != null
+        /**
+         * Validates a UnifiedPush endpoint URL received from a distributor.
+         *
+         * Unlike [PushRelayClient.validateServerUrl] (which forbids query strings for the relay
+         * base URL), UnifiedPush distributors like ntfy require query parameters (e.g. `?up=1`).
+         */
+        internal fun isValidEndpointUrl(
+            endpoint: String,
+            allowLocalHttp: Boolean = BuildConfig.DEBUG,
+        ): Boolean {
+            val trimmed = endpoint.trim()
+            if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() }) return false
+            val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
+            val scheme = uri.scheme?.lowercase() ?: return false
+            val host = uri.host?.lowercase()?.takeIf { it.isNotBlank() } ?: return false
+            val allowedScheme = when (scheme) {
+                "https" -> true
+                "http" -> allowLocalHttp && host in LOCAL_DEV_HOSTS
+                else -> false
+            }
+            if (!allowedScheme) return false
+            if (!uri.rawUserInfo.isNullOrEmpty()) return false
+            if (!uri.rawFragment.isNullOrEmpty()) return false
+            return true
+        }
+
+        private val LOCAL_DEV_HOSTS = setOf("localhost", "127.0.0.1", "10.0.2.2", "::1")
 
         internal fun shouldMigrateLegacyToken(
             receivedToken: String?,

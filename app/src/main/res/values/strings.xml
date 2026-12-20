@@ -71,6 +71,8 @@
     <string name="settings_push_relay_save_button">Save Settings</string>
     <string name="settings_push_relay_save_and_sync_button">Save &amp; Sync</string>
     <string name="settings_push_relay_saved">Push relay settings saved.</string>
+    <string name="settings_push_relay_result_ok_title">Done</string>
+    <string name="settings_push_relay_result_error_title">Action Failed</string>
     <string name="settings_push_relay_status_ok">Connected successfully (HTTP %1$d)</string>
     <string name="settings_push_relay_status_invalid_url">URL must start with https://</string>
     <string name="settings_push_relay_status_unauthorized">Unauthorized (HTTP %1$d)</string>

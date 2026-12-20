@@ -71,6 +71,8 @@
     <string name="settings_push_relay_save_button">保存设置</string>
     <string name="settings_push_relay_save_and_sync_button">保存并同步</string>
     <string name="settings_push_relay_saved">推送中转设置已保存。</string>
+    <string name="settings_push_relay_result_ok_title">已完成</string>
+    <string name="settings_push_relay_result_error_title">操作失败</string>
     <string name="settings_push_relay_status_ok">连接成功（HTTP %1$d）</string>
     <string name="settings_push_relay_status_invalid_url">地址需为 https://</string>
     <string name="settings_push_relay_status_unauthorized">认证失败（HTTP %1$d）</string>

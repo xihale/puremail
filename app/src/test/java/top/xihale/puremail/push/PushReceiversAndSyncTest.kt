@@ -67,8 +67,12 @@ class PushReceiversAndSyncTest {
         )
 
         assertTrue(UnifiedPushReceiver.isValidEndpointUrl("https://ntfy.sh/up_abc123"))
+        assertTrue(UnifiedPushReceiver.isValidEndpointUrl("https://ntfy.xeed.ink/upSWoiMTqrvPGF?up=1"))
+        assertTrue(UnifiedPushReceiver.isValidEndpointUrl("https://gotify.example/UP?token=abc123"))
         assertFalse(UnifiedPushReceiver.isValidEndpointUrl(""))
         assertFalse(UnifiedPushReceiver.isValidEndpointUrl("javascript:alert(1)"))
+        assertFalse(UnifiedPushReceiver.isValidEndpointUrl("https://user:pass@ntfy.example/topic?up=1"))
+        assertFalse(UnifiedPushReceiver.isValidEndpointUrl("https://ntfy.example/topic?up=1#frag"))
 
         assertTrue(UnifiedPushReceiver.isRegisteredForWakeups(true, "https://ntfy.sh/up_abc123"))
         assertFalse(UnifiedPushReceiver.isRegisteredForWakeups(false, "https://ntfy.sh/up_abc123"))
