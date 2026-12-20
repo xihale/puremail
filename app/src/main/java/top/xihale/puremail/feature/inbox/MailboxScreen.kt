@@ -59,6 +59,7 @@ import androidx.compose.material.icons.outlined.Menu
 import top.xihale.puremail.ui.icons.SelectAll
 import top.xihale.puremail.ui.icons.StarOutline
 import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -75,7 +76,6 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -308,6 +308,7 @@ fun MailboxScreen(
                 drawerState.isAnimationRunning ||
                 drawerState.targetValue == DrawerValue.Open
             MailboxDrawerHost(
+                drawerState = drawerState,
                 viewModel = viewModel,
                 accounts = accounts,
                 accountAvatars = accountAvatars,
@@ -1004,6 +1005,7 @@ fun MailboxScreen(
  */
 @Composable
 private fun MailboxDrawerHost(
+    drawerState: DrawerState,
     viewModel: MailboxViewModel,
     accounts: List<Account>,
     accountAvatars: Map<String, String>,
@@ -1019,6 +1021,7 @@ private fun MailboxDrawerHost(
     val syncStates by viewModel.syncStates.collectAsStateWithLifecycle()
     val authRequiredIds by viewModel.authRequiredAccountIds.collectAsStateWithLifecycle()
     MailboxesDrawerContent(
+        drawerState = drawerState,
         accounts = accounts,
         accountAvatars = accountAvatars,
         mailboxes = mailboxes,

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.Settings
 import top.xihale.puremail.ui.icons.StarOutline
 import top.xihale.puremail.ui.icons.Sync
 import top.xihale.puremail.ui.icons.WarningAmber
+import androidx.compose.material3.DrawerState
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -86,6 +87,7 @@ import top.xihale.puremail.ui.motion.PureMailMotion
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MailboxesDrawerContent(
+    drawerState: DrawerState,
     accounts: List<Account>,
     mailboxes: List<Mailbox>,
     selectedScope: ThreadScope,
@@ -115,6 +117,7 @@ fun MailboxesDrawerContent(
     }
 
     ModalDrawerSheet(
+        drawerState = drawerState,
         modifier = modifier
             .fillMaxHeight()
             .widthIn(min = 280.dp, max = 336.dp),
