@@ -314,6 +314,7 @@
     <string name="inbox_action_move">移动</string>
     <string name="inbox_cd_open_drawer">打开邮箱抽屉</string>
     <string name="inbox_cd_filter_conversations">筛选会话</string>
+    <string name="inbox_cd_account_switcher">账户设置，长按并滑动可快速切换账户</string>
     <string name="inbox_selected_count">已选择 %1$d 项</string>
     <string name="inbox_cd_cancel_selection">取消选择</string>
     <string name="inbox_cd_select_all">全选</string>

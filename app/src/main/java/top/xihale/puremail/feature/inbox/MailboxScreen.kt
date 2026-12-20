@@ -290,10 +290,18 @@ fun MailboxScreen(
             ?: settings.defaultAccountId?.let { accountById[it] }
             ?: accounts.firstOrNull()
     }
+    val quickSwitchTargets = remember(accounts, mailboxes, accountAvatars) {
+        buildQuickSwitchTargets(
+            accounts = accounts,
+            mailboxes = mailboxes,
+            accountAvatars = accountAvatars,
+        )
+    }
+    val quickSwitcherState = rememberQuickAccountSwitcherState()
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = !uiState.isSelectionMode,
+        gesturesEnabled = !uiState.isSelectionMode && !quickSwitcherState.isOpen,
         scrimColor = MaterialTheme.colorScheme.scrim.copy(alpha = 0.6f),
         drawerContent = {
             val isDrawerVisible = drawerState.isOpen ||
@@ -333,7 +341,7 @@ fun MailboxScreen(
                 .background(MaterialTheme.colorScheme.surface)
                 .horizontalCutoutPadding(),
         ) {
-        Scaffold(
+        Box(
             modifier = if (isTwoPane) {
                 Modifier
                     .weight(0.42f)
@@ -342,6 +350,9 @@ fun MailboxScreen(
             } else {
                 Modifier.fillMaxSize()
             },
+        ) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
             containerColor = MaterialTheme.colorScheme.surface,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
@@ -379,6 +390,11 @@ fun MailboxScreen(
                         filterActive = settings.filterEnabled,
                         activeAccount = activeAccount,
                         activeAccountAvatarUrl = activeAccount?.let { accountAvatars[it.id] },
+                        isUnifiedScope = uiState.scope is ThreadScope.Unified,
+                        currentScope = uiState.scope,
+                        quickSwitchTargets = quickSwitchTargets,
+                        quickSwitcherState = quickSwitcherState,
+                        haptics = haptics,
                         onOpenDrawer = { coroutineScope.launch { drawerState.open() } },
                         onOpenSearch = {
                             val mbId = (uiState.scope as? ThreadScope.Mailbox)?.mailboxId
@@ -386,6 +402,7 @@ fun MailboxScreen(
                         },
                         onOpenFilters = viewModel::openFiltersSheet,
                         onOpenAccountMenu = onOpenSettings,
+                        onSelectScope = viewModel::selectScope,
                         )
                     }
                 }
@@ -860,6 +877,12 @@ fun MailboxScreen(
                 }
             }
         }
+        QuickAccountSwitcherOverlay(
+            state = quickSwitcherState,
+            targets = quickSwitchTargets,
+            currentScope = uiState.scope,
+        )
+        }
         if (isTwoPane) {
             VerticalDivider(
                 thickness = 0.5.dp,
@@ -1049,10 +1072,16 @@ private fun DockedMailboxSearchBar(
     filterActive: Boolean,
     activeAccount: Account?,
     activeAccountAvatarUrl: String?,
+    isUnifiedScope: Boolean,
+    currentScope: ThreadScope,
+    quickSwitchTargets: List<QuickSwitchTarget>,
+    quickSwitcherState: QuickAccountSwitcherState,
+    haptics: top.xihale.puremail.ui.haptics.PureMailHaptics,
     onOpenDrawer: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenFilters: () -> Unit,
     onOpenAccountMenu: () -> Unit,
+    onSelectScope: (ThreadScope) -> Unit,
 ) {
     Box(
         modifier = Modifier
@@ -1129,21 +1158,17 @@ private fun DockedMailboxSearchBar(
                     )
                 }
 
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onOpenAccountMenu),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    AccountAvatar(
-                        name = activeAccount?.displayName,
-                        email = activeAccount?.email.orEmpty(),
-                        size = 32.dp,
-                        avatarUrl = activeAccountAvatarUrl,
-                        showContactPicture = true,
-                    )
-                }
+                QuickSwitchAccountAvatarButton(
+                    activeAccount = activeAccount,
+                    activeAccountAvatarUrl = activeAccountAvatarUrl,
+                    isUnifiedScope = isUnifiedScope,
+                    targets = quickSwitchTargets,
+                    currentScope = currentScope,
+                    switcherState = quickSwitcherState,
+                    haptics = haptics,
+                    onOpenAccountMenu = onOpenAccountMenu,
+                    onSelectScope = onSelectScope,
+                )
             }
         }
     }

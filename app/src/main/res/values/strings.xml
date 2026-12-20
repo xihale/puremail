@@ -314,6 +314,7 @@
     <string name="inbox_action_move">Move</string>
     <string name="inbox_cd_open_drawer">Open mailboxes drawer</string>
     <string name="inbox_cd_filter_conversations">Filter conversations</string>
+    <string name="inbox_cd_account_switcher">Account settings. Long-press and slide to switch accounts</string>
     <string name="inbox_selected_count">%1$d selected</string>
     <string name="inbox_cd_cancel_selection">Cancel selection</string>
     <string name="inbox_cd_select_all">Select all</string>
