@@ -583,38 +583,6 @@ class MailboxViewModel(
             }
             if (scopeGeneration != expectedGeneration) return
             result.onSuccess { page ->
-                val mergedThreads = if (isInboxScope(targetScope) && !filter.unread) {
-                    val scopedUnreadCount = when (targetScope) {
-                        is ThreadScope.Unified -> mailboxes.value
-                            .filter { it.role == MailboxRole.INBOX }
-                            .sumOf { it.unreadCount }
-                        is ThreadScope.Mailbox -> mailboxes.value
-                            .firstOrNull { it.id == targetScope.mailboxId }
-                            ?.unreadCount ?: 0
-                    }
-                    val pageUnreadCount = page.threads.sumOf { it.unreadCount }
-                    val unreadThreads = if (page.nextCursor != null && scopedUnreadCount > pageUnreadCount) {
-                        runSuspendCatching {
-                            mailRepository.listThreads(
-                                scope = targetScope,
-                                filter = filter.copy(unread = true),
-                                category = category,
-                                cursor = null,
-                                limit = DEFAULT_PAGE_SIZE,
-                            )
-                        }.getOrNull()?.threads.orEmpty()
-                    } else {
-                        page.threads.filter { it.unreadCount > 0 }
-                    }
-                    if (unreadThreads.isNotEmpty()) {
-                        val unreadKeys = unreadThreads.mapTo(HashSet()) { it.key }
-                        unreadThreads + page.threads.filter { it.key !in unreadKeys }
-                    } else {
-                        page.threads
-                    }
-                } else {
-                    page.threads
-                }
                 if (scopeGeneration != expectedGeneration) return
                 _uiState.update { current ->
                     if (scopeGeneration != expectedGeneration ||
@@ -623,9 +591,9 @@ class MailboxViewModel(
                     ) {
                         return@update current
                     }
-                    val validKeys = mergedThreads.mapTo(HashSet()) { it.key }
+                    val validKeys = page.threads.mapTo(HashSet()) { it.key }
                     current.copy(
-                        threads = mergedThreads,
+                        threads = page.threads,
                         nextCursor = page.nextCursor,
                         selectedThreadKeys = current.selectedThreadKeys.intersect(validKeys),
                         isLoading = false,
