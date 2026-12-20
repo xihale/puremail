@@ -39,7 +39,10 @@ import top.xihale.puremail.ui.icons.SwipeLeft
 import top.xihale.puremail.ui.icons.SwipeRight
 import top.xihale.puremail.ui.icons.Sync
 import top.xihale.puremail.ui.icons.Tune
+import top.xihale.puremail.push.canPostPromotedNotifications
 import top.xihale.puremail.push.isIgnoringBatteryOptimizations
+import top.xihale.puremail.push.isPromotedNotificationsSupported
+import top.xihale.puremail.push.openAppNotificationPromotionSettings
 import top.xihale.puremail.push.requestIgnoreBatteryOptimizations
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
@@ -589,9 +592,13 @@ fun NotificationsSettingsScreen(
                 }
             }
 
+            val liveUpdatesSupported = isPromotedNotificationsSupported()
+            val canPromoteLiveUpdates = remember(context, settings.liveUpdatesEnabled) {
+                canPostPromotedNotifications(context)
+            }
             SectionHeader(stringResource(R.string.settings_notifications_section_behavior))
             SectionCard(
-                itemCount = 3,
+                itemCount = if (liveUpdatesSupported) 4 else 3,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
@@ -611,12 +618,32 @@ fun NotificationsSettingsScreen(
                         onCheckedChange = viewModel::setNotificationGroupByAccount,
                         enabled = settings.notificationsEnabled,
                     )
-                    else -> SectionSwitchItem(
+                    2 -> SectionSwitchItem(
                         title = stringResource(R.string.settings_notifications_quick_actions_title),
                         subtitle = stringResource(R.string.settings_notifications_quick_actions_subtitle),
                         icon = Icons.Rounded.Quickreply,
                         checked = settings.notificationShowQuickActions,
                         onCheckedChange = viewModel::setNotificationShowQuickActions,
+                        enabled = settings.notificationsEnabled,
+                    )
+                    else -> SectionSwitchItem(
+                        title = stringResource(R.string.settings_notifications_live_updates_title),
+                        subtitle = when {
+                            settings.notificationPrivacyHideContent ->
+                                stringResource(R.string.settings_notifications_live_updates_subtitle_privacy)
+                            settings.liveUpdatesEnabled && !canPromoteLiveUpdates ->
+                                stringResource(R.string.settings_notifications_live_updates_subtitle_permission)
+                            else ->
+                                stringResource(R.string.settings_notifications_live_updates_subtitle)
+                        },
+                        icon = Icons.Rounded.NotificationsActive,
+                        checked = settings.liveUpdatesEnabled,
+                        onCheckedChange = { checked ->
+                            viewModel.setLiveUpdatesEnabled(checked)
+                            if (checked && !canPromoteLiveUpdates) {
+                                openAppNotificationPromotionSettings(context)
+                            }
+                        },
                         enabled = settings.notificationsEnabled,
                     )
                 }

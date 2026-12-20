@@ -128,6 +128,7 @@ data class UserSettings(
     val quietHoursEndHour: Int = 7,
     val notificationGroupByAccount: Boolean = true,
     val notificationShowQuickActions: Boolean = true,
+    val liveUpdatesEnabled: Boolean = true,
     // Self-Hosted Push Relay
     val pushRelayEnabled: Boolean = false,
     val pushRelayUrl: String = "",
@@ -259,6 +260,8 @@ interface SettingsRepository {
         update { it.copy(notificationGroupByAccount = enabled) }
     suspend fun setNotificationShowQuickActions(enabled: Boolean) =
         update { it.copy(notificationShowQuickActions = enabled) }
+    suspend fun setLiveUpdatesEnabled(enabled: Boolean) =
+        update { it.copy(liveUpdatesEnabled = enabled) }
 
     // Self-Hosted Push Relay
     suspend fun setPushRelayEnabled(enabled: Boolean) =

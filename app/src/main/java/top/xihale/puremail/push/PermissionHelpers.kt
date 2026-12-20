@@ -2,6 +2,7 @@ package top.xihale.puremail.push
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -65,6 +66,41 @@ fun isNotificationPermissionGranted(context: Context): Boolean {
 fun isIgnoringBatteryOptimizations(context: Context): Boolean {
     val pm = context.getSystemService(PowerManager::class.java) ?: return true
     return pm.isIgnoringBatteryOptimizations(context.packageName)
+}
+
+/**
+ * Returns true when running on Android 16 (API 36) or newer, which supports
+ * native Live Updates (promoted ongoing notifications).
+ */
+fun isPromotedNotificationsSupported(): Boolean =
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA
+
+/**
+ * Checks whether the system currently allows PureMail to post promoted ongoing
+ * notifications (Live Updates). Returns false below API 36.
+ */
+fun canPostPromotedNotifications(context: Context): Boolean {
+    if (!isPromotedNotificationsSupported()) return false
+    val nm = context.getSystemService(NotificationManager::class.java) ?: return false
+    return runCatching { nm.canPostPromotedNotifications() }.getOrDefault(false)
+}
+
+/**
+ * Opens system Live Updates / promoted notification settings for PureMail on API 36+,
+ * falling back to standard app notification settings if unavailable.
+ */
+fun openAppNotificationPromotionSettings(context: Context) {
+    if (isPromotedNotificationsSupported()) {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        }
+        val launched = runCatching {
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+        if (launched) return
+    }
+    openAppNotificationSettings(context)
 }
 
 /**

@@ -21,6 +21,14 @@
     <string name="channel_push_service_description">保持 IMAP 连接以即时接收新邮件</string>
     <string name="channel_reminders_name">提醒</string>
     <string name="channel_reminders_description">定时邮件跟进提醒</string>
+    <string name="channel_otp_live_updates_name">验证码实况通知</string>
+    <string name="channel_otp_live_updates_description">在状态栏胶囊（超级岛）显示验证码（Android 16+）</string>
+    <string name="channel_pickup_live_updates_name">取件码实况通知</string>
+    <string name="channel_pickup_live_updates_description">在状态栏胶囊显示快递取件码</string>
+    <string name="channel_schedule_live_updates_name">行程倒计时实况通知</string>
+    <string name="channel_schedule_live_updates_description">在状态栏胶囊显示航班、高铁、会议倒计时</string>
+    <string name="channel_progress_live_updates_name">传输进度实况通知</string>
+    <string name="channel_progress_live_updates_description">显示附件下载或后台发信进度</string>
 
     <!-- Push Service -->
     <string name="push_service_title">PureMail</string>
@@ -39,6 +47,12 @@
     <string name="notif_otp_content_text">验证码：%1$s · %2$s</string>
     <string name="notif_otp_prefix">验证码：</string>
     <string name="notif_action_copy_otp">复制 %1$s</string>
+    <string name="notif_action_dismiss">关闭</string>
+    <string name="notif_pickup_prefix">取件码：</string>
+    <string name="notif_pickup_content_text">取件码：%1$s · %2$s</string>
+    <string name="notif_pickup_content_text_station">取件码：%1$s · %2$s</string>
+    <string name="notif_action_copy_pickup">复制 %1$s</string>
+    <string name="notif_reminder_chip">提醒</string>
     <string name="notif_summary_new_messages">%1$d 封新邮件</string>
     <string name="notif_redacted_single">新邮件</string>
     <string name="notif_redacted_multiple">%1$d 封新邮件</string>
@@ -577,6 +591,10 @@
     <string name="settings_notifications_group_subtitle">为每个邮箱账号单独聚合通知</string>
     <string name="settings_notifications_quick_actions_title">快捷操作</string>
     <string name="settings_notifications_quick_actions_subtitle">回复、已读、归档</string>
+    <string name="settings_notifications_live_updates_title">实况通知（超级岛）</string>
+    <string name="settings_notifications_live_updates_subtitle">在状态栏胶囊显示验证码</string>
+    <string name="settings_notifications_live_updates_subtitle_permission">开启系统“实时通知/推广通知”权限后生效</string>
+    <string name="settings_notifications_live_updates_subtitle_privacy">已开启锁屏隐藏内容，验证码暂不上岛</string>
     <string name="settings_notifications_section_quiet">免打扰时段</string>
     <string name="settings_notifications_quiet_title">免打扰时段静音</string>
     <string name="settings_notifications_quiet_subtitle_off">在设定时段内静默送达通知</string>

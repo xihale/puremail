@@ -19,6 +19,8 @@ import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.NewMessage
 import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.util.PickupCodeExtractor
+import top.xihale.puremail.util.ScheduleExtractor
 import top.xihale.puremail.util.VerificationCodeExtractor
 import java.util.Calendar
 
@@ -60,8 +62,52 @@ class NotificationHelper(private val context: Context) {
             description = appContext.getString(R.string.channel_reminders_description)
         }
 
+        val otpLiveUpdatesChannel = NotificationChannel(
+            CHANNEL_OTP_LIVE_UPDATES,
+            appContext.getString(R.string.channel_otp_live_updates_name),
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = appContext.getString(R.string.channel_otp_live_updates_description)
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+        }
+
+        val pickupLiveUpdatesChannel = NotificationChannel(
+            CHANNEL_PICKUP_LIVE_UPDATES,
+            appContext.getString(R.string.channel_pickup_live_updates_name),
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = appContext.getString(R.string.channel_pickup_live_updates_description)
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+        }
+
+        val scheduleLiveUpdatesChannel = NotificationChannel(
+            CHANNEL_SCHEDULE_LIVE_UPDATES,
+            appContext.getString(R.string.channel_schedule_live_updates_name),
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = appContext.getString(R.string.channel_schedule_live_updates_description)
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+        }
+
+        val progressLiveUpdatesChannel = NotificationChannel(
+            CHANNEL_PROGRESS_LIVE_UPDATES,
+            appContext.getString(R.string.channel_progress_live_updates_name),
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = appContext.getString(R.string.channel_progress_live_updates_description)
+            setShowBadge(false)
+        }
+
         notificationManager.createNotificationChannels(
-            listOf(newMailChannel, pushServiceChannel, remindersChannel),
+            listOf(
+                newMailChannel,
+                pushServiceChannel,
+                remindersChannel,
+                otpLiveUpdatesChannel,
+                pickupLiveUpdatesChannel,
+                scheduleLiveUpdatesChannel,
+                progressLiveUpdatesChannel,
+            ),
         )
     }
 
@@ -117,8 +163,9 @@ class NotificationHelper(private val context: Context) {
             val groupKey = NotificationPolicy.groupKeyForAccount(groupId, isPerAccount)
             val account = if (isPerAccount) accounts[groupId] else null
 
+            val nonPromotedMessages = mutableListOf<NewMessage>()
             for (message in groupMessages) {
-                postMessageNotification(
+                val promoted = postMessageNotification(
                     message = message,
                     account = accounts[message.email.accountId],
                     settings = settings,
@@ -126,13 +173,16 @@ class NotificationHelper(private val context: Context) {
                     silent = silent,
                     unreadCount = groupMessages.size,
                 )
+                if (!promoted) {
+                    nonPromotedMessages.add(message)
+                }
             }
 
-            if (groupMessages.size > 1) {
+            if (nonPromotedMessages.size > 1) {
                 postGroupSummaryNotification(
                     groupKey = groupKey,
                     summaryId = NotificationPolicy.summaryNotificationIdForAccount(groupId, isPerAccount),
-                    messages = groupMessages,
+                    messages = nonPromotedMessages,
                     account = account,
                     settings = settings,
                     silent = silent,
@@ -148,7 +198,7 @@ class NotificationHelper(private val context: Context) {
         groupKey: String,
         silent: Boolean,
         unreadCount: Int,
-    ) {
+    ): Boolean {
         val email = message.email
         val firstFrom = email.from.firstOrNull()
         val sender = firstFrom?.let { addr ->
@@ -162,7 +212,48 @@ class NotificationHelper(private val context: Context) {
             subject = email.subject,
             text = preview,
         )
-        val notificationId = notificationIdForEmail(email.id)
+        val extractedPickup = if (extractedOtp == null) {
+            PickupCodeExtractor.extract(
+                subject = email.subject,
+                text = preview,
+            )
+        } else {
+            null
+        }
+        val nowMs = System.currentTimeMillis()
+        val extractedSchedule = if (extractedOtp == null && extractedPickup == null) {
+            ScheduleExtractor.extract(
+                subject = email.subject,
+                text = preview,
+                nowMillis = nowMs,
+            )
+        } else {
+            null
+        }
+
+        val promoteOtpLiveUpdate = extractedOtp != null && LiveUpdatePolicy.shouldPromoteOtp(
+            settings = settings,
+            otpCode = extractedOtp.code,
+            sdkInt = Build.VERSION.SDK_INT,
+        )
+        val promotePickupLiveUpdate = extractedPickup != null && LiveUpdatePolicy.shouldPromotePickupCode(
+            settings = settings,
+            pickupCode = extractedPickup.code,
+            sdkInt = Build.VERSION.SDK_INT,
+        )
+        val promoteScheduleLiveUpdate = extractedSchedule != null && LiveUpdatePolicy.shouldPromoteSchedule(
+            settings = settings,
+            eventTimeMillis = extractedSchedule.eventTimeMillis,
+            nowMillis = nowMs,
+            sdkInt = Build.VERSION.SDK_INT,
+        )
+        val isPromoted = promoteOtpLiveUpdate || promotePickupLiveUpdate || promoteScheduleLiveUpdate
+        val notificationId = when {
+            promoteOtpLiveUpdate -> OTP_LIVE_UPDATE_NOTIFICATION_ID
+            promotePickupLiveUpdate -> PICKUP_LIVE_UPDATE_NOTIFICATION_ID
+            promoteScheduleLiveUpdate -> SCHEDULE_LIVE_UPDATE_NOTIFICATION_ID
+            else -> notificationIdForEmail(email.id)
+        }
 
         val openIntent = Intent(appContext, MainActivity::class.java).apply {
             action = ACTION_OPEN_THREAD
@@ -178,19 +269,42 @@ class NotificationHelper(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val contentText = if (extractedOtp != null) {
-            appContext.getString(R.string.notif_otp_content_text, extractedOtp.code, subject)
-        } else {
-            subject
+        val subjectContainsOtp = extractedOtp != null &&
+            LiveUpdatePolicy.containsOtpCode(subject, extractedOtp.code)
+        val subjectContainsPickup = extractedPickup != null &&
+            LiveUpdatePolicy.containsOtpCode(subject, extractedPickup.code)
+        val contentText = when {
+            extractedOtp != null && !subjectContainsOtp ->
+                appContext.getString(R.string.notif_otp_content_text, extractedOtp.code, subject)
+            extractedPickup != null && !subjectContainsPickup -> {
+                if (!extractedPickup.stationHint.isNullOrBlank()) {
+                    appContext.getString(
+                        R.string.notif_pickup_content_text_station,
+                        extractedPickup.code,
+                        extractedPickup.stationHint,
+                    )
+                } else {
+                    appContext.getString(R.string.notif_pickup_content_text, extractedPickup.code, subject)
+                }
+            }
+            else -> subject
         }
         val bigText = buildString {
-            if (extractedOtp != null) {
+            if (extractedOtp != null && (!subjectContainsOtp || !extractedOtp.expiryHint.isNullOrBlank())) {
                 append(appContext.getString(R.string.notif_otp_prefix))
                 append(extractedOtp.code)
                 if (!extractedOtp.expiryHint.isNullOrBlank()) {
                     append(" (")
                     append(extractedOtp.expiryHint)
                     append(")")
+                }
+                append('\n')
+            } else if (extractedPickup != null && (!subjectContainsPickup || !extractedPickup.stationHint.isNullOrBlank())) {
+                append(appContext.getString(R.string.notif_pickup_prefix))
+                append(extractedPickup.code)
+                if (!extractedPickup.stationHint.isNullOrBlank()) {
+                    append(" · ")
+                    append(extractedPickup.stationHint)
                 }
                 append('\n')
             }
@@ -200,18 +314,64 @@ class NotificationHelper(private val context: Context) {
                 append(preview)
             }
         }
-        val builder = NotificationCompat.Builder(appContext, CHANNEL_NEW_MAIL)
+        val channelId = when {
+            promoteOtpLiveUpdate -> CHANNEL_OTP_LIVE_UPDATES
+            promotePickupLiveUpdate -> CHANNEL_PICKUP_LIVE_UPDATES
+            promoteScheduleLiveUpdate -> CHANNEL_SCHEDULE_LIVE_UPDATES
+            else -> CHANNEL_NEW_MAIL
+        }
+        val builder = NotificationCompat.Builder(appContext, channelId)
             .setSmallIcon(R.drawable.ic_stat_puremail)
             .setContentTitle(sender)
             .setContentText(contentText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
             .setCategory(NotificationCompat.CATEGORY_EMAIL)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setGroup(groupKey)
-            .setNumber(unreadCount)
+            .setPriority(
+                if (isPromoted) NotificationCompat.PRIORITY_HIGH
+                else NotificationCompat.PRIORITY_DEFAULT,
+            )
+            .setNumber(if (isPromoted) 1 else unreadCount)
             .setSilent(silent)
             .setAutoCancel(true)
             .setContentIntent(openPending)
+
+        when {
+            promoteOtpLiveUpdate && extractedOtp != null -> {
+                val timeoutMs = LiveUpdatePolicy.parseExpiryDurationMillis(extractedOtp.expiryHint)
+                val shortChip = LiveUpdatePolicy.formatShortCriticalText(extractedOtp.code)
+                builder
+                    .setOngoing(true)
+                    .setRequestPromotedOngoing(true)
+                    .setShortCriticalText(shortChip)
+                    .setTimeoutAfter(timeoutMs)
+                    .setWhen(nowMs + timeoutMs)
+                    .setShowWhen(true)
+                    .setGroupSummary(false)
+            }
+            promotePickupLiveUpdate && extractedPickup != null -> {
+                val shortChip = LiveUpdatePolicy.formatShortCriticalText(extractedPickup.code)
+                builder
+                    .setOngoing(true)
+                    .setRequestPromotedOngoing(true)
+                    .setShortCriticalText(shortChip)
+                    .setTimeoutAfter(LiveUpdatePolicy.DEFAULT_PICKUP_TIMEOUT_MS)
+                    .setShowWhen(true)
+                    .setGroupSummary(false)
+            }
+            promoteScheduleLiveUpdate && extractedSchedule != null -> {
+                val timeoutMs = LiveUpdatePolicy.scheduleTimeoutMillis(extractedSchedule.eventTimeMillis, nowMs)
+                builder
+                    .setOngoing(true)
+                    .setRequestPromotedOngoing(true)
+                    .setWhen(extractedSchedule.eventTimeMillis)
+                    .setUsesChronometer(true)
+                    .setChronometerCountDown(true)
+                    .setShowWhen(true)
+                    .setTimeoutAfter(timeoutMs)
+                    .setGroupSummary(false)
+            }
+            else -> builder.setGroup(groupKey)
+        }
 
         if (account != null) {
             builder.setSubText(account.email)
@@ -240,6 +400,24 @@ class NotificationHelper(private val context: Context) {
                 0,
                 appContext.getString(R.string.notif_action_copy_otp, extractedOtp.code),
                 copyOtpPending,
+            )
+        } else if (extractedPickup != null) {
+            val copyPickupIntent = Intent(appContext, NotificationActionReceiver::class.java).apply {
+                action = NotificationActionReceiver.ACTION_COPY_OTP
+                putExtra(EXTRA_EMAIL_ID, email.id)
+                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+                putExtra(EXTRA_VERIFICATION_CODE, extractedPickup.code)
+            }
+            val copyPickupPending = PendingIntent.getBroadcast(
+                appContext,
+                notificationId + 4,
+                copyPickupIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(
+                0,
+                appContext.getString(R.string.notif_action_copy_pickup, extractedPickup.code),
+                copyPickupPending,
             )
         }
 
@@ -313,9 +491,43 @@ class NotificationHelper(private val context: Context) {
             builder
                 .addAction(0, appContext.getString(R.string.action_mark_read), markReadPending)
                 .addAction(0, appContext.getString(R.string.action_archive), archivePending)
+        } else if (isPromoted) {
+            val dismissIntent = Intent(appContext, NotificationActionReceiver::class.java).apply {
+                action = NotificationActionReceiver.ACTION_DISMISS
+                putExtra(EXTRA_EMAIL_ID, email.id)
+                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+            }
+            val dismissPending = PendingIntent.getBroadcast(
+                appContext,
+                notificationId + 5,
+                dismissIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(0, appContext.getString(R.string.notif_action_dismiss), dismissPending)
         }
 
-        notificationManager.notify(notificationId, builder.build())
+        val notification = builder.build()
+        if (isPromoted) {
+            when {
+                promoteOtpLiveUpdate -> activeOtpEmailId = email.id
+                promotePickupLiveUpdate -> activePickupEmailId = email.id
+                promoteScheduleLiveUpdate -> activeScheduleEmailId = email.id
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+                val kind = when {
+                    promoteOtpLiveUpdate -> "otp"
+                    promotePickupLiveUpdate -> "pickup"
+                    else -> "schedule"
+                }
+                Log.d(
+                    TAG,
+                    "Live Update ($kind) promotion: promotable=${notification.hasPromotableCharacteristics()}, " +
+                        "canPostPromoted=${canPostPromotedNotifications(appContext)}",
+                )
+            }
+        }
+        notificationManager.notify(notificationId, notification)
+        return isPromoted
     }
 
     private fun postGroupSummaryNotification(
@@ -402,11 +614,20 @@ class NotificationHelper(private val context: Context) {
         mailboxId: String,
         subject: String,
         sender: String,
+        settings: UserSettings = UserSettings(),
     ) {
         if (!hasNotificationPermission()) return
         ensureChannels()
 
-        val notificationId = notificationIdForReminder(threadId)
+        val promoteReminder = LiveUpdatePolicy.shouldPromoteReminder(
+            settings = settings,
+            sdkInt = Build.VERSION.SDK_INT,
+        )
+        val notificationId = if (promoteReminder) {
+            REMINDER_LIVE_UPDATE_NOTIFICATION_ID
+        } else {
+            notificationIdForReminder(threadId)
+        }
         val openIntent = Intent(appContext, MainActivity::class.java).apply {
             action = ACTION_OPEN_THREAD
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -420,25 +641,135 @@ class NotificationHelper(private val context: Context) {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
-        val notification = NotificationCompat.Builder(appContext, CHANNEL_REMINDERS)
+        val resolvedSubject = subject.ifBlank { appContext.getString(R.string.no_subject) }
+        val builder = NotificationCompat.Builder(appContext, CHANNEL_REMINDERS)
             .setSmallIcon(R.drawable.ic_stat_puremail)
             .setContentTitle(appContext.getString(R.string.notif_reminder_title, sender))
-            .setContentText(subject.ifBlank { appContext.getString(R.string.no_subject) })
+            .setContentText(resolvedSubject)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(resolvedSubject))
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setNumber(1)
             .setAutoCancel(true)
             .setContentIntent(openPending)
-            .build()
 
+        if (promoteReminder) {
+            val dismissIntent = Intent(appContext, NotificationActionReceiver::class.java).apply {
+                action = NotificationActionReceiver.ACTION_DISMISS
+                putExtra(EXTRA_NOTIFICATION_ID, notificationId)
+            }
+            val dismissPending = PendingIntent.getBroadcast(
+                appContext,
+                notificationId + 5,
+                dismissIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder
+                .setOngoing(true)
+                .setRequestPromotedOngoing(true)
+                .setShortCriticalText(appContext.getString(R.string.notif_reminder_chip))
+                .setTimeoutAfter(LiveUpdatePolicy.DEFAULT_REMINDER_TIMEOUT_MS)
+                .setGroupSummary(false)
+                .addAction(0, appContext.getString(R.string.notif_action_dismiss), dismissPending)
+        }
+
+        val notification = builder.build()
+        if (promoteReminder && Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            Log.d(
+                TAG,
+                "Live Update (reminder) promotion: promotable=${notification.hasPromotableCharacteristics()}, " +
+                    "canPostPromoted=${canPostPromotedNotifications(appContext)}",
+            )
+        }
         notificationManager.notify(notificationId, notification)
     }
 
+    /**
+     * Posts or updates a progress-centric Live Update notification (e.g. attachment download
+     * or background mail send queue) using Android 16+ [NotificationCompat.ProgressStyle].
+     */
+    fun postProgressLiveUpdate(
+        title: String,
+        text: String,
+        progress: Int,
+        max: Int,
+        shortText: String? = null,
+    ) {
+        if (!hasNotificationPermission()) return
+        ensureChannels()
+
+        val safeMax = max.coerceAtLeast(1)
+        val safeProgress = progress.coerceIn(0, safeMax)
+        val openIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openPending = PendingIntent.getActivity(
+            appContext,
+            PROGRESS_LIVE_UPDATE_NOTIFICATION_ID,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val progressStyle = NotificationCompat.ProgressStyle()
+            .setProgress(safeProgress)
+            .setProgressSegments(listOf(NotificationCompat.ProgressStyle.Segment(safeMax)))
+            .setStyledByProgress(true)
+
+        val builder = NotificationCompat.Builder(appContext, CHANNEL_PROGRESS_LIVE_UPDATES)
+            .setSmallIcon(R.drawable.ic_stat_puremail)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(progressStyle)
+            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setRequestPromotedOngoing(true)
+            .setGroupSummary(false)
+            .setContentIntent(openPending)
+
+        if (!shortText.isNullOrBlank()) {
+            builder.setShortCriticalText(LiveUpdatePolicy.formatShortCriticalText(shortText))
+        }
+
+        val notification = builder.build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            Log.d(
+                TAG,
+                "Live Update (progress) promotion: promotable=${notification.hasPromotableCharacteristics()}, " +
+                    "canPostPromoted=${canPostPromotedNotifications(appContext)}",
+            )
+        }
+        notificationManager.notify(PROGRESS_LIVE_UPDATE_NOTIFICATION_ID, notification)
+    }
+
+    fun cancelProgressLiveUpdate() {
+        notificationManager.cancel(PROGRESS_LIVE_UPDATE_NOTIFICATION_ID)
+    }
+
     fun cancelNotification(notificationId: Int) {
+        when (notificationId) {
+            OTP_LIVE_UPDATE_NOTIFICATION_ID -> activeOtpEmailId = null
+            PICKUP_LIVE_UPDATE_NOTIFICATION_ID -> activePickupEmailId = null
+            SCHEDULE_LIVE_UPDATE_NOTIFICATION_ID -> activeScheduleEmailId = null
+        }
         notificationManager.cancel(notificationId)
     }
 
     fun cancelEmailNotification(emailId: String) {
         notificationManager.cancel(notificationIdForEmail(emailId))
+        if (activeOtpEmailId == emailId) {
+            activeOtpEmailId = null
+            notificationManager.cancel(OTP_LIVE_UPDATE_NOTIFICATION_ID)
+        }
+        if (activePickupEmailId == emailId) {
+            activePickupEmailId = null
+            notificationManager.cancel(PICKUP_LIVE_UPDATE_NOTIFICATION_ID)
+        }
+        if (activeScheduleEmailId == emailId) {
+            activeScheduleEmailId = null
+            notificationManager.cancel(SCHEDULE_LIVE_UPDATE_NOTIFICATION_ID)
+        }
     }
 
     companion object {
@@ -446,9 +777,27 @@ class NotificationHelper(private val context: Context) {
         const val CHANNEL_NEW_MAIL = "new-mail"
         const val CHANNEL_PUSH_SERVICE = "push-service"
         const val CHANNEL_REMINDERS = "reminders"
+        const val CHANNEL_OTP_LIVE_UPDATES = "otp-live-updates"
+        const val CHANNEL_PICKUP_LIVE_UPDATES = "pickup-live-updates"
+        const val CHANNEL_SCHEDULE_LIVE_UPDATES = "schedule-live-updates"
+        const val CHANNEL_PROGRESS_LIVE_UPDATES = "progress-live-updates"
 
         const val GROUP_NEW_MAIL = "top.xihale.puremail.NEW_MAIL"
         const val SUMMARY_NOTIFICATION_ID = 2000
+        const val OTP_LIVE_UPDATE_NOTIFICATION_ID = 4000
+        const val REMINDER_LIVE_UPDATE_NOTIFICATION_ID = 4001
+        const val PICKUP_LIVE_UPDATE_NOTIFICATION_ID = 4002
+        const val SCHEDULE_LIVE_UPDATE_NOTIFICATION_ID = 4003
+        const val PROGRESS_LIVE_UPDATE_NOTIFICATION_ID = 4004
+
+        @Volatile
+        private var activeOtpEmailId: String? = null
+
+        @Volatile
+        private var activePickupEmailId: String? = null
+
+        @Volatile
+        private var activeScheduleEmailId: String? = null
 
         const val KEY_TEXT_REPLY = "key_text_reply"
 

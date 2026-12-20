@@ -21,6 +21,14 @@
     <string name="channel_push_service_description">Keeps an IMAP connection open for instant mail delivery</string>
     <string name="channel_reminders_name">Reminders</string>
     <string name="channel_reminders_description">Scheduled email follow-up reminders</string>
+    <string name="channel_otp_live_updates_name">Verification code live updates</string>
+    <string name="channel_otp_live_updates_description">Show verification codes in the status bar chip (Android 16+)</string>
+    <string name="channel_pickup_live_updates_name">Parcel pickup live updates</string>
+    <string name="channel_pickup_live_updates_description">Show parcel pickup codes in the status bar chip</string>
+    <string name="channel_schedule_live_updates_name">Schedule countdown live updates</string>
+    <string name="channel_schedule_live_updates_description">Show flight, train, and meeting countdowns in the status bar chip</string>
+    <string name="channel_progress_live_updates_name">Transfer progress live updates</string>
+    <string name="channel_progress_live_updates_description">Show attachment download or send progress</string>
 
     <!-- Push Service -->
     <string name="push_service_title">PureMail</string>
@@ -39,6 +47,12 @@
     <string name="notif_otp_content_text">Code: %1$s · %2$s</string>
     <string name="notif_otp_prefix">Code: </string>
     <string name="notif_action_copy_otp">Copy %1$s</string>
+    <string name="notif_action_dismiss">Dismiss</string>
+    <string name="notif_pickup_prefix">Pickup: </string>
+    <string name="notif_pickup_content_text">Pickup: %1$s · %2$s</string>
+    <string name="notif_pickup_content_text_station">Pickup: %1$s · %2$s</string>
+    <string name="notif_action_copy_pickup">Copy %1$s</string>
+    <string name="notif_reminder_chip">Remind</string>
     <string name="notif_summary_new_messages">%1$d new messages</string>
     <string name="notif_redacted_single">New email</string>
     <string name="notif_redacted_multiple">%1$d new emails</string>
@@ -577,6 +591,10 @@
     <string name="settings_notifications_group_subtitle">Bundle notifications separately for each email account</string>
     <string name="settings_notifications_quick_actions_title">Quick actions</string>
     <string name="settings_notifications_quick_actions_subtitle">Reply, read, archive</string>
+    <string name="settings_notifications_live_updates_title">Live updates</string>
+    <string name="settings_notifications_live_updates_subtitle">Show OTP codes in the status bar chip</string>
+    <string name="settings_notifications_live_updates_subtitle_permission">Tap to allow promoted notifications in system settings</string>
+    <string name="settings_notifications_live_updates_subtitle_privacy">Paused while lock-screen content hiding is on</string>
     <string name="settings_notifications_section_quiet">Quiet hours</string>
     <string name="settings_notifications_quiet_title">Silence during quiet hours</string>
     <string name="settings_notifications_quiet_subtitle_off">Deliver notifications silently during scheduled hours</string>

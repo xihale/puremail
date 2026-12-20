@@ -187,6 +187,10 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setNotificationShowQuickActions(enabled) }
     }
 
+    fun setLiveUpdatesEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setLiveUpdatesEnabled(enabled) }
+    }
+
     // --- Security & Privacy ---
 
     fun setAppLockEnabled(enabled: Boolean) {
