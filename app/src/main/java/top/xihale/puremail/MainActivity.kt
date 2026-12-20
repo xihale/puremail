@@ -104,6 +104,7 @@ class MainActivity : FragmentActivity() {
                     return@PureMailWindowHost
                 }
 
+                val accounts by container.mailRepository.accounts.collectAsStateWithLifecycle()
                 val setupGuideCompletedFlow = remember {
                     container.settingsRepository.settings
                         .map { it.setupGuideCompleted }
@@ -112,6 +113,19 @@ class MainActivity : FragmentActivity() {
                 val setupGuideCompleted by setupGuideCompletedFlow.collectAsStateWithLifecycle(
                     initialValue = container.settingsRepository.settings.value.setupGuideCompleted,
                 )
+
+                if (accounts.isEmpty()) {
+                    PureMailRouteContent(
+                        route = Route.Onboarding,
+                        mailRepository = container.mailRepository,
+                        settingsRepository = container.settingsRepository,
+                        secretStore = container.secretStore,
+                        onNavigate = { route -> openRoute(route) },
+                        onNavigateBack = { finish() },
+                        onResetToRoot = { recreate() },
+                    )
+                    return@PureMailWindowHost
+                }
 
                 if (!setupGuideCompleted) {
                     PermissionSetupScreen(
@@ -125,11 +139,8 @@ class MainActivity : FragmentActivity() {
                     return@PureMailWindowHost
                 }
 
-                val rootRoute = remember {
-                    if (container.mailRepository.accounts.value.isEmpty()) Route.Onboarding else Route.Mailbox
-                }
                 PureMailRouteContent(
-                    route = rootRoute,
+                    route = Route.Mailbox,
                     mailRepository = container.mailRepository,
                     settingsRepository = container.settingsRepository,
                     secretStore = container.secretStore,
