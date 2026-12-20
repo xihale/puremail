@@ -790,3 +790,55 @@ func TestLoadAndResumeRejectsLegacyV1StateFile(t *testing.T) {
 		t.Fatalf("expected loadAndResume to reject legacy PMST01 state file, got: %v", err)
 	}
 }
+
+func TestDeviceZombiePruning(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	s := newRelayServer(ctx, parseAuthTokens("alice:tok-alice", ""), nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
+	now := time.Now().UTC()
+
+	epGone := "https://ntfy.example/up_gone"
+	epDead := "https://ntfy.example/up_dead"
+	epOld := "https://ntfy.example/up_old"
+	epLive := "https://ntfy.example/up_live"
+
+	s.mu.Lock()
+	u := s.ensureUserLocked("alice")
+	u.Devices[epGone] = store.DeviceRecord{Endpoint: epGone, RegisteredAt: now}
+	u.Devices[epDead] = store.DeviceRecord{
+		Endpoint:            epDead,
+		RegisteredAt:        now.Add(-deviceFailurePruneAge - time.Hour),
+		ConsecutiveFailures: maxDeviceConsecutiveFailures - 1,
+	}
+	u.Devices[epOld] = store.DeviceRecord{
+		Endpoint:     epOld,
+		RegisteredAt: now.Add(-deviceInactiveTTL - time.Hour),
+	}
+	u.Devices[epLive] = store.DeviceRecord{
+		Endpoint:     epLive,
+		RegisteredAt: now.Add(-time.Hour),
+	}
+	s.users["alice"] = u
+	s.mu.Unlock()
+
+	if pruned, _ := s.recordDeliveryOutcome("alice", epGone, now, &relay.HTTPStatusError{StatusCode: http.StatusGone}); !pruned {
+		t.Fatal("expected HTTP 410 device to be pruned immediately")
+	}
+	if pruned, _ := s.recordDeliveryOutcome("alice", epDead, now, &relay.HTTPStatusError{StatusCode: http.StatusBadGateway}); !pruned {
+		t.Fatal("expected chronically failing device to be pruned")
+	}
+
+	s.mu.Lock()
+	removed := s.pruneStaleDevicesLocked("alice", now)
+	remaining := len(s.users["alice"].Devices)
+	_, hasLive := s.users["alice"].Devices[epLive]
+	s.mu.Unlock()
+
+	if removed != 1 {
+		t.Fatalf("expected 1 inactive device pruned, got %d", removed)
+	}
+	if remaining != 1 || !hasLive {
+		t.Fatalf("expected only epLive to remain, got %d devices (hasLive=%v)", remaining, hasLive)
+	}
+}

@@ -17,6 +17,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -107,10 +109,25 @@ type EncryptedPushProvider interface {
 	SendEncrypted(ctx context.Context, endpoint string, env EncryptedWakeupEnvelope) error
 }
 
+// HTTPStatusError is returned when a UnifiedPush distributor responds with a non-2xx status.
+type HTTPStatusError struct {
+	StatusCode int
+}
+
+func (e *HTTPStatusError) Error() string {
+	return fmt.Sprintf("unifiedpush: distributor returned HTTP %d", e.StatusCode)
+}
+
 // UnifiedPushProvider delivers wake-up payloads via HTTP POST to a UnifiedPush endpoint
 // (such as ntfy, Sunup, or NextPush).
+//
+// When AuthToken is set, it is sent as "Authorization: Bearer <token>" ONLY to endpoints
+// whose hostname explicitly matches an entry in AuthHosts (fail-closed to prevent leaking
+// private distributor tokens to third-party UnifiedPush servers).
 type UnifiedPushProvider struct {
-	Client *http.Client
+	Client    *http.Client
+	AuthToken string
+	AuthHosts []string
 }
 
 const maxDrainBytes = 64 * 1024
@@ -234,6 +251,9 @@ func (p *UnifiedPushProvider) postJSON(ctx context.Context, endpoint string, raw
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("TTL", "86400")
+	if p.AuthToken != "" && matchesAuthHost(endpoint, p.AuthHosts) {
+		req.Header.Set("Authorization", "Bearer "+p.AuthToken)
+	}
 
 	client := p.Client
 	if client == nil {
@@ -250,7 +270,27 @@ func (p *UnifiedPushProvider) postJSON(ctx context.Context, endpoint string, raw
 	}()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("unifiedpush: distributor returned HTTP %d", resp.StatusCode)
+		return &HTTPStatusError{StatusCode: resp.StatusCode}
 	}
 	return nil
+}
+
+func matchesAuthHost(rawURL string, allowedHosts []string) bool {
+	if len(allowedHosts) == 0 {
+		return false
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "" {
+		return false
+	}
+	for _, allowed := range allowedHosts {
+		if strings.ToLower(strings.TrimSpace(allowed)) == host {
+			return true
+		}
+	}
+	return false
 }

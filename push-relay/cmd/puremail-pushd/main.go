@@ -47,10 +47,13 @@ type syncAccountsRequest struct {
 }
 
 const (
-	maxDevicesPerUser     = 20
-	maxAccountsPerUser    = 20
-	defaultWakeupDebounce = 2 * time.Second
-	maxWakeupFanout       = 8
+	maxDevicesPerUser            = 20
+	deviceInactiveTTL            = 30 * 24 * time.Hour
+	maxDeviceConsecutiveFailures = 20
+	deviceFailurePruneAge        = 7 * 24 * time.Hour
+	maxAccountsPerUser           = 20
+	defaultWakeupDebounce        = 2 * time.Second
+	maxWakeupFanout              = 8
 	maxAccountIDLen       = 128
 	maxAccountEmailLen    = 320
 	maxAccountHostLen     = 255
@@ -458,6 +461,8 @@ func (s *relayServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 
 	s.mu.Lock()
 	u := s.ensureUserLocked(userID)
+	s.pruneStaleDevicesLocked(userID, rec.RegisteredAt)
+	u = s.ensureUserLocked(userID)
 	prevRec, existed := u.Devices[endpoint]
 	if !existed && len(u.Devices) >= maxDevicesPerUser {
 		s.mu.Unlock()
@@ -808,9 +813,15 @@ func (s *relayServer) dispatchWakeup(ctx context.Context, userID string, payload
 			sendErr = s.provider.Send(ctx, dev.Endpoint, payload)
 		}
 		if sendErr != nil {
-			log.Printf("wakeup [%s/%s] -> %s failed: %v", userID, accLogID, redacted, netutil.SanitizeError(sendErr))
+			pruned, reason := s.recordDeliveryOutcome(userID, dev.Endpoint, time.Now().UTC(), sendErr)
+			if pruned {
+				log.Printf("wakeup [%s/%s] -> %s failed (%v); pruned zombie device (%s)", userID, accLogID, redacted, netutil.SanitizeError(sendErr), reason)
+			} else {
+				log.Printf("wakeup [%s/%s] -> %s failed: %v", userID, accLogID, redacted, netutil.SanitizeError(sendErr))
+			}
 			return sendErr
 		}
+		_, _ = s.recordDeliveryOutcome(userID, dev.Endpoint, time.Now().UTC(), nil)
 		log.Printf("wakeup [%s/%s] -> %s delivered", userID, accLogID, redacted)
 		return nil
 	}
@@ -892,6 +903,100 @@ func redactEndpointURL(raw string) string {
 		return u.Scheme + "://" + u.Host + "/…"
 	}
 	return u.Scheme + "://" + u.Host + "/" + trimmedPath[:2] + "…" + trimmedPath[len(trimmedPath)-2:]
+}
+
+func (s *relayServer) pruneStaleDevicesLocked(userID string, now time.Time) int {
+	u, ok := s.users[userID]
+	if !ok || len(u.Devices) == 0 {
+		return 0
+	}
+	pruned := 0
+	for ep, d := range u.Devices {
+		lastActive := d.RegisteredAt
+		if d.LastSuccessAt.After(lastActive) {
+			lastActive = d.LastSuccessAt
+		}
+		if !lastActive.IsZero() && now.Sub(lastActive) >= deviceInactiveTTL {
+			delete(u.Devices, ep)
+			pruned++
+		}
+	}
+	if pruned > 0 {
+		s.users[userID] = u
+		log.Printf("pruned %d inactive device(s) for user [%s]", pruned, userID)
+	}
+	return pruned
+}
+
+func (s *relayServer) recordDeliveryOutcome(userID, endpoint string, now time.Time, sendErr error) (bool, string) {
+	needPersist := false
+	var (
+		snapshot store.PersistentState
+		seq      uint64
+		pruned   bool
+		reason   string
+	)
+
+	s.mu.Lock()
+	u, ok := s.users[userID]
+	if !ok {
+		s.mu.Unlock()
+		return false, ""
+	}
+	dev, exists := u.Devices[endpoint]
+	if !exists {
+		s.mu.Unlock()
+		return false, ""
+	}
+	if sendErr == nil {
+		hadFailures := dev.ConsecutiveFailures > 0
+		staleSuccess := dev.LastSuccessAt.IsZero() || now.Sub(dev.LastSuccessAt) >= 24*time.Hour
+		dev.LastSuccessAt = now
+		dev.LastFailureAt = time.Time{}
+		dev.ConsecutiveFailures = 0
+		u.Devices[endpoint] = dev
+		s.users[userID] = u
+		needPersist = s.persistEnabled() && (hadFailures || staleSuccess)
+	} else {
+		var statusErr *relay.HTTPStatusError
+		if errors.As(sendErr, &statusErr) && (statusErr.StatusCode == http.StatusNotFound || statusErr.StatusCode == http.StatusGone) {
+			delete(u.Devices, endpoint)
+			s.users[userID] = u
+			pruned = true
+			reason = fmt.Sprintf("HTTP %d", statusErr.StatusCode)
+			needPersist = s.persistEnabled()
+		} else {
+			dev.ConsecutiveFailures++
+			dev.LastFailureAt = now
+			lastGood := dev.RegisteredAt
+			if dev.LastSuccessAt.After(lastGood) {
+				lastGood = dev.LastSuccessAt
+			}
+			if dev.ConsecutiveFailures >= maxDeviceConsecutiveFailures && !lastGood.IsZero() && now.Sub(lastGood) >= deviceFailurePruneAge {
+				delete(u.Devices, endpoint)
+				s.users[userID] = u
+				pruned = true
+				reason = fmt.Sprintf("%d consecutive failures", dev.ConsecutiveFailures)
+				needPersist = s.persistEnabled()
+			} else {
+				u.Devices[endpoint] = dev
+				s.users[userID] = u
+			}
+		}
+	}
+	if needPersist {
+		s.stateSeq++
+		seq = s.stateSeq
+		snapshot = s.cloneStateLocked()
+	}
+	s.mu.Unlock()
+
+	if needPersist {
+		if err := s.persist(seq, snapshot); err != nil {
+			log.Printf("persist error updating device health [%s]: %v", userID, err)
+		}
+	}
+	return pruned, reason
 }
 
 func (s *relayServer) ensureUserLocked(userID string) store.UserState {
@@ -1018,6 +1123,23 @@ func main() {
 		log.Printf("IMAP outbound proxy enabled (hosts=%v, no_proxy=%v)", proxyCfg.ProxyHosts, proxyCfg.NoProxy)
 	}
 
+	upProvider := relay.NewUnifiedPushProvider()
+	if upAuthToken := strings.TrimSpace(os.Getenv("UP_AUTH_TOKEN")); upAuthToken != "" {
+		var upAuthHosts []string
+		for _, h := range strings.Split(os.Getenv("UP_AUTH_HOSTS"), ",") {
+			if trimmed := strings.ToLower(strings.TrimSpace(h)); trimmed != "" {
+				upAuthHosts = append(upAuthHosts, trimmed)
+			}
+		}
+		if len(upAuthHosts) == 0 {
+			log.Printf("WARNING: UP_AUTH_TOKEN is set without UP_AUTH_HOSTS; token will NOT be sent to any endpoint")
+		} else {
+			upProvider.AuthToken = upAuthToken
+			upProvider.AuthHosts = upAuthHosts
+			log.Printf("UnifiedPush bearer auth enabled (hosts=%v)", upAuthHosts)
+		}
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -1026,7 +1148,7 @@ func main() {
 		tokens,
 		encStore,
 		imap.NewManager(imap.IDLEWatcher{Proxy: proxyCfg}),
-		relay.NewUnifiedPushProvider(),
+		upProvider,
 	)
 	relaySrv.allowUnauth = allowUnauth
 	if err := relaySrv.loadAndResume(); err != nil {

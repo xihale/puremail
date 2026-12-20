@@ -170,3 +170,48 @@ func BenchmarkUnifiedPushProviderSend(b *testing.B) {
 		}
 	}
 }
+
+func TestUnifiedPushProviderAuthTokenHostScoped(t *testing.T) {
+	t.Setenv("ALLOW_PRIVATE_TARGETS", "1")
+	var gotAuth string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	ctx := context.Background()
+	payload := WakeupPayload{AccountID: "acc-1", Mailbox: "INBOX", UID: 1}
+
+	// Empty AuthHosts must fail closed (never send token).
+	pEmpty := NewUnifiedPushProvider()
+	pEmpty.AuthToken = "tk_secret_test"
+	if err := pEmpty.Send(ctx, srv.URL, payload); err != nil {
+		t.Fatalf("Send with empty AuthHosts: %v", err)
+	}
+	if gotAuth != "" {
+		t.Fatalf("expected no Authorization header with empty AuthHosts, got %q", gotAuth)
+	}
+
+	// Non-matching host must NOT receive token.
+	pOther := NewUnifiedPushProvider()
+	pOther.AuthToken = "tk_secret_test"
+	pOther.AuthHosts = []string{"ntfy.xeed.ink"}
+	if err := pOther.Send(ctx, srv.URL, payload); err != nil {
+		t.Fatalf("Send with non-matching host: %v", err)
+	}
+	if gotAuth != "" {
+		t.Fatalf("expected no Authorization header for non-matching host, got %q", gotAuth)
+	}
+
+	// Matching host (case-insensitive) receives Bearer token.
+	pMatch := NewUnifiedPushProvider()
+	pMatch.AuthToken = "tk_secret_test"
+	pMatch.AuthHosts = []string{"127.0.0.1"}
+	if err := pMatch.Send(ctx, srv.URL, payload); err != nil {
+		t.Fatalf("Send with matching host: %v", err)
+	}
+	if gotAuth != "Bearer tk_secret_test" {
+		t.Fatalf("expected Authorization 'Bearer tk_secret_test', got %q", gotAuth)
+	}
+}

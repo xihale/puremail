@@ -43,10 +43,13 @@ var (
 
 // DeviceRecord stores a registered push endpoint for a user.
 type DeviceRecord struct {
-	Endpoint     string    `json:"endpoint"`
-	Mode         string    `json:"mode"`
-	WakeupKey    string    `json:"wakeup_key,omitempty"`
-	RegisteredAt time.Time `json:"registered_at"`
+	Endpoint            string    `json:"endpoint"`
+	Mode                string    `json:"mode"`
+	WakeupKey           string    `json:"wakeup_key,omitempty"`
+	RegisteredAt        time.Time `json:"registered_at"`
+	LastSuccessAt       time.Time `json:"last_success_at,omitempty"`
+	LastFailureAt       time.Time `json:"last_failure_at,omitempty"`
+	ConsecutiveFailures int       `json:"consecutive_failures,omitempty"`
 }
 
 // AccountRecord stores an IMAP account configuration for a user's IDLE watcher.
