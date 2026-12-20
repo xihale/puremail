@@ -35,7 +35,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -136,12 +135,13 @@ import top.xihale.puremail.feature.inbox.primarySenderLabel
 import top.xihale.puremail.feature.remind.RemindSheet
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
-import top.xihale.puremail.ui.components.EditorialHairline
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
+import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationerySheetShape
+import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.components.thingsSheetContainerColor
@@ -328,6 +328,7 @@ fun ThreadScreen(
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 ),
                 scrollBehavior = scrollBehavior,
             )
@@ -371,7 +372,7 @@ fun ThreadScreen(
                                 top = OpenMailboxSpacing.xs,
                                 bottom = 148.dp,
                             ),
-                            verticalArrangement = Arrangement.spacedBy(0.dp),
+                            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                             modifier = Modifier.fillMaxSize(),
                         ) {
                             item(key = "subject_header", contentType = "subject_header") {
@@ -650,52 +651,61 @@ private fun MessageCard(
     Column(
         modifier = Modifier.fillMaxWidth(),
     ) {
-        EditorialHairline(subtle = true)
         if (!isExpanded) {
-            Row(
+            Surface(
+                onClick = onToggleExpand,
+                shape = StationeryTileShape,
+                color = thingsSheetItemContainerColor(),
+                border = thingsPaperBorder(),
+                shadowElevation = thingsPaperShadowElevation(),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onToggleExpand)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+                    .padding(horizontal = OpenMailboxSpacing.md),
             ) {
-                AccountAvatar(
-                    name = senderName,
-                    email = senderEmail,
-                    size = 36.dp,
-                    showContactPicture = showContactPicture,
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                    AccountAvatar(
+                        name = senderName,
+                        email = senderEmail,
+                        size = 36.dp,
+                        showContactPicture = showContactPicture,
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                        ) {
+                            Text(
+                                text = senderName,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = shortTimestamp,
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         Text(
-                            text = senderName,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            text = cleanPreviewSnippet(email.preview),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = shortTimestamp,
-                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Text(
-                        text = cleanPreviewSnippet(email.preview),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
                 }
             }
         }
@@ -760,7 +770,7 @@ private fun MessageCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                         modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(MaterialTheme.shapes.extraSmall)
                             .clickable { showRecipients = !showRecipients }
                             .padding(vertical = 1.dp),
                     ) {
@@ -875,7 +885,7 @@ private fun MessageCard(
                 exit = PureMailMotion.shrinkExit(),
             ) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = StationeryIconBadgeShape,
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -913,14 +923,11 @@ private fun MessageCard(
                             value = fullTimestamp,
                             tabular = true,
                         )
-                        EditorialHairline(
-                            modifier = Modifier.padding(top = 4.dp),
-                            subtle = true,
-                        )
+                        Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(MaterialTheme.shapes.extraSmall)
                                 .clickable(onClick = onOpenCategory)
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -949,7 +956,7 @@ private fun MessageCard(
             val showRemoteImagesStrip = body != null && body.hasRemoteContent && !allowRemoteImages
             if (showUnsubscribeStrip || showRemoteImagesStrip) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = StationeryIconBadgeShape,
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1383,7 +1390,7 @@ private fun VerificationCodeBannerCard(
             haptics.confirm()
             copied = true
         },
-        shape = RoundedCornerShape(16.dp),
+        shape = StationeryInputShape,
         color = containerColor,
         modifier = modifier,
     ) {

@@ -42,7 +42,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import top.xihale.puremail.ui.icons.Archive
@@ -67,7 +66,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.FloatingToolbarDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -145,9 +143,11 @@ import top.xihale.puremail.ui.components.CategoryButtonGroup
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
+import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationerySheetShape
 import top.xihale.puremail.ui.components.displayLabel
+import top.xihale.puremail.ui.components.editorialHairlineColor
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.components.thingsSheetContainerColor
@@ -491,7 +491,7 @@ fun MailboxScreen(
                     ) {
                         Surface(
                             color = MaterialTheme.colorScheme.secondaryContainer,
-                            shape = RoundedCornerShape(12.dp),
+                            shape = StationeryIconBadgeShape,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = OpenMailboxSpacing.md, vertical = OpenMailboxSpacing.xs),
@@ -887,7 +887,7 @@ fun MailboxScreen(
         if (isTwoPane) {
             VerticalDivider(
                 thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                color = editorialHairlineColor(),
             )
             Box(
                 modifier = Modifier
@@ -1316,13 +1316,8 @@ fun MoveToMailboxSheet(
                     key = { it.id },
                     contentType = { "move_mailbox" },
                 ) { mailbox ->
-                    Surface(
+                    SheetPaperItem(
                         onClick = { onSelectDestination(Destination.Mailbox(mailbox.id)) },
-                        shape = StationeryInputShape,
-                        color = thingsSheetItemContainerColor(),
-                        border = thingsPaperBorder(),
-                        shadowElevation = thingsPaperShadowElevation(),
-                        modifier = Modifier.fillMaxWidth(),
                     ) {
                         ListItem(
                             headlineContent = {
@@ -1423,14 +1418,9 @@ private fun ThreadAttachmentsSheet(
                             attachment.size.takeIf { it > 0.0 }?.let(::formatFileSize),
                         ).joinToString(" · ")
                     }
-                    Surface(
+                    SheetPaperItem(
                         onClick = { onSelectAttachment(attachment) },
                         enabled = attachment.emailId.isNotBlank(),
-                        shape = StationeryInputShape,
-                        color = thingsSheetItemContainerColor(),
-                        border = thingsPaperBorder(),
-                        shadowElevation = thingsPaperShadowElevation(),
-                        modifier = Modifier.fillMaxWidth(),
                     ) {
                         ListItem(
                             headlineContent = {
@@ -1470,4 +1460,23 @@ private fun ThreadAttachmentsSheet(
             }
         }
     }
+}
+
+@Composable
+private fun SheetPaperItem(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = StationeryInputShape,
+        color = thingsSheetItemContainerColor(),
+        border = thingsPaperBorder(),
+        shadowElevation = thingsPaperShadowElevation(),
+        modifier = modifier.fillMaxWidth(),
+        content = content,
+    )
 }
