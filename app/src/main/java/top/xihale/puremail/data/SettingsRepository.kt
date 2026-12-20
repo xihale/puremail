@@ -135,6 +135,7 @@ data class UserSettings(
     val pushRelayMode: PushTransportMode = PushTransportMode.UNIFIED_PUSH,
     val unifiedPushEndpoint: String = "",
     val pushRelayAccountIds: Set<String> = emptySet(),
+    val pushRelayAutoSyncNewAccounts: Boolean = true,
     val unifiedPushDistributorPackage: String = "",
     // Storage & Cache
     val attachmentCacheLimitMb: Int = 250,
@@ -281,17 +282,21 @@ interface SettingsRepository {
     }
     suspend fun setPushRelayAccountIds(accountIds: Set<String>) =
         update { it.copy(pushRelayAccountIds = accountIds) }
+    suspend fun setPushRelayAutoSyncNewAccounts(enabled: Boolean) =
+        update { it.copy(pushRelayAutoSyncNewAccounts = enabled) }
     suspend fun updatePushRelayConfig(
         enabled: Boolean,
         url: String,
         mode: PushTransportMode,
         accountIds: Set<String>? = null,
+        autoSyncNewAccounts: Boolean? = null,
     ) = update {
         it.copy(
             pushRelayEnabled = enabled,
             pushRelayUrl = url.trim(),
             pushRelayMode = mode,
             pushRelayAccountIds = accountIds ?: it.pushRelayAccountIds,
+            pushRelayAutoSyncNewAccounts = autoSyncNewAccounts ?: it.pushRelayAutoSyncNewAccounts,
         )
     }
 

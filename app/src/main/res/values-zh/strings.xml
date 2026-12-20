@@ -104,6 +104,8 @@
     <string name="settings_push_relay_account_oauth_unsupported">OAuth 账号 · 不支持推送中转</string>
     <string name="settings_push_relay_account_opt_in_enabled">已勾选 · 同步至云端</string>
     <string name="settings_push_relay_account_opt_in_disabled">未勾选 · 同步后从云端删除</string>
+    <string name="settings_push_relay_auto_sync_new_title">自动同步新添加的邮箱</string>
+    <string name="settings_push_relay_auto_sync_new_subtitle">添加密码认证邮箱时自动加入监听列表并同步至云端</string>
     <string name="settings_push_relay_unsaved_hint">有未同步的更改，点击「保存并同步」生效。</string>
     <string name="settings_push_relay_cleanup_failed_title">清理旧中转服务器失败</string>
     <string name="settings_push_relay_cleanup_failed_body">未能从 %1$s 清除凭据：%2$s\n\n可重试，或强制断开并手动吊销密码。</string>

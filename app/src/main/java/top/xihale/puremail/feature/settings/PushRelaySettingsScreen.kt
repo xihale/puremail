@@ -131,7 +131,9 @@ fun PushRelaySettingsScreen(
     var showToken by remember { mutableStateOf(false) }
     var mode by rememberSaveable { mutableStateOf(settings.pushRelayMode) }
     var optedInAccountIds by remember { mutableStateOf(settings.pushRelayAccountIds) }
+    var autoSyncNewAccounts by rememberSaveable { mutableStateOf(settings.pushRelayAutoSyncNewAccounts) }
     var accountsInitialized by remember { mutableStateOf(false) }
+    var autoSyncInitialized by remember { mutableStateOf(false) }
     var tokenLoaded by remember { mutableStateOf(false) }
 
     var showEnableConsentDialog by remember { mutableStateOf(false) }
@@ -164,6 +166,13 @@ fun PushRelaySettingsScreen(
                 optedInAccountIds = settings.pushRelayAccountIds
                 accountsInitialized = true
             }
+        }
+    }
+
+    LaunchedEffect(settingsLoaded, settings.pushRelayAutoSyncNewAccounts) {
+        if (settingsLoaded && !autoSyncInitialized) {
+            autoSyncNewAccounts = settings.pushRelayAutoSyncNewAccounts
+            autoSyncInitialized = true
         }
     }
 
@@ -228,7 +237,8 @@ fun PushRelaySettingsScreen(
             normalizedCurrentUrl != savedUrl ||
             bearerToken.trim() != savedBearerToken ||
             mode != settings.pushRelayMode ||
-            optedInAccountIds != settings.pushRelayAccountIds
+            optedInAccountIds != settings.pushRelayAccountIds ||
+            autoSyncNewAccounts != settings.pushRelayAutoSyncNewAccounts
     val isBusy = isTesting || isSyncing || isClearing
     val canTestCurrentInput = tokenLoaded && !isBusy && validatedCurrentUrl != null
     val canClearSavedServer = tokenLoaded && !isBusy && isSavedUrlValid
@@ -242,6 +252,7 @@ fun PushRelaySettingsScreen(
             url = normalizedCurrentUrl,
             mode = mode,
             accountIds = optedInAccountIds,
+            autoSyncNewAccounts = autoSyncNewAccounts,
         )
         if (trimmedToken.isBlank()) {
             secretStore.deleteAsync(SecretStore.PUSH_RELAY_TOKEN_KEY)
@@ -775,15 +786,27 @@ fun PushRelaySettingsScreen(
             // 3. Cloud-synced IMAP accounts (default all checked; uncheck + Save & Sync deletes from cloud)
             SectionHeader(stringResource(R.string.settings_push_relay_section_accounts))
             SectionCard(
-                itemCount = maxOf(accounts.size, 1),
+                itemCount = 1 + maxOf(accounts.size, 1),
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
-                if (accounts.isEmpty()) {
+                if (index == 0) {
+                    SectionItem(
+                        title = stringResource(R.string.settings_push_relay_auto_sync_new_title),
+                        subtitle = stringResource(R.string.settings_push_relay_auto_sync_new_subtitle),
+                        onClick = { autoSyncNewAccounts = !autoSyncNewAccounts },
+                        trailing = {
+                            Switch(
+                                checked = autoSyncNewAccounts,
+                                onCheckedChange = { autoSyncNewAccounts = it },
+                            )
+                        },
+                    )
+                } else if (accounts.isEmpty()) {
                     SectionItem(
                         title = stringResource(R.string.settings_push_relay_accounts_empty),
                     )
                 } else {
-                    val account = accounts[index]
+                    val account = accounts[index - 1]
                     val isPasswordAuth = account.authentication == Authentication.PASSWORD
                     val isChecked = isPasswordAuth && account.id in optedInAccountIds
                     val subtitle = if (!isPasswordAuth) {

@@ -16,7 +16,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -188,5 +191,90 @@ class MailRepositoryTest {
             assertEquals(setOf("2", "4"), awaitItem())
             cancelAndIgnoreRemainingEvents()
         }
+    }
+
+    @Test
+    fun `autoSyncNewAccountToPushRelay defaults on and syncs newly added password account`() = runTest {
+        assertTrue(UserSettings().pushRelayAutoSyncNewAccounts)
+
+        val requestCount = AtomicInteger(0)
+        val requestPath = AtomicReference("")
+        val requestBody = AtomicReference("")
+        val requestAuth = AtomicReference("")
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            requestCount.incrementAndGet()
+            requestPath.set(exchange.requestURI.path)
+            requestAuth.set(exchange.requestHeaders.getFirst("Authorization").orEmpty())
+            requestBody.set(exchange.requestBody.bufferedReader().readText())
+            val resp = """{"ok":true}""".toByteArray()
+            exchange.sendResponseHeaders(200, resp.size.toLong())
+            exchange.responseBody.use { it.write(resp) }
+        }
+        server.start()
+        try {
+            val baseUrl = "http://127.0.0.1:${server.address.port}"
+            val gateway = FakeMailCoreGateway(seedSampleData = false)
+            val secrets = InMemorySecretStore(mapOf(SecretStore.PUSH_RELAY_TOKEN_KEY to "tok-123"))
+            val settings = InMemorySettingsRepository(
+                UserSettings(
+                    pushRelayEnabled = true,
+                    pushRelayUrl = baseUrl,
+                    pushRelayAccountIds = emptySet(),
+                    pushRelayAutoSyncNewAccounts = true,
+                ),
+            )
+            val repo = MailRepository(gateway, secrets, settings, UndoManager(backgroundScope), backgroundScope)
+            val added = repo.addAccount(
+                config = AccountConfig(
+                    email = "new@example.com",
+                    displayName = "New",
+                    username = "new@example.com",
+                    smtpUsername = null,
+                    imap = ServerEndpoint("imap.example.com", 993, Security.TLS),
+                    smtp = ServerEndpoint("smtp.example.com", 465, Security.TLS),
+                ),
+                secret = "app-pass-xyz",
+            )
+            repo.autoSyncNewAccountToPushRelay(added)
+
+            assertTrue(added.id in settings.settings.value.pushRelayAccountIds)
+            assertEquals("/v1/accounts/sync", requestPath.get())
+            assertEquals("Bearer tok-123", requestAuth.get())
+            assertTrue(requestBody.get().contains("new@example.com"))
+            assertTrue(requestBody.get().contains("app-pass-xyz"))
+            assertTrue(requestCount.get() >= 1)
+        } finally {
+            server.stop(0)
+        }
+    }
+
+    @Test
+    fun `autoSyncNewAccountToPushRelay skips when disabled`() = runTest {
+        val gateway = FakeMailCoreGateway(seedSampleData = false)
+        val secrets = InMemorySecretStore()
+        val settings = InMemorySettingsRepository(
+            UserSettings(
+                pushRelayEnabled = true,
+                pushRelayUrl = "http://127.0.0.1:9",
+                pushRelayAccountIds = emptySet(),
+                pushRelayAutoSyncNewAccounts = false,
+            ),
+        )
+        val repo = MailRepository(gateway, secrets, settings, UndoManager(backgroundScope), backgroundScope)
+        val added = repo.addAccount(
+            config = AccountConfig(
+                email = "skip@example.com",
+                displayName = "Skip",
+                username = "skip@example.com",
+                smtpUsername = null,
+                imap = ServerEndpoint("imap.example.com", 993, Security.TLS),
+                smtp = ServerEndpoint("smtp.example.com", 465, Security.TLS),
+            ),
+            secret = "pw",
+        )
+        repo.autoSyncNewAccountToPushRelay(added)
+
+        assertFalse(added.id in settings.settings.value.pushRelayAccountIds)
     }
 }

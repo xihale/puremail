@@ -32,6 +32,8 @@ import top.xihale.puremail.core.ThreadReminder
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.core.UnsubscribeOutcome
+import top.xihale.puremail.push.PushRelayClient
+import top.xihale.puremail.push.PushRelayResult
 import top.xihale.puremail.util.runSuspendCatching
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -69,6 +71,7 @@ class MailRepository(
     private val accountAvatarRepository: AccountAvatarRepository? = null,
     private val onSyncReconcileRequested: (() -> Unit)? = null,
     private val onBeforeUnlock: (() -> Unit)? = null,
+    private val pushRelayClient: PushRelayClient = PushRelayClient(),
 ) {
     internal val applicationScope: CoroutineScope
         get() = scope
@@ -328,7 +331,39 @@ class MailRepository(
         }
         _authRequiredAccountIds.update { it - account.id }
         refreshAccountsAndMailboxes()
+        scope.launch(ioDispatcher) {
+            autoSyncNewAccountToPushRelay(account)
+        }
         account
+    }
+
+    internal suspend fun autoSyncNewAccountToPushRelay(account: Account) {
+        if (account.authentication != Authentication.PASSWORD) return
+        val currentSettings = settingsRepository.settings.value
+        if (!currentSettings.pushRelayEnabled || !currentSettings.pushRelayAutoSyncNewAccounts) return
+        val relayUrl = PushRelayClient.validateServerUrl(currentSettings.pushRelayUrl) ?: return
+
+        settingsRepository.setPushRelayAccountOptIn(account.id, true)
+        val updatedOptInIds = settingsRepository.settings.value.pushRelayAccountIds + account.id
+        val currentAccounts = _accounts.value.ifEmpty {
+            withContext(ioDispatcher) { gateway.listAccounts() }
+        }
+        val payloads = PushRelayClient.buildAccountPayloads(
+            accounts = currentAccounts,
+            secretStore = secretStore,
+            optedInAccountIds = updatedOptInIds,
+        )
+        if (payloads.isEmpty()) return
+
+        val token = secretStore.getAsync(SecretStore.PUSH_RELAY_TOKEN_KEY).orEmpty().trim()
+        val result = pushRelayClient.syncAccounts(relayUrl, token, payloads)
+        if (result is PushRelayResult.Failure) {
+            Log.w(
+                TAG,
+                "Failed to auto-sync new account ${account.id} to push relay " +
+                    "(reason=${result.reason}, status=${result.statusCode}, detail=${result.detail})",
+            )
+        }
     }
 
     suspend fun beginSignIn(provider: Authentication, loginHint: String? = null): SignInRequest =
@@ -443,7 +478,7 @@ class MailRepository(
      * Silently prefetches bodies for a bounded batch of email IDs into SQLite and L1 memory cache.
      * Uses low concurrency so it never starves foreground UI queries.
      */
-    suspend fun prefetchBodies(emailIds: List<String>, maxConcurrent: Int = 2) = withContext(ioDispatcher) {
+    suspend fun prefetchBodies(emailIds: List<String>, maxConcurrent: Int = 1) = withContext(ioDispatcher) {
         val targets = emailIds
             .asSequence()
             .distinct()

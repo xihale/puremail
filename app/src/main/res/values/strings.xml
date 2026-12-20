@@ -104,6 +104,8 @@
     <string name="settings_push_relay_account_oauth_unsupported">OAuth account · not supported by Push Relay</string>
     <string name="settings_push_relay_account_opt_in_enabled">Selected · syncs to cloud</string>
     <string name="settings_push_relay_account_opt_in_disabled">Unchecked · removed from cloud on sync</string>
+    <string name="settings_push_relay_auto_sync_new_title">Auto-sync new accounts</string>
+    <string name="settings_push_relay_auto_sync_new_subtitle">Add newly added password accounts to the watch list and sync them to the cloud</string>
     <string name="settings_push_relay_unsaved_hint">Unsynced changes — tap Save &amp; Sync to apply.</string>
     <string name="settings_push_relay_cleanup_failed_title">Failed to Clear Old Relay Server</string>
     <string name="settings_push_relay_cleanup_failed_body">Couldn\'t clear credentials on %1$s: %2$s\n\nRetry, or disconnect and revoke the password manually.</string>
