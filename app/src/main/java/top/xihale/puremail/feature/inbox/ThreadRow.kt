@@ -65,9 +65,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -296,7 +293,6 @@ private fun ThreadRowContent(
     } else {
         targetContainerColor
     }
-    val unreadAccentColor = MaterialTheme.colorScheme.primary
 
     val unknownSender = stringResource(R.string.inbox_unknown_sender)
     val yesterdayLabel = stringResource(R.string.inbox_yesterday)
@@ -326,19 +322,6 @@ private fun ThreadRowContent(
                 onClick = onClick,
                 onLongClick = onLongClick,
             )
-            .drawBehind {
-                if (isUnread && !isSelected) {
-                    val pillWidth = 3.dp.toPx()
-                    val verticalInset = 8.dp.toPx()
-                    val pillHeight = (size.height - verticalInset * 2).coerceAtLeast(0f)
-                    drawRoundRect(
-                        color = unreadAccentColor,
-                        topLeft = Offset(0f, verticalInset),
-                        size = Size(pillWidth, pillHeight),
-                        cornerRadius = CornerRadius(pillWidth, pillWidth),
-                    )
-                }
-            }
             .padding(
                 horizontal = OpenMailboxSpacing.lg,
                 vertical = OpenMailboxSpacing.md,

@@ -44,12 +44,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
@@ -389,25 +385,11 @@ private fun SearchHitRow(
     } else {
         Color.Transparent
     }
-    val unreadAccentColor = MaterialTheme.colorScheme.primary
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .background(rowBackground)
-            .drawBehind {
-                if (isUnread) {
-                    val pillWidth = 3.dp.toPx()
-                    val verticalInset = 8.dp.toPx()
-                    val pillHeight = (size.height - verticalInset * 2).coerceAtLeast(0f)
-                    drawRoundRect(
-                        color = unreadAccentColor,
-                        topLeft = Offset(0f, verticalInset),
-                        size = Size(pillWidth, pillHeight),
-                        cornerRadius = CornerRadius(pillWidth, pillWidth),
-                    )
-                }
-            }
             .clickable(onClick = onClick)
             .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
         verticalAlignment = Alignment.Top,
