@@ -78,11 +78,46 @@ impl AccountHandle {
     }
 }
 
+type InFlightBodyRx = tokio::sync::watch::Receiver<Option<Result<RenderedBody>>>;
+type InFlightBodyTx = tokio::sync::watch::Sender<Option<Result<RenderedBody>>>;
+
+struct BodyFlightGuard<'a> {
+    map: &'a Mutex<HashMap<i64, InFlightBodyRx>>,
+    email_id: i64,
+    tx: Option<InFlightBodyTx>,
+}
+
+impl BodyFlightGuard<'_> {
+    fn finish(mut self, result: Result<RenderedBody>) -> Result<RenderedBody> {
+        self.map
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .remove(&self.email_id);
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(Some(result.clone()));
+        }
+        result
+    }
+}
+
+impl Drop for BodyFlightGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(tx) = self.tx.take() {
+            self.map
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(&self.email_id);
+            let _ = tx.send(Some(Err(Error::Cancelled)));
+        }
+    }
+}
+
 pub struct Engine {
     store: Arc<Store>,
     runtime: Handle,
     events: Events,
     accounts: Mutex<HashMap<String, AccountHandle>>,
+    in_flight_bodies: Mutex<HashMap<i64, InFlightBodyRx>>,
     foreground: Arc<AtomicBool>,
     background_watch: Arc<AtomicBool>,
     backgrounded_at: AtomicI64,
@@ -132,6 +167,7 @@ impl Engine {
             runtime,
             events: Events::start(),
             accounts: Mutex::default(),
+            in_flight_bodies: Mutex::default(),
             foreground: Arc::default(),
             background_watch: Arc::default(),
             backgrounded_at: AtomicI64::new(0),
@@ -756,9 +792,76 @@ impl Engine {
             let _ = self.store.touch_body_access(email_id, now_millis());
             return Ok(body);
         }
-        let account_id = self.store.account_of_email(email_id)?;
-        self.request(&account_id, |reply| Command::FetchBody { email_id, reply })
-            .await
+        enum BodyFlight<'a> {
+            Joined(InFlightBodyRx),
+            Leader(BodyFlightGuard<'a>),
+        }
+        let flight = {
+            let mut in_flight = self
+                .in_flight_bodies
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(rx) = in_flight.get(&email_id).cloned() {
+                BodyFlight::Joined(rx)
+            } else {
+                let (tx, rx) = tokio::sync::watch::channel(None);
+                in_flight.insert(email_id, rx);
+                BodyFlight::Leader(BodyFlightGuard {
+                    map: &self.in_flight_bodies,
+                    email_id,
+                    tx: Some(tx),
+                })
+            }
+        };
+        let guard = match flight {
+            BodyFlight::Joined(mut rx) => {
+                let _ = rx.wait_for(Option::is_some).await;
+                return rx
+                    .borrow()
+                    .clone()
+                    .unwrap_or_else(|| Err(Error::Cancelled));
+            }
+            BodyFlight::Leader(guard) => guard,
+        };
+        let account_id = match self.store.account_of_email(email_id) {
+            Ok(id) => id,
+            Err(err) => return guard.finish(Err(err)),
+        };
+        let direct_target = {
+            let accounts = self.accounts();
+            accounts.get(&account_id).and_then(|handle| {
+                let busy = handle.heartbeat.load(Ordering::SeqCst) != 0;
+                if busy {
+                    Some((
+                        handle.account.clone(),
+                        handle.secret.clone(),
+                        handle.tokens.clone(),
+                    ))
+                } else {
+                    None
+                }
+            })
+        };
+        let result = match direct_target {
+            // Priority fast-path: worker is currently occupied by sync/operations/prefetch,
+            // so fetch this body on a dedicated short-timeout connection instead of queueing.
+            Some((account, secret, tokens)) => {
+                Worker::fetch_body_direct(
+                    &account,
+                    &secret,
+                    &tokens,
+                    &self.store,
+                    &self.events,
+                    email_id,
+                )
+                .await
+            }
+            None => {
+                self.request(&account_id, |reply| Command::FetchBody { email_id, reply })
+                    .await
+            }
+        };
+        guard.finish(result)
     }
 
     pub fn body_cache_stats(&self) -> Result<mail_model::BodyCacheStats> {

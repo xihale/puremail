@@ -28,18 +28,21 @@ class SystemProxyObserver(context: Context) {
         }
 
         override fun onLost(network: Network) {
-            syncCurrentProxy(null)
+            val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val fallbackNetwork = cm?.activeNetwork?.takeIf { it != network }
+            syncCurrentProxy(fallbackNetwork?.let { cm.getLinkProperties(it)?.httpProxy })
         }
     }
 
     fun start() {
-        if (!started.compareAndSet(false, true)) {
-            syncCurrentProxy(null)
-            return
-        }
         val cm = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
             ?: return
-        syncCurrentProxy(cm.defaultProxy)
+        val activeProxy = cm.activeNetwork?.let { cm.getLinkProperties(it)?.httpProxy }
+        if (!started.compareAndSet(false, true)) {
+            syncCurrentProxy(activeProxy)
+            return
+        }
+        syncCurrentProxy(activeProxy)
         runCatching {
             cm.registerDefaultNetworkCallback(callback)
         }.onFailure { err ->

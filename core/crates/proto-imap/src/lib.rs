@@ -409,7 +409,7 @@ pub async fn connect(
 }
 
 async fn open_tls_stream(endpoint: &ServerEndpoint) -> Result<TlsStream<TcpStream>> {
-    let mut tcp = connect_tcp_stream(&endpoint.host, endpoint.port).await?;
+    let (mut tcp, via) = connect_tcp_stream(&endpoint.host, endpoint.port).await?;
     tcp.set_nodelay(true).map_err(network)?;
     if endpoint.security == Security::StartTls {
         read_line(&mut tcp).await?;
@@ -429,22 +429,26 @@ async fn open_tls_stream(endpoint: &ServerEndpoint) -> Result<TlsStream<TcpStrea
     TLS_CONNECTOR
         .connect(server_name, tcp)
         .await
-        .map_err(network)
+        .map_err(|error| {
+            Error::Network(format!("{error} [{}:{} via={via}]", endpoint.host, endpoint.port))
+        })
 }
 
-async fn connect_tcp_stream(host: &str, port: u16) -> Result<TcpStream> {
+async fn connect_tcp_stream(host: &str, port: u16) -> Result<(TcpStream, String)> {
     let Some(proxy) = mail_model::http_proxy_for(host, port) else {
-        return TcpStream::connect((host, port)).await.map_err(network);
+        let stream = TcpStream::connect((host, port)).await.map_err(network)?;
+        return Ok((stream, "direct".into()));
     };
     let mut stream = match TcpStream::connect((proxy.host.as_str(), proxy.port)).await {
         Ok(stream) => stream,
         Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
-            return TcpStream::connect((host, port)).await.map_err(network);
+            let stream = TcpStream::connect((host, port)).await.map_err(network)?;
+            return Ok((stream, "direct-fallback".into()));
         }
         Err(error) => return Err(network(error)),
     };
     http_connect_tunnel(&mut stream, host, port).await?;
-    Ok(stream)
+    Ok((stream, format!("proxy({}:{})", proxy.host, proxy.port)))
 }
 
 async fn http_connect_tunnel(stream: &mut TcpStream, host: &str, port: u16) -> Result<()> {
@@ -993,8 +997,18 @@ impl ImapConnection {
     }
 
     pub async fn fetch_raw(&mut self, uid: u32) -> Result<Vec<u8>> {
-        fetch_raw_on_session(&mut self.session, &mut self.poisoned, uid, MAX_RAW_MESSAGE_BYTES)
-            .await
+        self.fetch_raw_with_timeout(uid, NETWORK_TIMEOUT).await
+    }
+
+    pub async fn fetch_raw_with_timeout(&mut self, uid: u32, timeout: Duration) -> Result<Vec<u8>> {
+        fetch_raw_on_session(
+            &mut self.session,
+            &mut self.poisoned,
+            uid,
+            MAX_RAW_MESSAGE_BYTES,
+            timeout,
+        )
+        .await
     }
 
     pub async fn store_flags(&mut self, uids: &[u32], add: bool, flags: &[&str]) -> Result<()> {
@@ -1193,13 +1207,14 @@ async fn fetch_raw_on_session<T>(
     poisoned: &mut bool,
     uid: u32,
     max_bytes: usize,
+    timeout: Duration,
 ) -> Result<Vec<u8>>
 where
     T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
 {
     let limit = max_bytes.saturating_add(1);
     let query = format!("(UID BODY.PEEK[]<0.{limit}>)");
-    let fetches: Vec<Fetch> = timed_on(poisoned, NETWORK_TIMEOUT, async {
+    let fetches: Vec<Fetch> = timed_on(poisoned, timeout, async {
         session
             .uid_fetch(uid.to_string(), &query)
             .await?
@@ -1919,7 +1934,7 @@ mod regression_tests {
         let client = async_imap::Client::new(client_stream);
         let mut session = client.login("user", "pass").await.unwrap();
         let mut poisoned = false;
-        let err = fetch_raw_on_session(&mut session, &mut poisoned, 42, 10)
+        let err = fetch_raw_on_session(&mut session, &mut poisoned, 42, 10, NETWORK_TIMEOUT)
             .await
             .unwrap_err();
         assert!(matches!(err, Error::Server(ref m) if m.contains("maximum size")), "{err:?}");

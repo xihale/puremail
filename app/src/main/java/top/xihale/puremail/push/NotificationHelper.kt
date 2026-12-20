@@ -43,6 +43,7 @@ class NotificationHelper(private val context: Context) {
         ).apply {
             description = appContext.getString(R.string.channel_new_mail_description)
             lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            setShowBadge(true)
         }
 
         val pushServiceChannel = NotificationChannel(
@@ -60,6 +61,7 @@ class NotificationHelper(private val context: Context) {
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
             description = appContext.getString(R.string.channel_reminders_description)
+            setShowBadge(true)
         }
 
         val otpLiveUpdatesChannel = NotificationChannel(
@@ -69,6 +71,7 @@ class NotificationHelper(private val context: Context) {
         ).apply {
             description = appContext.getString(R.string.channel_otp_live_updates_description)
             lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            setShowBadge(true)
         }
 
         val pickupLiveUpdatesChannel = NotificationChannel(
@@ -78,6 +81,7 @@ class NotificationHelper(private val context: Context) {
         ).apply {
             description = appContext.getString(R.string.channel_pickup_live_updates_description)
             lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            setShowBadge(true)
         }
 
         val scheduleLiveUpdatesChannel = NotificationChannel(
@@ -87,6 +91,7 @@ class NotificationHelper(private val context: Context) {
         ).apply {
             description = appContext.getString(R.string.channel_schedule_live_updates_description)
             lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            setShowBadge(true)
         }
 
         val progressLiveUpdatesChannel = NotificationChannel(
@@ -331,6 +336,7 @@ class NotificationHelper(private val context: Context) {
                 else NotificationCompat.PRIORITY_DEFAULT,
             )
             .setNumber(if (isPromoted) 1 else unreadCount)
+            .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
             .setSilent(silent)
             .setAutoCancel(true)
             .setContentIntent(openPending)
@@ -494,6 +500,7 @@ class NotificationHelper(private val context: Context) {
         }
 
         val notification = builder.build()
+        applyLauncherBadgeCount(notification, if (isPromoted) 1 else unreadCount)
         if (isPromoted) {
             when {
                 promoteOtpLiveUpdate -> activeOtpEmailId = email.id
@@ -563,6 +570,7 @@ class NotificationHelper(private val context: Context) {
             .setGroup(groupKey)
             .setGroupSummary(true)
             .setNumber(messages.size)
+            .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
             .setSilent(silent)
             .setAutoCancel(true)
             .setContentIntent(openAppPending)
@@ -577,7 +585,9 @@ class NotificationHelper(private val context: Context) {
                 .setPublicVersion(buildPublicRedactedNotification(count = messages.size))
         }
 
-        notificationManager.notify(summaryId, builder.build())
+        val notification = builder.build()
+        applyLauncherBadgeCount(notification, messages.size)
+        notificationManager.notify(summaryId, notification)
     }
 
     private fun buildPublicRedactedNotification(count: Int): Notification {
@@ -593,6 +603,7 @@ class NotificationHelper(private val context: Context) {
             .setContentText(redactedText)
             .setCategory(NotificationCompat.CATEGORY_EMAIL)
             .setNumber(count)
+            .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
             .build()
     }
 
@@ -637,6 +648,7 @@ class NotificationHelper(private val context: Context) {
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setNumber(1)
+            .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
             .setAutoCancel(true)
             .setContentIntent(openPending)
 
@@ -650,6 +662,7 @@ class NotificationHelper(private val context: Context) {
         }
 
         val notification = builder.build()
+        applyLauncherBadgeCount(notification, 1)
         if (promoteReminder && Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
             Log.d(
                 TAG,
@@ -658,6 +671,20 @@ class NotificationHelper(private val context: Context) {
             )
         }
         notificationManager.notify(notificationId, notification)
+    }
+
+    /**
+     * Applies Xiaomi MIUI / HyperOS launcher badge count when `extraNotification.setMessageCount`
+     * is available on the platform [Notification] instance. Safe no-op on other OEMs.
+     */
+    private fun applyLauncherBadgeCount(notification: Notification, count: Int) {
+        val normalized = count.coerceAtLeast(0)
+        runCatching {
+            val field = notification.javaClass.getDeclaredField("extraNotification")
+            val extraNotification = field.get(notification) ?: return
+            val method = extraNotification.javaClass.getDeclaredMethod("setMessageCount", Int::class.javaPrimitiveType)
+            method.invoke(extraNotification, normalized)
+        }
     }
 
     /**

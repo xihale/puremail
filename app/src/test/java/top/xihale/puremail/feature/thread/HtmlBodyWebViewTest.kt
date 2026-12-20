@@ -91,6 +91,11 @@ class HtmlBodyWebViewTest {
         val zhWrote = """<p>收到，谢谢！</p><div>在 2026年12月18日，Alice 写道：</div><blockquote>你好</blockquote>"""
         assertTrue(collapseQuotedReplies(zhWrote).contains("""<details class="om-quote">"""))
 
+        val zhGmailWrote = """<p>好的</p><div>hale xi &lt;xihale210@gmail.com&gt; 于2026年12月20日周日 13:33写道：</div><blockquote>你好</blockquote>"""
+        val zhGmailCollapsed = collapseQuotedReplies(zhGmailWrote)
+        assertTrue(zhGmailCollapsed.contains("""<details class="om-quote">"""))
+        assertTrue(zhGmailCollapsed.indexOf("好的") < zhGmailCollapsed.indexOf("""<details class="om-quote">"""))
+
         val modernQqQuote = """
             <div>Hi~ 后续我再优化更新一次版本~</div>
             <div><div style="font-size:12px;"><b>原始邮件</b></div><div><b>发件人:</b> xihale &lt;xihale.top@qq.com&gt;</div><div><b>发件时间:</b> 2026年12月16日 09:58</div></div>

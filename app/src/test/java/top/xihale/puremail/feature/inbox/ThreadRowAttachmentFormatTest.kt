@@ -51,4 +51,28 @@ class ThreadRowAttachmentFormatTest {
             cleanPreviewSnippet("  Hello\u00A0\u200B  world\n\t<user@example.com>  "),
         )
     }
+
+    @Test
+    fun cleanPreviewSnippet_stripsQuotedReplyHeaders() {
+        assertEquals(
+            "1",
+            cleanPreviewSnippet("1 hale xi <xihale210@gmail.com> 于2026年12月20日周日 14:01写道： > ok > > li…"),
+        )
+        assertEquals(
+            "好的",
+            cleanPreviewSnippet("好的 hale xi <xihale210@gmail.com> 于2026年12月20日周日 13:33写道： > 这…"),
+        )
+        assertEquals(
+            "收到，谢谢！",
+            cleanPreviewSnippet("收到，谢谢！ 在 2026年12月18日，Alice 写道： > 你好"),
+        )
+        assertEquals(
+            "Sounds good!",
+            cleanPreviewSnippet("Sounds good! On Mon, Dec 18, 2026 at 10:00 AM Alice wrote: > Previous message"),
+        )
+        assertEquals(
+            "谢谢",
+            cleanPreviewSnippet("谢谢 -------- 原始邮件 -------- 发件人：Alice"),
+        )
+    }
 }

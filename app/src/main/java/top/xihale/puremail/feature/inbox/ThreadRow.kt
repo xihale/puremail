@@ -812,21 +812,80 @@ private fun decodeHtmlEntitiesFast(input: String): String {
     return sb.toString()
 }
 
+private val PREVIEW_ZH_AT_WROTE_REGEX = Regex(
+    pattern = """<[^>\s]+@[^>\s]+>\s*于\s*\d{4}年[^：\n]{1,60}写道\s*[：:]""",
+)
+
+private val PREVIEW_ZH_ON_WROTE_REGEX = Regex(
+    pattern = """(?:^|\s)在\s*[^：\n]{4,140}写道\s*[：:]""",
+)
+
+private val PREVIEW_EN_ON_WROTE_REGEX = Regex(
+    pattern = """(?:^|\s)On\s+.{8,140}?\bwrote\s*:""",
+    options = setOf(RegexOption.IGNORE_CASE),
+)
+
+private val PREVIEW_ORIGINAL_SEPARATOR_REGEX = Regex(
+    pattern = """(?:^|\s)-{4,}\s*(?:原始邮件|Original(?:\s+Message)?)\s*-{4,}""",
+    options = setOf(RegexOption.IGNORE_CASE),
+)
+
+private val PREVIEW_TWO_WORD_NAME_SUFFIX_REGEX = Regex(
+    pattern = """^(.+?)\s+[A-Za-z][A-Za-z._-]*\s+[A-Za-z][A-Za-z._-]*$""",
+)
+
+private fun stripQuotedReplyFromPreview(text: String): String {
+    if (text.isBlank()) return text
+    var cutIndex = text.length
+
+    val zhAtMatch = PREVIEW_ZH_AT_WROTE_REGEX.find(text)
+    if (zhAtMatch != null) {
+        val before = text.substring(0, zhAtMatch.range.first).trimEnd()
+        val twoWord = PREVIEW_TWO_WORD_NAME_SUFFIX_REGEX.matchEntire(before)
+        val trimmed = when {
+            twoWord != null && twoWord.groupValues[1].isNotBlank() -> twoWord.groupValues[1].trimEnd()
+            else -> {
+                val lastSpace = before.lastIndexOf(' ')
+                if (lastSpace > 0) before.substring(0, lastSpace).trimEnd() else before
+            }
+        }
+        if (trimmed.isNotBlank() && trimmed.length < cutIndex) {
+            cutIndex = trimmed.length
+        }
+    }
+
+    for (regex in arrayOf(
+        PREVIEW_ZH_ON_WROTE_REGEX,
+        PREVIEW_EN_ON_WROTE_REGEX,
+        PREVIEW_ORIGINAL_SEPARATOR_REGEX,
+    )) {
+        val match = regex.find(text) ?: continue
+        val idx = match.range.first
+        if (idx in 1 until cutIndex && text.substring(0, idx).isNotBlank()) {
+            cutIndex = idx
+        }
+    }
+
+    return if (cutIndex < text.length) text.substring(0, cutIndex).trimEnd() else text
+}
+
 /**
  * Decodes HTML entities in a single linear pass (zero TagSoup / [HtmlCompat.fromHtml]
- * overhead on the Main thread) and collapses runs of whitespace / invisible characters
- * so inbox & search preview snippets stay clean and scroll at 120fps.
+ * overhead on the Main thread), collapses runs of whitespace / invisible characters,
+ * and trims trailing quoted reply headers so inbox & search preview snippets stay clean
+ * and scroll at 120fps.
  */
 internal fun cleanPreviewSnippet(raw: String?): String {
     if (raw.isNullOrBlank()) return ""
     synchronized(previewSnippetCacheLock) {
         previewSnippetCache[raw]?.let { return it }
     }
-    val cleaned = if ('&' !in raw) {
+    val normalized = if ('&' !in raw) {
         collapsePreviewWhitespace(raw)
     } else {
         collapsePreviewWhitespace(decodeHtmlEntitiesFast(raw))
     }
+    val cleaned = stripQuotedReplyFromPreview(normalized)
     synchronized(previewSnippetCacheLock) {
         previewSnippetCache[raw] = cleaned
     }

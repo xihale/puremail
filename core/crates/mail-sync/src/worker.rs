@@ -20,6 +20,8 @@ const FETCH_BATCH_SIZE: usize = 50;
 const UID_CHECK_BATCH_SIZE: usize = 500;
 const RECLASSIFY_BATCHES: usize = 20;
 const CONNECTION_IDLE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const BODY_FETCH_TIMEOUT: Duration = Duration::from_secs(12);
+const BODY_FAST_RETRY_WINDOW: Duration = Duration::from_secs(4);
 const CONNECTION_CHECK_AFTER_MS: i64 = 30 * 1000;
 const MAILBOX_LIST_MAX_AGE: Duration = Duration::from_secs(15 * 60);
 const FLAG_RESYNC_INTERVAL_MS: i64 = 5 * 60 * 1000;
@@ -110,6 +112,7 @@ impl Worker {
 
     pub async fn run(mut self) {
         loop {
+            self.serve_urgent().await;
             let command = match self.deferred.pop_front() {
                 Some(command) => command,
                 None => {
@@ -209,8 +212,13 @@ impl Worker {
                     return;
                 }
                 let reused = self.connection.is_some();
+                let started = Instant::now();
                 let mut result = self.fetch_body(email_id).await;
-                if reused && !reply.is_closed() && retry_on_new_connection(&result) {
+                if reused
+                    && !reply.is_closed()
+                    && retry_on_new_connection(&result)
+                    && started.elapsed() < BODY_FAST_RETRY_WINDOW
+                {
                     self.connection = None;
                     result = self.fetch_body(email_id).await;
                 }
@@ -410,15 +418,18 @@ impl Worker {
 
     async fn sync_once(&mut self, mailbox_ids: Option<Vec<i64>>, force: bool) -> Result<()> {
         self.drain_operations().await?;
+        self.serve_urgent().await;
         let stale_list = self
             .mailbox_list_refreshed_at
             .is_none_or(|at| at.elapsed() > MAILBOX_LIST_MAX_AGE);
         if force || stale_list {
             self.refresh_mailbox_list().await?;
+            self.serve_urgent().await;
         }
         let mut unfinished = Vec::new();
         let targets = self.targets(mailbox_ids)?;
         for mailbox in &targets {
+            self.serve_urgent().await;
             if let Some(pending) = self
                 .sync_mailbox_step(mailbox, force, Some(FETCH_BATCH_SIZE))
                 .await?
@@ -427,6 +438,7 @@ impl Worker {
             }
         }
         for (mailbox, pending) in unfinished {
+            self.serve_urgent().await;
             self.finish_mailbox_sync(mailbox, pending).await?;
         }
         for mailbox in &targets {
@@ -554,14 +566,63 @@ impl Worker {
         .await
     }
 
+    async fn fetch_raw_with_timeout(&mut self, email_id: i64, timeout: Duration) -> Result<Vec<u8>> {
+        let (remote_name, uid) = self.store.fetch_location(email_id)?;
+        self.with_imap(Some(&remote_name), async |connection| {
+            connection.fetch_raw_with_timeout(uid, timeout).await
+        })
+        .await
+    }
+
     async fn fetch_body(&mut self, email_id: i64) -> Result<RenderedBody> {
         if let Some(body) = self.store.body(email_id)? {
             return Ok(body);
         }
-        let body = mail_mime::render(&self.fetch_raw(email_id).await?)?;
+        let raw = tokio::time::timeout(
+            BODY_FETCH_TIMEOUT,
+            self.fetch_raw_with_timeout(email_id, BODY_FETCH_TIMEOUT),
+        )
+        .await
+        .map_err(|_| Error::Network("body fetch timed out".into()))??;
+        let body = mail_mime::render(&raw)?;
         let changed_mailboxes = self.store.save_body(email_id, &body)?;
         if !changed_mailboxes.is_empty() {
             self.events.mailboxes_changed(changed_mailboxes);
+        }
+        Ok(body)
+    }
+
+    pub(crate) async fn fetch_body_direct(
+        account: &Account,
+        secret: &Secret,
+        tokens: &TokenCache,
+        store: &Store,
+        events: &Events,
+        email_id: i64,
+    ) -> Result<RenderedBody> {
+        if let Some(body) = store.body(email_id)? {
+            return Ok(body);
+        }
+        let (remote_name, uid) = store.fetch_location(email_id)?;
+        let credential = credentials::credential(account, secret, tokens, events).await?;
+        let raw = tokio::time::timeout(BODY_FETCH_TIMEOUT, async {
+            let mut connection =
+                proto_imap::connect(&account.imap, &account.username, &credential).await?;
+            connection.ensure_selected(&remote_name).await?;
+            let raw = connection
+                .fetch_raw_with_timeout(uid, BODY_FETCH_TIMEOUT)
+                .await?;
+            tokio::spawn(async move {
+                connection.logout().await;
+            });
+            Ok::<_, Error>(raw)
+        })
+        .await
+        .map_err(|_| Error::Network("body fetch timed out".into()))??;
+        let body = mail_mime::render(&raw)?;
+        let changed_mailboxes = store.save_body(email_id, &body)?;
+        if !changed_mailboxes.is_empty() {
+            events.mailboxes_changed(changed_mailboxes);
         }
         Ok(body)
     }

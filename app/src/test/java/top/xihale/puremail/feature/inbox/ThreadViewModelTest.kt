@@ -142,4 +142,43 @@ class ThreadViewModelTest {
         assertNotNull(recoveredState.bodies["102"])
         assertNotNull(recoveredState.bodyMeta["102"])
     }
+
+    @Test
+    fun bodyLoadTimeoutTransitionsToErrorAndRetryRecovers() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        var hangBody = true
+        val hangingGateway = object : MailCoreGateway by delegate {
+            override suspend fun body(emailId: String): RenderedBody {
+                if (hangBody) kotlinx.coroutines.delay(ThreadViewModel.BODY_LOAD_TIMEOUT_MS + 5_000L)
+                return delegate.body(emailId)
+            }
+        }
+        val settings = InMemorySettingsRepository()
+        val undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L)
+        val repo = MailRepository(
+            gateway = hangingGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = undoManager,
+            scope = backgroundScope,
+        )
+        repo.boot()
+
+        val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+        advanceUntilIdle()
+
+        val failedState = vm.uiState.value
+        assertFalse(failedState.isLoading)
+        assertNull(failedState.bodies["102"])
+        assertEquals("", failedState.bodyErrors["102"])
+        assertFalse("102" in failedState.loadingBodyIds)
+
+        hangBody = false
+        vm.retryBody("102")
+        advanceUntilIdle()
+
+        val recoveredState = vm.uiState.value
+        assertNull(recoveredState.bodyErrors["102"])
+        assertNotNull(recoveredState.bodies["102"])
+    }
 }

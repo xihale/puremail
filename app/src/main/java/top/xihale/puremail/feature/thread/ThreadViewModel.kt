@@ -1,5 +1,6 @@
 package top.xihale.puremail.feature.thread
 
+import android.util.Log
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
@@ -21,8 +22,10 @@ import top.xihale.puremail.util.ExtractedVerificationCode
 import top.xihale.puremail.util.VerificationCodeExtractor
 import top.xihale.puremail.util.runSuspendCatching
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -34,6 +37,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 sealed interface ThreadEvent {
     data object NavigateBack : ThreadEvent
@@ -229,29 +233,39 @@ class ThreadViewModel(
                     bodyErrors = it.bodyErrors - emailId,
                 )
             }
-            runSuspendCatching {
-                withContext(ioDispatcher) {
-                    fetchPreparedBody(emailId, emailSubject)
+            try {
+                val (body, meta) = withTimeout(BODY_LOAD_TIMEOUT_MS) {
+                    withContext(ioDispatcher) {
+                        fetchPreparedBody(emailId, emailSubject)
+                    }
+                }
+                _uiState.update {
+                    it.copy(
+                        bodies = it.bodies + (emailId to body),
+                        bodyMeta = it.bodyMeta + (emailId to meta),
+                        loadingBodyIds = it.loadingBodyIds - emailId,
+                        bodyErrors = it.bodyErrors - emailId,
+                    )
+                }
+            } catch (_: TimeoutCancellationException) {
+                Log.w(TAG, "Timed out loading body for emailId=$emailId after ${BODY_LOAD_TIMEOUT_MS}ms")
+                _uiState.update {
+                    it.copy(
+                        loadingBodyIds = it.loadingBodyIds - emailId,
+                        bodyErrors = it.bodyErrors + (emailId to ""),
+                    )
+                }
+            } catch (err: CancellationException) {
+                throw err
+            } catch (err: Throwable) {
+                Log.w(TAG, "Failed loading body for emailId=$emailId: ${err.message}")
+                _uiState.update {
+                    it.copy(
+                        loadingBodyIds = it.loadingBodyIds - emailId,
+                        bodyErrors = it.bodyErrors + (emailId to err.message.orEmpty()),
+                    )
                 }
             }
-                .onSuccess { (body, meta) ->
-                    _uiState.update {
-                        it.copy(
-                            bodies = it.bodies + (emailId to body),
-                            bodyMeta = it.bodyMeta + (emailId to meta),
-                            loadingBodyIds = it.loadingBodyIds - emailId,
-                            bodyErrors = it.bodyErrors - emailId,
-                        )
-                    }
-                }
-                .onFailure { err ->
-                    _uiState.update {
-                        it.copy(
-                            loadingBodyIds = it.loadingBodyIds - emailId,
-                            bodyErrors = it.bodyErrors + (emailId to err.message.orEmpty()),
-                        )
-                    }
-                }
         }
     }
 
@@ -461,6 +475,11 @@ class ThreadViewModel(
                 emitError(err, R.string.thread_error_export_source)
             }
         }
+    }
+
+    companion object {
+        private const val TAG = "ThreadViewModel"
+        const val BODY_LOAD_TIMEOUT_MS: Long = 15_000L
     }
 
     class Factory(

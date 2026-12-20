@@ -1829,7 +1829,7 @@ private val EN_ON_WROTE_QUOTE_REGEX = Regex(
 )
 
 private val ZH_ON_WROTE_QUOTE_REGEX = Regex(
-    pattern = """(?:<(?:div|p)\b[^>]*>\s*)?在\s*[^<\n]{4,140}写道\s*[：:]""",
+    pattern = """(?:<(?:div|p)\b[^>]*>\s*)?(?:在\s*[^<\n]{4,140}|[^<\n]{1,120}于\s*\d{4}年[^<\n]{1,80})写道\s*[：:]""",
     options = setOf(RegexOption.IGNORE_CASE),
 )
 

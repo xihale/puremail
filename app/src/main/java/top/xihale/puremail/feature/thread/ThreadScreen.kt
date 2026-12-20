@@ -9,8 +9,10 @@ import android.net.Uri
 import android.os.Build
 import android.os.PersistableBundle
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
@@ -70,6 +72,7 @@ import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconToggleButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -118,6 +121,7 @@ import top.xihale.puremail.R
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Attachment
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.feature.inbox.cleanPreviewSnippet
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.RenderedBody
 import top.xihale.puremail.data.MailRepository
@@ -686,7 +690,7 @@ private fun MessageCard(
                         )
                     }
                     Text(
-                        text = email.preview.orEmpty(),
+                        text = cleanPreviewSnippet(email.preview),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -1042,191 +1046,267 @@ private fun MessageCard(
 
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
 
-            // Message body (full-bleed editorial width)
-            when {
-                isBodyLoading -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = OpenMailboxSpacing.md),
-                        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                        ) {
-                            ExpressiveLoadingIndicator(size = 24.dp)
-                            Text(
-                                text = stringResource(R.string.thread_loading_body),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        val previewText = email.preview?.takeIf { it.isNotBlank() }
+            // Message body (full-bleed editorial width, preview-first progressive rendering)
+            val previewText = remember(email.preview) {
+                cleanPreviewSnippet(email.preview).takeIf { it.isNotBlank() }
+            }
+            val bodyStage = when {
+                body != null -> "body"
+                isBodyLoading -> "loading"
+                bodyError != null -> "error"
+                else -> "empty"
+            }
+            Crossfade(
+                targetState = bodyStage,
+                animationSpec = tween(durationMillis = 180),
+                label = "messageBody",
+            ) { stage ->
+                when (stage) {
+                    "loading" -> {
                         if (previewText != null) {
-                            Text(
-                                text = previewText,
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontSize = 15.5.sp,
-                                    lineHeight = 24.sp,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-                bodyError != null -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = OpenMailboxSpacing.sm),
-                        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                    ) {
-                        Surface(
-                            color = MaterialTheme.colorScheme.errorContainer,
-                            shape = MaterialTheme.shapes.medium,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                            ) {
-                                Text(
-                                    text = bodyError.ifBlank { stringResource(R.string.thread_error_load_body) },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(
-                                    onClick = onRetryBody,
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(32.dp),
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.thread_retry),
-                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = MaterialTheme.colorScheme.onErrorContainer,
-                                    )
-                                }
-                            }
-                        }
-                        val previewText = email.preview?.takeIf { it.isNotBlank() }
-                        if (previewText != null) {
-                            Text(
-                                text = previewText,
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontSize = 15.5.sp,
-                                    lineHeight = 24.sp,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-                body != null -> {
-                    if (!html.isNullOrBlank()) {
-                        if (canRenderNatively) {
-                            NativeHtmlBody(html = html)
-                        } else if (showPlainTextFallback && body.text.isNotBlank()) {
-                            SelectionContainer(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
                             ) {
-                                Text(
-                                    text = body.text,
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontSize = 15.5.sp,
-                                        lineHeight = 24.sp,
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
+                                SelectionContainer(modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = previewText,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontSize = 15.5.sp,
+                                            lineHeight = 24.sp,
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    LinearProgressIndicator(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(2.dp),
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.thread_loading_body),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
                             }
                         } else {
-                            HtmlBodyWebView(
-                                html = html,
-                                plainText = body.text,
-                                allowRemoteImages = allowRemoteImages,
-                                renderMode = renderMode,
-                                containerColor = MaterialTheme.colorScheme.surface,
-                                isParentScrollingProvider = isParentScrollingProvider,
-                            )
-                        }
-                    } else {
-                        SelectionContainer(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                        ) {
-                            Text(
-                                text = body.text,
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontSize = 15.5.sp,
-                                    lineHeight = 24.sp,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-
-                    if (!body.calendar.isNullOrBlank()) {
-                        Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = OpenMailboxSpacing.sm)) {
-                            CalendarInviteCard(
-                                icsContent = body.calendar!!,
-                                selectedAnswer = inviteAnswer,
-                                onAnswer = onAnswerInvite,
-                            )
-                        }
-                    }
-
-                    if (body.attachments.isNotEmpty()) {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = OpenMailboxSpacing.sm),
-                        ) {
-                            items(
-                                items = body.attachments,
-                                key = { "${email.id}_att_${it.index}" },
-                                contentType = { "attachment" },
-                            ) { attachment ->
-                                AssistChip(
-                                    onClick = { onOpenAttachment(attachment) },
-                                    label = {
-                                        Text(
-                                            text = "${attachment.filename} · ${formatFileSize(attachment.size)}",
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.AttachFile,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                    },
-                                    shape = MaterialTheme.shapes.small,
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = OpenMailboxSpacing.md),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                            ) {
+                                ExpressiveLoadingIndicator(size = 22.dp)
+                                Text(
+                                    text = stringResource(R.string.thread_loading_body),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
                     }
-                }
-                else -> {
-                    Text(
-                        text = email.preview.orEmpty(),
-                        style = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 15.5.sp,
-                            lineHeight = 24.sp,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                    )
+                    "error" -> {
+                        val errorText = bodyError.orEmpty()
+                        if (previewText != null) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+                            ) {
+                                SelectionContainer(modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = previewText,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontSize = 15.5.sp,
+                                            lineHeight = 24.sp,
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    shape = MaterialTheme.shapes.medium,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                                    ) {
+                                        Text(
+                                            text = errorText.ifBlank { stringResource(R.string.thread_error_load_body) },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        TextButton(
+                                            onClick = onRetryBody,
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                            modifier = Modifier.height(30.dp),
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.thread_retry),
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer,
+                                shape = MaterialTheme.shapes.medium,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = OpenMailboxSpacing.sm),
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                                ) {
+                                    Text(
+                                        text = errorText.ifBlank { stringResource(R.string.thread_error_load_body) },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(
+                                        onClick = onRetryBody,
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(32.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.thread_retry),
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    "body" -> {
+                        val loadedBody = body ?: return@Crossfade
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            if (!html.isNullOrBlank()) {
+                                if (canRenderNatively) {
+                                    NativeHtmlBody(html = html)
+                                } else if (showPlainTextFallback && loadedBody.text.isNotBlank()) {
+                                    SelectionContainer(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    ) {
+                                        Text(
+                                            text = loadedBody.text,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontSize = 15.5.sp,
+                                                lineHeight = 24.sp,
+                                            ),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                } else {
+                                    HtmlBodyWebView(
+                                        html = html,
+                                        plainText = loadedBody.text,
+                                        allowRemoteImages = allowRemoteImages,
+                                        renderMode = renderMode,
+                                        containerColor = MaterialTheme.colorScheme.surface,
+                                        isParentScrollingProvider = isParentScrollingProvider,
+                                    )
+                                }
+                            } else {
+                                SelectionContainer(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                ) {
+                                    Text(
+                                        text = loadedBody.text,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontSize = 15.5.sp,
+                                            lineHeight = 24.sp,
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+
+                            if (!loadedBody.calendar.isNullOrBlank()) {
+                                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = OpenMailboxSpacing.sm)) {
+                                    CalendarInviteCard(
+                                        icsContent = loadedBody.calendar!!,
+                                        selectedAnswer = inviteAnswer,
+                                        onAnswer = onAnswerInvite,
+                                    )
+                                }
+                            }
+
+                            if (loadedBody.attachments.isNotEmpty()) {
+                                LazyRow(
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = OpenMailboxSpacing.sm),
+                                ) {
+                                    items(
+                                        items = loadedBody.attachments,
+                                        key = { "${email.id}_att_${it.index}" },
+                                        contentType = { "attachment" },
+                                    ) { attachment ->
+                                        AssistChip(
+                                            onClick = { onOpenAttachment(attachment) },
+                                            label = {
+                                                Text(
+                                                    text = "${attachment.filename} · ${formatFileSize(attachment.size)}",
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.AttachFile,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            },
+                                            shape = MaterialTheme.shapes.small,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        Text(
+                            text = cleanPreviewSnippet(email.preview),
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = 15.5.sp,
+                                lineHeight = 24.sp,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                        )
+                    }
                 }
             }
         }
