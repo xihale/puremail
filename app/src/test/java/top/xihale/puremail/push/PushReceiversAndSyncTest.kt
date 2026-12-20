@@ -73,6 +73,36 @@ class PushReceiversAndSyncTest {
         assertTrue(UnifiedPushReceiver.isRegisteredForWakeups(true, "https://ntfy.sh/up_abc123"))
         assertFalse(UnifiedPushReceiver.isRegisteredForWakeups(false, "https://ntfy.sh/up_abc123"))
         assertFalse(UnifiedPushReceiver.isRegisteredForWakeups(true, ""))
+
+        // Legacy token auto-migration only fires for trusted distributors when push relay is enabled
+        assertTrue(
+            UnifiedPushReceiver.shouldMigrateLegacyToken(
+                receivedToken = UnifiedPushConnector.DEFAULT_INSTANCE_TOKEN,
+                pushRelayEnabled = true,
+                trustedSender = true,
+            ),
+        )
+        assertFalse(
+            UnifiedPushReceiver.shouldMigrateLegacyToken(
+                receivedToken = UnifiedPushConnector.DEFAULT_INSTANCE_TOKEN,
+                pushRelayEnabled = false,
+                trustedSender = true,
+            ),
+        )
+        assertFalse(
+            UnifiedPushReceiver.shouldMigrateLegacyToken(
+                receivedToken = UnifiedPushConnector.DEFAULT_INSTANCE_TOKEN,
+                pushRelayEnabled = true,
+                trustedSender = false,
+            ),
+        )
+        assertFalse(
+            UnifiedPushReceiver.shouldMigrateLegacyToken(
+                receivedToken = randomToken,
+                pushRelayEnabled = true,
+                trustedSender = true,
+            ),
+        )
     }
 
     @Test

@@ -45,6 +45,7 @@ var (
 type DeviceRecord struct {
 	Endpoint     string    `json:"endpoint"`
 	Mode         string    `json:"mode"`
+	WakeupKey    string    `json:"wakeup_key,omitempty"`
 	RegisteredAt time.Time `json:"registered_at"`
 }
 

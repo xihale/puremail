@@ -274,11 +274,15 @@ fun PushRelaySettingsScreen(
             isSyncing = true
             if (mode == PushTransportMode.UNIFIED_PUSH) {
                 if (prevEndpoint.isNotBlank()) {
+                    val wakeupKey = withContext(Dispatchers.IO) {
+                        secretStore.getOrCreateUnifiedPushWakeupKey()
+                    }
                     relayClient.registerDevice(
                         serverUrl = validatedCurrentUrl,
                         token = trimmedToken,
                         endpoint = prevEndpoint,
                         mode = mode,
+                        wakeupKey = wakeupKey,
                     )
                 } else if (distributors.isNotEmpty()) {
                     val instanceToken = withContext(Dispatchers.IO) {

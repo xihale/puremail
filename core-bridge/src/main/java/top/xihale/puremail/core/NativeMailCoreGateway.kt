@@ -178,6 +178,13 @@ class NativeMailCoreGateway private constructor(
     override suspend fun checkNewMail(budgetMs: Int): List<NewMessage> =
         withIo { core.checkNewMail(budgetMs.toUInt()).map { it.toDomain() } }
 
+    override suspend fun checkNewMailForAccount(
+        accountId: String,
+        budgetMs: Int,
+    ): List<NewMessage> = withIo {
+        core.checkNewMailForAccount(accountId, budgetMs.toUInt()).map { it.toDomain() }
+    }
+
     override suspend fun unreadInboxEmailIds(emailIds: List<String>): List<String> =
         withIo { core.unreadInboxEmailIds(emailIds) }
 

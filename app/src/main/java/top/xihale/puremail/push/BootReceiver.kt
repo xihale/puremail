@@ -30,7 +30,23 @@ class BootReceiver : BroadcastReceiver() {
                 withTimeoutOrNull(SETTINGS_LOAD_TIMEOUT_MS) {
                     container.settingsRepository.isLoaded.first { it }
                 }
-                if (container.settingsRepository.settings.value.setupGuideCompleted) {
+                val settings = container.settingsRepository.settings.value
+                if (action == Intent.ACTION_MY_PACKAGE_REPLACED &&
+                    settings.pushRelayEnabled &&
+                    settings.unifiedPushEndpoint.isNotBlank() &&
+                    container.secretStore.getUnifiedPushInstanceToken() == null
+                ) {
+                    val newToken = container.secretStore.getOrCreateUnifiedPushInstanceToken()
+                    val pkg = UnifiedPushReceiver.migrateLegacyRegistration(
+                        context = context.applicationContext,
+                        distributorPackage = settings.unifiedPushDistributorPackage.takeIf { it.isNotBlank() },
+                        instanceToken = newToken,
+                    )
+                    if (pkg != null) {
+                        container.settingsRepository.setUnifiedPushDistributorPackage(pkg)
+                    }
+                }
+                if (settings.setupGuideCompleted) {
                     container.reconcileBackgroundSync()
                 }
             } finally {

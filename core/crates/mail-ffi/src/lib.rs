@@ -1201,6 +1201,20 @@ impl MailCore {
         Ok(found.into_iter().map(NewMessage::from).collect())
     }
 
+    pub async fn check_new_mail_for_account(
+        &self,
+        account_id: String,
+        budget_ms: u32,
+    ) -> CoreResult<Vec<NewMessage>> {
+        let budget = Duration::from_millis(budget_ms.into());
+        let found = self
+            .asynchronous(async move |engine| {
+                engine.check_new_mail_for_account(&account_id, budget).await
+            })
+            .await?;
+        Ok(found.into_iter().map(NewMessage::from).collect())
+    }
+
     pub async fn unread_inbox_email_ids(&self, email_ids: Vec<String>) -> CoreResult<Vec<String>> {
         let ids = parse_ids(&email_ids)?;
         let unread = self

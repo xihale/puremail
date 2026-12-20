@@ -80,6 +80,11 @@ interface MailCoreGateway {
 
     suspend fun checkNewMail(budgetMs: Int = 15_000): List<NewMessage>
 
+    suspend fun checkNewMailForAccount(
+        accountId: String,
+        budgetMs: Int = 15_000,
+    ): List<NewMessage> = checkNewMail(budgetMs)
+
     suspend fun unreadInboxEmailIds(emailIds: List<String>): List<String>
 
     suspend fun takeNewMail(accountId: String): List<NewMessage>

@@ -40,4 +40,37 @@ class PushWakeupParserTest {
         assertNull(PushWakeupParser.parse(null as ByteArray?))
         assertNull(PushWakeupParser.parse(ByteArray(0)))
     }
+
+    @Test
+    fun `decrypts valid v1 AES-GCM encrypted wakeup envelope and rejects wrong key`() {
+        val keyHex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        val wrongKeyHex = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+        val keyBytes = PushWakeupParser.decodeKeyHex(keyHex)!!
+        val nonce = ByteArray(12) { (it + 1).toByte() }
+        val plaintext = """{"account_id":"acc-99","mailbox":"INBOX","uid":8079,"ts":1765900001}"""
+
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(
+            javax.crypto.Cipher.ENCRYPT_MODE,
+            javax.crypto.spec.SecretKeySpec(keyBytes, "AES"),
+            javax.crypto.spec.GCMParameterSpec(128, nonce),
+        )
+        cipher.updateAAD(PushWakeupParser.WAKEUP_AAD.toByteArray(Charsets.UTF_8))
+        val ciphertext = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8))
+
+        val encoder = java.util.Base64.getUrlEncoder().withoutPadding()
+        val envelopeJson =
+            """{"v":1,"n":"${encoder.encodeToString(nonce)}","ct":"${encoder.encodeToString(ciphertext)}"}"""
+
+        val parsed = PushWakeupParser.parse(envelopeJson, keyHex)
+        assertNotNull(parsed)
+        assertEquals("acc-99", parsed?.accountId)
+        assertEquals("INBOX", parsed?.mailbox)
+        assertEquals(8079L, parsed?.uid)
+        assertEquals(1765900001L, parsed?.ts)
+
+        // Wrong key or missing key must fail closed
+        assertNull(PushWakeupParser.parse(envelopeJson, wrongKeyHex))
+        assertNull(PushWakeupParser.parse(envelopeJson, null))
+    }
 }

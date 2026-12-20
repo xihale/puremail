@@ -1223,6 +1223,22 @@ impl Engine {
     }
 
     pub async fn check_new_mail(&self, budget: Duration) -> Result<Vec<NewMessage>> {
+        self.check_new_mail_inner(None, budget).await
+    }
+
+    pub async fn check_new_mail_for_account(
+        &self,
+        account_id: &str,
+        budget: Duration,
+    ) -> Result<Vec<NewMessage>> {
+        self.check_new_mail_inner(Some(account_id), budget).await
+    }
+
+    async fn check_new_mail_inner(
+        &self,
+        target_account_id: Option<&str>,
+        budget: Duration,
+    ) -> Result<Vec<NewMessage>> {
         let watching_in_background =
             self.background_watch.load(Ordering::SeqCst) && !self.foreground.load(Ordering::SeqCst);
         if watching_in_background {
@@ -1230,8 +1246,9 @@ impl Engine {
         }
         let replies: Vec<oneshot::Receiver<()>> = self
             .accounts()
-            .values()
-            .filter_map(|handle| {
+            .iter()
+            .filter(|(id, _)| target_account_id.is_none_or(|target| id.as_str() == target))
+            .filter_map(|(_, handle)| {
                 let (reply, receiver) = oneshot::channel();
                 handle
                     .commands
@@ -1240,6 +1257,9 @@ impl Engine {
                     .map(|_| receiver)
             })
             .collect();
+        if target_account_id.is_some() && replies.is_empty() {
+            return Ok(Vec::new());
+        }
         let _ = tokio::time::timeout(budget, async {
             for reply in replies {
                 let _ = reply.await;
@@ -1250,13 +1270,22 @@ impl Engine {
             self.refresh_idle();
         }
         let mut found = Vec::new();
-        for account in self.store.list_accounts()? {
-            found.extend(self.store.take_new_mail(&account.id)?);
+        match target_account_id {
+            Some(account_id) => {
+                found.extend(self.store.take_new_mail(account_id)?);
+            }
+            None => {
+                for account in self.store.list_accounts()? {
+                    found.extend(self.store.take_new_mail(&account.id)?);
+                }
+            }
         }
         found.sort_by_key(|message| message.email.received_at);
         if !self.foreground.load(Ordering::SeqCst) {
-            for handle in self.accounts().values() {
-                let _ = handle.commands.send(Command::Disconnect);
+            for (id, handle) in self.accounts().iter() {
+                if target_account_id.is_none_or(|target| id.as_str() == target) {
+                    let _ = handle.commands.send(Command::Disconnect);
+                }
             }
         }
         Ok(found)

@@ -47,12 +47,6 @@ class UnifiedPushReceiver : BroadcastReceiver() {
                 }
                 val settings = settingsRepo.settings.value
                 val expectedToken = app.container.secretStore.getUnifiedPushInstanceToken()
-
-                if (!isValidInstanceToken(token, expectedToken)) {
-                    Log.w(TAG, "Ignoring UnifiedPush broadcast ($action) with invalid instance token")
-                    return@launch
-                }
-
                 val installedDistributors = if (senderPackage != null) {
                     UnifiedPushConnector.discoverDistributors(context.applicationContext)
                         .map { it.packageName }
@@ -60,12 +54,42 @@ class UnifiedPushReceiver : BroadcastReceiver() {
                 } else {
                     emptySet()
                 }
-                if (!isValidDistributorSender(
-                        senderPackage = senderPackage,
-                        expectedDistributorPackage = settings.unifiedPushDistributorPackage,
-                        installedDistributorPackages = installedDistributors,
-                    )
-                ) {
+                val trustedSender = isValidDistributorSender(
+                    senderPackage = senderPackage,
+                    expectedDistributorPackage = settings.unifiedPushDistributorPackage,
+                    installedDistributorPackages = installedDistributors,
+                )
+
+                if (!isValidInstanceToken(token, expectedToken)) {
+                    if (shouldMigrateLegacyToken(
+                            receivedToken = token,
+                            pushRelayEnabled = settings.pushRelayEnabled,
+                            trustedSender = trustedSender,
+                        )
+                    ) {
+                        val targetPkg = senderPackage
+                            ?: settings.unifiedPushDistributorPackage.takeIf { it.isNotBlank() }
+                        val newToken = app.container.secretStore.getOrCreateUnifiedPushInstanceToken()
+                        val migratedPkg = migrateLegacyRegistration(
+                            context = context.applicationContext,
+                            distributorPackage = targetPkg,
+                            instanceToken = newToken,
+                        )
+                        if (migratedPkg != null) {
+                            settingsRepo.setUnifiedPushDistributorPackage(migratedPkg)
+                            Log.w(
+                                TAG,
+                                "Ignoring legacy UnifiedPush broadcast ($action) with default token; " +
+                                    "triggered re-registration with $migratedPkg using per-install token",
+                            )
+                        }
+                    } else {
+                        Log.w(TAG, "Ignoring UnifiedPush broadcast ($action) with invalid instance token")
+                    }
+                    return@launch
+                }
+
+                if (!trustedSender) {
                     Log.w(TAG, "Ignoring UnifiedPush broadcast ($action) from untrusted sender: $senderPackage")
                     return@launch
                 }
@@ -84,11 +108,13 @@ class UnifiedPushReceiver : BroadcastReceiver() {
                         app.container.reconcileBackgroundSync(settingsRepo.settings.value)
                         if (settings.pushRelayEnabled && settings.pushRelayUrl.isNotBlank()) {
                             val relayToken = app.container.secretStore.getPushRelayToken().orEmpty()
+                            val wakeupKey = app.container.secretStore.getOrCreateUnifiedPushWakeupKey()
                             PushRelayClient().registerDevice(
                                 serverUrl = settings.pushRelayUrl,
                                 token = relayToken,
                                 endpoint = endpoint,
                                 mode = settings.pushRelayMode,
+                                wakeupKey = wakeupKey,
                             )
                         }
                     }
@@ -99,10 +125,25 @@ class UnifiedPushReceiver : BroadcastReceiver() {
                             return@launch
                         }
                         val bytes = intent.getByteArrayExtra(EXTRA_BYTES_MESSAGE)
-                        val parsed = PushWakeupParser.parse(bytes)
-                            ?: intent.getStringExtra(EXTRA_MESSAGE)?.let { PushWakeupParser.parse(it) }
-                        if (parsed != null && getWakeupRateLimiter(context.applicationContext).tryAcquire()) {
-                            SyncWorker.enqueueImmediate(context.applicationContext)
+                        val textMessage = intent.getStringExtra(EXTRA_MESSAGE)
+                        val wakeupKey = app.container.secretStore.getUnifiedPushWakeupKey()
+                        val parsed = PushWakeupParser.parse(bytes, wakeupKey)
+                            ?: textMessage?.let { PushWakeupParser.parse(it, wakeupKey) }
+                        if (parsed == null) {
+                            Log.w(
+                                TAG,
+                                "Ignoring UnifiedPush MESSAGE: failed to parse wake-up payload " +
+                                    "(bytesLen=${bytes?.size ?: -1}, hasText=${!textMessage.isNullOrBlank()})",
+                            )
+                        } else if (!getWakeupRateLimiter(context.applicationContext).tryAcquire()) {
+                            Log.w(TAG, "Ignoring UnifiedPush MESSAGE: wake-up rate limited")
+                        } else {
+                            SyncWorker.enqueueImmediate(
+                                context = context.applicationContext,
+                                targetAccountId = parsed.accountId,
+                                targetMailbox = parsed.mailbox,
+                                targetUid = parsed.uid,
+                            )
                         }
                     }
 
@@ -232,6 +273,7 @@ class UnifiedPushReceiver : BroadcastReceiver() {
         const val MIN_WAKEUP_INTERVAL_MS = 10_000L
         const val MAX_WAKEUPS_PER_WINDOW = 30
         const val WAKEUP_WINDOW_MS = 60 * 60 * 1_000L
+        const val LEGACY_MIGRATION_COOLDOWN_MS = 60_000L
 
         const val ACTION_NEW_ENDPOINT = "org.unifiedpush.android.connector.NEW_ENDPOINT"
         const val ACTION_MESSAGE = "org.unifiedpush.android.connector.MESSAGE"
@@ -243,6 +285,7 @@ class UnifiedPushReceiver : BroadcastReceiver() {
         const val EXTRA_MESSAGE = "message"
 
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val lastLegacyMigrationAtMs = java.util.concurrent.atomic.AtomicLong(0L)
 
         @Volatile
         private var persistedRateLimiter: WakeupRateLimiter? = null
@@ -340,6 +383,38 @@ class UnifiedPushReceiver : BroadcastReceiver() {
 
         internal fun isValidEndpointUrl(endpoint: String): Boolean =
             endpoint.isNotBlank() && PushRelayClient.validateServerUrl(endpoint) != null
+
+        internal fun shouldMigrateLegacyToken(
+            receivedToken: String?,
+            pushRelayEnabled: Boolean,
+            trustedSender: Boolean,
+        ): Boolean = pushRelayEnabled &&
+            trustedSender &&
+            receivedToken == UnifiedPushConnector.DEFAULT_INSTANCE_TOKEN
+
+        /**
+         * Migrates a distributor stuck on the legacy hardcoded `puremail-default` token to
+         * the per-install random [instanceToken]. Rate-limited to prevent broadcast storms.
+         */
+        fun migrateLegacyRegistration(
+            context: Context,
+            distributorPackage: String?,
+            instanceToken: String,
+            nowMs: Long = System.currentTimeMillis(),
+        ): String? {
+            if (instanceToken.isBlank() || instanceToken == UnifiedPushConnector.DEFAULT_INSTANCE_TOKEN) {
+                return null
+            }
+            val prev = lastLegacyMigrationAtMs.get()
+            if (prev != 0L && nowMs >= prev && nowMs - prev < LEGACY_MIGRATION_COOLDOWN_MS) {
+                return null
+            }
+            if (!lastLegacyMigrationAtMs.compareAndSet(prev, nowMs)) {
+                return null
+            }
+            UnifiedPushConnector.unregister(context, distributorPackage)
+            return registerDistributor(context, instanceToken, distributorPackage)
+        }
 
         internal fun isRegisteredForWakeups(
             pushRelayEnabled: Boolean,

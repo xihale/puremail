@@ -685,6 +685,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_check_new_mail(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_check_new_mail_for_account(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_clear_all_bodies(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_clear_thread_reminders(
@@ -825,6 +827,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_body(`ptr`: Long,`emailId`: Rust
 external fun uniffi_mail_ffi_fn_method_mailcore_body_cache_stats(`ptr`: Long,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_check_new_mail(`ptr`: Long,`budgetMs`: Int,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_check_new_mail_for_account(`ptr`: Long,`accountId`: RustBuffer.ByValue,`budgetMs`: Int,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_clear_all_bodies(`ptr`: Long,
 ): Long
@@ -1065,6 +1069,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_check_new_mail() != 53864) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_check_new_mail_for_account() != 6587) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_clear_all_bodies() != 33012) {
@@ -2051,6 +2058,8 @@ public interface MailCoreInterface {
     
     suspend fun `checkNewMail`(`budgetMs`: kotlin.UInt): List<NewMessage>
     
+    suspend fun `checkNewMailForAccount`(`accountId`: kotlin.String, `budgetMs`: kotlin.UInt): List<NewMessage>
+    
     suspend fun `clearAllBodies`(): kotlin.ULong
     
     suspend fun `clearThreadReminders`(`threadId`: kotlin.String): List<kotlin.String>
@@ -2382,6 +2391,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
             UniffiLib.uniffi_mail_ffi_fn_method_mailcore_check_new_mail(
                 uniffiHandle,
                 FfiConverterUInt.lower(`budgetMs`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeNewMessage.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `checkNewMailForAccount`(`accountId`: kotlin.String, `budgetMs`: kotlin.UInt) : List<NewMessage> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_check_new_mail_for_account(
+                uniffiHandle,
+                FfiConverterString.lower(`accountId`),FfiConverterUInt.lower(`budgetMs`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },

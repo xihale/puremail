@@ -424,6 +424,11 @@ class FakeMailCoreGateway(
     override suspend fun checkNewMail(budgetMs: Int): List<NewMessage> =
         pendingNewMail.values.flatten()
 
+    override suspend fun checkNewMailForAccount(
+        accountId: String,
+        budgetMs: Int,
+    ): List<NewMessage> = pendingNewMail[accountId]?.toList() ?: emptyList()
+
     override suspend fun unreadInboxEmailIds(emailIds: List<String>): List<String> {
         val inboxIds = mailboxes.filter { it.role == MailboxRole.INBOX }.map { it.id }.toSet()
         return emailIds.filter { id ->

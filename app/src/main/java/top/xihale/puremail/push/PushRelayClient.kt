@@ -96,6 +96,8 @@ class PushRelayClient(
     private data class RegisterRequest(
         val endpoint: String,
         val mode: String,
+        @SerialName("wakeup_key")
+        val wakeupKey: String? = null,
     )
 
     @Serializable
@@ -139,6 +141,7 @@ class PushRelayClient(
         token: String,
         endpoint: String,
         mode: PushTransportMode = PushTransportMode.UNIFIED_PUSH,
+        wakeupKey: String? = null,
     ): PushRelayResult = withContext(Dispatchers.IO) {
         val baseUrl = validateServerUrl(serverUrl)
             ?: return@withContext PushRelayResult.Failure(
@@ -149,6 +152,7 @@ class PushRelayClient(
             RegisterRequest(
                 endpoint = endpoint.trim(),
                 mode = mode.name.lowercase(),
+                wakeupKey = wakeupKey?.trim()?.lowercase()?.takeIf { it.isNotEmpty() },
             ),
         )
         executeRequest(

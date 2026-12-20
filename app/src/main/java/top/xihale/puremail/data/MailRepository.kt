@@ -691,6 +691,14 @@ class MailRepository(
             gateway.checkNewMail(budgetMs)
         }
 
+    suspend fun checkNewMailForAccount(
+        accountId: String,
+        budgetMs: Int = 15_000,
+    ): List<NewMessage> = withContext(ioDispatcher) {
+        awaitSecretsUnlocked()
+        gateway.checkNewMailForAccount(accountId, budgetMs)
+    }
+
     suspend fun unreadInboxEmailIds(emailIds: List<String>): List<String> =
         withContext(ioDispatcher) { gateway.unreadInboxEmailIds(emailIds) }
 

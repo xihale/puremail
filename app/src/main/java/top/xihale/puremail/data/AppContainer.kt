@@ -299,6 +299,11 @@ internal class LazyMailCoreGateway(
     override suspend fun checkNewMail(budgetMs: Int): List<NewMessage> =
         awaitGateway().checkNewMail(budgetMs)
 
+    override suspend fun checkNewMailForAccount(
+        accountId: String,
+        budgetMs: Int,
+    ): List<NewMessage> = awaitGateway().checkNewMailForAccount(accountId, budgetMs)
+
     override suspend fun unreadInboxEmailIds(emailIds: List<String>): List<String> =
         awaitGateway().unreadInboxEmailIds(emailIds)
 

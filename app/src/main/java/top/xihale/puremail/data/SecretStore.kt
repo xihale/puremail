@@ -57,9 +57,20 @@ interface SecretStore {
         return generated
     }
 
+    fun getUnifiedPushWakeupKey(): String? =
+        get(UNIFIED_PUSH_WAKEUP_KEY)?.takeIf { it.length == 64 && it.all { ch -> ch in '0'..'9' || ch in 'a'..'f' || ch in 'A'..'F' } }?.lowercase()
+
+    fun getOrCreateUnifiedPushWakeupKey(): String {
+        getUnifiedPushWakeupKey()?.let { return it }
+        val generated = generateRandomInstanceToken()
+        put(UNIFIED_PUSH_WAKEUP_KEY, generated)
+        return generated
+    }
+
     companion object {
         const val PUSH_RELAY_TOKEN_KEY = "push_relay_bearer_token"
         const val UNIFIED_PUSH_INSTANCE_TOKEN_KEY = "unified_push_instance_token"
+        const val UNIFIED_PUSH_WAKEUP_KEY = "unified_push_wakeup_key"
         private const val FORBIDDEN_DEFAULT_UP_TOKEN = "puremail-default"
         private val secureRandom = SecureRandom()
 

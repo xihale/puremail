@@ -13,6 +13,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkRequest
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -43,12 +44,23 @@ class SyncWorker(
                 if (!container.mailRepository.isBooted.value) {
                     container.mailRepository.boot(prefetchUi = false)
                 }
-                val newMessages = container.mailRepository.checkNewMail(budgetMs = 15_000)
+                val targetAccountId = inputData.getString(KEY_TARGET_ACCOUNT_ID)?.takeIf { it.isNotBlank() }
+                val targetMailbox = inputData.getString(KEY_TARGET_MAILBOX)?.takeIf { it.isNotBlank() }
+                val targetUid = inputData.getLong(KEY_TARGET_UID, -1L).takeIf { it >= 0L }
+                val newMessages = if (targetAccountId != null) {
+                    container.mailRepository.checkNewMailForAccount(
+                        accountId = targetAccountId,
+                        budgetMs = 15_000,
+                    )
+                } else {
+                    container.mailRepository.checkNewMail(budgetMs = 15_000)
+                }
                 val elapsedMs = System.currentTimeMillis() - startMs
                 val settings = container.settingsRepository.settings.value
                 Log.i(
                     TAG,
-                    "work=${id} checkNewMail returned ${newMessages.size} message(s) in ${elapsedMs}ms; " +
+                    "work=${id} checkNewMail returned ${newMessages.size} message(s) in ${elapsedMs}ms " +
+                        "(targetAccount=${targetAccountId != null}, mailbox=${targetMailbox ?: "*"}, uid=${targetUid ?: -1}); " +
                         "notificationsEnabled=${settings.notificationsEnabled}, " +
                         "hasPermission=${container.notificationHelper.hasNotificationPermission()}",
                 )
@@ -115,9 +127,21 @@ class SyncWorker(
         private val pendingNewMailQueue = PendingNewMailQueue()
         const val PERIODIC_WORK_NAME = "puremail_periodic_sync"
         const val ONE_TIME_WORK_NAME = "puremail_immediate_sync"
+        const val KEY_TARGET_ACCOUNT_ID = "target_account_id"
+        const val KEY_TARGET_MAILBOX = "target_mailbox"
+        const val KEY_TARGET_UID = "target_uid"
 
-        fun enqueueImmediate(context: Context) {
-            SyncScheduler(context.applicationContext).triggerImmediateSync()
+        fun enqueueImmediate(
+            context: Context,
+            targetAccountId: String? = null,
+            targetMailbox: String? = null,
+            targetUid: Long? = null,
+        ) {
+            SyncScheduler(context.applicationContext).triggerImmediateSync(
+                targetAccountId = targetAccountId,
+                targetMailbox = targetMailbox,
+                targetUid = targetUid,
+            )
         }
     }
 }
@@ -219,12 +243,22 @@ class SyncScheduler(private val context: Context) {
         workManager.cancelUniqueWork(SyncWorker.PERIODIC_WORK_NAME)
     }
 
-    fun triggerImmediateSync() {
+    fun triggerImmediateSync(
+        targetAccountId: String? = null,
+        targetMailbox: String? = null,
+        targetUid: Long? = null,
+    ) {
         val constraints = Constraints.Builder()
             .setRequiredNetworkType(NetworkType.CONNECTED)
             .build()
+        val data = workDataOf(
+            SyncWorker.KEY_TARGET_ACCOUNT_ID to targetAccountId,
+            SyncWorker.KEY_TARGET_MAILBOX to targetMailbox,
+            SyncWorker.KEY_TARGET_UID to (targetUid ?: -1L),
+        )
         val request = OneTimeWorkRequestBuilder<SyncWorker>()
             .setConstraints(constraints)
+            .setInputData(data)
             .setBackoffCriteria(
                 BackoffPolicy.EXPONENTIAL,
                 WorkRequest.MIN_BACKOFF_MILLIS,

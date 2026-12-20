@@ -5,7 +5,12 @@ package relay
 import (
 	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
 	"crypto/tls"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,9 +32,79 @@ type WakeupPayload struct {
 	Timestamp int64  `json:"ts"`
 }
 
+// WakeupAAD binds encrypted wake-up envelopes to the v1 wake-up protocol.
+const WakeupAAD = "puremail-wakeup-v1"
+
+// EncryptedWakeupEnvelope wraps a WakeupPayload encrypted with a per-device
+// AES-256-GCM key so UnifiedPush distributors cannot correlate accounts or devices.
+type EncryptedWakeupEnvelope struct {
+	Version    int    `json:"v"`
+	Nonce      string `json:"n"`
+	Ciphertext string `json:"ct"`
+}
+
+// ValidateWakeupKeyHex validates a 64-character hex-encoded AES-256 key.
+func ValidateWakeupKeyHex(keyHex string) ([]byte, error) {
+	if len(keyHex) != 64 {
+		return nil, errors.New("unifiedpush: wakeup_key must be 64 hex characters (32 bytes)")
+	}
+	key, err := hex.DecodeString(keyHex)
+	if err != nil || len(key) != 32 {
+		return nil, errors.New("unifiedpush: wakeup_key must be valid hex")
+	}
+	return key, nil
+}
+
+// EncryptWakeupPayload encrypts payload with AES-256-GCM using the device's 32-byte hex key.
+func EncryptWakeupPayload(keyHex string, payload WakeupPayload) (EncryptedWakeupEnvelope, error) {
+	key, err := ValidateWakeupKeyHex(keyHex)
+	if err != nil {
+		return EncryptedWakeupEnvelope{}, err
+	}
+	if payload.AccountID == "" {
+		return EncryptedWakeupEnvelope{}, errors.New("unifiedpush: empty account_id")
+	}
+	if payload.Mailbox == "" {
+		payload.Mailbox = "INBOX"
+	}
+	if payload.Timestamp == 0 {
+		payload.Timestamp = time.Now().Unix()
+	}
+	plaintext, err := json.Marshal(payload)
+	if err != nil {
+		return EncryptedWakeupEnvelope{}, fmt.Errorf("unifiedpush: marshal payload: %w", err)
+	}
+	defer clear(plaintext)
+
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return EncryptedWakeupEnvelope{}, fmt.Errorf("unifiedpush: init cipher: %w", err)
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return EncryptedWakeupEnvelope{}, fmt.Errorf("unifiedpush: init gcm: %w", err)
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
+		return EncryptedWakeupEnvelope{}, fmt.Errorf("unifiedpush: generate nonce: %w", err)
+	}
+	sealed := gcm.Seal(nil, nonce, plaintext, []byte(WakeupAAD))
+	return EncryptedWakeupEnvelope{
+		Version:    1,
+		Nonce:      base64.RawURLEncoding.EncodeToString(nonce),
+		Ciphertext: base64.RawURLEncoding.EncodeToString(sealed),
+	}, nil
+}
+
 // PushProvider delivers a content-free WakeupPayload to a registered device endpoint.
 type PushProvider interface {
 	Send(ctx context.Context, endpoint string, payload WakeupPayload) error
+}
+
+// EncryptedPushProvider is an optional interface implemented by providers that can
+// deliver per-device AES-256-GCM encrypted wake-up envelopes.
+type EncryptedPushProvider interface {
+	SendEncrypted(ctx context.Context, endpoint string, env EncryptedWakeupEnvelope) error
 }
 
 // UnifiedPushProvider delivers wake-up payloads via HTTP POST to a UnifiedPush endpoint
@@ -126,7 +201,33 @@ func (p *UnifiedPushProvider) Send(ctx context.Context, endpoint string, payload
 		return fmt.Errorf("unifiedpush: marshal payload: %w", err)
 	}
 	raw := bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})
+	return p.postJSON(ctx, endpoint, raw)
+}
 
+func (p *UnifiedPushProvider) SendEncrypted(ctx context.Context, endpoint string, env EncryptedWakeupEnvelope) error {
+	if endpoint == "" {
+		return errors.New("unifiedpush: empty endpoint")
+	}
+	if env.Version != 1 || env.Nonce == "" || env.Ciphertext == "" {
+		return errors.New("unifiedpush: invalid encrypted envelope")
+	}
+	buf := payloadBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	defer func() {
+		clear(buf.Bytes())
+		buf.Reset()
+		if buf.Cap() <= 4096 {
+			payloadBufPool.Put(buf)
+		}
+	}()
+	if err := json.NewEncoder(buf).Encode(env); err != nil {
+		return fmt.Errorf("unifiedpush: marshal envelope: %w", err)
+	}
+	raw := bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})
+	return p.postJSON(ctx, endpoint, raw)
+}
+
+func (p *UnifiedPushProvider) postJSON(ctx context.Context, endpoint string, raw []byte) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(raw))
 	if err != nil {
 		return fmt.Errorf("unifiedpush: build request: %w", netutil.SanitizeError(err))

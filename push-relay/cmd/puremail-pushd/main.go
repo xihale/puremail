@@ -33,8 +33,9 @@ import (
 type ctxKeyUser struct{}
 
 type registerRequest struct {
-	Endpoint string `json:"endpoint"`
-	Mode     string `json:"mode"`
+	Endpoint  string `json:"endpoint"`
+	Mode      string `json:"mode"`
+	WakeupKey string `json:"wakeup_key,omitempty"`
 }
 
 type unregisterRequest struct {
@@ -434,9 +435,18 @@ func (s *relayServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 		mode = "unified_push"
 	}
 
+	wakeupKey := strings.TrimSpace(strings.ToLower(req.WakeupKey))
+	if wakeupKey != "" {
+		if _, err := relay.ValidateWakeupKeyHex(wakeupKey); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "wakeup_key must be a 64-character hex string"})
+			return
+		}
+	}
+
 	rec := store.DeviceRecord{
 		Endpoint:     endpoint,
 		Mode:         mode,
+		WakeupKey:    wakeupKey,
 		RegisteredAt: time.Now().UTC(),
 	}
 
@@ -786,9 +796,20 @@ func (s *relayServer) dispatchWakeup(ctx context.Context, userID string, payload
 
 	deliver := func(dev store.DeviceRecord) error {
 		redacted := redactEndpointURL(dev.Endpoint)
-		if err := s.provider.Send(ctx, dev.Endpoint, payload); err != nil {
-			log.Printf("wakeup [%s/%s] -> %s failed: %v", userID, accLogID, redacted, netutil.SanitizeError(err))
-			return err
+		var sendErr error
+		if encProvider, ok := s.provider.(relay.EncryptedPushProvider); ok && dev.WakeupKey != "" {
+			env, encErr := relay.EncryptWakeupPayload(dev.WakeupKey, payload)
+			if encErr != nil {
+				sendErr = encErr
+			} else {
+				sendErr = encProvider.SendEncrypted(ctx, dev.Endpoint, env)
+			}
+		} else {
+			sendErr = s.provider.Send(ctx, dev.Endpoint, payload)
+		}
+		if sendErr != nil {
+			log.Printf("wakeup [%s/%s] -> %s failed: %v", userID, accLogID, redacted, netutil.SanitizeError(sendErr))
+			return sendErr
 		}
 		log.Printf("wakeup [%s/%s] -> %s delivered", userID, accLogID, redacted)
 		return nil
