@@ -22,13 +22,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -330,11 +334,17 @@ fun ThreadScreen(
                     containerColor = MaterialTheme.colorScheme.surface,
                     scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 ),
+                windowInsets = if (showBackButton) {
+                    TopAppBarDefaults.windowInsets.union(
+                        WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal),
+                    )
+                } else {
+                    TopAppBarDefaults.windowInsets
+                },
                 scrollBehavior = scrollBehavior,
             )
         },
-        modifier = (if (showBackButton) modifier.horizontalCutoutPadding() else modifier)
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -445,7 +455,7 @@ fun ThreadScreen(
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
                                 .background(toolbarGradient)
-                                .navigationBarsPadding()
+                                .let { if (showBackButton) it.horizontalCutoutPadding() else it }
                                 .padding(top = 24.dp, bottom = OpenMailboxSpacing.md),
                             contentAlignment = Alignment.BottomCenter,
                         ) {
