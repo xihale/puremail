@@ -290,6 +290,13 @@ fun MailboxScreen(
             ?: settings.defaultAccountId?.let { accountById[it] }
             ?: accounts.firstOrNull()
     }
+    val accountSwitcherTargets = remember(accounts, mailboxes, accountAvatars) {
+        buildAccountSwitcherTargets(
+            accounts = accounts,
+            mailboxes = mailboxes,
+            accountAvatars = accountAvatars,
+        )
+    }
     val quickSwitchTargets = remember(accounts, mailboxes, accountAvatars) {
         buildQuickSwitchTargets(
             accounts = accounts,
@@ -394,6 +401,7 @@ fun MailboxScreen(
                         currentScope = uiState.scope,
                         quickSwitchTargets = quickSwitchTargets,
                         quickSwitcherState = quickSwitcherState,
+                        quickSwitchGestureEnabled = uiState.activeSheet == null,
                         haptics = haptics,
                         onOpenDrawer = { coroutineScope.launch { drawerState.open() } },
                         onOpenSearch = {
@@ -401,7 +409,7 @@ fun MailboxScreen(
                             onOpenSearch(mbId)
                         },
                         onOpenFilters = viewModel::openFiltersSheet,
-                        onOpenAccountMenu = onOpenSettings,
+                        onOpenAccountMenu = viewModel::openAccountSwitcherSheet,
                         onSelectScope = viewModel::selectScope,
                         )
                     }
@@ -949,6 +957,18 @@ fun MailboxScreen(
                 onDismiss = viewModel::dismissSheet,
             )
         }
+        MailboxSheet.AccountSwitcher -> {
+            AccountSwitcherSheet(
+                targets = accountSwitcherTargets,
+                accountCount = accounts.size,
+                currentScope = uiState.scope,
+                haptics = haptics,
+                onSelectScope = viewModel::selectScope,
+                onAddAccount = onAddAccount,
+                onOpenSettings = onOpenSettings,
+                onDismiss = viewModel::dismissSheet,
+            )
+        }
         is MailboxSheet.Remind -> {
             val target = sheet.thread
             RemindSheet(
@@ -1076,6 +1096,7 @@ private fun DockedMailboxSearchBar(
     currentScope: ThreadScope,
     quickSwitchTargets: List<QuickSwitchTarget>,
     quickSwitcherState: QuickAccountSwitcherState,
+    quickSwitchGestureEnabled: Boolean,
     haptics: top.xihale.puremail.ui.haptics.PureMailHaptics,
     onOpenDrawer: () -> Unit,
     onOpenSearch: () -> Unit,
@@ -1168,6 +1189,7 @@ private fun DockedMailboxSearchBar(
                     haptics = haptics,
                     onOpenAccountMenu = onOpenAccountMenu,
                     onSelectScope = onSelectScope,
+                    gestureEnabled = quickSwitchGestureEnabled,
                 )
             }
         }
