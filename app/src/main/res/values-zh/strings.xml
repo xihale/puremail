@@ -138,6 +138,7 @@
     <string name="compose_discard_dialog_message">此邮件有尚未保存的更改。</string>
     <string name="compose_save_draft">保存草稿</string>
     <string name="compose_discard">丢弃</string>
+    <string name="compose_keep_editing">继续编辑</string>
     <string name="compose_title_new">写邮件</string>
     <string name="compose_title_reply">回复</string>
     <string name="compose_title_reply_all">全部回复</string>

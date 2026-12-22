@@ -216,4 +216,35 @@ class ComposeViewModelTest {
         assertNotNull(vm.uiState.value.error)
         assertEquals(0, gateway.savedDrafts.size)
     }
+
+    @Test
+    fun `shouldConfirmDiscard is true when opened with sharedAttachments and false for clean empty draft`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val emptyVm = ComposeViewModel(repo, settings)
+        advanceUntilIdle()
+        assertFalse(emptyVm.uiState.value.shouldConfirmDiscard)
+
+        val sharedAttachment = OutgoingAttachment(
+            path = "/tmp/shared-photo.jpg",
+            filename = "shared-photo.jpg",
+            mimeType = "image/jpeg",
+        )
+        val sharedVm = ComposeViewModel(
+            mailRepository = repo,
+            settingsRepository = settings,
+            initialParams = ComposeInitialParams(
+                mode = ComposeMode.NEW,
+                sharedAttachments = listOf(sharedAttachment),
+            ),
+        )
+        assertTrue(sharedVm.uiState.value.shouldConfirmDiscard)
+        advanceUntilIdle()
+        assertFalse(sharedVm.uiState.value.hasUnsavedChanges)
+        assertTrue(sharedVm.uiState.value.shouldConfirmDiscard)
+    }
 }
