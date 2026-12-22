@@ -16,14 +16,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import top.xihale.puremail.core.Address
-import top.xihale.puremail.core.Category
-import top.xihale.puremail.core.EmailSummary
-import top.xihale.puremail.core.NewMessage
 import top.xihale.puremail.core.SendingSignals
 import top.xihale.puremail.core.StreamDeliveryMode
 import top.xihale.puremail.core.StreamNotificationState
-import top.xihale.puremail.data.UserSettings
 import java.util.Calendar
 import java.util.TimeZone
 
@@ -287,6 +282,8 @@ class NotificationPolicyTest {
             )
             assertEquals(reminderId, NotificationHelper.notificationIdForReminder(input))
 
+    }
+    }
     @Test
     fun burstCoalescing_sevenAutomatedArrivalsEmitOneAudibleAndSixSilentUpdates() {
         val settings = sampleSettings()
@@ -422,6 +419,7 @@ class NotificationPolicyTest {
             ),
         )
 
+    }
     @Test
     fun burstCoalescing_resetsAfterCooldownExpires() {
         val settings = sampleSettings()
@@ -739,6 +737,7 @@ class NotificationPolicyTest {
         assertEquals(8, calAfter.get(Calendar.HOUR_OF_DAY))
         assertEquals(30, calAfter.get(Calendar.MINUTE))
 
+    }
     @Test
     fun resolveDeliveryMode_followsStrictPrecedenceAndDefaultsToBurstCoalesced() {
         val msg = NewMessage(

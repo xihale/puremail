@@ -170,7 +170,6 @@ class NotificationActionReceiver : BroadcastReceiver() {
         internal const val KEY_SENDER_NAME = "sender_name"
         internal const val KEY_SUBJECT = "subject"
         internal const val KEY_REPLY_TEXT = "reply_text"
-        internal const val KEY_STREAM_KEY = "stream_key"
         internal const val KEY_EMAIL_IDS = "email_ids"
 
         internal fun buildStreamWorkData(
@@ -269,7 +268,10 @@ class NotificationActionWorker(
                 container.notificationHelper.cancelNotification(notificationId)
                 Result.success()
             }.getOrElse { err ->
-                Log.w(TAG, "NotificationActionWorker failed for stream action=$action (attempt=$runAttemptCount)", err)
+                Log.w("NotificationAction", "NotificationActionWorker failed for stream action=$action (attempt=$runAttemptCount)", err)
+                if (runAttemptCount < 3) Result.retry() else Result.failure()
+            }
+        }
         if (action == NotificationActionReceiver.ACTION_DIGEST_STREAM ||
             action == NotificationActionReceiver.ACTION_MARK_STREAM_READ
         ) {

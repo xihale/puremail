@@ -533,7 +533,7 @@ fun PureMailRouteContent(
                             mailboxId = route.mailboxId,
                             windowStart = route.windowStart,
                             windowEnd = route.windowEnd,
-                            threadCount = 0,
+                            totalCount = 0,
                             unreadCount = 0,
                             summaryRollup = "",
                             threads = emptyList(),

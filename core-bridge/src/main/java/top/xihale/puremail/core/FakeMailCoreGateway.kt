@@ -32,6 +32,7 @@ class FakeMailCoreGateway(
     fun setActiveBursts(bursts: List<BurstStreamSummary>) {
         customBursts.clear()
         customBursts += bursts
+    }
 
     private val emailListIds = mutableMapOf<String, String>()
 
@@ -492,6 +493,7 @@ class FakeMailCoreGateway(
                 )
             }
             .sortedByDescending { it.latestReceivedAt }
+    }
 
     override suspend fun listInboxItems(
         scope: ThreadScope,

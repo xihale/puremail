@@ -240,6 +240,7 @@ data class BurstBundleConfig(
 
 sealed interface InboxListItem {
     val itemKey: String
+    val listKey: String get() = itemKey
     val memberThreads: List<ThreadSummary>
 
     data class SingleThread(
@@ -264,6 +265,7 @@ sealed interface InboxListItem {
     ) : InboxListItem {
         override val itemKey: String get() = bundleId
         override val memberThreads: List<ThreadSummary> get() = threads
+        val threadCount: Int get() = totalCount
     }
 }
 

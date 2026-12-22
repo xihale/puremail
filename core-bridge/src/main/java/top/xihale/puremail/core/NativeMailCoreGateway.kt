@@ -195,6 +195,7 @@ class NativeMailCoreGateway private constructor(
             windowMinutes = windowMinutes?.coerceAtLeast(0)?.toUInt(),
             minThreads = minThreads?.coerceAtLeast(0)?.toUInt(),
         ).map { it.toDomain() }
+    }
 
     override suspend fun listInboxItems(
         scope: ThreadScope,

@@ -195,7 +195,6 @@ class MailboxViewModel(
             scope = initialScope,
             filter = initialFilter,
             category = initialCategory,
-            burstConfig = initialBurstConfig,
         )
         if (cachedInitial != null) {
             val flattened = flattenDisplayItems(cachedInitial.items)
@@ -285,7 +284,6 @@ class MailboxViewModel(
             scope = scope,
             filter = currentThreadFilter(),
             category = nextCategory,
-            burstConfig = currentBurstConfig(),
         )
         val cachedThreads = cached?.let { flattenDisplayItems(it.items) }
         _uiState.update {
@@ -827,7 +825,7 @@ class MailboxViewModel(
             .filterValues { it == StreamDeliveryCadence.INSTANT }
             .keys
             .toList()
-        return MailRepository.defaultBurstBundleConfig(
+        return BurstBundleConfig(
             unbundledBundleIds = currentSettings.unbundledBundleIds.toList(),
             instantStreamKeys = instantKeys,
         )

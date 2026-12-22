@@ -111,7 +111,8 @@ class FakeMailCoreGatewayTest {
         for (i in 0 until 7) {
             gateway.seedEmail(
                 mailboxId = inbox.id,
-                email = Email(
+                category = Category.UPDATES,
+                email = EmailSummary(
                     id = "burst-$i",
                     accountId = inbox.accountId,
                     threadId = "t-burst-$i",
@@ -119,14 +120,14 @@ class FakeMailCoreGatewayTest {
                     from = listOf(Address("Build Bot", "noreply@ci.example.org")),
                     receivedAt = baseTime + i * 60_000.0,
                     preview = "Job #$i completed in 42s",
-                    category = Category.UPDATES,
                 ),
             )
         }
         // Starred thread in the same stream must bypass bundling.
         gateway.seedEmail(
             mailboxId = inbox.id,
-            email = Email(
+            category = Category.UPDATES,
+            email = EmailSummary(
                 id = "burst-starred",
                 accountId = inbox.accountId,
                 threadId = "t-burst-starred",
@@ -134,7 +135,6 @@ class FakeMailCoreGatewayTest {
                 from = listOf(Address("Build Bot", "noreply@ci.example.org")),
                 receivedAt = baseTime + 7 * 60_000.0,
                 preview = "Important release build",
-                category = Category.UPDATES,
                 isFlagged = true,
             ),
         )
@@ -142,7 +142,7 @@ class FakeMailCoreGatewayTest {
         val page = gateway.listInboxItems(
             scope = ThreadScope.Mailbox(inbox.id),
             category = Category.UPDATES,
-            burstConfig = BurstBundleConfig(enabled = true),
+            config = BurstBundleConfig(),
         )
         assertEquals(8, page.rawThreadCount)
         assertEquals(2, page.items.size)
@@ -154,8 +154,7 @@ class FakeMailCoreGatewayTest {
         val unbundled = gateway.listInboxItems(
             scope = ThreadScope.Mailbox(inbox.id),
             category = Category.UPDATES,
-            burstConfig = BurstBundleConfig(
-                enabled = true,
+            config = BurstBundleConfig(
                 unbundledBundleIds = listOf(bundle.bundleId),
             ),
         )

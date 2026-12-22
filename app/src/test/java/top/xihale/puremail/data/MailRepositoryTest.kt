@@ -401,6 +401,7 @@ class MailRepositoryTest {
         repo.markThreadUnreadWithUndo("1", targetThread.threadId)
 
         assertTrue("Expected no handled callbacks, got $handledBatches", handledBatches.isEmpty())
+    }
 
     @Test
     fun `setThreadsKeywordsWithUndo only rolls back exact changed emails`() = runTest {

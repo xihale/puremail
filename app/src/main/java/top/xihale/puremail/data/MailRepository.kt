@@ -514,6 +514,8 @@ class MailRepository(
             mailboxId = mailboxId,
             windowMinutes = windowMinutes,
             minThreads = minThreads,
+        )
+    }
 
     suspend fun listInboxItems(
         scope: ThreadScope,
@@ -521,9 +523,9 @@ class MailRepository(
         category: Category? = null,
         cursor: String? = null,
         limit: Int = 50,
-        config: BurstBundleConfig = defaultBurstBundleConfig(),
+        burstConfig: BurstBundleConfig = defaultBurstBundleConfig(),
     ): InboxListPage = withContext(ioDispatcher) {
-        val page = gateway.listInboxItems(scope, filter, category, cursor, limit, config)
+        val page = gateway.listInboxItems(scope, filter, category, cursor, limit, burstConfig)
         if (cursor == null && limit >= 20) {
             memoryCache.putInboxListPage(ThreadPageCacheKey(scope, filter, category), page)
         }

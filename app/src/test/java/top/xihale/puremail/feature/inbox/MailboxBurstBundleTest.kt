@@ -16,7 +16,7 @@ import org.junit.Test
 import top.xihale.puremail.core.AccountConfig
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Category
-import top.xihale.puremail.core.Email
+import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.MailboxRole
@@ -65,7 +65,8 @@ class MailboxBurstBundleTest {
         for (i in 0 until count) {
             gateway.seedEmail(
                 mailboxId = inbox.id,
-                email = Email(
+                category = Category.UPDATES,
+                email = EmailSummary(
                     id = "ci-$i",
                     accountId = inbox.accountId,
                     threadId = "t-ci-$i",
@@ -73,7 +74,6 @@ class MailboxBurstBundleTest {
                     from = listOf(Address("Build System", "noreply@builds.example.org")),
                     receivedAt = baseTime + i * 60_000.0,
                     preview = "Workflow #$i succeeded",
-                    category = Category.UPDATES,
                 ),
             )
         }
