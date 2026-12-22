@@ -29,7 +29,7 @@ import top.xihale.puremail.util.VerificationCodeExtractor
 import java.util.Calendar
 
 /**
- * Manages Android notification channels and rich new-mail / reminder notifications
+ * Manages Android notification channels and rich new-mail notifications
  * with per-account InboxStyle grouping, direct inline Reply (RemoteInput),
  * Mark Read & Archive quick actions, lock-screen privacy redaction, and quiet hours.
  */
@@ -57,15 +57,6 @@ class NotificationHelper(private val context: Context) {
         ).apply {
             description = appContext.getString(R.string.channel_push_service_description)
             setShowBadge(false)
-        }
-
-        val remindersChannel = NotificationChannel(
-            CHANNEL_REMINDERS,
-            appContext.getString(R.string.channel_reminders_name),
-            NotificationManager.IMPORTANCE_HIGH,
-        ).apply {
-            description = appContext.getString(R.string.channel_reminders_description)
-            setShowBadge(true)
         }
 
         val otpLiveUpdatesChannel = NotificationChannel(
@@ -96,15 +87,6 @@ class NotificationHelper(private val context: Context) {
             description = appContext.getString(R.string.channel_schedule_live_updates_description)
             lockscreenVisibility = Notification.VISIBILITY_PRIVATE
             setShowBadge(true)
-        }
-
-        val progressLiveUpdatesChannel = NotificationChannel(
-            CHANNEL_PROGRESS_LIVE_UPDATES,
-            appContext.getString(R.string.channel_progress_live_updates_name),
-            NotificationManager.IMPORTANCE_DEFAULT,
-        ).apply {
-            description = appContext.getString(R.string.channel_progress_live_updates_description)
-            setShowBadge(false)
         }
 
         val digestChannel = NotificationChannel(
@@ -165,11 +147,9 @@ class NotificationHelper(private val context: Context) {
                 updatesChannel,
                 promotionsChannel,
                 pushServiceChannel,
-                remindersChannel,
                 otpLiveUpdatesChannel,
                 pickupLiveUpdatesChannel,
                 scheduleLiveUpdatesChannel,
-                progressLiveUpdatesChannel,
                 digestChannel,
             ),
         )
@@ -963,72 +943,6 @@ class NotificationHelper(private val context: Context) {
             .build()
     }
 
-    fun notifyReminder(
-        threadId: String,
-        mailboxId: String,
-        subject: String,
-        sender: String,
-        settings: UserSettings = UserSettings(),
-    ) {
-        if (!hasNotificationPermission()) return
-        ensureChannels()
-
-        val promoteReminder = LiveUpdatePolicy.shouldPromoteReminder(
-            settings = settings,
-            sdkInt = Build.VERSION.SDK_INT,
-        )
-        val notificationId = if (promoteReminder) {
-            REMINDER_LIVE_UPDATE_NOTIFICATION_ID
-        } else {
-            notificationIdForReminder(threadId)
-        }
-        val openIntent = Intent(appContext, MainActivity::class.java).apply {
-            action = ACTION_OPEN_THREAD
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_THREAD_ID, threadId)
-            putExtra(EXTRA_MAILBOX_ID, mailboxId)
-        }
-        val openPending = PendingIntent.getActivity(
-            appContext,
-            NotificationPolicy.pendingIntentRequestCode(notificationId, NotificationPolicy.ACTION_SLOT_OPEN),
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
-        val resolvedSubject = subject.ifBlank { appContext.getString(R.string.no_subject) }
-        val builder = NotificationCompat.Builder(appContext, CHANNEL_REMINDERS)
-            .setSmallIcon(R.drawable.ic_stat_puremail)
-            .setContentTitle(appContext.getString(R.string.notif_reminder_title, sender))
-            .setContentText(resolvedSubject)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(resolvedSubject))
-            .setCategory(NotificationCompat.CATEGORY_REMINDER)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setNumber(1)
-            .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
-            .setAutoCancel(true)
-            .setContentIntent(openPending)
-
-        if (promoteReminder) {
-            builder
-                .setOngoing(true)
-                .setRequestPromotedOngoing(true)
-                .setShortCriticalText(appContext.getString(R.string.notif_reminder_chip))
-                .setTimeoutAfter(LiveUpdatePolicy.DEFAULT_REMINDER_TIMEOUT_MS)
-                .setGroupSummary(false)
-        }
-
-        val notification = builder.build()
-        applyLauncherBadgeCount(notification, 1)
-        if (promoteReminder && Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
-            Log.d(
-                TAG,
-                "Live Update (reminder) promotion: promotable=${notification.hasPromotableCharacteristics()}, " +
-                    "canPostPromoted=${canPostPromotedNotifications(appContext)}",
-            )
-        }
-        notificationManager.notify(notificationId, notification)
-    }
-
     /**
      * Applies Xiaomi MIUI / HyperOS launcher badge count when `extraNotification.setMessageCount`
      * is available on the platform [Notification] instance. Safe no-op on other OEMs.
@@ -1041,68 +955,6 @@ class NotificationHelper(private val context: Context) {
             val method = extraNotification.javaClass.getDeclaredMethod("setMessageCount", Int::class.javaPrimitiveType)
             method.invoke(extraNotification, normalized)
         }
-    }
-
-    /**
-     * Posts or updates a progress-centric Live Update notification (e.g. attachment download
-     * or background mail send queue) using Android 16+ [NotificationCompat.ProgressStyle].
-     */
-    fun postProgressLiveUpdate(
-        title: String,
-        text: String,
-        progress: Int,
-        max: Int,
-        shortText: String? = null,
-    ) {
-        if (!hasNotificationPermission()) return
-        ensureChannels()
-
-        val safeMax = max.coerceAtLeast(1)
-        val safeProgress = progress.coerceIn(0, safeMax)
-        val openIntent = Intent(appContext, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
-        val openPending = PendingIntent.getActivity(
-            appContext,
-            NotificationPolicy.pendingIntentRequestCode(
-                PROGRESS_LIVE_UPDATE_NOTIFICATION_ID,
-                NotificationPolicy.ACTION_SLOT_OPEN,
-            ),
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-
-        val progressStyle = NotificationCompat.ProgressStyle()
-            .setProgress(safeProgress)
-            .setProgressSegments(listOf(NotificationCompat.ProgressStyle.Segment(safeMax)))
-            .setStyledByProgress(true)
-
-        val builder = NotificationCompat.Builder(appContext, CHANNEL_PROGRESS_LIVE_UPDATES)
-            .setSmallIcon(R.drawable.ic_stat_puremail)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setStyle(progressStyle)
-            .setCategory(NotificationCompat.CATEGORY_PROGRESS)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setRequestPromotedOngoing(true)
-            .setGroupSummary(false)
-            .setContentIntent(openPending)
-
-        if (!shortText.isNullOrBlank()) {
-            builder.setShortCriticalText(LiveUpdatePolicy.formatShortCriticalText(shortText))
-        }
-
-        val notification = builder.build()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
-            Log.d(
-                TAG,
-                "Live Update (progress) promotion: promotable=${notification.hasPromotableCharacteristics()}, " +
-                    "canPostPromoted=${canPostPromotedNotifications(appContext)}",
-            )
-        }
-        notificationManager.notify(PROGRESS_LIVE_UPDATE_NOTIFICATION_ID, notification)
     }
 
     fun notifyInlineReplyFailed(
@@ -1149,10 +1001,6 @@ class NotificationHelper(private val context: Context) {
             .build()
 
         notificationManager.notify(notificationId, notification)
-    }
-
-    fun cancelProgressLiveUpdate() {
-        notificationManager.cancel(PROGRESS_LIVE_UPDATE_NOTIFICATION_ID)
     }
 
     fun cancelNotification(notificationId: Int) {
@@ -1229,11 +1077,9 @@ class NotificationHelper(private val context: Context) {
             Category.UPDATES -> CHANNEL_NEW_MAIL_UPDATES
             Category.PROMOTIONS -> CHANNEL_NEW_MAIL_PROMOTIONS
         }
-        const val CHANNEL_REMINDERS = "reminders"
         const val CHANNEL_OTP_LIVE_UPDATES = "otp-live-updates"
         const val CHANNEL_PICKUP_LIVE_UPDATES = "pickup-live-updates"
         const val CHANNEL_SCHEDULE_LIVE_UPDATES = "schedule-live-updates"
-        const val CHANNEL_PROGRESS_LIVE_UPDATES = "progress-live-updates"
         const val CHANNEL_DIGEST = "digest"
 
         const val GROUP_NEW_MAIL = "top.xihale.puremail.NEW_MAIL"
