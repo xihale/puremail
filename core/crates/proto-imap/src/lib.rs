@@ -672,7 +672,7 @@ impl ImapConnection {
         .await?;
         if names.is_empty() {
             self.poisoned = true;
-            return Err(Error::Network("connection lost".into()));
+            return Err(Error::Network("LIST returned no mailboxes".into()));
         }
         let listed: Vec<_> = names
             .iter()
@@ -725,6 +725,10 @@ impl ImapConnection {
             selected,
         )
         .await?;
+        if mailbox.uid_validity.is_none() {
+            // Some servers (e.g. Tencent Exmail) omit UIDVALIDITY in STATUS for empty/special folders.
+            return self.select(remote_name).await;
+        }
         Ok(MailboxStatus {
             messages: mailbox.exists,
             unseen: mailbox.unseen.unwrap_or_default(),
@@ -1146,10 +1150,15 @@ impl ImapConnection {
     }
 }
 
-fn complete(mailbox: async_imap::types::Mailbox) -> Result<async_imap::types::Mailbox> {
+fn complete(
+    mailbox: async_imap::types::Mailbox,
+    context: &str,
+) -> Result<async_imap::types::Mailbox> {
     match mailbox.uid_validity {
         Some(_) => Ok(mailbox),
-        None => Err(Error::Network("connection lost".into())),
+        None => Err(Error::Network(format!(
+            "missing UIDVALIDITY in {context}"
+        ))),
     }
 }
 
@@ -1167,7 +1176,7 @@ where
     } else {
         timed_on(poisoned, NETWORK_TIMEOUT, session.select(remote_name)).await?
     };
-    complete(mailbox).inspect_err(|_| *poisoned = true)
+    complete(mailbox, &format!("SELECT {remote_name}")).inspect_err(|_| *poisoned = true)
 }
 
 async fn status_complete<T>(
@@ -1183,8 +1192,7 @@ where
     if selected {
         timed_on(poisoned, NOOP_TIMEOUT, session.noop()).await?;
     }
-    let mailbox = timed_on(poisoned, NETWORK_TIMEOUT, session.status(remote_name, items)).await?;
-    complete(mailbox).inspect_err(|_| *poisoned = true)
+    timed_on(poisoned, NETWORK_TIMEOUT, session.status(remote_name, items)).await
 }
 
 async fn search_complete<T>(

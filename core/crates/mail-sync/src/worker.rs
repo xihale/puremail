@@ -167,6 +167,17 @@ impl Worker {
             }
             Command::LoadOlder { mailbox_id } => {
                 if let Ok(previous) = self.store.mailbox_sync_state(mailbox_id) {
+                    let already_exhausted = previous.synced_at.is_some()
+                        && match (
+                            self.store.mailbox(mailbox_id),
+                            self.store.local_uid_count(mailbox_id),
+                        ) {
+                            (Ok(mailbox), Ok(local_count)) => local_count >= mailbox.total_count,
+                            _ => false,
+                        };
+                    if already_exhausted {
+                        return;
+                    }
                     let mut next = previous.clone();
                     let start = next
                         .sync_since
