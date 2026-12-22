@@ -3,7 +3,8 @@ mod proxy;
 mod stream;
 
 pub use category::{
-    CLASSIFIER_VERSION, Category, SendingSignals, classify, is_burst_bypass_subject,
+    BypassSignals, CLASSIFIER_VERSION, Category, SendingSignals, classify, detect_bypass_signals,
+    is_burst_bypass_subject,
 };
 pub use proxy::{HttpProxy, http_proxy_for, http_proxy_url_for, set_http_proxy};
 pub use stream::{
@@ -286,6 +287,7 @@ pub struct EmailSummary {
     pub original_sender: Option<String>,
     pub list_id: Option<String>,
     pub stream_key: Option<String>,
+    pub bypass_signals: BypassSignals,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -312,6 +314,7 @@ pub struct ThreadSummary {
     pub category: Category,
     pub remind_at: Option<i64>,
     pub reminded: bool,
+    pub bypass_signals: BypassSignals,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -339,6 +342,7 @@ pub struct NewMessage {
     pub category: Category,
     pub list_id: Option<String>,
     pub stream_key: Option<String>,
+    pub bypass_signals: BypassSignals,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -448,12 +452,12 @@ pub struct ParsedHeaders {
     pub reply_to: Vec<Address>,
     pub date: Option<i64>,
     pub has_attachment: bool,
+    pub has_calendar: bool,
     pub preview: Option<String>,
     pub signals: SendingSignals,
     pub original_sender: Option<String>,
     pub list_id: Option<String>,
     pub mailing_list: Option<String>,
-    pub has_calendar: bool,
 }
 
 impl ParsedHeaders {

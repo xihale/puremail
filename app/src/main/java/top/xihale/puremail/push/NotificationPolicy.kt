@@ -1,6 +1,7 @@
 package top.xihale.puremail.push
 
 import top.xihale.puremail.core.BurstStreamSummary
+import top.xihale.puremail.core.BypassSignals
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.NewMessage
 import top.xihale.puremail.data.UserSettings
@@ -60,9 +61,11 @@ object NotificationPolicy {
         accountId: String,
         category: Category,
         settings: UserSettings,
+        bypassSignals: BypassSignals = BypassSignals(),
     ): Boolean {
         if (!settings.notificationsEnabled) return false
         if (accountId in settings.silencedAccountIds) return false
+        if (bypassSignals.any()) return true
         return category in settings.notificationCategories
     }
 

@@ -1,13 +1,13 @@
 use std::collections::{HashMap, HashSet};
 
 use mail_model::{
-    Category, EmailSummary, Result, ThreadAttachmentPreview, ThreadFilter, ThreadPage, ThreadScope,
-    ThreadSummary,
+    BypassSignals, Category, EmailSummary, Result, ThreadAttachmentPreview, ThreadFilter,
+    ThreadPage, ThreadScope, ThreadSummary,
 };
 use rusqlite::{ToSql, Transaction, params, params_from_iter};
 use serde::Deserialize;
 
-use crate::categories::THREAD_CATEGORY;
+use crate::categories::{THREAD_BYPASS_SIGNALS, THREAD_CATEGORY};
 use crate::{SCOPED_EMAIL_COLUMNS, StorageResult, Store, email_from_row};
 
 const NO_MAILBOX: i64 = -1;
@@ -47,13 +47,14 @@ pub(crate) fn refresh_threads(transaction: &Transaction, thread_ids: &HashSet<i6
         .prepare_cached(&format!(
             "INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, latest_email_id,
                last_received_at, message_count, unread_count, is_flagged, has_attachment, category,
-               remind_at, reminded)
+               remind_at, reminded, bypass_signals)
              SELECT em.mailbox_id, e.thread_id, e.account_id, COALESCE(m.role = 'inbox', 0), e.id,
                max(MAX(e.received_at), COALESCE((SELECT MAX(r.remind_at) FROM {REMINDERS} AND r.surfaced_at IS NOT NULL), 0)),
                COUNT(*), SUM(1 - em.is_seen), SUM(em.is_flagged) > 0, SUM(e.has_attachment) > 0,
                {THREAD_CATEGORY},
                (SELECT MIN(r.remind_at) FROM {REMINDERS} AND r.surfaced_at IS NULL),
-               EXISTS (SELECT 1 FROM {REMINDERS} AND r.surfaced_at IS NOT NULL AND rm.is_seen = 0)
+               EXISTS (SELECT 1 FROM {REMINDERS} AND r.surfaced_at IS NOT NULL AND rm.is_seen = 0),
+               {THREAD_BYPASS_SIGNALS}
              FROM email e
              JOIN email_mailbox em ON em.email_id = e.id
              JOIN mailbox m ON m.id = em.mailbox_id
@@ -69,7 +70,8 @@ pub(crate) fn refresh_threads(transaction: &Transaction, thread_ids: &HashSet<i6
                has_attachment = excluded.has_attachment,
                category = excluded.category,
                remind_at = excluded.remind_at,
-               reminded = excluded.reminded"
+               reminded = excluded.reminded,
+               bypass_signals = excluded.bypass_signals"
         ))
         .storage()?;
     let mut remove_empty = transaction
@@ -188,7 +190,7 @@ impl Store {
         let filter_sql = filter_sql(filter, &mut values);
         let sql = format!(
             "SELECT mt.rowid, mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
-               mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded, {SCOPED_EMAIL_COLUMNS}
+               mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded, mt.bypass_signals, {SCOPED_EMAIL_COLUMNS}
              FROM mailbox_thread mt
              JOIN email e ON e.id = mt.latest_email_id
              LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
@@ -209,7 +211,7 @@ impl Store {
                     let row_id: i64 = row.get(0)?;
                     let last_received_at: i64 = row.get(7)?;
                     *last_position = Some((last_received_at, row_id));
-                    let latest = email_from_row(row, 11)?;
+                    let latest = email_from_row(row, 12)?;
                     Ok(ThreadSummary {
                         thread_id: row.get(1)?,
                         mailbox_id: row.get(2)?,
@@ -223,6 +225,7 @@ impl Store {
                         category: Category::from_code(row.get(8)?),
                         remind_at: row.get(9)?,
                         reminded: row.get(10)?,
+                        bypass_signals: BypassSignals::from_bits(row.get(11)?),
                         latest,
                     })
                 })

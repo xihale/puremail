@@ -144,7 +144,12 @@ class NotificationHelper(private val context: Context) {
         ensureChannels()
 
         val eligible = messages.filter { msg ->
-            NotificationPolicy.shouldNotifyAccount(msg.email.accountId, msg.category, settings)
+            NotificationPolicy.shouldNotifyAccount(
+                accountId = msg.email.accountId,
+                category = msg.category,
+                settings = settings,
+                bypassSignals = msg.bypassSignals,
+            )
         }
         if (eligible.isEmpty()) {
             Log.i(

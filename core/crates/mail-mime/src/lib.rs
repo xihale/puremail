@@ -38,9 +38,10 @@ pub fn parse_summary(header: &[u8], partial_text: &[u8]) -> ParsedHeaders {
         && message
             .attachments()
             .any(|part| is_user_attachment(&part, &empty_cids));
-    let has_calendar = message
-        .parts()
-        .any(|part| part.is_content_type("text", "calendar"))
+    let has_calendar = (!partial_text.is_empty() && calendar(&message).is_some())
+        || message
+            .parts()
+            .any(|part| part.is_content_type("text", "calendar"))
         || message
             .headers()
             .value("Content-Type")

@@ -436,3 +436,89 @@ fn codes_round_trip() {
         assert_eq!(Category::from_code(category.code()), category);
     }
 }
+
+#[test]
+fn bypass_signals_bits_round_trip_and_any() {
+    assert!(!BypassSignals::default().any());
+    assert_eq!(BypassSignals::default().bits(), 0);
+    assert_eq!(
+        BypassSignals {
+            otp_code: true,
+            ..Default::default()
+        }
+        .bits(),
+        1 << 0
+    );
+    assert_eq!(
+        BypassSignals {
+            security_alert: true,
+            ..Default::default()
+        }
+        .bits(),
+        1 << 1
+    );
+    assert_eq!(
+        BypassSignals {
+            has_calendar: true,
+            ..Default::default()
+        }
+        .bits(),
+        1 << 2
+    );
+    assert_eq!(
+        BypassSignals {
+            human_correspondent: true,
+            ..Default::default()
+        }
+        .bits(),
+        1 << 3
+    );
+    assert_eq!(
+        BypassSignals {
+            user_replied_or_starred: true,
+            ..Default::default()
+        }
+        .bits(),
+        1 << 4
+    );
+    for bits in 0..32 {
+        let decoded = BypassSignals::from_bits(bits);
+        assert_eq!(decoded.bits(), bits);
+        assert_eq!(decoded.any(), bits != 0);
+    }
+}
+
+#[test]
+fn detect_bypass_signals_separates_otp_and_security_alerts_and_ignores_quotes() {
+    let otp = detect_bypass_signals(Some("482910 is your verification code"));
+    assert!(otp.otp_code);
+    assert!(!otp.security_alert);
+
+    let numeric_code = detect_bypass_signals(Some("Your PIN is 739104"));
+    assert!(numeric_code.otp_code);
+    assert!(!numeric_code.security_alert);
+
+    let alert = detect_bypass_signals(Some("Security alert: new login from another device"));
+    assert!(!alert.otp_code);
+    assert!(alert.security_alert);
+
+    let combined = detect_bypass_signals(Some("Security alert: verify your login code"));
+    assert!(combined.otp_code);
+    assert!(combined.security_alert);
+
+    let routine = detect_bypass_signals(Some("Your weekly digest is here"));
+    assert!(!routine.any());
+
+    for quoted in [
+        "Re: 482910 is your verification code",
+        "Fwd: Security alert: new login from another device",
+        "Fw: Verify your email",
+        "RE: Unusual activity detected",
+    ] {
+        let signals = detect_bypass_signals(Some(quoted));
+        assert!(
+            !signals.otp_code && !signals.security_alert,
+            "expected quoted subject to be ignored: {quoted}"
+        );
+    }
+}
