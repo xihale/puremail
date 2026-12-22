@@ -36,3 +36,15 @@ jobs:
 
       - name: Run tests
         run: cargo test --workspace --locked
+
+  push-relay-docker:
+    name: Push Relay Docker Build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build push-relay image
+        run: docker build -t puremail-push-relay:ci ./push-relay
