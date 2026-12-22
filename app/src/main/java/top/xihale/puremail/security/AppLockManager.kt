@@ -86,13 +86,5 @@ class AppLockManager(
                 BiometricManager.Authenticators.DEVICE_CREDENTIAL
 
         val TIMEOUT_OPTIONS_SECONDS = listOf(0, 60, 300, 900)
-
-        fun timeoutLabel(seconds: Int): String = when (seconds) {
-            0 -> "Immediately"
-            60 -> "After 1 minute"
-            300 -> "After 5 minutes"
-            900 -> "After 15 minutes"
-            else -> "After ${seconds}s"
-        }
     }
 }

@@ -3,7 +3,6 @@ package top.xihale.puremail.ui.components
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,7 +11,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -30,12 +28,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -54,7 +50,6 @@ import kotlinx.coroutines.launch
 /**
  * Shared Things 3 × PureMail tactile paper-on-tray design primitives aligned with `DESIGN.md`.
  */
-val StationeryDeckShape: Shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
 val StationeryFeaturedTileShape: Shape = RoundedCornerShape(24.dp)
 val StationeryTileShape: Shape = RoundedCornerShape(20.dp)
 val StationeryInputShape: Shape = RoundedCornerShape(16.dp)
@@ -209,10 +204,6 @@ fun thingsDialogContainerColor(): Color =
 fun editorialHairlineColor(subtle: Boolean = false): Color =
     MaterialTheme.colorScheme.onSurface.copy(alpha = if (subtle) 0.06f else 0.10f)
 
-@Composable
-fun editorialHairlineBorder(subtle: Boolean = false): BorderStroke =
-    BorderStroke(width = 0.5.dp, color = editorialHairlineColor(subtle = subtle))
-
 /**
  * Subtle `0.5.dp` hairline separator. Prefer vertical spacing or tonal container grouping
  * (`SectionCard` / `surfaceContainer`) first; reserve hairlines for dense key-value rows
@@ -318,57 +309,4 @@ fun EmailProvider.iconRes(): Int = when (this) {
     EmailProvider.FASTMAIL -> R.drawable.ic_provider_fastmail
     EmailProvider.ICLOUD -> R.drawable.ic_provider_icloud
     EmailProvider.CUSTOM -> R.drawable.ic_provider_custom_imap
-}
-
-/**
- * Maps an account's IMAP host or email address to its bespoke monochrome provider vector drawable.
- */
-@DrawableRes
-fun providerIconResForHostOrEmail(host: String?, email: String?): Int {
-    val h = host.orEmpty().lowercase()
-    val e = email.orEmpty().lowercase()
-    return when {
-        h.contains("gmail") || h.contains("google") || e.endsWith("@gmail.com") || e.endsWith("@googlemail.com") ->
-            R.drawable.ic_provider_google
-        h.contains("qq.com") || e.endsWith("@qq.com") || e.endsWith("@foxmail.com") ->
-            R.drawable.ic_provider_qq
-        h.contains("163.com") || h.contains("126.com") || h.contains("yeah.net") ||
-            e.endsWith("@163.com") || e.endsWith("@126.com") || e.endsWith("@yeah.net") ->
-            R.drawable.ic_provider_163
-        h.contains("outlook") || h.contains("office365") || h.contains("live.com") || h.contains("hotmail") ||
-            e.endsWith("@outlook.com") || e.endsWith("@hotmail.com") || e.endsWith("@live.com") ->
-            R.drawable.ic_provider_microsoft
-        h.contains("fastmail") || e.endsWith("@fastmail.com") || e.endsWith("@fastmail.fm") ->
-            R.drawable.ic_provider_fastmail
-        h.contains("icloud") || h.contains("me.com") || h.contains("mail.me.com") ||
-            e.endsWith("@icloud.com") || e.endsWith("@me.com") || e.endsWith("@mac.com") ->
-            R.drawable.ic_provider_icloud
-        else -> R.drawable.ic_provider_custom_imap
-    }
-}
-
-@Composable
-fun ProviderEmblemBadge(
-    @DrawableRes iconRes: Int,
-    modifier: Modifier = Modifier,
-    size: Dp = 40.dp,
-    iconSize: Dp = 20.dp,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    contentColor: Color = MaterialTheme.colorScheme.onSurface,
-    shape: Shape = StationeryIconBadgeShape,
-) {
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(shape)
-            .background(containerColor),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            painter = painterResource(iconRes),
-            contentDescription = null,
-            tint = contentColor,
-            modifier = Modifier.size(iconSize),
-        )
-    }
 }
