@@ -54,6 +54,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -84,6 +85,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -104,7 +106,6 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AdaptiveCenteredBox
 import top.xihale.puremail.ui.components.AdaptiveReaderMaxWidth
 import top.xihale.puremail.ui.components.AccountAvatar
-import top.xihale.puremail.ui.components.ConfirmDialog
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
@@ -256,19 +257,85 @@ fun ComposeScreen(
     }
 
     if (showDiscardDialog) {
-        ConfirmDialog(
-            title = stringResource(R.string.compose_discard_dialog_title),
-            message = stringResource(R.string.compose_discard_dialog_message),
-            confirmLabel = stringResource(R.string.compose_save_draft),
-            dismissLabel = stringResource(R.string.compose_discard),
-            icon = Icons.Rounded.BookmarkBorder,
-            onConfirm = {
-                showDiscardDialog = false
-                viewModel.saveDraft()
+        AlertDialog(
+            onDismissRequest = { showDiscardDialog = false },
+            shape = MaterialTheme.shapes.extraLarge,
+            containerColor = thingsDialogContainerColor(),
+            icon = {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.BookmarkBorder,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
             },
-            onDismiss = {
-                showDiscardDialog = false
-                onNavigateBack()
+            title = {
+                Text(
+                    text = stringResource(R.string.compose_discard_dialog_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.compose_discard_dialog_message),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Button(
+                        onClick = {
+                            showDiscardDialog = false
+                            viewModel.saveDraft()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(vertical = 12.dp),
+                    ) {
+                        Text(text = stringResource(R.string.compose_save_draft))
+                    }
+                    FilledTonalButton(
+                        onClick = { showDiscardDialog = false },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        ),
+                        contentPadding = PaddingValues(vertical = 12.dp),
+                    ) {
+                        Text(text = stringResource(R.string.compose_keep_editing))
+                    }
+                    TextButton(
+                        onClick = {
+                            showDiscardDialog = false
+                            onNavigateBack()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = CircleShape,
+                        colors = ButtonDefaults.textButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error,
+                        ),
+                        contentPadding = PaddingValues(vertical = 10.dp),
+                    ) {
+                        Text(text = stringResource(R.string.compose_discard))
+                    }
+                }
             },
         )
     }
