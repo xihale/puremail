@@ -5,19 +5,29 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SheetState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TextFieldColors
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,6 +47,7 @@ import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.ThingsTodayYellowDark
 import top.xihale.puremail.theme.ThingsTodayYellowLight
 import top.xihale.puremail.ui.motion.PureMailMotion
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
@@ -91,6 +102,83 @@ fun thingsSheetContainerColor(): Color =
     } else {
         MaterialTheme.colorScheme.surfaceContainerLow
     }
+
+/**
+ * Hoisted state holder for [StationeryModalBottomSheet] that guards animated dismissal
+ * against duplicate re-entrant hide calls while the hide coroutine is in flight.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Stable
+class StationerySheetState internal constructor(
+    internal val sheetState: SheetState?,
+    private val scope: CoroutineScope,
+    private val performHide: suspend () -> Unit,
+    private val isSheetVisible: () -> Boolean,
+) {
+    constructor(
+        sheetState: SheetState,
+        scope: CoroutineScope,
+    ) : this(
+        sheetState = sheetState,
+        scope = scope,
+        performHide = { sheetState.hide() },
+        isSheetVisible = { sheetState.isVisible },
+    )
+
+    var isDismissing: Boolean by mutableStateOf(false)
+        private set
+
+    fun hide(onHidden: () -> Unit) {
+        if (isDismissing) return
+        isDismissing = true
+        scope.launch { performHide() }.invokeOnCompletion {
+            if (!isSheetVisible()) {
+                onHidden()
+            } else {
+                isDismissing = false
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun rememberStationerySheetState(
+    skipPartiallyExpanded: Boolean = true,
+): StationerySheetState {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = skipPartiallyExpanded)
+    val scope = rememberCoroutineScope()
+    return remember(sheetState, scope) {
+        StationerySheetState(
+            sheetState = sheetState,
+            scope = scope,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun StationeryModalBottomSheet(
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    state: StationerySheetState = rememberStationerySheetState(),
+    animateOnDismissRequest: Boolean = true,
+    content: @Composable ColumnScope.(dismiss: (() -> Unit) -> Unit) -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = if (animateOnDismissRequest) {
+            { state.hide(onDismiss) }
+        } else {
+            onDismiss
+        },
+        modifier = modifier,
+        sheetState = requireNotNull(state.sheetState),
+        shape = StationerySheetShape,
+        containerColor = thingsSheetContainerColor(),
+    ) {
+        content(state::hide)
+    }
+}
 
 @Composable
 fun thingsSheetItemContainerColor(): Color =

@@ -27,15 +27,12 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,9 +44,7 @@ import top.xihale.puremail.core.Account
 import top.xihale.puremail.data.FilterCriteria
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
-import top.xihale.puremail.ui.components.StationerySheetShape
-import top.xihale.puremail.ui.components.thingsSheetContainerColor
-import kotlinx.coroutines.launch
+import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import java.util.concurrent.TimeUnit
 
 private enum class DateRangePreset(@StringRes val labelRes: Int, val days: Long?) {
@@ -72,32 +67,12 @@ fun FiltersSheet(
     onReset: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val scope = rememberCoroutineScope()
-    var isDismissing by remember { mutableStateOf(false) }
-    val hideSheet: (() -> Unit) -> Unit = { onHidden ->
-        if (!isDismissing) {
-            isDismissing = true
-            scope.launch { sheetState.hide() }.invokeOnCompletion {
-                if (!sheetState.isVisible) {
-                    onHidden()
-                } else {
-                    isDismissing = false
-                }
-            }
-        }
-    }
     var criteria by remember(initialCriteria) { mutableStateOf(initialCriteria) }
     var selectedDatePreset by remember(initialCriteria) {
         mutableStateOf(inferDatePreset(initialCriteria.since))
     }
 
-    ModalBottomSheet(
-        onDismissRequest = { if (!isDismissing) hideSheet(onDismiss) },
-        sheetState = sheetState,
-        shape = StationerySheetShape,
-        containerColor = thingsSheetContainerColor(),
-    ) {
+    StationeryModalBottomSheet(onDismiss = onDismiss) { dismiss ->
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -269,7 +244,7 @@ fun FiltersSheet(
                     onClick = {
                         criteria = FilterCriteria()
                         selectedDatePreset = DateRangePreset.ANY
-                        hideSheet { onReset() }
+                        dismiss { onReset() }
                     },
                     shape = CircleShape,
                     modifier = Modifier.weight(1f),
@@ -277,7 +252,7 @@ fun FiltersSheet(
                     Text(stringResource(R.string.filter_reset))
                 }
                 Button(
-                    onClick = { hideSheet { onApply(criteria) } },
+                    onClick = { dismiss { onApply(criteria) } },
                     shape = CircleShape,
                     modifier = Modifier.weight(1f),
                 ) {
