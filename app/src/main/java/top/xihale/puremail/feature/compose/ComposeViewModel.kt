@@ -18,6 +18,7 @@ import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.util.UserFacingErrorMapper
+import top.xihale.puremail.navigation.RouteLaunchState
 import top.xihale.puremail.util.isValidEmailAddress
 import top.xihale.puremail.util.runSuspendCatching
 import kotlinx.coroutines.CoroutineScope
@@ -57,6 +58,9 @@ data class ComposeInitialParams(
     val prefillBody: String = "",
     val mailtoUri: String? = null,
     val sharedAttachments: List<OutgoingAttachment> = emptyList(),
+    val prefillQuotedText: String? = null,
+    val prefillFromEmail: String? = null,
+    val restoreExactPrefill: Boolean = false,
 )
 
 sealed interface ComposeStatus {
@@ -123,6 +127,9 @@ class ComposeViewModel(
     private val settingsRepository: SettingsRepository,
     private val initialParams: ComposeInitialParams = ComposeInitialParams(),
     private val operationScope: CoroutineScope = mailRepository.applicationScope,
+    private val onUndoSend: (ComposeInitialParams) -> Unit = { params ->
+        RouteLaunchState.pendingUndoSendReopen.value = params
+    },
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -170,12 +177,12 @@ class ComposeViewModel(
                 .distinctBy { it.email.lowercase() }
             var subject = initialParams.prefillSubject.ifBlank { parsedMailto?.subject.orEmpty() }
             var body = initialParams.prefillBody.ifBlank { parsedMailto?.body.orEmpty() }
-            var quotedText: String? = null
-            var inReplyToId: String? = null
+            var quotedText: String? = initialParams.prefillQuotedText
+            var inReplyToId: String? = if (initialParams.restoreExactPrefill) initialParams.replyToEmailId else null
 
-            // Load reference email for Reply / ReplyAll / Forward / Draft
+            // Load reference email for Reply / ReplyAll / Forward / Draft unless restoring an exact Undo Send snapshot.
             val refEmailId = initialParams.replyToEmailId
-            if (refEmailId != null && initialParams.mode != ComposeMode.NEW) {
+            if (!initialParams.restoreExactPrefill && refEmailId != null && initialParams.mode != ComposeMode.NEW) {
                 val refEmail = findReferenceEmail(
                     emailId = refEmailId,
                     threadId = initialParams.threadId,
@@ -222,6 +229,9 @@ class ComposeViewModel(
 
             val accountId = chosenAccount?.id
             val fromIdentities = buildFromIdentities(chosenAccount, settings)
+            val selectedFrom = initialParams.prefillFromEmail
+                ?.let { email -> fromIdentities.firstOrNull { it.email.equals(email, ignoreCase = true) } }
+                ?: fromIdentities.firstOrNull()
             val signature = accountId?.let { settings.signatures[it].orEmpty() }.orEmpty()
 
             _uiState.update {
@@ -229,7 +239,7 @@ class ComposeViewModel(
                     accounts = accounts,
                     selectedAccountId = accountId,
                     availableFromIdentities = fromIdentities,
-                    selectedFrom = fromIdentities.firstOrNull(),
+                    selectedFrom = selectedFrom,
                     to = toList,
                     cc = ccList,
                     bcc = bccList,
@@ -241,6 +251,7 @@ class ComposeViewModel(
                     includeSentFromFooter = settings.sentFromFooter,
                     quotedText = quotedText,
                     inReplyToEmailId = inReplyToId,
+                    hasUnsavedChanges = initialParams.restoreExactPrefill,
                     status = ComposeStatus.Editing,
                 )
             }
@@ -543,7 +554,40 @@ class ComposeViewModel(
         }
 
         val draft = buildDraft(state, accountId)
+        val undoDelaySeconds = settingsRepository.settings.value.undoSendDelaySeconds
         _uiState.update { it.copy(status = ComposeStatus.Sending, error = null, errorResId = null, errorArg = null) }
+        if (undoDelaySeconds > 0) {
+            val restoreParams = snapshotToInitialParams(state, accountId)
+            operationScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                runSuspendCatching {
+                    mailRepository.sendWithUndo(
+                        draft = draft,
+                        holdMs = undoDelaySeconds * 1_000L,
+                        onUndo = { onUndoSend(restoreParams) },
+                    )
+                }
+                    .onSuccess {
+                        _uiState.update {
+                            it.copy(
+                                status = ComposeStatus.Sent,
+                                hasUnsavedChanges = false,
+                            )
+                        }
+                    }
+                    .onFailure { err ->
+                        val info = friendlyError(err, R.string.compose_error_send_failed, "Failed to send message.")
+                        _uiState.update {
+                            it.copy(
+                                status = ComposeStatus.Editing,
+                                error = info.message,
+                                errorResId = info.resId,
+                                errorArg = info.arg,
+                            )
+                        }
+                    }
+            }
+            return
+        }
         operationScope.launch(start = CoroutineStart.UNDISPATCHED) {
             runSuspendCatching { mailRepository.send(draft) }
                 .onSuccess {
@@ -567,6 +611,24 @@ class ComposeViewModel(
                 }
         }
     }
+
+    private fun snapshotToInitialParams(state: ComposeUiState, accountId: String): ComposeInitialParams =
+        ComposeInitialParams(
+            mode = state.mode,
+            accountId = accountId,
+            replyToEmailId = state.inReplyToEmailId ?: initialParams.replyToEmailId,
+            threadId = initialParams.threadId,
+            mailboxId = initialParams.mailboxId,
+            prefillTo = state.to.map(::formatAddressForPrefill),
+            prefillCc = state.cc.map(::formatAddressForPrefill),
+            prefillBcc = state.bcc.map(::formatAddressForPrefill),
+            prefillSubject = state.subject,
+            prefillBody = state.body,
+            sharedAttachments = state.attachments,
+            prefillQuotedText = state.quotedText,
+            prefillFromEmail = state.selectedFrom?.email,
+            restoreExactPrefill = true,
+        )
 
     fun saveDraft() {
         if (_uiState.value.isSubmitting || _uiState.value.isLoading) return
@@ -777,6 +839,11 @@ internal fun parseAddress(raw: String): Address? {
         return if (isValidEmailAddress(email)) Address(name = name, email = email) else null
     }
     return if (isValidEmailAddress(trimmed)) Address(name = null, email = trimmed) else null
+}
+
+private fun formatAddressForPrefill(address: Address): String {
+    val name = address.name?.trim()?.takeIf { it.isNotEmpty() }
+    return if (name != null) "$name <${address.email}>" else address.email
 }
 
 private fun prefixSubject(subject: String, prefix: String): String {

@@ -3,9 +3,11 @@ package top.xihale.puremail.data
 import app.cash.turbine.test
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.AccountConfig
+import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.CoreEvent
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
+import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.Keyword
@@ -33,6 +35,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -982,5 +985,71 @@ class MailRepositoryTest {
             unifiedThreads.map { it.key }.toSet(),
             repo.listThreads(ThreadScope.Unified).threads.map { it.key }.toSet(),
         )
+    }
+
+    @Test
+    fun `sendWithUndo delays gateway send until hold expires and cancels on undo`() = runTest {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val secrets = InMemorySecretStore(mapOf("acc-1" to "s1"))
+        val settings = InMemorySettingsRepository()
+        val undo = UndoManager(backgroundScope)
+        val repo = MailRepository(gateway, secrets, settings, undo, backgroundScope)
+
+        repo.boot()
+        runCurrent()
+
+        val draft1 = Draft(
+            accountId = "acc-1",
+            to = listOf(Address(name = "Alice", email = "alice@example.com")),
+            subject = "Hold and send",
+            bodyText = "Hello",
+        )
+        repo.sendWithUndo(draft1, holdMs = 5_000L)
+        assertEquals(0, gateway.sentDrafts.size)
+        assertEquals(MailRepository.DEFAULT_SENDING_UNDO_MESSAGE, undo.activeEntry.value?.message)
+        assertTrue(undo.activeEntry.value?.showProgress == true)
+
+        advanceTimeBy(5_001L)
+        runCurrent()
+        assertEquals(1, gateway.sentDrafts.size)
+        assertEquals("Hold and send", gateway.sentDrafts.first().subject)
+
+        var undoInvoked = false
+        val draft2 = draft1.copy(subject = "Cancelled draft")
+        repo.sendWithUndo(draft2, holdMs = 5_000L) { undoInvoked = true }
+        assertTrue(undo.undo())
+        assertTrue(undoInvoked)
+
+        advanceTimeBy(6_000L)
+        runCurrent()
+        assertEquals(1, gateway.sentDrafts.size)
+    }
+
+    @Test
+    fun `onBackground commits pending sendWithUndo immediately`() = runTest {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val secrets = InMemorySecretStore(mapOf("acc-1" to "s1"))
+        val settings = InMemorySettingsRepository()
+        val undo = UndoManager(backgroundScope)
+        val repo = MailRepository(gateway, secrets, settings, undo, backgroundScope)
+
+        repo.boot()
+        runCurrent()
+
+        val draft = Draft(
+            accountId = "acc-1",
+            to = listOf(Address(name = null, email = "bg@example.com")),
+            subject = "Backgrounded send",
+            bodyText = "Should not be lost",
+        )
+        repo.sendWithUndo(draft, holdMs = 10_000L)
+        assertEquals(0, gateway.sentDrafts.size)
+
+        repo.onBackground()
+        runCurrent()
+
+        assertEquals(1, gateway.sentDrafts.size)
+        assertEquals("Backgrounded send", gateway.sentDrafts.first().subject)
+        assertNull(undo.activeEntry.value)
     }
 }

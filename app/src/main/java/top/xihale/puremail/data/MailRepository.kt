@@ -957,6 +957,24 @@ class MailRepository(
             gateway.send(draft)
         }
 
+    suspend fun sendWithUndo(
+        draft: Draft,
+        holdMs: Long = UndoManager.DEFAULT_HOLD_MS,
+        undoMessage: String = DEFAULT_SENDING_UNDO_MESSAGE,
+        onUndo: suspend () -> Unit = {},
+    ): UndoEntry = undoManager.enqueue(
+        message = undoMessage,
+        holdMs = holdMs,
+        showProgress = true,
+        onCommit = {
+            withContext(ioDispatcher) {
+                awaitSecretsUnlocked()
+                gateway.send(draft)
+            }
+        },
+        onUndo = onUndo,
+    )
+
     suspend fun saveDraft(draft: Draft) =
         withContext(ioDispatcher) { gateway.saveDraft(draft) }
 
@@ -1079,6 +1097,7 @@ class MailRepository(
 
     fun onBackground() {
         scope.launch(ioDispatcher) {
+            runSuspendCatching { undoManager.commitNow() }
             runSuspendCatching { gateway.onBackground() }
         }
     }
@@ -1111,10 +1130,11 @@ class MailRepository(
         is Destination.Mailbox -> "Conversation moved"
     }
 
-    private companion object {
-        const val TAG = "MailRepository"
-        const val INITIAL_PREFETCH_LIMIT = 50
-        const val MAX_PREFETCH_BATCH = 8
+    companion object {
+        const val DEFAULT_SENDING_UNDO_MESSAGE = "Sending..."
+        private const val TAG = "MailRepository"
+        private const val INITIAL_PREFETCH_LIMIT = 50
+        private const val MAX_PREFETCH_BATCH = 8
 
         fun resolveDefaultIoDispatcher(scope: CoroutineScope): CoroutineDispatcher {
             val interceptor = scope.coroutineContext[ContinuationInterceptor]

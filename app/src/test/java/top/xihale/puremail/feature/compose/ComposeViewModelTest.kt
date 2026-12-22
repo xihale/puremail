@@ -11,8 +11,10 @@ import top.xihale.puremail.data.UserSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -104,6 +106,7 @@ class ComposeViewModelTest {
 
         vm.updateBody("Sounds good, see you at 10!")
         vm.send()
+        advanceTimeBy(5_001L)
         advanceUntilIdle()
 
         assertTrue(vm.uiState.value.sentSuccess)
@@ -246,5 +249,151 @@ class ComposeViewModelTest {
         advanceUntilIdle()
         assertFalse(sharedVm.uiState.value.hasUnsavedChanges)
         assertTrue(sharedVm.uiState.value.shouldConfirmDiscard)
+    }
+
+    @Test
+    fun `send with default undo delay holds delivery until hold expires`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 5))
+        val undoManager = UndoManager(backgroundScope)
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, undoManager, backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = ComposeViewModel(repo, settings)
+        advanceUntilIdle()
+
+        vm.updateRecipientInput(RecipientField.TO, "alice@example.com,")
+        vm.updateSubject("Delayed hello")
+        vm.updateBody("Hold me for 5 seconds")
+
+        vm.send()
+        runCurrent()
+
+        assertTrue(vm.uiState.value.sentSuccess)
+        assertEquals(0, gateway.sentDrafts.size)
+        assertNotNull(undoManager.activeEntry.value)
+        assertEquals(MailRepository.DEFAULT_SENDING_UNDO_MESSAGE, undoManager.activeEntry.value?.message)
+        assertTrue(undoManager.activeEntry.value?.showProgress == true)
+        assertEquals(5_000L, undoManager.activeEntry.value?.holdMs)
+
+        advanceTimeBy(4_999L)
+        runCurrent()
+        assertEquals(0, gateway.sentDrafts.size)
+
+        advanceTimeBy(2L)
+        runCurrent()
+        assertEquals(1, gateway.sentDrafts.size)
+        assertEquals("Delayed hello", gateway.sentDrafts.first().subject)
+        assertNull(undoManager.activeEntry.value)
+    }
+
+    @Test
+    fun `undo during send hold cancels delivery and restores full draft state`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository(
+            UserSettings(
+                undoSendDelaySeconds = 10,
+                identities = mapOf(
+                    "acc-2" to listOf(AccountIdentity("id-alias", "Alex Work Alias", "alias@soluce.io")),
+                ),
+            ),
+        )
+        val undoManager = UndoManager(backgroundScope)
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, undoManager, backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        var reopenedParams: ComposeInitialParams? = null
+        val vm = ComposeViewModel(
+            mailRepository = repo,
+            settingsRepository = settings,
+            initialParams = ComposeInitialParams(
+                mode = ComposeMode.REPLY_ALL,
+                replyToEmailId = "105",
+                threadId = "204",
+                mailboxId = "11",
+            ),
+            onUndoSend = { reopenedParams = it },
+        )
+        advanceUntilIdle()
+
+        val alias = vm.uiState.value.availableFromIdentities.first { it.email == "alias@soluce.io" }
+        vm.selectFromIdentity(alias)
+        vm.updateRecipientInput(RecipientField.BCC, "audit@soluce.io,")
+        vm.updateSubject("Custom edited subject")
+        vm.updateBody("Edited reply body")
+        val attachment = OutgoingAttachment("/tmp/spec.pdf", "spec.pdf", "application/pdf")
+        vm.addAttachments(listOf(attachment))
+
+        vm.send()
+        runCurrent()
+        assertTrue(vm.uiState.value.sentSuccess)
+        assertEquals(0, gateway.sentDrafts.size)
+
+        advanceTimeBy(3_000L)
+        assertTrue(undoManager.undo())
+        runCurrent()
+
+        val restored = reopenedParams
+        assertNotNull(restored)
+        assertEquals(ComposeMode.REPLY_ALL, restored!!.mode)
+        assertEquals("acc-2", restored.accountId)
+        assertEquals("105", restored.replyToEmailId)
+        assertEquals("Custom edited subject", restored.prefillSubject)
+        assertEquals("Edited reply body", restored.prefillBody)
+        assertEquals(listOf(attachment), restored.sharedAttachments)
+        assertEquals("alias@soluce.io", restored.prefillFromEmail)
+        assertTrue(restored.restoreExactPrefill)
+
+        // Ensure timer expiry does not send after undo
+        advanceTimeBy(15_000L)
+        runCurrent()
+        assertEquals(0, gateway.sentDrafts.size)
+
+        // Reopen a new ComposeViewModel with the restored params and verify nothing is overwritten
+        val restoredVm = ComposeViewModel(
+            mailRepository = repo,
+            settingsRepository = settings,
+            initialParams = restored,
+        )
+        advanceUntilIdle()
+        val restoredState = restoredVm.uiState.value
+        assertEquals("acc-2", restoredState.selectedAccountId)
+        assertEquals("alias@soluce.io", restoredState.selectedFrom?.email)
+        assertEquals(listOf("samir@soluce.io"), restoredState.to.map { it.email })
+        assertEquals(listOf("eng@soluce.io"), restoredState.cc.map { it.email })
+        assertEquals(listOf("audit@soluce.io"), restoredState.bcc.map { it.email })
+        assertEquals("Custom edited subject", restoredState.subject)
+        assertEquals("Edited reply body", restoredState.body)
+        assertEquals(listOf(attachment), restoredState.attachments)
+        assertEquals("105", restoredState.inReplyToEmailId)
+        assertNotNull(restoredState.quotedText)
+        assertTrue(restoredState.hasUnsavedChanges)
+    }
+
+    @Test
+    fun `send with zero undo delay sends immediately without undo entry`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+        val undoManager = UndoManager(backgroundScope)
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, undoManager, backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = ComposeViewModel(repo, settings)
+        advanceUntilIdle()
+
+        vm.updateRecipientInput(RecipientField.TO, "instant@example.com,")
+        vm.updateSubject("Instant send")
+        vm.updateBody("No delay")
+
+        vm.send()
+        runCurrent()
+
+        assertTrue(vm.uiState.value.sentSuccess)
+        assertEquals(1, gateway.sentDrafts.size)
+        assertEquals("Instant send", gateway.sentDrafts.first().subject)
+        assertNull(undoManager.activeEntry.value)
     }
 }

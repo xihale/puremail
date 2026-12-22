@@ -154,6 +154,8 @@ import top.xihale.puremail.ui.components.CategoryButtonGroup
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.ErrorState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
+import top.xihale.puremail.ui.components.PureMailSnackbarHost
+import top.xihale.puremail.ui.components.UndoSnackbarEffect
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
 import top.xihale.puremail.ui.components.InlineErrorBanner
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
@@ -282,8 +284,10 @@ fun MailboxScreen(
     }
 
     UndoSnackbarEffect(
-        viewModel = viewModel,
+        activeUndoFlow = viewModel.activeUndo,
         snackbarHostState = snackbarHostState,
+        onUndo = viewModel::undoLastAction,
+        onDismiss = viewModel::dismissUndo,
     )
 
     val resolvedError = uiState.errorMessage?.takeIf { it.isNotBlank() }
@@ -375,7 +379,7 @@ fun MailboxScreen(
         Scaffold(
             modifier = Modifier.fillMaxSize(),
             containerColor = MaterialTheme.colorScheme.surface,
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            snackbarHost = { PureMailSnackbarHost(hostState = snackbarHostState) },
             topBar = {
                 val topBarEffects = PureMailMotion.fastEffectsSpec<Float>()
                 AnimatedContent(
@@ -1246,36 +1250,6 @@ private fun MailboxDrawerHost(
         onOpenSettings = onOpenSettings,
         onSyncAll = viewModel::syncAll,
     )
-}
-
-/**
- * Isolates [MailboxViewModel.activeUndo] collection so undo snackbar lifecycle changes
- * never recompose [MailboxScreen].
- */
-@Composable
-private fun UndoSnackbarEffect(
-    viewModel: MailboxViewModel,
-    snackbarHostState: SnackbarHostState,
-) {
-    val activeUndo by viewModel.activeUndo.collectAsStateWithLifecycle()
-    val resources = LocalResources.current
-    LaunchedEffect(activeUndo?.id) {
-        val entry = activeUndo ?: return@LaunchedEffect
-        val actionLabel = if (entry.actionLabel == "Undo") {
-            resources.getString(R.string.inbox_undo)
-        } else {
-            entry.actionLabel
-        }
-        val result = snackbarHostState.showSnackbar(
-            message = entry.message,
-            actionLabel = actionLabel,
-            duration = SnackbarDuration.Indefinite,
-        )
-        when (result) {
-            SnackbarResult.ActionPerformed -> viewModel.undoLastAction()
-            SnackbarResult.Dismissed -> viewModel.dismissUndo()
-        }
-    }
 }
 
 /**
