@@ -729,3 +729,150 @@ async fn fetch_section_uses_body_peek_section_and_enforces_max_bytes() {
     );
 }
 
+
+#[tokio::test]
+async fn empty_uid_search_sends_zero_noop_commands() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let (client, server) = tokio::io::duplex(4096);
+    let server_task = tokio::spawn(async move {
+        let (read, mut write) = tokio::io::split(server);
+        let mut read = BufReader::new(read);
+        let mut line = String::new();
+        let mut commands = Vec::new();
+        while read.read_line(&mut line).await.unwrap_or(0) > 0 {
+            let trimmed = line.trim().to_owned();
+            let tag = trimmed.split(' ').next().unwrap_or_default().to_owned();
+            if trimmed.contains(" LOGIN ") {
+                write
+                    .write_all(format!("{tag} OK LOGIN completed\r\n").as_bytes())
+                    .await
+                    .unwrap();
+            } else {
+                commands.push(trimmed.clone());
+                if trimmed.contains("UID SEARCH") {
+                    write
+                        .write_all(
+                            format!("* SEARCH\r\n{tag} OK SEARCH completed\r\n").as_bytes(),
+                        )
+                        .await
+                        .unwrap();
+                } else {
+                    write
+                        .write_all(format!("{tag} OK completed\r\n").as_bytes())
+                        .await
+                        .unwrap();
+                }
+            }
+            line.clear();
+        }
+        commands
+    });
+
+    let mut session = async_imap::Client::new(client)
+        .login("alice", "secret")
+        .await
+        .map_err(|(error, _)| error)
+        .unwrap();
+    let mut poisoned = false;
+    let uids = search_complete(&mut session, &mut poisoned, "UNSEEN UNDELETED".into())
+        .await
+        .unwrap();
+    drop(session);
+
+    let commands = server_task.await.unwrap();
+    assert!(uids.is_empty());
+    assert!(!poisoned);
+    assert_eq!(commands.len(), 1, "expected exactly 1 command: {commands:?}");
+    assert!(commands[0].ends_with("UID SEARCH UNSEEN UNDELETED"));
+    assert!(
+        !commands.iter().any(|cmd| cmd.contains("NOOP")),
+        "empty UID SEARCH must not send trailing NOOP: {commands:?}"
+    );
+}
+
+#[tokio::test]
+async fn uid_search_eof_after_untagged_search_returns_network_error_and_poisons() {
+    let mut session = scripted_session("* SEARCH 4 9\r\n", true).await;
+    let mut poisoned = false;
+    let result = search_complete(&mut session, &mut poisoned, "UNSEEN".into()).await;
+    assert!(matches!(result, Err(Error::Network(_))), "{result:?}");
+    assert!(poisoned);
+}
+
+#[tokio::test]
+async fn uid_search_collects_multiple_search_lines_and_reports_server_no() {
+    let mut session = scripted_session(
+        "* SEARCH 3 7\r\n* SEARCH 12\r\n{tag} OK SEARCH completed\r\n",
+        false,
+    )
+    .await;
+    let mut poisoned = false;
+    let uids = search_complete(&mut session, &mut poisoned, "ALL".into())
+        .await
+        .unwrap();
+    assert!(!poisoned);
+    assert_eq!(uids, HashSet::from([3, 7, 12]));
+
+    let mut session = scripted_session("{tag} NO search rejected\r\n", false).await;
+    let mut poisoned = false;
+    let err = search_complete(&mut session, &mut poisoned, "ALL".into()).await;
+    assert!(matches!(err, Err(Error::Server(_))), "{err:?}");
+    assert!(!poisoned);
+}
+
+#[test]
+fn batched_message_id_search_queries_use_or_terms_validate_and_chunk() {
+    assert!(build_message_id_search_queries(&[], 2048).unwrap().is_empty());
+
+    let single = build_message_id_search_queries(&["a@x"], 2048).unwrap();
+    assert_eq!(single, vec!["HEADER Message-ID \"<a@x>\""]);
+
+    let combined =
+        build_message_id_search_queries(&["a@x", "b@x", "a@x", "c\"d\\e@x"], 2048).unwrap();
+    assert_eq!(
+        combined,
+        vec![
+            "OR HEADER Message-ID \"<a@x>\" OR HEADER Message-ID \"<b@x>\" HEADER Message-ID \"<c\\\"d\\\\e@x>\""
+        ]
+    );
+
+    // Bounded chunking respects max_query_bytes.
+    let ids = ["m1@example.com", "m2@example.com", "m3@example.com", "m4@example.com"];
+    let chunked = build_message_id_search_queries(&ids, 90).unwrap();
+    assert_eq!(chunked.len(), 2, "{chunked:?}");
+    assert!(chunked.iter().all(|q| q.len() <= 90), "{chunked:?}");
+
+    // Sanitization rejects unsafe Message-IDs even when batched.
+    assert!(matches!(
+        build_message_id_search_queries(&["ok@x", "bad\r\nA2 LOGOUT"], 2048),
+        Err(Error::InvalidInput(_))
+    ));
+    assert!(matches!(
+        build_message_id_search_queries(&["<wrapped@x>"], 2048),
+        Err(Error::InvalidInput(_))
+    ));
+}
+
+#[tokio::test]
+async fn fetch_message_id_headers_parses_uid_and_header_bytes() {
+    let h1 = "Message-ID: <a@example.com>\r\n\r\n";
+    let h2 = "Message-ID: <b@example.com>\r\n\r\n";
+    let reply = Box::leak(
+        format!(
+            "* 1 FETCH (UID 4 BODY[HEADER.FIELDS (MESSAGE-ID)] {{{}}}\r\n{h1})\r\n\
+             * 2 FETCH (UID 9 BODY[HEADER.FIELDS (MESSAGE-ID)] {{{}}}\r\n{h2})\r\n\
+             {{tag}} OK FETCH completed\r\n",
+            h1.len(),
+            h2.len()
+        )
+        .into_boxed_str(),
+    );
+    let mut session = scripted_session(reply, false).await;
+    let mut poisoned = false;
+    let headers = fetch_message_id_headers_on_session(&mut session, &mut poisoned, &[4, 9])
+        .await
+        .unwrap();
+    assert!(!poisoned);
+    assert_eq!(headers, vec![(4, h1.as_bytes().to_vec()), (9, h2.as_bytes().to_vec())]);
+}

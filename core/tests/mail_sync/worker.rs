@@ -285,14 +285,18 @@ fn parse_uid_set(set: &str) -> HashSet<u32> {
 }
 
 impl MailboxSyncClient for FakeImap {
+    fn known_condstore(&self) -> Option<bool> {
+        Some(self.condstore)
+    }
+
     async fn status(&mut self, remote_name: &str) -> Result<(MailboxStatus, bool)> {
         self.status_calls += 1;
         Ok((self.status_of(remote_name), self.condstore))
     }
 
-    async fn select(&mut self, remote_name: &str) -> Result<MailboxStatus> {
+    async fn select(&mut self, remote_name: &str) -> Result<(MailboxStatus, bool)> {
         self.select_calls += 1;
-        Ok(self.status_of(remote_name))
+        Ok((self.status_of(remote_name), self.condstore))
     }
 
     async fn internal_date(&mut self, remote_name: &str, sequence: u32) -> Result<Option<i64>> {
@@ -874,7 +878,7 @@ async fn e2e_paged_sync_reuses_scan_without_rescanning_mailbox() {
     .unwrap()
     .expect("65 messages should leave a pending second pass");
     assert_eq!(pending.remaining_uids.len(), 15);
-    assert_eq!(imap.status_calls, 1);
+    assert_eq!(imap.status_calls, 0);
     assert_eq!(imap.select_calls, 1);
     assert_eq!(imap.search_since_calls, 1);
     assert_eq!(imap.search_unseen_calls, 1);
@@ -883,7 +887,7 @@ async fn e2e_paged_sync_reuses_scan_without_rescanning_mailbox() {
         .await
         .unwrap();
     // Pass 2 must NOT re-run status/select/search_since/search_unseen.
-    assert_eq!(imap.status_calls, 1);
+    assert_eq!(imap.status_calls, 0);
     assert_eq!(imap.select_calls, 1);
     assert_eq!(imap.search_since_calls, 1);
     assert_eq!(imap.search_unseen_calls, 1);
@@ -1775,3 +1779,363 @@ Content-Transfer-Encoding: base64\r\n\r\n"
     let _ = std::fs::remove_dir_all(&opt_dir);
 }
 
+#[test]
+fn defer_selected_target_moves_selected_mailbox_off_first_when_multiple_targeted() {
+    let make = |id, remote_name: &str| Mailbox {
+        id,
+        account_id: "alice".into(),
+        remote_name: remote_name.into(),
+        name: remote_name.into(),
+        depth: 0,
+        parent_id: None,
+        role: None,
+        selectable: true,
+        unread_count: 0,
+        remote_unfetched_unread: 0,
+        total_count: 0,
+    };
+    let mut targets = vec![make(1, "INBOX"), make(2, "Sent"), make(3, "Drafts")];
+    defer_selected_target(&mut targets, "INBOX");
+    let names: Vec<_> = targets.iter().map(|m| m.remote_name.as_str()).collect();
+    assert_eq!(names, vec!["Sent", "Drafts", "INBOX"]);
+
+    defer_selected_target(&mut targets, "Drafts");
+    let names: Vec<_> = targets.iter().map(|m| m.remote_name.as_str()).collect();
+    assert_eq!(names, vec!["Sent", "INBOX", "Drafts"]);
+
+    // Single-mailbox sync stays untouched.
+    let mut single = vec![make(1, "INBOX")];
+    defer_selected_target(&mut single, "INBOX");
+    assert_eq!(single[0].remote_name, "INBOX");
+}
+
+#[tokio::test]
+async fn initial_forced_and_expired_sync_without_condstore_skip_status_before_select() {
+    let (store, events, inbox, _) = setup_fake_sync();
+    let now = now_millis();
+    let mut imap = FakeImap::new();
+    let mut mb = FakeMailbox {
+        uid_validity: 7,
+        uid_next: 3,
+        ..Default::default()
+    };
+    mb.messages.insert(
+        1,
+        FakeMsg {
+            uid: 1,
+            message_id: "u1@x",
+            received_at: now - ONE_DAY_MS,
+            flags: mail_model::Flags::default(),
+        },
+    );
+    mb.messages.insert(
+        2,
+        FakeMsg {
+            uid: 2,
+            message_id: "u2@x",
+            received_at: now - ONE_DAY_MS,
+            flags: mail_model::Flags {
+                seen: true,
+                ..Default::default()
+            },
+        },
+    );
+    imap.mailboxes.insert("INBOX".into(), mb);
+
+    // 1. Initial sync (synced_at == None): skips STATUS, goes straight to SELECT.
+    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, false, None).await.unwrap());
+    assert_eq!(imap.status_calls, 0);
+    assert_eq!(imap.select_calls, 1);
+    let state = store.mailbox_sync_state(inbox.id).unwrap();
+    assert_eq!(state.uidvalidity, Some(7));
+    assert_eq!(state.uidnext, Some(3));
+    assert!(state.synced_at.is_some());
+    assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 1);
+    assert_eq!(store.mailbox(inbox.id).unwrap().total_count, 2);
+
+    // 2. Forced sync without CONDSTORE: skips STATUS, goes straight to SELECT.
+    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert_eq!(imap.status_calls, 0);
+    assert_eq!(imap.select_calls, 2);
+    assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 1);
+
+    // 3. Non-forced sync within FLAG_RESYNC_INTERVAL_MS: runs STATUS and short-circuits without SELECT.
+    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, false, None).await.unwrap());
+    assert_eq!(imap.status_calls, 1);
+    assert_eq!(imap.select_calls, 2);
+
+    // 4. Non-forced sync after FLAG_RESYNC_INTERVAL_MS without CONDSTORE: skips STATUS.
+    let mut stale = store.mailbox_sync_state(inbox.id).unwrap();
+    stale.synced_at = Some(now_millis() - FLAG_RESYNC_INTERVAL_MS - 1_000);
+    store.save_mailbox_sync_state(inbox.id, &stale).unwrap();
+    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, false, None).await.unwrap());
+    assert_eq!(imap.status_calls, 1);
+    assert_eq!(imap.select_calls, 3);
+
+    // 5. Forced sync WITH CONDSTORE still runs STATUS and short-circuits when HIGHESTMODSEQ matches.
+    imap.condstore = true;
+    imap.mailboxes.get_mut("INBOX").unwrap().highest_modseq = Some(99);
+    let mut with_modseq = store.mailbox_sync_state(inbox.id).unwrap();
+    with_modseq.highest_modseq = Some(99);
+    store.save_mailbox_sync_state(inbox.id, &with_modseq).unwrap();
+    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert_eq!(imap.status_calls, 2);
+    assert_eq!(imap.select_calls, 3);
+}
+
+#[tokio::test]
+async fn non_inbox_skipped_status_runs_search_unseen_only_when_local_total_less_than_server_total() {
+    // Case A: local_total >= server_total -> skips both STATUS and search_unseen.
+    let (store, events, _, sent) = setup_fake_sync();
+    let now = now_millis();
+    let mut imap = FakeImap::new();
+    let mut mb = FakeMailbox {
+        uid_validity: 1,
+        uid_next: 3,
+        ..Default::default()
+    };
+    mb.messages.insert(
+        1,
+        FakeMsg {
+            uid: 1,
+            message_id: "s1@x",
+            received_at: now - ONE_DAY_MS,
+            flags: mail_model::Flags::default(),
+        },
+    );
+    mb.messages.insert(
+        2,
+        FakeMsg {
+            uid: 2,
+            message_id: "s2@x",
+            received_at: now - ONE_DAY_MS,
+            flags: mail_model::Flags {
+                seen: true,
+                ..Default::default()
+            },
+        },
+    );
+    imap.mailboxes.insert("Sent".into(), mb);
+
+    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, true, None).await.unwrap());
+    assert_eq!(imap.status_calls, 0);
+    assert_eq!(imap.select_calls, 1);
+    assert_eq!(imap.search_unseen_calls, 0);
+    assert_eq!(store.mailbox(sent.id).unwrap().total_count, 2);
+    assert_eq!(store.mailbox(sent.id).unwrap().unread_count, 1);
+
+    // Case B: local_total < server_total -> skips STATUS, runs search_unseen once to reconcile.
+    let (store, events, _, sent) = setup_fake_sync();
+    let mut imap = FakeImap::new();
+    let mut mb = FakeMailbox {
+        uid_validity: 1,
+        uid_next: 3,
+        ..Default::default()
+    };
+    mb.messages.insert(
+        1,
+        FakeMsg {
+            uid: 1,
+            message_id: "old-unseen@x",
+            received_at: now - 60 * ONE_DAY_MS,
+            flags: mail_model::Flags::default(),
+        },
+    );
+    mb.messages.insert(
+        2,
+        FakeMsg {
+            uid: 2,
+            message_id: "recent-seen@x",
+            received_at: now - ONE_DAY_MS,
+            flags: mail_model::Flags {
+                seen: true,
+                ..Default::default()
+            },
+        },
+    );
+    imap.mailboxes.insert("Sent".into(), mb);
+    let mut st = store.mailbox_sync_state(sent.id).unwrap();
+    st.sync_since = Some(now - 30 * ONE_DAY_MS);
+    store.save_mailbox_sync_state(sent.id, &st).unwrap();
+    let seed = fetched_message(FetchedSummary {
+        uid: 2,
+        flags: mail_model::Flags {
+            seen: true,
+            ..Default::default()
+        },
+        internal_date: Some(now - ONE_DAY_MS),
+        size: 128,
+        header: b"Message-ID: <recent-seen@x>\r\nSubject: Recent\r\n\r\n".to_vec(),
+        text: Vec::new(),
+        preview: Some("recent".into()),
+        has_attachment: Some(false),
+        has_calendar: None,
+    });
+    store.insert_messages("alice", sent.id, &[seed]).unwrap();
+
+    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, true, None).await.unwrap());
+    assert_eq!(imap.status_calls, 0);
+    assert_eq!(imap.select_calls, 1);
+    assert_eq!(imap.search_unseen_calls, 1);
+    assert_eq!(store.local_uid_count(sent.id).unwrap(), 1);
+    assert_eq!(store.mailbox(sent.id).unwrap().total_count, 2);
+    assert_eq!(store.mailbox(sent.id).unwrap().unread_count, 1);
+}
+
+#[tokio::test]
+async fn locate_on_server_groups_by_mailbox_batches_searches_and_preserves_duplicate_claiming() {
+    struct FakeLocateClient {
+        calls: Vec<(String, Vec<String>)>,
+        headers_by_mailbox: HashMap<String, Vec<(u32, Vec<u8>)>>,
+    }
+
+    impl MessageLocateClient for FakeLocateClient {
+        async fn locate_in_mailbox(
+            &mut self,
+            remote_name: &str,
+            message_ids: &[&str],
+        ) -> Result<HashMap<String, Vec<u32>>> {
+            self.calls.push((
+                remote_name.to_owned(),
+                message_ids.iter().map(|id| (*id).to_owned()).collect(),
+            ));
+            let wanted: HashSet<String> = message_ids
+                .iter()
+                .map(|id| id.to_ascii_lowercase())
+                .collect();
+            let headers = self
+                .headers_by_mailbox
+                .get(remote_name)
+                .cloned()
+                .unwrap_or_default();
+            let mapped = map_headers_to_uids(headers)
+                .into_iter()
+                .filter(|(id, _)| wanted.contains(id))
+                .collect();
+            Ok(mapped)
+        }
+    }
+
+    let (store, _, inbox, sent) = setup_fake_sync();
+    let now = now_millis();
+    let insert = |mailbox_id: i64, uid: u32, mid: &str| {
+        let msg = fetched_message(FetchedSummary {
+            uid,
+            flags: mail_model::Flags::default(),
+            internal_date: Some(now),
+            size: 64,
+            header: format!("Message-ID: <{mid}>\r\nSubject: Test\r\n\r\n").into_bytes(),
+            text: Vec::new(),
+            preview: None,
+            has_attachment: Some(false),
+            has_calendar: None,
+        });
+        store.insert_messages("alice", mailbox_id, &[msg]).unwrap();
+    };
+    insert(inbox.id, 1001, "dup@example.com");
+    insert(inbox.id, 1002, "other@example.com");
+    insert(sent.id, 2001, "sent@example.com");
+
+    let inbox_locs = store
+        .locations(&[1, 2, 3])
+        .unwrap();
+    let id_for = |mid: &str| {
+        inbox_locs
+            .iter()
+            .map(|l| l.email_id)
+            .find(|&id| store.email_message_id(id).unwrap().as_deref() == Some(mid))
+            .unwrap()
+    };
+    let dup_email_id = id_for("dup@example.com");
+    let other_email_id = id_for("other@example.com");
+    let sent_email_id = id_for("sent@example.com");
+
+    let mut client = FakeLocateClient {
+        calls: Vec::new(),
+        headers_by_mailbox: HashMap::from([
+            (
+                "INBOX".into(),
+                vec![
+                    (4, b"Message-ID: <dup@example.com>\r\n\r\n".to_vec()),
+                    (9, b"Message-ID: <dup@example.com>\r\n\r\n".to_vec()),
+                    (12, b"Message-ID: <dup@example.com>\r\n\r\n".to_vec()),
+                    (20, b"Message-ID: <other@example.com>\r\n\r\n".to_vec()),
+                ],
+            ),
+            (
+                "Sent".into(),
+                vec![(77, b"Message-ID: <sent@example.com>\r\n\r\n".to_vec())],
+            ),
+        ]),
+    };
+
+    // 1 already-claimed UID (12) + 5 missing-UID sources across 2 mailboxes (3 dup copies + 1 other + 1 sent).
+    let sources = vec![
+        Source {
+            email_id: dup_email_id,
+            mailbox_id: inbox.id,
+            uid: Some(12),
+            uidvalidity: Some(1),
+        },
+        Source {
+            email_id: dup_email_id,
+            mailbox_id: inbox.id,
+            uid: None,
+            uidvalidity: None,
+        },
+        Source {
+            email_id: sent_email_id,
+            mailbox_id: sent.id,
+            uid: None,
+            uidvalidity: None,
+        },
+        Source {
+            email_id: dup_email_id,
+            mailbox_id: inbox.id,
+            uid: None,
+            uidvalidity: None,
+        },
+        Source {
+            email_id: dup_email_id,
+            mailbox_id: inbox.id,
+            uid: None,
+            uidvalidity: None,
+        },
+        Source {
+            email_id: other_email_id,
+            mailbox_id: inbox.id,
+            uid: None,
+            uidvalidity: None,
+        },
+    ];
+
+    let located = locate_on_server_with(&mut client, &store, &sources)
+        .await
+        .unwrap();
+
+    // Grouped by mailbox: exactly 1 batched call per mailbox (2 total instead of 5).
+    assert_eq!(client.calls.len(), 2, "{:?}", client.calls);
+    assert_eq!(client.calls[0].0, "INBOX");
+    assert_eq!(
+        client.calls[0].1,
+        vec!["dup@example.com".to_owned(), "other@example.com".to_owned()]
+    );
+    assert_eq!(client.calls[1].0, "Sent");
+    assert_eq!(client.calls[1].1, vec!["sent@example.com".to_owned()]);
+
+    // Pre-claimed UID 12 kept; dup copies claim 9 then 4; 3rd uncached dup has no UID left; other gets 20; sent gets 77.
+    let resolved: Vec<(i64, i64, Option<u32>)> = located
+        .iter()
+        .map(|s| (s.mailbox_id, s.email_id, s.uid))
+        .collect();
+    assert_eq!(
+        resolved,
+        vec![
+            (inbox.id, dup_email_id, Some(12)),
+            (inbox.id, dup_email_id, Some(9)),
+            (inbox.id, dup_email_id, Some(4)),
+            (inbox.id, other_email_id, Some(20)),
+            (sent.id, sent_email_id, Some(77)),
+        ]
+    );
+}

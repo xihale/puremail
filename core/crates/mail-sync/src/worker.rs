@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, RwLock};
@@ -485,7 +485,14 @@ impl Worker {
             self.serve_urgent().await;
         }
         let mut unfinished = Vec::new();
-        let targets = self.targets(mailbox_ids).await?;
+        let mut targets = self.targets(mailbox_ids).await?;
+        if let Some(selected) = self
+            .connection
+            .as_ref()
+            .and_then(ImapConnection::selected_mailbox)
+        {
+            defer_selected_target(&mut targets, selected);
+        }
         for mailbox in &targets {
             self.serve_urgent().await;
             if let Some(pending) = self
@@ -911,43 +918,8 @@ impl Worker {
     }
 
     async fn locate_on_server(&mut self, sources: &[Source]) -> Result<Vec<Source>> {
-        let mut located = Vec::with_capacity(sources.len());
-        let mut claimed: HashSet<(i64, u32)> = sources
-            .iter()
-            .filter_map(|source| source.uid.map(|uid| (source.mailbox_id, uid)))
-            .collect();
-        for source in sources {
-            if source.uid.is_some() {
-                located.push(*source);
-                continue;
-            }
-            let store = self.store.clone();
-            let email_id = source.email_id;
-            let mailbox_id = source.mailbox_id;
-            let Some((message_id, remote_name)) = run_bg_blocking(&self.bg_blocking, move || {
-                let Some(message_id) = store.email_message_id(email_id)? else {
-                    return Ok(None);
-                };
-                let remote_name = store.mailbox(mailbox_id)?.remote_name;
-                Ok(Some((message_id, remote_name)))
-            })
-            .await?
-            else {
-                continue;
-            };
-            let uids = self
-                .with_imap(Some(&remote_name), async |connection| {
-                    connection.search_message_id(&message_id).await
-                })
-                .await?;
-            if let Some(uid) = newest_unclaimed(source.mailbox_id, uids, &mut claimed) {
-                located.push(Source {
-                    uid: Some(uid),
-                    ..*source
-                });
-            }
-        }
-        Ok(located)
+        let store = Arc::clone(&self.store);
+        locate_on_server_with(self, &store, sources).await
     }
 
     async fn execute(
@@ -1646,9 +1618,150 @@ async fn save_attachment_with<C: AttachmentFetchClient>(
     .await
 }
 
+fn defer_selected_target(targets: &mut [Mailbox], selected: &str) {
+    if targets.len() <= 1 {
+        return;
+    }
+    if let Some(position) = targets
+        .iter()
+        .position(|mailbox| mailbox.remote_name == selected)
+    {
+        targets[position..].rotate_left(1);
+    }
+}
+
+fn should_skip_status(
+    state: &MailboxSyncState,
+    force: bool,
+    known_condstore: Option<bool>,
+    now: i64,
+) -> bool {
+    if state.synced_at.is_none() {
+        return true;
+    }
+    if known_condstore == Some(false) {
+        if force {
+            return true;
+        }
+        if state
+            .synced_at
+            .is_some_and(|at| now - at >= FLAG_RESYNC_INTERVAL_MS)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn map_headers_to_uids(headers: Vec<(u32, Vec<u8>)>) -> HashMap<String, Vec<u32>> {
+    let mut by_id: HashMap<String, Vec<u32>> = HashMap::new();
+    for (uid, header) in headers {
+        if let Some(message_id) = mail_mime::parse_summary(&header, &[]).message_id {
+            by_id
+                .entry(message_id.to_ascii_lowercase())
+                .or_default()
+                .push(uid);
+        }
+    }
+    by_id
+}
+
+trait MessageLocateClient {
+    async fn locate_in_mailbox(
+        &mut self,
+        remote_name: &str,
+        message_ids: &[&str],
+    ) -> Result<HashMap<String, Vec<u32>>>;
+}
+
+impl MessageLocateClient for Worker {
+    async fn locate_in_mailbox(
+        &mut self,
+        remote_name: &str,
+        message_ids: &[&str],
+    ) -> Result<HashMap<String, Vec<u32>>> {
+        if message_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        self.with_imap(Some(remote_name), async |connection| {
+            let matched_uids = connection.search_message_ids(message_ids).await?;
+            if matched_uids.is_empty() {
+                return Ok(HashMap::new());
+            }
+            if message_ids.len() == 1 {
+                return Ok(HashMap::from([(
+                    message_ids[0].to_ascii_lowercase(),
+                    matched_uids,
+                )]));
+            }
+            let headers = connection.fetch_message_id_headers(&matched_uids).await?;
+            Ok(map_headers_to_uids(headers))
+        })
+        .await
+    }
+}
+
+async fn locate_on_server_with<C: MessageLocateClient>(
+    client: &mut C,
+    store: &Arc<Store>,
+    sources: &[Source],
+) -> Result<Vec<Source>> {
+    let mut located = Vec::with_capacity(sources.len());
+    let mut claimed: HashSet<(i64, u32)> = sources
+        .iter()
+        .filter_map(|source| source.uid.map(|uid| (source.mailbox_id, uid)))
+        .collect();
+    let mut missing_by_mailbox: BTreeMap<i64, Vec<(Source, String)>> = BTreeMap::new();
+    for source in sources {
+        if source.uid.is_some() {
+            located.push(*source);
+            continue;
+        }
+        let store_for_lookup = store.clone();
+        let email_id = source.email_id;
+        let Some(message_id) =
+            run_blocking(move || store_for_lookup.email_message_id(email_id)).await?
+        else {
+            continue;
+        };
+        missing_by_mailbox
+            .entry(source.mailbox_id)
+            .or_default()
+            .push((*source, message_id));
+    }
+    for (mailbox_id, entries) in missing_by_mailbox {
+        let store_for_name = store.clone();
+        let remote_name =
+            run_blocking(move || Ok(store_for_name.mailbox(mailbox_id)?.remote_name)).await?;
+        let mut seen = HashSet::with_capacity(entries.len());
+        let unique_ids: Vec<&str> = entries
+            .iter()
+            .filter_map(|(_, message_id)| {
+                let key = message_id.to_ascii_lowercase();
+                seen.insert(key).then_some(message_id.as_str())
+            })
+            .collect();
+        let found_by_id = client.locate_in_mailbox(&remote_name, &unique_ids).await?;
+        for (source, message_id) in entries {
+            let uids = found_by_id
+                .get(&message_id.to_ascii_lowercase())
+                .cloned()
+                .unwrap_or_default();
+            if let Some(uid) = newest_unclaimed(source.mailbox_id, uids, &mut claimed) {
+                located.push(Source {
+                    uid: Some(uid),
+                    ..source
+                });
+            }
+        }
+    }
+    Ok(located)
+}
+
 trait MailboxSyncClient {
+    fn known_condstore(&self) -> Option<bool>;
     async fn status(&mut self, remote_name: &str) -> Result<(MailboxStatus, bool)>;
-    async fn select(&mut self, remote_name: &str) -> Result<MailboxStatus>;
+    async fn select(&mut self, remote_name: &str) -> Result<(MailboxStatus, bool)>;
     async fn internal_date(&mut self, remote_name: &str, sequence: u32) -> Result<Option<i64>>;
     async fn search_since(&mut self, remote_name: &str, since_millis: i64) -> Result<Vec<u32>>;
     async fn search_unseen(&mut self, remote_name: &str) -> Result<Vec<u32>>;
@@ -1680,6 +1793,12 @@ trait MailboxSyncClient {
 }
 
 impl MailboxSyncClient for Worker {
+    fn known_condstore(&self) -> Option<bool> {
+        self.connection
+            .as_ref()
+            .map(|connection| connection.capabilities.condstore)
+    }
+
     async fn status(&mut self, remote_name: &str) -> Result<(MailboxStatus, bool)> {
         self.with_imap(None, async |connection| {
             Ok((
@@ -1690,9 +1809,12 @@ impl MailboxSyncClient for Worker {
         .await
     }
 
-    async fn select(&mut self, remote_name: &str) -> Result<MailboxStatus> {
+    async fn select(&mut self, remote_name: &str) -> Result<(MailboxStatus, bool)> {
         self.with_imap(None, async |connection| {
-            connection.select(remote_name).await
+            Ok((
+                connection.select(remote_name).await?,
+                connection.capabilities.condstore,
+            ))
         })
         .await
     }
@@ -1773,8 +1895,9 @@ impl MailboxSyncClient for Worker {
 }
 
 struct PendingMailboxSync {
-    status: MailboxStatus,
+    status: Option<MailboxStatus>,
     selected: MailboxStatus,
+    server_unseen: Option<u32>,
     condstore: bool,
     same_validity: bool,
     window_start: i64,
@@ -1990,60 +2113,88 @@ async fn sync_mailbox_step_with<C: MailboxSyncClient>(
 ) -> Result<Option<PendingMailboxSync>> {
     let remote_name = mailbox.remote_name.as_str();
     let semaphore = client.blocking_semaphore();
-    let (status, condstore) = client.status(remote_name).await?;
-    let store_for_check = store.clone();
+    let known_condstore = client.known_condstore();
+    let now = now_millis();
     let mailbox_id = mailbox.id;
     let mailbox_role = mailbox.role;
-    let (state, mut window_start, unchanged, counts_changed) =
+    let store_for_state = store.clone();
+    let (state, mut window_start, skip_status) =
         run_bg_blocking_opt(semaphore.clone(), move || {
-            let state = store_for_check.mailbox_sync_state(mailbox_id)?;
+            let state = store_for_state.mailbox_sync_state(mailbox_id)?;
             let window_start = state
                 .sync_since
                 .unwrap_or_else(|| now_millis() - SYNC_WINDOW_MS);
-            let flags_unchanged = match (condstore, status.highest_modseq) {
-                (true, Some(modseq)) => state.highest_modseq == Some(modseq),
-                _ => {
-                    !force
-                        && state
-                            .synced_at
-                            .is_some_and(|at| now_millis() - at < FLAG_RESYNC_INTERVAL_MS)
-                }
-            };
-            let local_count = store_for_check.local_uid_count(mailbox_id)?;
-            let unchanged = state.synced_at.is_some()
-                && status.uid_next.is_some()
-                && state.uidvalidity == status.uid_validity
-                && state.uidnext == status.uid_next
-                && flags_unchanged
-                && local_count <= status.messages
-                && (status.messages == 0 || local_count > 0);
-            if unchanged {
-                let changed =
-                    store_for_check.set_mailbox_total_count(mailbox_id, status.messages)?;
-                return Ok((state, window_start, true, changed));
-            }
-            let defer_inbox_unread = mailbox_role == Some(MailboxRole::Inbox)
-                && (state.synced_at.is_some() || local_count > 0);
-            let counts_changed = if defer_inbox_unread {
-                store_for_check.set_mailbox_total_count(mailbox_id, status.messages)?
-            } else {
-                store_for_check.set_mailbox_counts(
-                    mailbox_id,
-                    status.messages,
-                    status.unseen,
-                )?
-            };
-            Ok((state, window_start, false, counts_changed))
+            let skip = should_skip_status(&state, force, known_condstore, now);
+            Ok((state, window_start, skip))
         })
         .await?;
-    if counts_changed {
-        events.mailboxes_changed([mailbox.id]);
-    }
-    if unchanged {
-        return Ok(None);
-    }
+    let status = if skip_status {
+        None
+    } else {
+        let (status, condstore) = client.status(remote_name).await?;
+        let store_for_check = store.clone();
+        let state_for_check = state.clone();
+        let (unchanged, counts_changed) =
+            run_bg_blocking_opt(semaphore.clone(), move || {
+                let flags_unchanged = match (condstore, status.highest_modseq) {
+                    (true, Some(modseq)) => state_for_check.highest_modseq == Some(modseq),
+                    _ => {
+                        !force
+                            && state_for_check
+                                .synced_at
+                                .is_some_and(|at| now_millis() - at < FLAG_RESYNC_INTERVAL_MS)
+                    }
+                };
+                let local_count = store_for_check.local_uid_count(mailbox_id)?;
+                let unchanged = state_for_check.synced_at.is_some()
+                    && status.uid_next.is_some()
+                    && state_for_check.uidvalidity == status.uid_validity
+                    && state_for_check.uidnext == status.uid_next
+                    && flags_unchanged
+                    && local_count <= status.messages
+                    && (status.messages == 0 || local_count > 0);
+                if unchanged {
+                    let changed = store_for_check
+                        .set_mailbox_total_count(mailbox_id, status.messages)?;
+                    return Ok((true, changed));
+                }
+                let defer_inbox_unread = mailbox_role == Some(MailboxRole::Inbox)
+                    && (state.synced_at.is_some() || local_count > 0);
+                let counts_changed = if defer_inbox_unread {
+                    store_for_check.set_mailbox_total_count(mailbox_id, status.messages)?
+                } else {
+                    store_for_check.set_mailbox_counts(
+                        mailbox_id,
+                        status.messages,
+                        status.unseen,
+                    )?
+                };
+                Ok((false, counts_changed))
+            })
+            .await?;
+        if counts_changed {
+            events.mailboxes_changed([mailbox.id]);
+        }
+        if unchanged {
+            return Ok(None);
+        }
+        Some(status)
+    };
 
-    let selected = client.select(remote_name).await?;
+    let (selected, condstore) = client.select(remote_name).await?;
+    if status.is_none() {
+        let selected_messages = selected.messages;
+        let store_for_count = store.clone();
+        let changed = run_bg_blocking_opt(semaphore.clone(), move || {
+            store_for_count.set_mailbox_total_count(mailbox_id, selected_messages)
+        })
+        .await?;
+        if changed {
+            events.mailboxes_changed([mailbox.id]);
+        }
+    }
+    let server_total = status.map_or(selected.messages, |s| s.messages);
+    let mut server_unseen = status.map(|s| s.unseen);
     let same_validity =
         state.uidvalidity.is_some() && state.uidvalidity == selected.uid_validity;
     let store_for_uids = store.clone();
@@ -2089,7 +2240,7 @@ async fn sync_mailbox_step_with<C: MailboxSyncClient>(
             .copied()
             .filter(|uid| *uid >= min_uid)
             .collect(),
-        None if status.messages == 0 => local_uids.iter().copied().collect(),
+        None if server_total == 0 => local_uids.iter().copied().collect(),
         None => Vec::new(),
     };
     let older_local_uids: Vec<u32> = match min_since_uid {
@@ -2098,7 +2249,7 @@ async fn sync_mailbox_step_with<C: MailboxSyncClient>(
             .copied()
             .filter(|uid| *uid < min_uid)
             .collect(),
-        None if status.messages > 0 => local_uids.iter().copied().collect(),
+        None if server_total > 0 => local_uids.iter().copied().collect(),
         None => Vec::new(),
     };
     let mut older_flag_updates = Vec::new();
@@ -2163,11 +2314,15 @@ async fn sync_mailbox_step_with<C: MailboxSyncClient>(
     new_uids.sort_unstable_by(|left, right| right.cmp(left));
     let mut unfetched_unseen: Option<u32> = None;
     if mailbox.role == Some(MailboxRole::Inbox) {
-        if status.unseen == 0 {
+        if server_unseen == Some(0) || (server_unseen.is_none() && selected.messages == 0) {
+            server_unseen = Some(0);
             unfetched_unseen = Some(0);
         } else {
             match client.search_unseen(remote_name).await {
                 Ok(unseen_uids) => {
+                    if server_unseen.is_none() {
+                        server_unseen = Some(unseen_uids.len() as u32);
+                    }
                     let existing: HashSet<u32> = new_uids.iter().copied().collect();
                     let mut extra_unseen: Vec<u32> = unseen_uids
                         .into_iter()
@@ -2193,6 +2348,11 @@ async fn sync_mailbox_step_with<C: MailboxSyncClient>(
                         "[mail-sync] search_unseen failed for mailbox {} ({}): {}",
                         mailbox.id, remote_name, error
                     );
+                    if server_unseen.is_none()
+                        && let Ok((fallback, _)) = client.status(remote_name).await
+                    {
+                        server_unseen = Some(fallback.unseen);
+                    }
                 }
             }
         }
@@ -2205,6 +2365,7 @@ async fn sync_mailbox_step_with<C: MailboxSyncClient>(
     let pending = PendingMailboxSync {
         status,
         selected,
+        server_unseen,
         condstore,
         same_validity,
         window_start,
@@ -2236,6 +2397,7 @@ async fn finish_mailbox_sync_with<C: MailboxSyncClient>(
     let PendingMailboxSync {
         status,
         selected,
+        server_unseen,
         condstore,
         same_validity,
         window_start,
@@ -2296,28 +2458,47 @@ async fn finish_mailbox_sync_with<C: MailboxSyncClient>(
         .await?;
         client.yield_urgent().await;
     }
+    let mailbox_role = mailbox.role;
+    let server_total = status.map_or(selected.messages, |s| s.messages);
+    let store_for_pre = store.clone();
+    let account_id_pre = account_id.to_owned();
+    let (local_changes_pending, local_unseen, local_total) =
+        run_bg_blocking_opt(semaphore.clone(), move || {
+            let local_changes_pending =
+                store_for_pre.has_pending_operations(&account_id_pre)?;
+            let local_unseen = store_for_pre.local_unread_count(mailbox_id)?;
+            let local_total = store_for_pre.local_uid_count(mailbox_id)?;
+            Ok((local_changes_pending, local_unseen, local_total))
+        })
+        .await?;
+    let resolved_unseen = match server_unseen {
+        Some(unseen) => unseen,
+        None if mailbox_role != Some(MailboxRole::Inbox) && local_total < server_total => {
+            match client.search_unseen(remote_name).await {
+                Ok(unseen_uids) => unseen_uids.len() as u32,
+                Err(_) => local_unseen,
+            }
+        }
+        None => local_unseen,
+    };
     let store_for_finish = store.clone();
-    let account_id_owned = account_id.to_owned();
-    let is_inbox = mailbox.role == Some(MailboxRole::Inbox);
+    let is_inbox = mailbox_role == Some(MailboxRole::Inbox);
     let final_changed = run_bg_blocking_opt(semaphore, move || {
         let mut changed = changed;
-        let local_changes_pending = store_for_finish.has_pending_operations(&account_id_owned)?;
         if !local_changes_pending {
             changed |= store_for_finish.update_flags(mailbox_id, &updates)?;
             changed |= store_for_finish.clear_unconfirmed_links(mailbox_id)?;
-            let local_unseen = store_for_finish.local_unread_count(mailbox_id)?;
-            let local_total = store_for_finish.local_uid_count(mailbox_id)?;
             let (target_unread, remote_unfetched) = reconciled_sync_counts(
                 is_inbox,
-                status.messages,
-                status.unseen,
+                server_total,
+                resolved_unseen,
                 local_total,
                 local_unseen,
                 unfetched_unseen,
             );
             changed |= store_for_finish.set_mailbox_sync_counts(
                 mailbox_id,
-                status.messages,
+                server_total,
                 target_unread,
                 remote_unfetched,
             )?;
@@ -2326,11 +2507,13 @@ async fn finish_mailbox_sync_with<C: MailboxSyncClient>(
             mailbox_id,
             &MailboxSyncState {
                 uidvalidity: selected.uid_validity,
-                uidnext: status.uid_next.max(selected.uid_next),
+                uidnext: status.map_or(selected.uid_next, |s| s.uid_next.max(selected.uid_next)),
                 highest_modseq: if local_changes_pending {
                     state.highest_modseq.filter(|_| same_validity)
                 } else {
-                    selected.highest_modseq.or(status.highest_modseq)
+                    selected
+                        .highest_modseq
+                        .or(status.and_then(|s| s.highest_modseq))
                 },
                 sync_since: Some(window_start),
                 synced_at: (!local_changes_pending).then(now_millis),
