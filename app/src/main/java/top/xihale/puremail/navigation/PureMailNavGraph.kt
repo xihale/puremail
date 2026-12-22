@@ -248,6 +248,25 @@ fun PureMailNavHost(
         }
     }
 
+    val undoSendReopen by RouteLaunchState.pendingUndoSendReopen.collectAsStateWithLifecycle()
+    LaunchedEffect(undoSendReopen) {
+        val params = undoSendReopen ?: return@LaunchedEffect
+        RouteLaunchState.pendingUndoSendReopen.value = null
+        RouteLaunchState.pendingComposePrefill = params
+        navigateTo(
+            Route.Compose(
+                mode = params.mode.name,
+                accountId = params.accountId,
+                replyToEmailId = params.replyToEmailId,
+                threadId = params.threadId,
+                mailboxId = params.mailboxId,
+                mailtoUri = params.mailtoUri,
+                prefillSubject = params.prefillSubject,
+                prefillBody = params.prefillBody,
+            ),
+        )
+    }
+
     LaunchedEffect(pendingAction) {
         val action = pendingAction ?: return@LaunchedEffect
         when (action) {

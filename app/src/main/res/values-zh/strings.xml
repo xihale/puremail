@@ -338,6 +338,7 @@
     <string name="inbox_error_title">无法加载收件箱</string>
     <string name="inbox_error_sync_failed">同步失败，请检查网络连接后重试。</string>
     <string name="inbox_undo">撤销</string>
+    <string name="inbox_undo_sending">正在发送…</string>
     <string name="inbox_undo_archived">已归档会话</string>
     <string name="inbox_undo_archived_count">已归档 %1$d 封会话</string>
     <string name="inbox_undo_moved_to_trash">已移至回收站</string>
@@ -644,6 +645,11 @@
     <string name="settings_swipe_flag">星标 / 标记</string>
     <string name="settings_swipe_remind">稍后提醒</string>
     <string name="settings_swipe_none">无操作</string>
+    <string name="settings_reading_section_sending">发送</string>
+    <string name="settings_reading_undo_send">撤销发送</string>
+    <string name="settings_reading_undo_send_dialog">撤销发送延迟</string>
+    <string name="settings_undo_send_off">关闭</string>
+    <string name="settings_undo_send_seconds">%1$d 秒</string>
     <string name="settings_notifications_quiet_start_dialog">免打扰开始时间</string>
     <string name="settings_notifications_quiet_end_dialog">免打扰结束时间</string>
     <string name="settings_notifications_section_delivery">推送与接收</string>

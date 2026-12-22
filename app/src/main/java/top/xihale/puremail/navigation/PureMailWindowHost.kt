@@ -61,6 +61,8 @@ object RouteLaunchState {
     @Volatile
     var pendingComposePrefill: ComposeInitialParams? = null
 
+    val pendingUndoSendReopen = MutableStateFlow<ComposeInitialParams?>(null)
+
     @Volatile
     var pendingBurstBundle: InboxListItem.BurstBundle? = null
 }

@@ -192,6 +192,10 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setSwipeRight(action) }
     }
 
+    fun setUndoSendDelaySeconds(seconds: Int) {
+        viewModelScope.launch { settingsRepository.setUndoSendDelaySeconds(seconds) }
+    }
+
     fun setSentFromFooter(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setSentFromFooter(enabled) }
     }

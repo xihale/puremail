@@ -84,4 +84,31 @@ class UndoManagerTest {
         assertTrue(secondUndone)
         assertNull(manager.activeEntry.value)
     }
+
+    @Test
+    fun `commitNow executes pending commit immediately and prevents duplicate commit on timer expiry`() = runTest {
+        val manager = UndoManager(backgroundScope, defaultHoldMs = 5_000L)
+        var commitCount = 0
+        var undone = false
+
+        val entry = manager.enqueue(
+            message = "Sending...",
+            showProgress = true,
+            onCommit = { commitCount++ },
+            onUndo = { undone = true },
+        )
+
+        assertTrue(entry.showProgress)
+        assertEquals(0, commitCount)
+
+        manager.commitNow()
+        assertEquals(1, commitCount)
+        assertNull(manager.activeEntry.value)
+        assertFalse(manager.undo())
+        assertFalse(undone)
+
+        advanceTimeBy(10_000L)
+        runCurrent()
+        assertEquals(1, commitCount)
+    }
 }

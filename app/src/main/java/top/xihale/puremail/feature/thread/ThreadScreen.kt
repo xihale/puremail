@@ -155,6 +155,8 @@ import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.ErrorState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
+import top.xihale.puremail.ui.components.PureMailSnackbarHost
+import top.xihale.puremail.ui.components.UndoSnackbarEffect
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
@@ -167,7 +169,9 @@ import top.xihale.puremail.ui.components.displayLabel
 import top.xihale.puremail.ui.motion.PureMailMotion
 import top.xihale.puremail.util.ExtractedVerificationCode
 import top.xihale.puremail.util.VerificationCodeExtractor
+import top.xihale.puremail.util.runSuspendCatching
 import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -190,6 +194,7 @@ fun ThreadScreen(
     onOpenAttachment: (emailId: String, attachment: Attachment) -> Unit,
     modifier: Modifier = Modifier,
     showBackButton: Boolean = true,
+    showUndoSnackbar: Boolean = showBackButton,
     viewModel: ThreadViewModel = viewModel(
         key = "${threadId}_${mailboxId}",
         factory = ThreadViewModel.Factory(mailRepository, settingsRepository, threadId, mailboxId),
@@ -206,6 +211,18 @@ fun ThreadScreen(
     val coroutineScope = rememberCoroutineScope()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     var overflowExpanded by remember { mutableStateOf(false) }
+
+    UndoSnackbarEffect(
+        activeUndoFlow = mailRepository.undoManager.activeEntry,
+        snackbarHostState = snackbarHostState,
+        onUndo = {
+            mailRepository.applicationScope.launch(Dispatchers.IO) {
+                runSuspendCatching { mailRepository.undoManager.undo() }
+            }
+        },
+        onDismiss = mailRepository.undoManager::dismiss,
+        enabled = showUndoSnackbar,
+    )
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
@@ -268,7 +285,7 @@ fun ThreadScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        snackbarHost = { PureMailSnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {},

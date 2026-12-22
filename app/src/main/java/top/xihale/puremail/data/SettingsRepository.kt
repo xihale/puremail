@@ -124,6 +124,7 @@ data class UserSettings(
     val inviteAnswers: Map<String, String> = emptyMap(),
     val swipeLeft: SwipeAction = SwipeAction.ARCHIVE,
     val swipeRight: SwipeAction = SwipeAction.MARK_READ,
+    val undoSendDelaySeconds: Int = 5,
     // Security & Privacy
     val appLockEnabled: Boolean = false,
     val appLockTimeoutSeconds: Int = 0,
@@ -288,6 +289,9 @@ interface SettingsRepository {
 
     suspend fun setSwipeLeft(action: SwipeAction) = update { it.copy(swipeLeft = action) }
     suspend fun setSwipeRight(action: SwipeAction) = update { it.copy(swipeRight = action) }
+    suspend fun setUndoSendDelaySeconds(seconds: Int) = update {
+        it.copy(undoSendDelaySeconds = seconds.coerceIn(0, 30))
+    }
 
     // Virtual Burst Bundles & Per-Stream Delivery Cadence
     suspend fun unbundleBurst(bundleId: String) = update { current ->

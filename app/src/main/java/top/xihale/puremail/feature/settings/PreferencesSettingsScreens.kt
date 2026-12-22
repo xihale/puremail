@@ -280,6 +280,7 @@ fun ReadingSettingsScreen(
     val settings = state.settings
     var pickingSwipeLeft by remember { mutableStateOf(false) }
     var pickingSwipeRight by remember { mutableStateOf(false) }
+    var pickingUndoSendDelay by remember { mutableStateOf(false) }
 
     if (pickingSwipeLeft) {
         SwipeActionPickerDialog(
@@ -302,6 +303,17 @@ fun ReadingSettingsScreen(
                 pickingSwipeRight = false
             },
             onDismiss = { pickingSwipeRight = false },
+        )
+    }
+
+    if (pickingUndoSendDelay) {
+        UndoSendDelayPickerDialog(
+            selectedSeconds = settings.undoSendDelaySeconds,
+            onSelect = { seconds ->
+                viewModel.setUndoSendDelaySeconds(seconds)
+                pickingUndoSendDelay = false
+            },
+            onDismiss = { pickingUndoSendDelay = false },
         )
     }
 
@@ -377,6 +389,19 @@ fun ReadingSettingsScreen(
                 }
             }
 
+            SectionHeader(stringResource(R.string.settings_reading_section_sending))
+            SectionCard(
+                itemCount = 1,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                SectionItem(
+                    title = stringResource(R.string.settings_reading_undo_send),
+                    subtitle = undoSendDelayLabel(settings.undoSendDelaySeconds),
+                    icon = Icons.Rounded.Schedule,
+                    onClick = { pickingUndoSendDelay = true },
+                )
+            }
+
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xxl))
         }
     }
@@ -434,6 +459,58 @@ private fun SwipeAction.displayLabel(): String = when (this) {
     SwipeAction.FLAG -> stringResource(R.string.settings_swipe_flag)
     SwipeAction.REMIND -> stringResource(R.string.settings_swipe_remind)
     SwipeAction.NONE -> stringResource(R.string.settings_swipe_none)
+}
+
+private val UNDO_SEND_DELAY_OPTIONS = listOf(0, 5, 10, 20, 30)
+
+@Composable
+private fun UndoSendDelayPickerDialog(
+    selectedSeconds: Int,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = thingsDialogContainerColor(),
+        title = { Text(stringResource(R.string.settings_reading_undo_send_dialog), style = MaterialTheme.typography.headlineSmall) },
+        text = {
+            Column {
+                UNDO_SEND_DELAY_OPTIONS.forEach { seconds ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(seconds) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = seconds == selectedSeconds,
+                            onClick = { onSelect(seconds) },
+                        )
+                        Text(
+                            text = undoSendDelayLabel(seconds),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(start = OpenMailboxSpacing.sm),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss, shape = CircleShape) {
+                Text(stringResource(R.string.settings_close))
+            }
+        },
+    )
+}
+
+@Composable
+private fun undoSendDelayLabel(seconds: Int): String = if (seconds <= 0) {
+    stringResource(R.string.settings_undo_send_off)
+} else {
+    stringResource(R.string.settings_undo_send_seconds, seconds)
 }
 
 /**
