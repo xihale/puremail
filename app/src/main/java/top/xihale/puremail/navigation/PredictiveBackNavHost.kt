@@ -14,7 +14,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -52,9 +51,22 @@ internal class RouteViewModelStoreOwner : ViewModelStoreOwner {
 }
 
 internal class PureMailBackStackController(
-    initialRoute: Route,
+    initialRoutes: List<Route>,
+    private val onStackChanged: (List<Route>) -> Unit = {},
 ) {
-    var entries by mutableStateOf(listOf(BackStackEntry(route = initialRoute)))
+    constructor(
+        initialRoute: Route,
+        onStackChanged: (List<Route>) -> Unit = {},
+    ) : this(
+        initialRoutes = listOf(initialRoute),
+        onStackChanged = onStackChanged,
+    )
+
+    init {
+        require(initialRoutes.isNotEmpty()) { "Back stack must contain at least one route." }
+    }
+
+    var entries by mutableStateOf(initialRoutes.map { BackStackEntry(route = it) })
         private set
 
     var lastTransition by mutableStateOf<StackTransition?>(null)
@@ -69,6 +81,10 @@ internal class PureMailBackStackController(
     internal fun ownerFor(entryId: String): RouteViewModelStoreOwner =
         viewModelStores.getOrPut(entryId) { RouteViewModelStoreOwner() }
 
+    private fun notifyStackChanged() {
+        onStackChanged(entries.map(BackStackEntry::route))
+    }
+
     fun push(route: Route) {
         val top = entries.lastOrNull()
         if (top != null && top.route == route) return
@@ -78,6 +94,7 @@ internal class PureMailBackStackController(
         if (from != null) {
             lastTransition = StackTransition.Push(from = from, to = next)
         }
+        notifyStackChanged()
     }
 
     fun pop() {
@@ -86,6 +103,7 @@ internal class PureMailBackStackController(
         val to = entries[entries.lastIndex - 1]
         entries = entries.dropLast(1)
         lastTransition = StackTransition.Pop(from = from, to = to)
+        notifyStackChanged()
     }
 
     fun commitPredictivePop() {
@@ -94,6 +112,7 @@ internal class PureMailBackStackController(
         entries = entries.dropLast(1)
         lastTransition = null
         releaseEntry(popped.id)
+        notifyStackChanged()
     }
 
     fun reset(route: Route) {
@@ -102,6 +121,7 @@ internal class PureMailBackStackController(
         entries = listOf(fresh)
         lastTransition = null
         oldIds.forEach(::releaseEntry)
+        notifyStackChanged()
     }
 
     fun releaseEntry(entryId: String) {
@@ -182,10 +202,6 @@ internal fun PredictiveBackNavContainer(
         if (controller.lastTransition === transition) {
             controller.lastTransition = null
         }
-    }
-
-    DisposableEffect(controller) {
-        onDispose { controller.clearAll() }
     }
 
     val currentEntry = controller.current

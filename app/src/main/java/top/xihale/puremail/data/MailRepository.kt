@@ -44,6 +44,7 @@ import top.xihale.puremail.core.UnsubscribeOutcome
 import top.xihale.puremail.push.PushRelayClient
 import top.xihale.puremail.push.PushRelayResult
 import top.xihale.puremail.util.runSuspendCatching
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -66,6 +67,18 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.ContinuationInterceptor
+
+/**
+ * Explicit startup lifecycle state for [MailRepository.boot].
+ */
+sealed interface BootState {
+    data object Loading : BootState
+    data object Ready : BootState
+    data class Failed(
+        val message: String,
+        val cause: Throwable? = null,
+    ) : BootState
+}
 
 /**
  * Reactive single source of truth over [MailCoreGateway], [SecretStore],
@@ -105,6 +118,9 @@ class MailRepository(
 
     private val _authRequiredAccountIds = MutableStateFlow<Set<String>>(emptySet())
     val authRequiredAccountIds: StateFlow<Set<String>> = _authRequiredAccountIds.asStateFlow()
+
+    private val _bootState = MutableStateFlow<BootState>(BootState.Loading)
+    val bootState: StateFlow<BootState> = _bootState.asStateFlow()
 
     private val _isBooted = MutableStateFlow(false)
     val isBooted: StateFlow<Boolean> = _isBooted.asStateFlow()
@@ -149,93 +165,106 @@ class MailRepository(
      * to avoid unnecessary thread/avatar work.
      */
     suspend fun boot(prefetchUi: Boolean = true) {
-        if (_isBooted.value) return
+        if (_bootState.value is BootState.Ready) return
         bootMutex.withLock {
             if (_isBooted.value) return
-            withContext(ioDispatcher) {
-                if (mailboxRefreshJob == null) {
-                    mailboxRefreshJob = scope.launch(ioDispatcher) {
-                        runMailboxRefreshLoop()
-                    }
-                }
-                if (eventJob == null) {
-                    eventJob = scope.launch(ioDispatcher) {
-                        gateway.events.collect { event -> handleCoreEvent(event) }
-                    }
-                }
-                val ordered = coroutineScope {
-                    // Overlap DataStore settings read with native core initialization and SQLite reads.
-                    val settingsDeferred = async {
-                        settingsRepository.isLoaded.first { it }
-                        settingsRepository.settings.value
-                    }
-                    val accountsDeferred = async { gateway.listAccounts() }
-                    val bootGeneration = synchronized(mailboxStateLock) { ++mailboxGeneration }
-                    val mailboxesDeferred = async { gateway.listMailboxes(null) }
-
-                    val currentSettings = settingsDeferred.await()
-                    val loadedAccounts = accountsDeferred.await()
-                    val orderedAccounts = applyAccountOrder(loadedAccounts, currentSettings.accountOrder)
-                    _accounts.value = orderedAccounts
-
-                    if (prefetchUi && orderedAccounts.isNotEmpty()) {
-                        // Cached avatars stream in reactively and must not delay the first inbox frame.
-                        scope.launch(ioDispatcher) {
-                            accountAvatarRepository?.loadCached(orderedAccounts)
+            _bootState.value = BootState.Loading
+            try {
+                withContext(ioDispatcher) {
+                    if (mailboxRefreshJob == null) {
+                        mailboxRefreshJob = scope.launch(ioDispatcher) {
+                            runMailboxRefreshLoop()
                         }
                     }
+                    if (eventJob?.isActive != true) {
+                        eventJob = scope.launch(ioDispatcher) {
+                            gateway.events.collect { event -> handleCoreEvent(event) }
+                        }
+                    }
+                    val ordered = coroutineScope {
+                        // Overlap DataStore settings read with native core initialization and SQLite reads.
+                        val settingsDeferred = async {
+                            settingsRepository.isLoaded.first { it }
+                            settingsRepository.settings.value
+                        }
+                        val accountsDeferred = async { gateway.listAccounts() }
+                        val bootGeneration = synchronized(mailboxStateLock) { ++mailboxGeneration }
+                        val mailboxesDeferred = async { gateway.listMailboxes(null) }
 
-                    val initialPageDeferred = if (prefetchUi && orderedAccounts.isNotEmpty()) {
-                        async {
-                            val filter = if (currentSettings.filterEnabled) {
-                                currentSettings.filterCriteria.toThreadFilter()
-                            } else {
-                                ThreadFilter()
+                        val currentSettings = settingsDeferred.await()
+                        val loadedAccounts = accountsDeferred.await()
+                        val orderedAccounts = applyAccountOrder(loadedAccounts, currentSettings.accountOrder)
+                        _accounts.value = orderedAccounts
+
+                        if (prefetchUi && orderedAccounts.isNotEmpty()) {
+                            // Cached avatars stream in reactively and must not delay the first inbox frame.
+                            scope.launch(ioDispatcher) {
+                                accountAvatarRepository?.loadCached(orderedAccounts)
                             }
-                            val category = if (currentSettings.categoriesEnabled) Category.PRIMARY else null
-                            runSuspendCatching {
-                                val page = gateway.listThreads(
-                                    scope = ThreadScope.Unified,
-                                    filter = filter,
-                                    category = category,
-                                    cursor = null,
-                                    limit = INITIAL_PREFETCH_LIMIT,
-                                )
-                                Triple(filter, category, page)
-                            }.getOrNull()
+                        }
+
+                        val initialPageDeferred = if (prefetchUi && orderedAccounts.isNotEmpty()) {
+                            async {
+                                val filter = if (currentSettings.filterEnabled) {
+                                    currentSettings.filterCriteria.toThreadFilter()
+                                } else {
+                                    ThreadFilter()
+                                }
+                                val category = if (currentSettings.categoriesEnabled) Category.PRIMARY else null
+                                runSuspendCatching {
+                                    val page = gateway.listThreads(
+                                        scope = ThreadScope.Unified,
+                                        filter = filter,
+                                        category = category,
+                                        cursor = null,
+                                        limit = INITIAL_PREFETCH_LIMIT,
+                                    )
+                                    Triple(filter, category, page)
+                                }.getOrNull()
+                            }
+                        } else {
+                            null
+                        }
+
+                        val loadedMailboxes = mailboxesDeferred.await()
+                        updateMailboxesIfCurrent(bootGeneration, loadedMailboxes)
+                        val prefetched = initialPageDeferred?.await()
+                        if (prefetched != null) {
+                            val (filter, category, page) = prefetched
+                            memoryCache.putThreadPage(
+                                ThreadPageCacheKey(ThreadScope.Unified, filter, category),
+                                page,
+                            )
+                        }
+                        orderedAccounts
+                    }
+
+                    if (ordered.isNotEmpty()) {
+                        unlockJob = scope.launch(ioDispatcher) {
+                            onBeforeUnlock?.invoke()
+                            unlockAllAccounts(ordered)
+                            if (prefetchUi) {
+                                accountAvatarRepository?.refreshInBackground(ordered)
+                            }
                         }
                     } else {
-                        null
-                    }
-
-                    val loadedMailboxes = mailboxesDeferred.await()
-                    updateMailboxesIfCurrent(bootGeneration, loadedMailboxes)
-                    val prefetched = initialPageDeferred?.await()
-                    if (prefetched != null) {
-                        val (filter, category, page) = prefetched
-                        memoryCache.putThreadPage(
-                            ThreadPageCacheKey(ThreadScope.Unified, filter, category),
-                            page,
-                        )
-                    }
-                    orderedAccounts
-                }
-
-                if (ordered.isNotEmpty()) {
-                    unlockJob = scope.launch(ioDispatcher) {
-                        onBeforeUnlock?.invoke()
-                        unlockAllAccounts(ordered)
-                        if (prefetchUi) {
-                            accountAvatarRepository?.refreshInBackground(ordered)
+                        scope.launch(ioDispatcher) {
+                            onBeforeUnlock?.invoke()
                         }
                     }
-                } else {
-                    scope.launch(ioDispatcher) {
-                        onBeforeUnlock?.invoke()
-                    }
-                }
 
-                _isBooted.value = true
+                    _isBooted.value = true
+                    _bootState.value = BootState.Ready
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _isBooted.value = false
+                _bootState.value = BootState.Failed(
+                    message = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName,
+                    cause = e,
+                )
+                throw e
             }
         }
     }

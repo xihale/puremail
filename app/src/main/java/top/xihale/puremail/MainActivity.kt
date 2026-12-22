@@ -8,13 +8,33 @@ import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.core.content.IntentCompat
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -25,6 +45,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.xihale.puremail.core.OutgoingAttachment
+import top.xihale.puremail.data.BootState
 import top.xihale.puremail.feature.compose.ComposeInitialParams
 import top.xihale.puremail.feature.compose.ComposeMode
 import top.xihale.puremail.navigation.AppLaunchAction
@@ -32,6 +53,7 @@ import top.xihale.puremail.navigation.PureMailNavHost
 import top.xihale.puremail.navigation.PureMailWindowHost
 import top.xihale.puremail.push.NotificationHelper
 import top.xihale.puremail.system.PureMailShortcuts
+import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.util.runSuspendCatching
 import java.io.File
 import java.util.UUID
@@ -60,10 +82,12 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
 
         // Boot native mail core with UI prefetch off the Main thread immediately.
-        container.applicationScope.launch(Dispatchers.IO) {
-            runSuspendCatching { container.mailRepository.boot(prefetchUi = true) }
+        if (container.mailRepository.bootState.value is BootState.Loading) {
+            triggerBoot()
         }
-        intent?.let(::handleIncomingIntent)
+        if (savedInstanceState == null) {
+            intent?.let(::handleIncomingIntent)
+        }
 
         setContent {
             PureMailWindowHost(
@@ -71,35 +95,43 @@ class MainActivity : FragmentActivity() {
                 container = container,
                 reportDrawnWhenReady = true,
             ) {
-                val isBooted by container.mailRepository.isBooted.collectAsStateWithLifecycle()
+                val bootState by container.mailRepository.bootState.collectAsStateWithLifecycle()
                 val action by pendingAction.collectAsStateWithLifecycle()
 
-                LaunchedEffect(isBooted) {
-                    if (!isBooted) return@LaunchedEffect
+                LaunchedEffect(bootState) {
+                    if (bootState !is BootState.Ready) return@LaunchedEffect
                     // Let the first inbox frames settle before kicking off background IMAP sync.
                     delay(350L)
                     app.notifyMailForegroundIfStarted()
                 }
 
-                if (!isBooted) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(MaterialTheme.colorScheme.surface),
-                    )
-                    return@PureMailWindowHost
+                when (val state = bootState) {
+                    BootState.Loading -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.surface),
+                        )
+                    }
+                    is BootState.Failed -> {
+                        StartupBootErrorScreen(
+                            errorMessage = state.message,
+                            onRetry = ::triggerBoot,
+                        )
+                    }
+                    BootState.Ready -> {
+                        PureMailNavHost(
+                            mailRepository = container.mailRepository,
+                            settingsRepository = container.settingsRepository,
+                            secretStore = container.secretStore,
+                            pendingAction = action,
+                            onActionConsumed = { pendingAction.value = null },
+                            onSetupGuideCompleted = {
+                                container.reconcileBackgroundSync(container.settingsRepository.settings.value)
+                            },
+                        )
+                    }
                 }
-
-                PureMailNavHost(
-                    mailRepository = container.mailRepository,
-                    settingsRepository = container.settingsRepository,
-                    secretStore = container.secretStore,
-                    pendingAction = action,
-                    onActionConsumed = { pendingAction.value = null },
-                    onSetupGuideCompleted = {
-                        container.reconcileBackgroundSync(container.settingsRepository.settings.value)
-                    },
-                )
             }
         }
 
@@ -127,6 +159,12 @@ class MainActivity : FragmentActivity() {
                 hideAppInRecents = settings.hideAppInRecents,
             ),
         )
+    }
+
+    private fun triggerBoot() {
+        container.applicationScope.launch(Dispatchers.IO) {
+            runSuspendCatching { container.mailRepository.boot(prefetchUi = true) }
+        }
     }
 
     private fun applyWindowSecurityFlag(secure: Boolean) {
@@ -289,3 +327,81 @@ internal fun shouldSecureWindow(
     appLockEnabled: Boolean,
     hideAppInRecents: Boolean,
 ): Boolean = !settingsLoaded || appLockEnabled || hideAppInRecents
+
+@Composable
+private fun StartupBootErrorScreen(
+    errorMessage: String,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier.fillMaxSize(),
+        color = MaterialTheme.colorScheme.surface,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = OpenMailboxSpacing.xxl),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.size(72.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Warning,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(36.dp),
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(OpenMailboxSpacing.xl))
+
+                Text(
+                    text = stringResource(R.string.startup_boot_error_title),
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                )
+
+                Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
+
+                Text(
+                    text = errorMessage.ifBlank {
+                        stringResource(R.string.startup_boot_error_fallback)
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+
+                Spacer(modifier = Modifier.height(OpenMailboxSpacing.xl))
+
+                Button(
+                    onClick = onRetry,
+                    shape = CircleShape,
+                    modifier = Modifier.height(52.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .padding(end = OpenMailboxSpacing.sm)
+                            .size(20.dp),
+                    )
+                    Text(text = stringResource(R.string.startup_boot_retry_action))
+                }
+            }
+        }
+    }
+}
