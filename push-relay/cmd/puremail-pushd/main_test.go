@@ -326,6 +326,19 @@ func TestPersistErrorPropagatedByHandlers(t *testing.T) {
 	if len(s.users["alice"].Accounts) != 1 {
 		t.Fatalf("expected accounts to be restored after delete persist failure")
 	}
+
+	// 4. Sync accounts fails with 500 and restores previous accounts.
+	syncBody := `{"accounts":[{"id":"acc-2","email":"b@ex.com","imap_host":"imap.example.com","imap_port":993,"imap_tls":"tls","username":"b","password":"pw2"}]}`
+	req = httptest.NewRequest(http.MethodPost, "/v1/accounts/sync", bytes.NewBufferString(syncBody))
+	req.Header.Set("Authorization", "Bearer tok-alice")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 on sync accounts persist failure, got %d", rec.Code)
+	}
+	if len(s.users["alice"].Accounts) != 1 || s.users["alice"].Accounts[0].ID != "acc-1" {
+		t.Fatalf("expected previous accounts to be restored after sync persist failure, got %+v", s.users["alice"].Accounts)
+	}
 }
 
 func TestLastWakeupPruningOnTTLAndUnregister(t *testing.T) {

@@ -420,6 +420,57 @@ func (s *relayServer) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// mutateAndPersist runs mutate under s.mu, persists the updated snapshot when
+// persistence is enabled and mutate reports a state change, rolls back on
+// persist failure (when no newer mutation has superseded seq), and runs an
+// optional postCommit hook under s.mu once the mutation is committed.
+// It returns false if persistence failed and an HTTP 500 response was written.
+func (s *relayServer) mutateAndPersist(
+	w http.ResponseWriter,
+	userID string,
+	op string,
+	mutate func(needPersist bool) (changed bool, rollback func()),
+	postCommit func(),
+) bool {
+	needPersist := s.persistEnabled()
+	var (
+		snapshot store.PersistentState
+		seq      uint64
+	)
+
+	s.mu.Lock()
+	changed, rollback := mutate(needPersist)
+	persistNow := needPersist && changed
+	if persistNow {
+		s.stateSeq++
+		seq = s.stateSeq
+		snapshot = s.cloneStateLocked()
+	} else if postCommit != nil {
+		postCommit()
+	}
+	s.mu.Unlock()
+
+	if persistNow {
+		if err := s.persist(seq, snapshot); err != nil {
+			s.mu.Lock()
+			if s.stateSeq == seq && rollback != nil {
+				rollback()
+			}
+			s.mu.Unlock()
+			log.Printf("persist error on %s [%s]: %v", op, userID, err)
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist state"})
+			return false
+		}
+		if postCommit != nil {
+			s.mu.Lock()
+			postCommit()
+			s.mu.Unlock()
+		}
+	}
+
+	return true
+}
+
 func (s *relayServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 	userID := userFromContext(r.Context())
 	var req registerRequest
@@ -451,48 +502,32 @@ func (s *relayServer) handleRegister(w http.ResponseWriter, r *http.Request) {
 		RegisteredAt: time.Now().UTC(),
 	}
 
-	needPersist := s.persistEnabled()
-	var (
-		snapshot store.PersistentState
-		seq      uint64
-	)
-
-	s.mu.Lock()
-	u := s.ensureUserLocked(userID)
-	s.pruneStaleDevicesLocked(userID, rec.RegisteredAt)
-	u = s.ensureUserLocked(userID)
-	prevRec, existed := u.Devices[endpoint]
-	if !existed && len(u.Devices) >= maxDevicesPerUser {
-		s.mu.Unlock()
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "maximum registered devices reached"})
+	maxDevicesReached := false
+	if !s.mutateAndPersist(w, userID, "register", func(bool) (bool, func()) {
+		s.pruneStaleDevicesLocked(userID, rec.RegisteredAt)
+		u := s.ensureUserLocked(userID)
+		prevRec, existed := u.Devices[endpoint]
+		if !existed && len(u.Devices) >= maxDevicesPerUser {
+			maxDevicesReached = true
+			return false, nil
+		}
+		u.Devices[endpoint] = rec
+		s.users[userID] = u
+		return true, func() {
+			cur := s.ensureUserLocked(userID)
+			if existed {
+				cur.Devices[endpoint] = prevRec
+			} else {
+				delete(cur.Devices, endpoint)
+			}
+			s.users[userID] = cur
+		}
+	}, nil) {
 		return
 	}
-	u.Devices[endpoint] = rec
-	s.users[userID] = u
-	if needPersist {
-		s.stateSeq++
-		seq = s.stateSeq
-		snapshot = s.cloneStateLocked()
-	}
-	s.mu.Unlock()
-
-	if needPersist {
-		if err := s.persist(seq, snapshot); err != nil {
-			s.mu.Lock()
-			if s.stateSeq == seq {
-				cur := s.ensureUserLocked(userID)
-				if existed {
-					cur.Devices[endpoint] = prevRec
-				} else {
-					delete(cur.Devices, endpoint)
-				}
-				s.users[userID] = cur
-			}
-			s.mu.Unlock()
-			log.Printf("persist error on register [%s]: %v", userID, err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist state"})
-			return
-		}
+	if maxDevicesReached {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "maximum registered devices reached"})
+		return
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -514,47 +549,27 @@ func (s *relayServer) handleUnregister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	needPersist := s.persistEnabled()
-	var (
-		snapshot store.PersistentState
-		seq      uint64
-	)
-
-	s.mu.Lock()
-	u := s.ensureUserLocked(userID)
-	prevRec, existed := u.Devices[endpoint]
-	if existed {
+	var existed bool
+	if !s.mutateAndPersist(w, userID, "unregister", func(bool) (bool, func()) {
+		u := s.ensureUserLocked(userID)
+		var prevRec store.DeviceRecord
+		prevRec, existed = u.Devices[endpoint]
+		if !existed {
+			return false, nil
+		}
 		delete(u.Devices, endpoint)
 		s.users[userID] = u
-		if needPersist {
-			s.stateSeq++
-			seq = s.stateSeq
-			snapshot = s.cloneStateLocked()
+		return true, func() {
+			cur := s.ensureUserLocked(userID)
+			cur.Devices[endpoint] = prevRec
+			s.users[userID] = cur
 		}
-	}
-	s.mu.Unlock()
-
-	if existed && needPersist {
-		if err := s.persist(seq, snapshot); err != nil {
-			s.mu.Lock()
-			if s.stateSeq == seq {
-				cur := s.ensureUserLocked(userID)
-				cur.Devices[endpoint] = prevRec
-				s.users[userID] = cur
-			}
-			s.mu.Unlock()
-			log.Printf("persist error on unregister [%s]: %v", userID, err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist state"})
-			return
-		}
-	}
-
-	if existed {
-		s.mu.Lock()
-		if len(s.users[userID].Devices) == 0 {
+	}, func() {
+		if existed && len(s.users[userID].Devices) == 0 {
 			s.pruneLastWakeupForUserLocked(userID, nil)
 		}
-		s.mu.Unlock()
+	}) {
+		return
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
@@ -632,45 +647,23 @@ func (s *relayServer) handleSyncAccounts(w http.ResponseWriter, r *http.Request)
 		activeIDs[acc.ID] = struct{}{}
 	}
 
-	needPersist := s.persistEnabled()
-	var (
-		snapshot     store.PersistentState
-		prevAccounts []store.AccountRecord
-		seq          uint64
-	)
-
-	s.mu.Lock()
-	u := s.ensureUserLocked(userID)
-	if needPersist {
-		prevAccounts = append([]store.AccountRecord(nil), u.Accounts...)
-	}
-	u.Accounts = cleaned
-	s.users[userID] = u
-	if needPersist {
-		s.stateSeq++
-		seq = s.stateSeq
-		snapshot = s.cloneStateLocked()
-	} else {
-		s.pruneLastWakeupForUserLocked(userID, activeIDs)
-	}
-	s.mu.Unlock()
-
-	if needPersist {
-		if err := s.persist(seq, snapshot); err != nil {
-			s.mu.Lock()
-			if s.stateSeq == seq {
-				cur := s.ensureUserLocked(userID)
-				cur.Accounts = prevAccounts
-				s.users[userID] = cur
-			}
-			s.mu.Unlock()
-			log.Printf("persist error on sync accounts [%s]: %v", userID, err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist state"})
-			return
+	if !s.mutateAndPersist(w, userID, "sync accounts", func(needPersist bool) (bool, func()) {
+		u := s.ensureUserLocked(userID)
+		var prevAccounts []store.AccountRecord
+		if needPersist {
+			prevAccounts = append([]store.AccountRecord(nil), u.Accounts...)
 		}
-		s.mu.Lock()
+		u.Accounts = cleaned
+		s.users[userID] = u
+		return true, func() {
+			cur := s.ensureUserLocked(userID)
+			cur.Accounts = prevAccounts
+			s.users[userID] = cur
+		}
+	}, func() {
 		s.pruneLastWakeupForUserLocked(userID, activeIDs)
-		s.mu.Unlock()
+	}) {
+		return
 	}
 
 	s.syncWatchersForUser(userID, cleaned)
@@ -687,50 +680,26 @@ func (s *relayServer) handleDeleteAccounts(w http.ResponseWriter, r *http.Reques
 	userID := userFromContext(r.Context())
 	r.Body = http.MaxBytesReader(w, r.Body, 4*1024)
 
-	needPersist := s.persistEnabled()
-	var (
-		snapshot     store.PersistentState
-		prevAccounts []store.AccountRecord
-		hadAccounts  bool
-		seq          uint64
-	)
-
-	s.mu.Lock()
-	u := s.ensureUserLocked(userID)
-	hadAccounts = len(u.Accounts) > 0
-	if hadAccounts {
+	if !s.mutateAndPersist(w, userID, "delete accounts", func(needPersist bool) (bool, func()) {
+		u := s.ensureUserLocked(userID)
+		if len(u.Accounts) == 0 {
+			return false, nil
+		}
+		var prevAccounts []store.AccountRecord
 		if needPersist {
 			prevAccounts = append([]store.AccountRecord(nil), u.Accounts...)
 		}
 		u.Accounts = nil
 		s.users[userID] = u
-		if needPersist {
-			s.stateSeq++
-			seq = s.stateSeq
-			snapshot = s.cloneStateLocked()
+		return true, func() {
+			cur := s.ensureUserLocked(userID)
+			cur.Accounts = prevAccounts
+			s.users[userID] = cur
 		}
-	}
-	if !needPersist || !hadAccounts {
+	}, func() {
 		s.pruneLastWakeupForUserLocked(userID, nil)
-	}
-	s.mu.Unlock()
-
-	if hadAccounts && needPersist {
-		if err := s.persist(seq, snapshot); err != nil {
-			s.mu.Lock()
-			if s.stateSeq == seq {
-				cur := s.ensureUserLocked(userID)
-				cur.Accounts = prevAccounts
-				s.users[userID] = cur
-			}
-			s.mu.Unlock()
-			log.Printf("persist error on delete accounts [%s]: %v", userID, err)
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to persist state"})
-			return
-		}
-		s.mu.Lock()
-		s.pruneLastWakeupForUserLocked(userID, nil)
-		s.mu.Unlock()
+	}) {
+		return
 	}
 
 	s.watchers.StopUser(userID)
