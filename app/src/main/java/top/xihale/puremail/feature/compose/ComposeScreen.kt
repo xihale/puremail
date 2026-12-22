@@ -42,8 +42,9 @@ import top.xihale.puremail.ui.icons.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.Send
 import top.xihale.puremail.ui.icons.Undo
 import top.xihale.puremail.ui.icons.AttachFile
-import top.xihale.puremail.ui.icons.BookmarkBorder
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.ErrorOutline
 import top.xihale.puremail.ui.icons.ExpandLess
 import top.xihale.puremail.ui.icons.ExpandMore
@@ -80,6 +81,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -93,8 +95,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.savedstate.compose.LocalSavedStateRegistryOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -110,6 +115,7 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AdaptiveCenteredBox
 import top.xihale.puremail.ui.components.AdaptiveReaderMaxWidth
 import top.xihale.puremail.ui.components.AccountAvatar
+import top.xihale.puremail.ui.components.ConfirmDialog
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
@@ -127,6 +133,7 @@ import java.io.File
 import java.util.UUID
 
 private val ADDRESS_LABEL_MIN_WIDTH = 56.dp
+private val VERIFIED_TEAL = Color(0xFF0F766E)
 
 /**
  * Open, full-bleed unboxed Compose writing canvas:
@@ -149,7 +156,13 @@ fun ComposeScreen(
     modifier: Modifier = Modifier,
     initialParams: ComposeInitialParams = ComposeInitialParams(),
     viewModel: ComposeViewModel = viewModel(
-        factory = ComposeViewModel.factory(mailRepository, settingsRepository, initialParams),
+        factory = ComposeViewModel.factory(
+            mailRepository = mailRepository,
+            settingsRepository = settingsRepository,
+            initialParams = initialParams,
+            savedStateRegistryOwner = LocalSavedStateRegistryOwner.current,
+            attachmentCacheDir = LocalContext.current.cacheDir,
+        ),
     ),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -176,11 +189,16 @@ fun ComposeScreen(
         }
     }
 
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        viewModel.onScreenStop()
+    }
+
     LaunchedEffect(state.status) {
         if (
             state.status is ComposeStatus.Queued ||
             state.status is ComposeStatus.Sent ||
-            state.status is ComposeStatus.DraftSaved
+            state.status is ComposeStatus.DraftSaved ||
+            state.status is ComposeStatus.Discarded
         ) {
             onNavigateBack()
         }
@@ -188,9 +206,10 @@ fun ComposeScreen(
 
     val handleClose: () -> Unit = {
         when {
-            state.isSubmitting -> Unit
-            state.shouldConfirmDiscard -> {
-                showDiscardDialog = true
+            state.isSending -> Unit
+            state.hasUnsavedChanges -> {
+                viewModel.onScreenStop()
+                onNavigateBack()
             }
             else -> {
                 onNavigateBack()
@@ -198,12 +217,12 @@ fun ComposeScreen(
         }
     }
 
-    // Only intercept system Back when we need to guard an unsaved draft or in-flight send/save,
-    // so empty/clean drafts participate directly in native NavHost predictive back animations.
+    // Only intercept system Back when an in-flight send is active or a dialog is open;
+    // clean and autosaved drafts participate directly in native predictive back animations.
     BackHandler(
         enabled = !showDiscardDialog &&
             !showLinkDialog &&
-            (state.shouldConfirmDiscard || state.isSubmitting),
+            (state.isSending || state.shouldConfirmDiscard),
     ) {
         handleClose()
     }
@@ -267,85 +286,19 @@ fun ComposeScreen(
     }
 
     if (showDiscardDialog) {
-        AlertDialog(
-            onDismissRequest = { showDiscardDialog = false },
-            shape = MaterialTheme.shapes.extraLarge,
-            containerColor = thingsDialogContainerColor(),
-            icon = {
-                Box(
-                    modifier = Modifier
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.BookmarkBorder,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
+        ConfirmDialog(
+            title = stringResource(R.string.compose_discard_draft_dialog_title),
+            message = stringResource(R.string.compose_discard_draft_dialog_message),
+            confirmLabel = stringResource(R.string.compose_discard),
+            dismissLabel = stringResource(R.string.compose_keep_editing),
+            icon = Icons.Rounded.DeleteOutline,
+            isDestructive = true,
+            onConfirm = {
+                showDiscardDialog = false
+                viewModel.discardDraft()
             },
-            title = {
-                Text(
-                    text = stringResource(R.string.compose_discard_dialog_title),
-                    style = MaterialTheme.typography.headlineSmall,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-            text = {
-                Text(
-                    text = stringResource(R.string.compose_discard_dialog_message),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            },
-            confirmButton = {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Button(
-                        onClick = {
-                            showDiscardDialog = false
-                            viewModel.saveDraft()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = CircleShape,
-                        contentPadding = PaddingValues(vertical = 12.dp),
-                    ) {
-                        Text(text = stringResource(R.string.compose_save_draft))
-                    }
-                    FilledTonalButton(
-                        onClick = { showDiscardDialog = false },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = CircleShape,
-                        colors = ButtonDefaults.filledTonalButtonColors(
-                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                        ),
-                        contentPadding = PaddingValues(vertical = 12.dp),
-                    ) {
-                        Text(text = stringResource(R.string.compose_keep_editing))
-                    }
-                    TextButton(
-                        onClick = {
-                            showDiscardDialog = false
-                            onNavigateBack()
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = CircleShape,
-                        colors = ButtonDefaults.textButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error,
-                        ),
-                        contentPadding = PaddingValues(vertical = 10.dp),
-                    ) {
-                        Text(text = stringResource(R.string.compose_discard))
-                    }
-                }
+            onDismiss = {
+                showDiscardDialog = false
             },
         )
     }
@@ -355,6 +308,7 @@ fun ComposeScreen(
         ComposeMode.REPLY -> stringResource(R.string.compose_title_reply)
         ComposeMode.REPLY_ALL -> stringResource(R.string.compose_title_reply_all)
         ComposeMode.FORWARD -> stringResource(R.string.compose_title_forward)
+        ComposeMode.EDIT_DRAFT -> stringResource(R.string.compose_title_draft)
     }
 
     val activeFormats = remember(state.bodyValue) {
@@ -396,22 +350,54 @@ fun ComposeScreen(
                     }
                 },
                 title = {
-                    Text(
-                        text = topTitle,
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = (-0.5).sp,
-                        ),
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = topTitle,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = (-0.5).sp,
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (state.draftSaveStatus != DraftSaveStatus.IDLE) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                if (state.draftSaveStatus == DraftSaveStatus.SAVED) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = null,
+                                        tint = VERIFIED_TEAL,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                }
+                                val statusText = when (state.draftSaveStatus) {
+                                    DraftSaveStatus.SAVING -> stringResource(R.string.compose_status_saving)
+                                    DraftSaveStatus.SAVED -> stringResource(R.string.compose_status_saved)
+                                    DraftSaveStatus.SAVED_LOCALLY -> stringResource(R.string.compose_status_saved_locally)
+                                    DraftSaveStatus.IDLE -> ""
+                                }
+                                Text(
+                                    text = statusText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
                 },
                 actions = {
                     IconButton(
-                        onClick = viewModel::saveDraft,
-                        enabled = !state.isSubmitting && !state.isLoading,
+                        onClick = { showDiscardDialog = true },
+                        enabled = !state.isSending && !state.isLoading && state.hasContentOrDraft,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.BookmarkBorder,
-                            contentDescription = stringResource(R.string.compose_save_draft),
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = stringResource(R.string.compose_discard_draft),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }

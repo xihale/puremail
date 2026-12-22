@@ -284,6 +284,7 @@ pub struct EmailSummary {
     pub is_seen: bool,
     pub is_flagged: bool,
     pub is_answered: bool,
+    pub is_draft: bool,
     pub has_attachment: bool,
     pub original_sender: Option<String>,
     pub list_id: Option<String>,
@@ -670,6 +671,10 @@ pub enum CoreEvent {
     NewMail {
         account_id: String,
     },
+    DraftSaved {
+        account_id: String,
+        email_id: i64,
+    },
 }
 
 impl std::fmt::Debug for CoreEvent {
@@ -721,6 +726,14 @@ impl std::fmt::Debug for CoreEvent {
             Self::NewMail { account_id } => f
                 .debug_struct("NewMail")
                 .field("account_id", account_id)
+                .finish(),
+            Self::DraftSaved {
+                account_id,
+                email_id,
+            } => f
+                .debug_struct("DraftSaved")
+                .field("account_id", account_id)
+                .field("email_id", email_id)
                 .finish(),
         }
     }

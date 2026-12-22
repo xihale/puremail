@@ -60,6 +60,7 @@ import top.xihale.puremail.ui.icons.Code
 import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.ExpandMore
 import top.xihale.puremail.ui.icons.HideImage
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import top.xihale.puremail.ui.icons.MarkEmailUnread
 import androidx.compose.material.icons.outlined.MoreVert
@@ -192,6 +193,7 @@ fun ThreadScreen(
     onReply: (emailId: String, replyAll: Boolean) -> Unit,
     onForward: (emailId: String) -> Unit,
     onOpenAttachment: (emailId: String, attachment: Attachment) -> Unit,
+    onEditDraft: ((draftEmailId: String, accountId: String) -> Unit)? = null,
     modifier: Modifier = Modifier,
     showBackButton: Boolean = true,
     showUndoSnackbar: Boolean = showBackButton,
@@ -485,6 +487,11 @@ fun ThreadScreen(
                                         }
                                     },
                                     onOpenAttachment = { attachment -> onOpenAttachment(email.id, attachment) },
+                                    onEditDraft = if (email.isDraft && onEditDraft != null) {
+                                        { onEditDraft(email.id, email.accountId) }
+                                    } else {
+                                        null
+                                    },
                                     onRetryBody = { viewModel.retryBody(email.id) },
                                 )
                             }
@@ -687,6 +694,7 @@ private fun MessageCard(
     onAnswerInvite: (String) -> Unit,
     onAddToCalendar: (ParsedCalendarEvent) -> Unit = {},
     onOpenAttachment: (Attachment) -> Unit,
+    onEditDraft: (() -> Unit)? = null,
     onRetryBody: () -> Unit = {},
 ) {
     val unknownSender = stringResource(R.string.inbox_unknown_sender)
@@ -760,19 +768,46 @@ private fun MessageCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                         ) {
-                            Text(
-                                text = senderName,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            Row(
                                 modifier = Modifier.weight(1f),
-                            )
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                            ) {
+                                Text(
+                                    text = senderName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (email.isDraft) {
+                                    Text(
+                                        text = stringResource(R.string.thread_draft_badge),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
                             Text(
                                 text = shortTimestamp,
                                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            if (email.isDraft && onEditDraft != null) {
+                                IconButton(
+                                    onClick = onEditDraft,
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Edit,
+                                        contentDescription = stringResource(R.string.thread_cd_edit_draft),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
                         }
                         Text(
                             text = cleanPreviewSnippet(email.preview),
@@ -830,17 +865,31 @@ private fun MessageCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                     ) {
-                        Text(
-                            text = senderName,
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 15.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        Row(
                             modifier = Modifier.weight(1f),
-                        )
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                        ) {
+                            Text(
+                                text = senderName,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (email.isDraft) {
+                                Text(
+                                    text = stringResource(R.string.thread_draft_badge),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                         Text(
                             text = shortTimestamp,
                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
@@ -874,6 +923,19 @@ private fun MessageCard(
                             modifier = Modifier
                                 .size(16.dp)
                                 .graphicsLayer { rotationZ = recipientsChevronRotation.value },
+                        )
+                    }
+                }
+                if (email.isDraft && onEditDraft != null) {
+                    IconButton(
+                        onClick = onEditDraft,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = stringResource(R.string.thread_cd_edit_draft),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
                         )
                     }
                 }

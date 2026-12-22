@@ -125,6 +125,7 @@ sealed interface Route {
         val mode: String = ComposeMode.NEW.name,
         val accountId: String? = null,
         val replyToEmailId: String? = null,
+        val draftEmailId: String? = null,
         val threadId: String? = null,
         val mailboxId: String? = null,
         val mailtoUri: String? = null,
@@ -294,6 +295,7 @@ fun PureMailNavHost(
                             mode = action.params.mode.name,
                             accountId = action.params.accountId,
                             replyToEmailId = action.params.replyToEmailId,
+                            draftEmailId = action.params.draftEmailId,
                             threadId = action.params.threadId,
                             mailboxId = action.params.mailboxId,
                             mailtoUri = action.params.mailtoUri,
@@ -467,6 +469,18 @@ fun PureMailRouteContent(
                         RouteLaunchState.pendingComposePrefill = null
                         onNavigate(Route.Compose(accountId = accountId))
                     },
+                    onEditDraft = { draftEmailId, accountId, threadId, mailboxId ->
+                        RouteLaunchState.pendingComposePrefill = null
+                        onNavigate(
+                            Route.Compose(
+                                mode = ComposeMode.EDIT_DRAFT.name,
+                                accountId = accountId,
+                                draftEmailId = draftEmailId,
+                                threadId = threadId,
+                                mailboxId = mailboxId,
+                            ),
+                        )
+                    },
                     onAddAccount = {
                         onNavigate(Route.AddAccount(EmailProvider.GOOGLE.name))
                     },
@@ -589,6 +603,18 @@ fun PureMailRouteContent(
                             ),
                         )
                     },
+                    onEditDraft = { draftEmailId, accountId ->
+                        RouteLaunchState.pendingComposePrefill = null
+                        onNavigate(
+                            Route.Compose(
+                                mode = ComposeMode.EDIT_DRAFT.name,
+                                accountId = accountId,
+                                draftEmailId = draftEmailId,
+                                threadId = route.threadId,
+                                mailboxId = route.mailboxId,
+                            ),
+                        )
+                    },
                     onOpenAttachment = { emailId, attachment ->
                         onNavigate(
                             Route.Attachment(
@@ -676,6 +702,7 @@ fun PureMailRouteContent(
                     mode = mode,
                     accountId = route.accountId,
                     replyToEmailId = route.replyToEmailId,
+                    draftEmailId = route.draftEmailId,
                     threadId = route.threadId,
                     mailboxId = route.mailboxId,
                     mailtoUri = route.mailtoUri,

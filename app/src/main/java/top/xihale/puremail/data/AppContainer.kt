@@ -558,6 +558,9 @@ internal class LazyMailCoreGateway(
     override suspend fun saveDraft(draft: Draft) =
         awaitGateway().saveDraft(draft)
 
+    override suspend fun deleteDraft(accountId: String, emailId: String) =
+        awaitGateway().deleteDraft(accountId, emailId)
+
     override fun syncNow(accountId: String?) {
         val gw = getCompletedOrNull()
         if (gw != null) {

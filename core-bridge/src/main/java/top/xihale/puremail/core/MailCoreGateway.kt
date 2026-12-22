@@ -283,6 +283,8 @@ interface MailCoreGateway {
 
     suspend fun saveDraft(draft: Draft)
 
+    suspend fun deleteDraft(accountId: String, emailId: String) = Unit
+
     fun syncNow(accountId: String? = null)
 
     suspend fun openMailbox(mailboxId: String)

@@ -473,6 +473,9 @@ class NativeMailCoreGateway private constructor(
 
     override suspend fun saveDraft(draft: Draft) = withIo { core.saveDraft(draft.toFfi()) }
 
+    override suspend fun deleteDraft(accountId: String, emailId: String) =
+        withIo { core.deleteDraft(accountId, emailId) }
+
     override fun syncNow(accountId: String?) {
         core.syncNow(accountId)
     }
@@ -639,6 +642,7 @@ private fun FfiEmailSummary.toDomain(): EmailSummary = EmailSummary(
     isSeen = isSeen,
     isFlagged = isFlagged,
     isAnswered = isAnswered,
+    isDraft = isDraft,
     hasAttachment = hasAttachment,
     originalSender = originalSender,
     listId = listId,
@@ -1033,4 +1037,5 @@ private fun FfiCoreEvent.toDomain(): CoreEvent = when (this) {
     )
     is FfiCoreEvent.SecretChanged -> CoreEvent.SecretChanged(accountId, secret)
     is FfiCoreEvent.NewMail -> CoreEvent.NewMail(accountId)
+    is FfiCoreEvent.DraftSaved -> CoreEvent.DraftSaved(accountId, emailId)
 }
