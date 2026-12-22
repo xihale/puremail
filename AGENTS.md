@@ -1,0 +1,111 @@
+# AGENTS.md
+
+Instructions for coding agents working in **PureMail** (`top.xihale.puremail`), an Android-native
+email client built with Kotlin/Jetpack Compose (`app/`, `core-bridge/`), a Rust IMAP/SMTP/MIME/SQLite
+engine (`core/`), and an optional self-hosted Go push relay (`push-relay/`).
+
+## Repository Layout
+
+- `core/` — Rust workspace (8 crates: `mail-auth`, `mail-ffi`, `mail-mime`, `mail-model`,
+  `mail-store`, `mail-sync`, `proto-imap`, `proto-smtp`).
+- `core-bridge/` — Android library module hosting `arm64-v8a` JNI `.so`, generated UniFFI Kotlin
+  bindings (`core-bridge/src/main/java/uniffi/mail_ffi/`), `MailCoreGateway`,
+  `NativeMailCoreGateway`, and `FakeMailCoreGateway`.
+- `app/` — Android Jetpack Compose + Material 3 Expressive application.
+- `push-relay/` — Self-hosted Go push relay (`puremail-pushd`).
+- `tools/` — `./tools/build-core-android.sh` (NDK cross-compile + UniFFI bindgen) and local Docker
+  test mail servers (`tools/mail-server/`, driven by `justfile`).
+
+## Pinned Toolchains & Configs
+
+- **Rust**: `core/rust-toolchain.toml` pins channel `1.98.1`, components `rustfmt` and `clippy`, and
+  target `aarch64-linux-android`.
+- **Android / JVM**: `README.md` specifies JDK 21, Android SDK (`minSdk = 26`, `targetSdk = 36`),
+  and NDK 27 (required when running `./tools/build-core-android.sh`).
+- **Go**: `push-relay/go.mod` specifies Go `1.27`.
+- **Pre-commit**: `.pre-commit-config.yaml` pins `gitleaks` `v8.24.2` (matching
+  `.github/workflows/security.yml`).
+
+## Local CI Verification Commands
+
+Run the checks matching `.github/workflows/test.yml` and the modified subsystems before finishing:
+
+### Rust (`core/`)
+
+```bash
+# Exact pull-request CI check (.github/workflows/test.yml)
+cd core && cargo test --workspace --locked
+
+# Host workspace tests excluding mail-ffi (README.md)
+cargo +1.98.1 test --manifest-path core/Cargo.toml --workspace --exclude mail-ffi
+
+# Formatting and lints
+cd core && cargo fmt --check
+cd core && cargo clippy --workspace --all-targets
+```
+
+### Android (repository root)
+
+```bash
+./gradlew testDebugUnitTest lintDebug
+```
+
+To build debug and release APKs:
+
+```bash
+./gradlew assembleDebug assembleRelease testDebugUnitTest
+```
+
+### Go (`push-relay/`)
+
+```bash
+cd push-relay
+go test -race ./...
+test -z "$(gofmt -l .)"
+go vet ./...
+```
+
+### Pre-commit / Secret Scanning (repository root)
+
+```bash
+pre-commit run --all-files
+```
+
+## Rebuilding the Rust Core & Local Mail Server Tests
+
+After editing `core/`, rebuild the `arm64-v8a` JNI library and UniFFI Kotlin bindings:
+
+```bash
+./tools/build-core-android.sh
+```
+
+Supported flags in `tools/build-core-android.sh`: `--release` (default), `--debug`, `--test-ca`,
+`--skip-bindgen`, `--force-bindgen`.
+
+For local integration testing against Docker GreenMail (`just greenmail`):
+
+```bash
+just greenmail
+./tools/build-core-android.sh --debug --test-ca
+```
+
+- `--test-ca` reads `OPENMAILBOX_TEST_CA` (defaulting to `tools/mail-server/.certificates/ca.pem`).
+- Because `proto-imap`, `proto-smtp`, and `mail-auth` reject `test-ca` in release builds via
+  `compile_error!`, combine `--test-ca` with `--debug`.
+- **Never ship or release a `--test-ca` build.**
+
+To run the ignored `mail-sync` GreenMail integration tests while `just greenmail` is running:
+
+```bash
+cd core
+OPENMAILBOX_TEST_CA="$(cat ../tools/mail-server/.certificates/ca.pem)" \
+  cargo test -p mail-sync --features test-ca -- --ignored
+```
+
+## Guardrails
+
+- Do not hand-edit generated UniFFI bindings under `core-bridge/src/main/java/uniffi/mail_ffi/`.
+- Do not commit `core-bridge/src/main/jniLibs/`, keystores (`*.jks`, `*.keystore`), `.env`, or
+  secrets.
+- Follow Conventional Commits (`feat:`, `fix:`, `perf:`, `docs:`, etc.) and preserve the
+  `AGPL-3.0-only` license headers/notices.
