@@ -3,23 +3,26 @@ package top.xihale.puremail.feature.thread
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import top.xihale.puremail.ui.icons.CalendarToday
 import androidx.compose.material.icons.outlined.LocationOn
-import top.xihale.puremail.ui.icons.Schedule
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -32,24 +35,16 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
+import top.xihale.puremail.ui.icons.CalendarToday
+import top.xihale.puremail.ui.icons.EventAvailable
+import top.xihale.puremail.ui.icons.PersonOutline
+import top.xihale.puremail.ui.icons.Schedule
 import top.xihale.puremail.ui.motion.PureMailMotion
-import java.time.LocalDateTime
-import java.time.ZoneOffset
-import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
-import java.util.Locale
-
-@Immutable
-data class ParsedCalendarEvent(
-    val summary: String,
-    val startLabel: String?,
-    val location: String?,
-    val organizer: String?,
-)
 
 /**
- * Compact M3 Expressive calendar invite card parsed from an iCalendar (`.ics`) payload,
- * offering Accept / Maybe / Decline tonal pill buttons.
+ * Tactile Things 3 Paper-on-Tray calendar invite card parsed from an iCalendar (`.ics`) payload.
+ * Displays event metadata (title, time range, location, organizer), RSVP pill buttons with
+ * in-flight SMTP sending feedback, and a secondary one-tap Add to Calendar action.
  */
 @Composable
 fun CalendarInviteCard(
@@ -57,11 +52,15 @@ fun CalendarInviteCard(
     selectedAnswer: String?,
     onAnswer: (String) -> Unit,
     modifier: Modifier = Modifier,
+    sendingAnswer: String? = null,
+    onAddToCalendar: (ParsedCalendarEvent) -> Unit = {},
 ) {
     val defaultSummary = stringResource(R.string.thread_calendar_invitation)
     val event = remember(icsContent, defaultSummary) {
         parseCalendarEvent(icsContent, defaultSummary = defaultSummary)
     }
+    val isSending = sendingAnswer != null
+    val rsvpEnabled = event.canReply && !isSending
 
     Surface(
         shape = StationeryInputShape,
@@ -72,7 +71,7 @@ fun CalendarInviteCard(
     ) {
         Column(
             modifier = Modifier.padding(OpenMailboxSpacing.lg),
-            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -93,43 +92,69 @@ fun CalendarInviteCard(
                 )
             }
 
-            if (!event.startLabel.isNullOrBlank()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Schedule,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = event.startLabel,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            Column(
+                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+            ) {
+                if (!event.startLabel.isNullOrBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Schedule,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = event.startLabel,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
-            }
 
-            if (!event.location.isNullOrBlank()) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.LocationOn,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Text(
-                        text = event.location,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                if (!event.location.isNullOrBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.LocationOn,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = event.location,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                val organizerDisplay = event.organizerDisplay
+                if (!organizerDisplay.isNullOrBlank()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PersonOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = stringResource(R.string.thread_invite_organizer, organizerDisplay),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
 
@@ -141,6 +166,8 @@ fun CalendarInviteCard(
                     label = stringResource(R.string.thread_invite_accept),
                     value = "ACCEPTED",
                     selectedAnswer = selectedAnswer,
+                    sendingAnswer = sendingAnswer,
+                    enabled = rsvpEnabled,
                     onClick = { onAnswer("ACCEPTED") },
                     modifier = Modifier.weight(1f),
                 )
@@ -148,6 +175,8 @@ fun CalendarInviteCard(
                     label = stringResource(R.string.thread_invite_maybe),
                     value = "TENTATIVE",
                     selectedAnswer = selectedAnswer,
+                    sendingAnswer = sendingAnswer,
+                    enabled = rsvpEnabled,
                     onClick = { onAnswer("TENTATIVE") },
                     modifier = Modifier.weight(1f),
                 )
@@ -155,8 +184,44 @@ fun CalendarInviteCard(
                     label = stringResource(R.string.thread_invite_decline),
                     value = "DECLINED",
                     selectedAnswer = selectedAnswer,
+                    sendingAnswer = sendingAnswer,
+                    enabled = rsvpEnabled,
                     onClick = { onAnswer("DECLINED") },
                     modifier = Modifier.weight(1f),
+                )
+            }
+
+            if (!event.canReply) {
+                Text(
+                    text = stringResource(R.string.thread_invite_missing_organizer),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            FilledTonalButton(
+                onClick = { onAddToCalendar(event) },
+                shape = CircleShape,
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                ),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.EventAvailable,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
+                Text(
+                    text = stringResource(R.string.thread_invite_add_to_calendar),
+                    style = MaterialTheme.typography.labelLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -168,12 +233,16 @@ private fun InviteAnswerButton(
     label: String,
     value: String,
     selectedAnswer: String?,
+    sendingAnswer: String?,
+    enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val isSendingThis = sendingAnswer == value
     val isSelected = selectedAnswer == value
+    val isHighlighted = isSelected || isSendingThis
     val containerColor by animateColorAsState(
-        targetValue = if (isSelected) {
+        targetValue = if (isHighlighted) {
             MaterialTheme.colorScheme.primaryContainer
         } else {
             MaterialTheme.colorScheme.surfaceContainer
@@ -182,7 +251,7 @@ private fun InviteAnswerButton(
         label = "invite_answer_container",
     )
     val contentColor by animateColorAsState(
-        targetValue = if (isSelected) {
+        targetValue = if (isHighlighted) {
             MaterialTheme.colorScheme.onPrimaryContainer
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
@@ -192,92 +261,53 @@ private fun InviteAnswerButton(
     )
     FilledTonalButton(
         onClick = onClick,
+        enabled = enabled,
         shape = CircleShape,
         colors = ButtonDefaults.filledTonalButtonColors(
             containerColor = containerColor,
             contentColor = contentColor,
+            disabledContainerColor = if (isSendingThis) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.5f)
+            },
+            disabledContentColor = if (isSendingThis) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+            },
         ),
-        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+        modifier = modifier.heightIn(min = 48.dp),
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            maxLines = 1,
-        )
-    }
-}
-
-internal fun parseCalendarEvent(
-    ics: String,
-    defaultSummary: String = "Calendar Invitation",
-): ParsedCalendarEvent {
-    val lines = ics.replace("\r\n", "\n").lines()
-    var summary: String? = null
-    var dtStart: String? = null
-    var location: String? = null
-    var organizer: String? = null
-
-    for (raw in lines) {
-        val line = raw.trim()
-        when {
-            line.startsWith("SUMMARY", ignoreCase = true) && summary == null -> {
-                summary = line.substringAfter(":", "").trim().ifBlank { null }
+        if (isSendingThis) {
+            CircularProgressIndicator(
+                strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(14.dp),
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = stringResource(R.string.thread_invite_sending),
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        } else {
+            if (isSelected) {
+                Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                )
+                Spacer(modifier = Modifier.width(4.dp))
             }
-            line.startsWith("DTSTART", ignoreCase = true) && dtStart == null -> {
-                dtStart = formatIcsDate(line.substringAfter(":", "").trim())
-            }
-            line.startsWith("LOCATION", ignoreCase = true) && location == null -> {
-                location = line.substringAfter(":", "").trim().ifBlank { null }
-            }
-            line.startsWith("ORGANIZER", ignoreCase = true) && organizer == null -> {
-                organizer = line.substringAfter(":", "").removePrefix("mailto:").trim().ifBlank { null }
-            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
-
-    return ParsedCalendarEvent(
-        summary = summary ?: defaultSummary,
-        startLabel = dtStart,
-        location = location,
-        organizer = organizer,
-    )
-}
-
-private val ICS_UTC_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss'Z'")
-private val ICS_LOCAL_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss")
-
-@Volatile
-private var cachedIcsLocale: Locale? = null
-
-@Volatile
-private var cachedIcsDisplayFormatter: DateTimeFormatter? = null
-
-private fun icsDisplayFormatter(): DateTimeFormatter {
-    val locale = Locale.getDefault()
-    val existing = cachedIcsDisplayFormatter
-    if (existing != null && cachedIcsLocale == locale) {
-        return existing
-    }
-    return DateTimeFormatter.ofPattern("EEE, MMM d · HH:mm", locale).also {
-        cachedIcsLocale = locale
-        cachedIcsDisplayFormatter = it
-    }
-}
-
-private fun formatIcsDate(raw: String): String? {
-    if (raw.isBlank()) return null
-    val cleaned = raw.trim()
-    return runCatching {
-        val zdt = when {
-            cleaned.endsWith("Z") && cleaned.length >= 16 -> {
-                LocalDateTime.parse(cleaned.take(16), ICS_UTC_FORMATTER).atZone(ZoneOffset.UTC)
-            }
-            cleaned.contains("T") && cleaned.length >= 15 -> {
-                LocalDateTime.parse(cleaned.take(15), ICS_LOCAL_FORMATTER).atZone(ZoneOffset.systemDefault())
-            }
-            else -> return cleaned
-        }
-        zdt.withZoneSameInstant(java.time.ZoneId.systemDefault())
-            .format(icsDisplayFormatter())
-    }.getOrDefault(cleaned)
 }

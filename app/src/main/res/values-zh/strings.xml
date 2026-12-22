@@ -392,6 +392,10 @@
     <string name="thread_invite_maybe">待定</string>
     <string name="thread_invite_decline">拒绝</string>
     <string name="thread_calendar_invitation">日历邀请</string>
+    <string name="thread_invite_organizer">组织者：%1$s</string>
+    <string name="thread_invite_add_to_calendar">添加到日历</string>
+    <string name="thread_invite_sending">发送中…</string>
+    <string name="thread_invite_missing_organizer">缺少组织者信息，无法发送回复。</string>
     <string name="thread_error_read_eml">读取 .eml 文件失败</string>
     <string name="thread_message_title">邮件</string>
     <string name="thread_cd_back">返回</string>
@@ -458,9 +462,9 @@
     <string name="thread_error_update_flag">更新星标状态失败</string>
     <string name="thread_unsubscribed">已退订</string>
     <string name="thread_error_unsubscribe">退订失败</string>
-    <string name="thread_invite_marked_accepted">已标记为接受</string>
-    <string name="thread_invite_marked_maybe">已标记为待定</string>
-    <string name="thread_invite_marked_declined">已标记为拒绝</string>
+    <string name="thread_invite_reply_sent">已向组织者发送回复</string>
+    <string name="thread_invite_reply_failed">向组织者发送回复失败</string>
+    <string name="thread_invite_no_calendar_app">此设备上未找到日历应用</string>
     <string name="thread_error_move">移动失败</string>
     <string name="thread_sender_moved_to_category">已将发件人移至「%1$s」</string>
     <string name="thread_error_update_category">更新分类失败</string>
