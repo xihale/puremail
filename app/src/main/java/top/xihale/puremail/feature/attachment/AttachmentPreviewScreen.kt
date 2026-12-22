@@ -9,6 +9,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Log
+import top.xihale.puremail.util.UserFacingErrorMapper
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
@@ -191,7 +193,11 @@ fun AttachmentPreviewScreen(
             textPreview = txt
             isLoading = false
         }.onFailure { err ->
-            errorMessage = err.message ?: resources.getString(R.string.attach_error_download_failed)
+            Log.w(TAG, "Attachment download/preview failed: ${err.message}", err)
+            errorMessage = UserFacingErrorMapper.map(
+                err,
+                fallbackRes = R.string.attach_error_download_failed,
+            ).resolve(resources)
             isLoading = false
         }
     }
@@ -264,8 +270,12 @@ fun AttachmentPreviewScreen(
                                             openUriExternally(context, uri, effectiveMimeType)
                                         }
                                     }.onFailure { err ->
+                                        Log.w(TAG, "Attachment save to Downloads failed: ${err.message}", err)
                                         snackbarHostState.showSnackbar(
-                                            err.message ?: resources.getString(R.string.attach_error_save_failed),
+                                            UserFacingErrorMapper.map(
+                                                err,
+                                                fallbackRes = R.string.attach_error_save_failed,
+                                            ).resolve(resources),
                                         )
                                     }
                                 }
@@ -761,3 +771,5 @@ private fun saveToDownloads(
         target.name to uri
     }
 }
+
+private const val TAG = "AttachmentPreviewScreen"

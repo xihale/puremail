@@ -1044,4 +1044,33 @@
     <string name="burst_cadence_digest_subtitle">Batch into digest</string>
     <string name="burst_cadence_silent_title">Silent</string>
     <string name="burst_cadence_silent_subtitle">Inbox only</string>
+    <!-- Shared user-facing errors -->
+    <string name="error_network">Network connection failed. Check your connection and try again.</string>
+    <string name="error_auth">Authentication failed. Please sign in again or check your credentials.</string>
+    <string name="error_server">The mail server couldn\'t complete the request. Please try again later.</string>
+    <string name="error_storage">Unable to access local storage. Check available space and try again.</string>
+    <string name="error_not_found">The requested item could not be found.</string>
+    <string name="error_invalid_input">Invalid input. Please check the details and try again.</string>
+    <string name="error_cancelled">Operation was cancelled.</string>
+    <string name="error_account_exists">This account is already added.</string>
+    <string name="error_io">Couldn\'t read or write the file. Please try again.</string>
+    <string name="error_unknown">Something went wrong. Please try again.</string>
+    <string name="error_action_failed">Action failed. Please try again.</string>
+
+    <!-- Backup crypto & restore errors -->
+    <string name="backup_error_empty_passphrase">Passphrase cannot be empty.</string>
+    <string name="backup_error_corrupt_file">The backup file is invalid or corrupted.</string>
+    <string name="backup_restore_error_item">%1$s: %2$s</string>
+    <string name="backup_restore_error_update">Failed to update account.</string>
+    <string name="backup_restore_error_overwrite">Failed to overwrite account.</string>
+    <string name="backup_restore_error_missing_credentials">Credentials not included in backup.</string>
+    <string name="backup_restore_error_add_account">Failed to add account.</string>
+
+    <!-- Suspicious link dialog -->
+    <string name="thread_suspicious_link_title">Suspicious link</string>
+    <string name="thread_suspicious_link_body">This link points to a different or obfuscated destination:</string>
+    <string name="thread_suspicious_link_shown">Shown: %1$s</string>
+    <string name="thread_suspicious_link_actual">Actual: %1$s</string>
+    <string name="thread_suspicious_link_open">Open anyway</string>
+    <string name="thread_suspicious_link_cancel">Cancel</string>
 </resources>

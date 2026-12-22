@@ -1,5 +1,6 @@
 package top.xihale.puremail.data.backup
 
+import top.xihale.puremail.R
 import top.xihale.puremail.core.AccountConfig
 import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.core.FakeMailCoreGateway
@@ -487,5 +488,53 @@ class BackupManagerTest {
             val account = dstRepo.accounts.value.first { it.email == "user$idx@example.com" }
             assertEquals("secret-$idx", dstSecrets.getAccountSecret(account.id))
         }
+    }
+
+    @Test
+    fun `importBackup returns structured localized error when credentials are missing`() = runTest {
+        val srcGateway = FakeMailCoreGateway(seedSampleData = false)
+        val srcSecrets = InMemorySecretStore()
+        val srcSettings = InMemorySettingsRepository()
+        val srcRepo = MailRepository(srcGateway, srcSecrets, srcSettings, UndoManager(backgroundScope), backgroundScope)
+        srcRepo.boot()
+        srcRepo.addAccount(
+            config = AccountConfig(
+                email = "nocred@example.com",
+                displayName = "No Cred",
+                username = "nocred@example.com",
+                imap = ServerEndpoint("imap.example.com", 993, Security.TLS),
+                smtp = ServerEndpoint("smtp.example.com", 465, Security.TLS),
+            ),
+            secret = "secret-pass",
+        )
+        runCurrent()
+
+        val backupBytes = ByteArrayOutputStream().use { out ->
+            BackupManager(srcRepo, srcSettings, srcSecrets).exportBackup(out, "pass", includeCredentials = false)
+            out.toByteArray()
+        }
+
+        val dstSettings = InMemorySettingsRepository()
+        val dstRepo = MailRepository(
+            FakeMailCoreGateway(seedSampleData = false),
+            InMemorySecretStore(),
+            dstSettings,
+            UndoManager(backgroundScope),
+            backgroundScope,
+        )
+        dstRepo.boot()
+        runCurrent()
+
+        val result = BackupManager(dstRepo, dstSettings, InMemorySecretStore()).importBackup(
+            ByteArrayInputStream(backupBytes),
+            "pass",
+            ConflictPolicy.MERGE,
+        )
+
+        assertEquals(0, result.importedCount)
+        assertEquals(1, result.skippedCount)
+        assertEquals(1, result.errors.size)
+        assertEquals("nocred@example.com", result.errors.single().email)
+        assertEquals(R.string.backup_restore_error_missing_credentials, result.errors.single().error.messageRes)
     }
 }

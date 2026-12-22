@@ -1,5 +1,6 @@
 package top.xihale.puremail.feature.settings
 
+import android.util.Log
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
@@ -21,6 +22,7 @@ import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.ThemePreference
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.isValidEmailAddress
 import top.xihale.puremail.util.runSuspendCatching
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -324,11 +326,13 @@ class SettingsViewModel(
                     it.copy(isBusy = false, statusMessageRes = R.string.settings_status_account_name_updated)
                 }
             }.onFailure { err ->
+                Log.w(TAG, "Failed to rename account: ${err.message}", err)
+                val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.settings_error_rename_account)
                 _transient.update {
                     it.copy(
                         isBusy = false,
-                        error = err.message,
-                        errorRes = if (err.message == null) R.string.settings_error_rename_account else null,
+                        error = null,
+                        errorRes = mapped.messageRes,
                     )
                 }
             }
@@ -339,10 +343,12 @@ class SettingsViewModel(
         viewModelScope.launch {
             runSuspendCatching { mailRepository.setAccountColor(accountId, argb) }
                 .onFailure { err ->
+                    Log.w(TAG, "Failed to update account color: ${err.message}", err)
+                    val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.settings_error_account_color)
                     _transient.update {
                         it.copy(
-                            error = err.message,
-                            errorRes = if (err.message == null) R.string.settings_error_account_color else null,
+                            error = null,
+                            errorRes = mapped.messageRes,
                         )
                     }
                 }
@@ -364,11 +370,13 @@ class SettingsViewModel(
                 }
                 onRemoved()
             }.onFailure { err ->
+                Log.w(TAG, "Failed to remove account: ${err.message}", err)
+                val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.settings_error_remove_account)
                 _transient.update {
                     it.copy(
                         isBusy = false,
-                        error = err.message,
-                        errorRes = if (err.message == null) R.string.settings_error_remove_account else null,
+                        error = null,
+                        errorRes = mapped.messageRes,
                     )
                 }
             }
@@ -384,11 +392,13 @@ class SettingsViewModel(
                     _transient.update { it.copy(isBusy = false, pendingReauthRequest = req, error = null, errorRes = null) }
                 }
                 .onFailure { err ->
+                    Log.w(TAG, "Failed to begin reauthorization: ${err.message}", err)
+                    val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.settings_error_reauth)
                     _transient.update {
                         it.copy(
                             isBusy = false,
-                            error = err.message,
-                            errorRes = if (err.message == null) R.string.settings_error_reauth else null,
+                            error = null,
+                            errorRes = mapped.messageRes,
                         )
                     }
                 }
@@ -416,11 +426,13 @@ class SettingsViewModel(
                     )
                 }
             }.onFailure { err ->
+                Log.w(TAG, "Failed to complete reauthorization: ${err.message}", err)
+                val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.settings_error_reauth)
                 _transient.update {
                     it.copy(
                         isBusy = false,
-                        error = err.message,
-                        errorRes = if (err.message == null) R.string.settings_error_reauth else null,
+                        error = null,
+                        errorRes = mapped.messageRes,
                     )
                 }
             }
@@ -490,11 +502,13 @@ class SettingsViewModel(
                     it.copy(isBusy = false, statusMessageRes = R.string.settings_status_servers_saved)
                 }
             }.onFailure { err ->
+                Log.w(TAG, "Failed to update server settings: ${err.message}", err)
+                val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.settings_error_update_servers)
                 _transient.update {
                     it.copy(
                         isBusy = false,
-                        error = err.message,
-                        errorRes = if (err.message == null) R.string.settings_error_update_servers else null,
+                        error = null,
+                        errorRes = mapped.messageRes,
                     )
                 }
             }
@@ -521,6 +535,8 @@ class SettingsViewModel(
     )
 
     companion object {
+        private const val TAG = "SettingsViewModel"
+
         fun factory(
             mailRepository: MailRepository,
             settingsRepository: SettingsRepository,

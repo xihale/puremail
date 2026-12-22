@@ -1,5 +1,6 @@
 package top.xihale.puremail.feature.compose
 
+import android.util.Log
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.TextRange
@@ -16,6 +17,7 @@ import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
+import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.isValidEmailAddress
 import top.xihale.puremail.util.runSuspendCatching
 import kotlinx.coroutines.CoroutineScope
@@ -692,33 +694,24 @@ class ComposeViewModel(
         error: Throwable,
         @StringRes fallbackResId: Int,
         fallback: String,
-    ): ErrorInfo = when (error) {
-        is MailCoreException.Auth -> ErrorInfo(
-            message = "Authentication required for this account.",
-            resId = R.string.compose_error_auth_required,
-        )
-        is MailCoreException.Network -> ErrorInfo(
-            message = "Network error: ${error.detail}",
-            resId = R.string.compose_error_network,
-            arg = error.detail,
-        )
-        is MailCoreException.Server -> ErrorInfo(
-            message = "Server error: ${error.detail}",
-            resId = R.string.compose_error_server,
-            arg = error.detail,
-        )
-        is MailCoreException.InvalidInput -> ErrorInfo(message = error.detail)
-        else -> {
-            val detail = error.message?.takeIf { it.isNotBlank() }
-            if (detail != null) {
-                ErrorInfo(message = detail)
-            } else {
-                ErrorInfo(message = fallback, resId = fallbackResId)
-            }
+    ): ErrorInfo {
+        Log.w(TAG, "Compose action failed: ${error.message}", error)
+        val mapped = UserFacingErrorMapper.map(error, fallbackRes = fallbackResId)
+        return when (error) {
+            is MailCoreException.Auth -> ErrorInfo(
+                message = "Authentication required for this account.",
+                resId = R.string.compose_error_auth_required,
+            )
+            else -> ErrorInfo(
+                message = fallback,
+                resId = mapped.messageRes,
+                arg = mapped.formatArgs.firstOrNull()?.toString(),
+            )
         }
     }
 
     companion object {
+        private const val TAG = "ComposeViewModel"
         fun factory(
             mailRepository: MailRepository,
             settingsRepository: SettingsRepository,

@@ -20,6 +20,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import top.xihale.puremail.R
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.LinkInteractionListener
@@ -134,33 +136,37 @@ internal fun SuspiciousLinkDialog(
         containerColor = thingsDialogContainerColor(),
         title = {
             Text(
-                text = "Suspicious link",
+                text = stringResource(R.string.thread_suspicious_link_title),
                 style = MaterialTheme.typography.headlineSmall,
             )
         },
         text = {
+            val bodyIntro = stringResource(R.string.thread_suspicious_link_body)
+            val shownLine = displayText?.takeIf { it.isNotBlank() }?.let {
+                stringResource(R.string.thread_suspicious_link_shown, it)
+            }
+            val actualLine = stringResource(R.string.thread_suspicious_link_actual, targetUrl)
             Text(
                 text = buildString {
-                    append("This link points to a different or obfuscated destination:\n\n")
-                    if (!displayText.isNullOrBlank()) {
-                        append("Shown: ")
-                        append(displayText)
+                    append(bodyIntro)
+                    append("\n\n")
+                    if (shownLine != null) {
+                        append(shownLine)
                         append("\n")
                     }
-                    append("Actual: ")
-                    append(targetUrl)
+                    append(actualLine)
                 },
                 style = MaterialTheme.typography.bodyMedium,
             )
         },
         confirmButton = {
             TextButton(onClick = onConfirm, shape = CircleShape) {
-                Text("Open anyway")
+                Text(stringResource(R.string.thread_suspicious_link_open))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss, shape = CircleShape) {
-                Text("Cancel")
+                Text(stringResource(R.string.thread_suspicious_link_cancel))
             }
         },
     )

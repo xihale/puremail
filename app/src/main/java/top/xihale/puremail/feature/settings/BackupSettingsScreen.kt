@@ -1,6 +1,8 @@
 package top.xihale.puremail.feature.settings
 
+import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
+import top.xihale.puremail.util.UserFacingErrorMapper
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -128,9 +130,11 @@ fun BackupSettingsScreen(
         scope.launch {
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
-                    context.contentResolver.openOutputStream(uri)?.use { out ->
-                        backupManager.exportBackup(out, passphraseSnapshot, includeCredentials)
-                    } ?: error(resources.getString(R.string.backup_error_open_dest))
+                    val out = context.contentResolver.openOutputStream(uri)
+                        ?: throw BackupExportOpenException()
+                    out.use { stream ->
+                        backupManager.exportBackup(stream, passphraseSnapshot, includeCredentials)
+                    }
                 }
             }
             isExporting = false
@@ -139,7 +143,16 @@ fun BackupSettingsScreen(
                 confirmPassphrase = ""
                 snackbarHostState.showSnackbar(resources.getString(R.string.backup_export_success))
             }.onFailure { err ->
-                snackbarHostState.showSnackbar(err.message ?: resources.getString(R.string.backup_export_failed))
+                Log.w(BACKUP_SETTINGS_TAG, "Backup export failed: ${err.message}", err)
+                val message = if (err is BackupExportOpenException) {
+                    resources.getString(R.string.backup_error_open_dest)
+                } else {
+                    UserFacingErrorMapper.map(
+                        err,
+                        fallbackRes = R.string.backup_export_failed,
+                    ).resolve(resources)
+                }
+                snackbarHostState.showSnackbar(message)
             }
         }
     }
@@ -386,3 +399,7 @@ fun BackupSettingsScreen(
         onOpenAddAccount = onOpenAddAccount,
     )
 }
+
+private const val BACKUP_SETTINGS_TAG = "BackupSettingsScreen"
+
+private class BackupExportOpenException : Exception()

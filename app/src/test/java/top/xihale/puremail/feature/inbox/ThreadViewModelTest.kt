@@ -5,6 +5,7 @@ import top.xihale.puremail.R
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
+import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.RenderedBody
 import top.xihale.puremail.data.InMemorySecretStore
@@ -137,7 +138,8 @@ class ThreadViewModelTest {
         assertEquals(2, failedState.emails.size)
         assertNull(failedState.errorMessage)
         assertNull(failedState.bodies["102"])
-        assertEquals("connect timed out", failedState.bodyErrors["102"])
+        assertNull(failedState.errorMessage)
+        assertEquals(R.string.thread_error_load_body, failedState.bodyErrors["102"])
         assertFalse("102" in failedState.loadingBodyIds)
 
         failBody = false
@@ -177,7 +179,7 @@ class ThreadViewModelTest {
         val failedState = vm.uiState.value
         assertFalse(failedState.isLoading)
         assertNull(failedState.bodies["102"])
-        assertEquals("", failedState.bodyErrors["102"])
+        assertEquals(R.string.thread_error_load_body, failedState.bodyErrors["102"])
         assertFalse("102" in failedState.loadingBodyIds)
 
         hangBody = false
@@ -255,7 +257,7 @@ class ThreadViewModelTest {
             vm.answerCalendarInvite("105", "DECLINED")
             advanceUntilIdle()
 
-            assertEquals(ThreadEvent.ShowMessage("SMTP connection refused"), awaitItem())
+            assertEquals(ThreadEvent.ShowMessageRes(R.string.thread_invite_reply_failed), awaitItem())
             cancelAndIgnoreRemainingEvents()
         }
 
@@ -367,7 +369,8 @@ class ThreadViewModelTest {
 
         assertFalse(vm.uiState.value.isLoading)
         assertTrue(vm.uiState.value.emails.isEmpty())
-        assertEquals("Database busy", vm.uiState.value.errorMessage)
+        assertNull(vm.uiState.value.errorMessage)
+        assertEquals(R.string.thread_error_load_conversation, vm.uiState.value.errorMessageRes)
 
         failThreadLoad = false
         vm.loadThread()
@@ -377,5 +380,30 @@ class ThreadViewModelTest {
         assertEquals(2, vm.uiState.value.emails.size)
         assertNull(vm.uiState.value.errorMessage)
         assertNull(vm.uiState.value.errorMessageRes)
+    }
+
+    @Test
+    fun bodyNetworkFailureMapsToLocalizedNetworkError() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val offlineGateway = object : MailCoreGateway by delegate {
+            override suspend fun body(emailId: String): RenderedBody {
+                throw MailCoreException.Network("connection refused")
+            }
+        }
+        val settings = InMemorySettingsRepository()
+        val undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L)
+        val repo = MailRepository(
+            gateway = offlineGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = undoManager,
+            scope = backgroundScope,
+        )
+        repo.boot()
+
+        val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+        advanceUntilIdle()
+
+        assertEquals(R.string.error_network, vm.uiState.value.bodyErrors["102"])
     }
 }
