@@ -92,6 +92,15 @@ impl Store {
         transaction.commit().storage()?;
         Ok(result)
     }
+
+    #[doc(hidden)]
+    pub fn with_writer_lock<T>(&self, operation: impl FnOnce() -> T) -> T {
+        let _guard = self
+            .writer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        operation()
+    }
 }
 
 fn open_connection(path: &Path, configure_wal: bool) -> Result<Connection> {

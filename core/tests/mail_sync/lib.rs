@@ -1261,3 +1261,436 @@ fn saves_an_attachment_of_a_saved_message() {
         Err(Error::NotFound)
     ));
 }
+
+#[test]
+fn cached_body_reads_do_not_wait_on_store_writer_lock() {
+    use std::sync::Barrier;
+    use std::time::Instant;
+
+    let fixture = Fixture::new(&[("INBOX", MailboxRole::Inbox)]);
+    let inbox = fixture.id(MailboxRole::Inbox);
+    let (_, ids) = fixture.deliver(inbox, 1);
+    let email_id = ids[0];
+    let body = RenderedBody {
+        html: Some("<p>Hello cached body</p>".into()),
+        text: "Hello cached body".into(),
+        bcc: vec![],
+        has_remote_content: false,
+        attachments: vec![],
+        unsubscribe: None,
+        calendar: None,
+    };
+    fixture.engine.store.save_body(email_id, &body).unwrap();
+    // Make last_accessed_at stale (> 1h) so a body touch is eligible.
+    let stale_ts = now_millis() - 2 * 60 * 60 * 1000;
+    fixture
+        .engine
+        .store
+        .set_body_last_accessed_at(email_id, stale_ts)
+        .unwrap();
+
+    // Baseline measurement: direct synchronous touch_body_access blocks behind Store::writer.
+    let baseline_hold = Duration::from_millis(120);
+    let baseline_barrier = Arc::new(Barrier::new(2));
+    let baseline_store = fixture.engine.store.clone();
+    let b_bar = baseline_barrier.clone();
+    let baseline_holder = std::thread::spawn(move || {
+        baseline_store.with_writer_lock(|| {
+            b_bar.wait();
+            std::thread::sleep(baseline_hold);
+        });
+    });
+    baseline_barrier.wait();
+    let baseline_start = Instant::now();
+    fixture
+        .engine
+        .store
+        .touch_body_access(email_id, now_millis())
+        .unwrap();
+    let baseline_elapsed = baseline_start.elapsed();
+    baseline_holder.join().unwrap();
+    assert!(
+        baseline_elapsed >= Duration::from_millis(90),
+        "expected baseline synchronous touch_body_access to wait for writer lock, took {baseline_elapsed:?}"
+    );
+
+    // Reset to stale again for the offloaded Engine::body measurement.
+    fixture
+        .engine
+        .store
+        .set_body_last_accessed_at(email_id, stale_ts)
+        .unwrap();
+
+    // After fix: cached Engine::body reads on a blocking WAL reader and defers touch_body_access.
+    let hold_duration = Duration::from_millis(200);
+    let barrier = Arc::new(Barrier::new(2));
+    let store_for_holder = fixture.engine.store.clone();
+    let bar = barrier.clone();
+    let holder = std::thread::spawn(move || {
+        store_for_holder.with_writer_lock(|| {
+            bar.wait();
+            std::thread::sleep(hold_duration);
+        });
+    });
+
+    barrier.wait();
+    let mut latencies = Vec::with_capacity(20);
+    fixture._runtime.block_on(async {
+        for _ in 0..20 {
+            let started = Instant::now();
+            let loaded = fixture.engine.body(email_id).await.unwrap();
+            latencies.push(started.elapsed());
+            assert_eq!(loaded.text, "Hello cached body");
+        }
+    });
+    holder.join().unwrap();
+
+    latencies.sort();
+    let p95 = latencies[((latencies.len() as f64 * 0.95).ceil() as usize).saturating_sub(1)];
+    eprintln!(
+        "[bench] cached Engine::body under Store::writer hold: baseline_sync_touch={baseline_elapsed:?}, offloaded_p95={p95:?}"
+    );
+    assert!(
+        p95 < Duration::from_millis(10),
+        "cached Engine::body p95 latency ({p95:?}) exceeded 10 ms while Store::writer was held"
+    );
+}
+
+#[test]
+fn deferred_body_touch_persists_within_flush_window_and_respects_cooldown() {
+    let fixture = Fixture::new(&[("INBOX", MailboxRole::Inbox)]);
+    let inbox = fixture.id(MailboxRole::Inbox);
+    let (_, ids) = fixture.deliver(inbox, 1);
+    let email_id = ids[0];
+    let body = RenderedBody {
+        html: None,
+        text: "body".into(),
+        bcc: vec![],
+        has_remote_content: false,
+        attachments: vec![],
+        unsubscribe: None,
+        calendar: None,
+    };
+    fixture.engine.store.save_body(email_id, &body).unwrap();
+
+    // Set last_accessed_at to 2 hours ago (past the 1-hour cooldown).
+    let stale_ts = now_millis() - 2 * 60 * 60 * 1000;
+    fixture
+        .engine
+        .store
+        .set_body_last_accessed_at(email_id, stale_ts)
+        .unwrap();
+
+    let before_open = now_millis();
+    fixture._runtime.block_on(async {
+        let loaded = fixture.engine.body(email_id).await.unwrap();
+        assert_eq!(loaded.text, "body");
+    });
+
+    // Wait up to flush window + margin for background batch flusher to persist.
+    let deadline = std::time::Instant::now() + BODY_TOUCH_FLUSH_INTERVAL + Duration::from_secs(2);
+    let mut updated_ts = stale_ts;
+    while std::time::Instant::now() < deadline {
+        updated_ts = fixture
+            .engine
+            .store
+            .body_last_accessed_at(email_id)
+            .unwrap()
+            .unwrap();
+        if updated_ts >= before_open {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    assert!(
+        updated_ts >= before_open,
+        "deferred body touch did not persist within flush window: got {updated_ts}, expected >= {before_open}"
+    );
+
+    // Reading again immediately (within 1-hour cooldown) must NOT overwrite last_accessed_at.
+    std::thread::sleep(Duration::from_millis(10));
+    fixture._runtime.block_on(async {
+        let _ = fixture.engine.body(email_id).await.unwrap();
+    });
+    std::thread::sleep(BODY_TOUCH_FLUSH_INTERVAL + Duration::from_millis(200));
+    let after_cooldown_read = fixture
+        .engine
+        .store
+        .body_last_accessed_at(email_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        after_cooldown_read, updated_ts,
+        "1-hour cooldown should prevent rewriting last_accessed_at on repeated reads"
+    );
+}
+
+#[test]
+fn deferred_body_touch_flushes_on_engine_drop() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let directory =
+        std::env::temp_dir().join(format!("mail-sync-drop-touch-{}", uuid::Uuid::new_v4()));
+    let email_id;
+    let before_open;
+    {
+        let engine = Engine::open(&directory, runtime.handle().clone()).unwrap();
+        engine.store.insert_account(&account("alice")).unwrap();
+        engine
+            .store
+            .replace_mailboxes(
+                "alice",
+                &[RemoteMailbox {
+                    remote_name: "INBOX".into(),
+                    name: "INBOX".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Inbox),
+                    selectable: true,
+                }],
+            )
+            .unwrap();
+        let inbox = engine
+            .store
+            .mailbox_by_role("alice", MailboxRole::Inbox)
+            .unwrap()
+            .unwrap()
+            .id;
+        engine
+            .store
+            .insert_messages(
+                "alice",
+                inbox,
+                &[FetchedMessage {
+                    uid: 1,
+                    flags: Flags::default(),
+                    internal_date: Some(1),
+                    size: 1,
+                    headers: ParsedHeaders::default(),
+                }],
+            )
+            .unwrap();
+        let thread_id = engine
+            .store
+            .list_threads(
+                ThreadScope::Mailbox(inbox),
+                &ThreadFilter::default(),
+                None,
+                None,
+                10,
+            )
+            .unwrap()
+            .threads[0]
+            .thread_id;
+        email_id = engine.store.thread_email_ids(inbox, thread_id).unwrap()[0];
+        engine
+            .store
+            .save_body(
+                email_id,
+                &RenderedBody {
+                    html: None,
+                    text: "drop-flush".into(),
+                    bcc: vec![],
+                    has_remote_content: false,
+                    attachments: vec![],
+                    unsubscribe: None,
+                    calendar: None,
+                },
+            )
+            .unwrap();
+        let stale_ts = now_millis() - 2 * 60 * 60 * 1000;
+        engine
+            .store
+            .set_body_last_accessed_at(email_id, stale_ts)
+            .unwrap();
+
+        before_open = now_millis();
+        runtime.block_on(async {
+            let _ = engine.body(email_id).await.unwrap();
+        });
+        // Drop engine immediately before BODY_TOUCH_FLUSH_INTERVAL elapses.
+        drop(engine);
+    }
+
+    let reopened = Store::open(&directory.join("mail.db")).unwrap();
+    let persisted_ts = reopened.body_last_accessed_at(email_id).unwrap().unwrap();
+    assert!(
+        persisted_ts >= before_open,
+        "Engine::drop must flush pending body access touches: got {persisted_ts}, expected >= {before_open}"
+    );
+    let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn background_blocking_semaphore_bounds_concurrency_without_starving_interactive_work() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::Instant;
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(16)
+        .enable_all()
+        .build()
+        .unwrap();
+
+    runtime.block_on(async {
+        let sem = Arc::new(Semaphore::new(BACKGROUND_BLOCKING_PERMITS));
+        let active = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+
+        let mut bg_handles = Vec::new();
+        for _ in 0..(BACKGROUND_BLOCKING_PERMITS * 3) {
+            let sem = sem.clone();
+            let active = active.clone();
+            let peak = peak.clone();
+            bg_handles.push(tokio::spawn(async move {
+                run_bg_blocking(&sem, move || {
+                    let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
+                    peak.fetch_max(cur, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(40));
+                    active.fetch_sub(1, Ordering::SeqCst);
+                    Ok(())
+                })
+                .await
+                .unwrap();
+            }));
+        }
+
+        // Wait briefly so background tasks saturate all BACKGROUND_BLOCKING_PERMITS.
+        tokio::time::sleep(Duration::from_millis(10)).await;
+
+        // Interactive run_blocking work must not wait for background permits.
+        let started = Instant::now();
+        run_blocking(|| Ok(42)).await.unwrap();
+        let interactive_elapsed = started.elapsed();
+
+        for h in bg_handles {
+            h.await.unwrap();
+        }
+
+        assert!(
+            peak.load(Ordering::SeqCst) <= BACKGROUND_BLOCKING_PERMITS,
+            "background concurrency {} exceeded limit {}",
+            peak.load(Ordering::SeqCst),
+            BACKGROUND_BLOCKING_PERMITS
+        );
+        assert!(
+            interactive_elapsed < Duration::from_millis(25),
+            "interactive run_blocking was starved by background tasks ({interactive_elapsed:?})"
+        );
+    });
+}
+
+#[test]
+fn no_blocking_calls_directly_in_async_methods() {
+    fn audit_file(path: &str, source: &str) -> Vec<String> {
+        let mut violations = Vec::new();
+        let mut in_async_fn = false;
+        let mut async_fn_depth: i32 = 0;
+        let mut pending_async_fn = false;
+        let mut in_blocking_closure = false;
+        let mut blocking_depth: i32 = 0;
+        let mut pending_blocking_closure = false;
+        let mut brace_depth: i32 = 0;
+
+        let forbidden = [
+            "mail_mime::render(",
+            "mail_mime::attachment(",
+            "find_cached_contained_file(",
+            "write_contained_file(",
+            "reset_mailbox_uidvalidity(",
+            "operations::held_uids(",
+            "operations::update_payload(",
+        ];
+
+        for (idx, raw_line) in source.lines().enumerate() {
+            let line_no = idx + 1;
+            let trimmed = raw_line.trim();
+            // Stop before inline test modules.
+            if trimmed == "#[cfg(test)]" {
+                break;
+            }
+            if trimmed.starts_with("//") {
+                continue;
+            }
+
+            if !in_async_fn
+                && (trimmed.contains("async fn ") || trimmed.starts_with("async fn "))
+            {
+                pending_async_fn = true;
+            }
+            if in_async_fn
+                && !in_blocking_closure
+                && (trimmed.contains("spawn_blocking(")
+                    || trimmed.contains("run_blocking(")
+                    || trimmed.contains("run_bg_blocking(")
+                    || trimmed.contains("run_bg_blocking_opt("))
+            {
+                pending_blocking_closure = true;
+            }
+
+            // Check violations only when inside an async fn and NOT inside a blocking closure.
+            if in_async_fn && !in_blocking_closure && !pending_blocking_closure {
+                for pattern in forbidden {
+                    if trimmed.contains(pattern) {
+                        violations.push(format!("{path}:{line_no}: `{trimmed}` matches `{pattern}`"));
+                    }
+                }
+                // Check direct store method calls (excluding `.clone()` and passing `&self.store`).
+                let has_store_call = (trimmed.contains("self.store.")
+                    || trimmed.contains("store."))
+                    && !trimmed.contains(".store.clone()")
+                    && !trimmed.contains("store.clone()");
+                if has_store_call {
+                    violations.push(format!("{path}:{line_no}: direct store call `{trimmed}`"));
+                }
+            }
+
+            for ch in trimmed.chars() {
+                match ch {
+                    '{' => {
+                        brace_depth += 1;
+                        if pending_async_fn {
+                            in_async_fn = true;
+                            async_fn_depth = brace_depth;
+                            pending_async_fn = false;
+                        }
+                        if pending_blocking_closure {
+                            in_blocking_closure = true;
+                            blocking_depth = brace_depth;
+                            pending_blocking_closure = false;
+                        }
+                    }
+                    '}' => {
+                        if in_blocking_closure && brace_depth == blocking_depth {
+                            in_blocking_closure = false;
+                        }
+                        if in_async_fn && brace_depth == async_fn_depth {
+                            in_async_fn = false;
+                        }
+                        brace_depth -= 1;
+                    }
+                    _ => {}
+                }
+            }
+            // Handle single-line blocking calls like `run_blocking(move || store.body(id)).await`
+            if pending_blocking_closure && trimmed.contains(".await") {
+                pending_blocking_closure = false;
+            }
+        }
+        violations
+    }
+
+    let mut all_violations = Vec::new();
+    all_violations.extend(audit_file(
+        "core/crates/mail-sync/src/lib.rs",
+        include_str!("../../crates/mail-sync/src/lib.rs"),
+    ));
+    all_violations.extend(audit_file(
+        "core/crates/mail-sync/src/worker.rs",
+        include_str!("../../crates/mail-sync/src/worker.rs"),
+    ));
+    assert!(
+        all_violations.is_empty(),
+        "Found blocking calls directly inside async functions:\n{}",
+        all_violations.join("\n")
+    );
+}

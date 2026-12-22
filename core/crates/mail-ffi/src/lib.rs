@@ -1337,7 +1337,7 @@ impl MailCore {
             .unwrap_or(2);
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(worker_threads)
-            .max_blocking_threads(8)
+            .max_blocking_threads(16)
             .thread_keep_alive(std::time::Duration::from_secs(15))
             .thread_name("mail-core")
             .enable_all()

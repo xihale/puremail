@@ -396,7 +396,7 @@ impl MailboxSyncClient for FakeImap {
     }
 }
 
-fn setup_fake_sync() -> (Store, Events, Mailbox, Mailbox) {
+fn setup_fake_sync() -> (Arc<Store>, Events, Mailbox, Mailbox) {
     let store = crate::test_support::store();
     store
         .insert_account(&crate::test_support::account("alice"))
@@ -888,6 +888,208 @@ async fn e2e_paged_sync_reuses_scan_without_rescanning_mailbox() {
     assert_eq!(imap.search_since_calls, 1);
     assert_eq!(imap.search_unseen_calls, 1);
     assert_eq!(store.local_uid_count(inbox.id).unwrap(), 65);
+}
+
+#[test]
+fn two_thread_runtime_timer_lag_stays_bounded_under_concurrent_sync_mime_and_attachments() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    // Build a realistic large multipart HTML + inline TIFF image email that exercises
+    // ammonia HTML sanitization + tiff->png transcoding + base64 embedding in mail_mime::render.
+    let mut tiff_buf = std::io::Cursor::new(Vec::new());
+    let width = 512u32;
+    let height = 512u32;
+    let pixels: Vec<u8> = (0..(width * height) as usize)
+        .map(|i| ((i * 31) % 256) as u8)
+        .collect();
+    tiff::encoder::TiffEncoder::new(&mut tiff_buf)
+        .unwrap()
+        .write_image::<tiff::encoder::colortype::Gray8>(width, height, &pixels)
+        .unwrap();
+    let tiff_b64 = {
+        const TABLE: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let bytes = tiff_buf.into_inner();
+        let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+        for chunk in bytes.chunks(3) {
+            let b0 = chunk[0] as u32;
+            let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+            let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+            let n = (b0 << 16) | (b1 << 8) | b2;
+            out.push(TABLE[((n >> 18) & 63) as usize] as char);
+            out.push(TABLE[((n >> 12) & 63) as usize] as char);
+            out.push(if chunk.len() > 1 {
+                TABLE[((n >> 6) & 63) as usize] as char
+            } else {
+                '='
+            });
+            out.push(if chunk.len() > 2 {
+                TABLE[(n & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+        out
+    };
+    let large_html_paragraphs: String = (0..120)
+        .map(|i| format!("<p>Paragraph {i}: <a href=\"https://example.com/{i}\">link</a> <b>bold</b></p>"))
+        .collect();
+    let heavy_raw_email: Arc<Vec<u8>> = Arc::new(
+        format!(
+            "From: sender@example.com\r\nTo: alice@example.com\r\nSubject: Heavy MIME\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<html><body><img src=\"cid:img1\"/>{large_html_paragraphs}</body></html>\r\n--b\r\nContent-Type: image/tiff; name=\"scan.tif\"\r\nContent-ID: <img1>\r\nContent-Transfer-Encoding: base64\r\n\r\n{tiff_b64}\r\n--b--\r\n"
+        )
+        .into_bytes(),
+    );
+    let attachment_payload: Arc<Vec<u8>> = Arc::new(vec![0xAB; 512 * 1024]);
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(16)
+        .enable_all()
+        .build()
+        .unwrap();
+
+    let run_workload = |offload: bool| -> (Duration, Duration) {
+        let dir = std::env::temp_dir().join(format!(
+            "mail-sync-lag-{}-{}",
+            if offload { "offloaded" } else { "baseline" },
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let heavy_raw = heavy_raw_email.clone();
+        let payload = attachment_payload.clone();
+
+        let (p95, max_lag) = runtime.block_on(async {
+            let stop = Arc::new(AtomicBool::new(false));
+            let stop_probe = stop.clone();
+            let probe = tokio::spawn(async move {
+                let tick = Duration::from_millis(5);
+                let mut interval = tokio::time::interval(tick);
+                interval.tick().await;
+                let mut lags = Vec::new();
+                while !stop_probe.load(Ordering::Relaxed) {
+                    let before = Instant::now();
+                    interval.tick().await;
+                    let elapsed = before.elapsed();
+                    lags.push(elapsed.saturating_sub(tick));
+                }
+                lags
+            });
+
+            let mut tasks = Vec::new();
+            // 2 parallel sync summary batch inserts (100 messages each)
+            for account_idx in 0..2u32 {
+                let (store, events, inbox, _) = setup_fake_sync();
+                let mut imap = FakeImap::new();
+                let mut mb = FakeMailbox {
+                    uid_validity: 1,
+                    uid_next: 200,
+                    ..Default::default()
+                };
+                let now = now_millis();
+                for uid in 1..=100u32 {
+                    let mid: &'static str =
+                        Box::leak(format!("lag-{account_idx}-{uid}@x").into_boxed_str());
+                    mb.messages.insert(
+                        uid,
+                        FakeMsg {
+                            uid,
+                            message_id: mid,
+                            received_at: now - ONE_DAY_MS + uid as i64 * 1000,
+                            flags: mail_model::Flags::default(),
+                        },
+                    );
+                }
+                imap.mailboxes.insert("INBOX".into(), mb);
+                let uids: Vec<u32> = (1..=100).collect();
+
+                tasks.push(tokio::spawn(async move {
+                    if offload {
+                        fetch_summary_batches_with(&mut imap, &store, &events, "alice", &inbox, &uids)
+                            .await
+                            .unwrap();
+                    } else {
+                        for batch in uids.chunks(FETCH_BATCH_SIZE) {
+                            let summaries = imap.fetch_summaries("INBOX", batch).await.unwrap();
+                            let messages: Vec<FetchedMessage> =
+                                summaries.into_iter().map(fetched_message).collect();
+                            store
+                                .insert_messages_tracking_duplicates("alice", inbox.id, &messages)
+                                .unwrap();
+                        }
+                    }
+                }));
+            }
+
+            // 4 heavy MIME renders
+            for _ in 0..4 {
+                let raw = heavy_raw.clone();
+                tasks.push(tokio::spawn(async move {
+                    if offload {
+                        run_blocking(move || mail_mime::render(&raw)).await.unwrap();
+                    } else {
+                        let _ = mail_mime::render(&raw).unwrap();
+                    }
+                }));
+            }
+
+            // 4 attachment file writes
+            for i in 0..4u32 {
+                let dir = dir.clone();
+                let bytes = payload.clone();
+                tasks.push(tokio::spawn(async move {
+                    if offload {
+                        run_blocking(move || {
+                            crate::write_contained_file(
+                                &dir,
+                                &format!("att-{i}"),
+                                "report.bin",
+                                &bytes,
+                            )
+                        })
+                        .await
+                        .unwrap();
+                    } else {
+                        let _ = crate::write_contained_file(
+                            &dir,
+                            &format!("att-{i}"),
+                            "report.bin",
+                            &bytes,
+                        )
+                        .unwrap();
+                    }
+                }));
+            }
+
+            for t in tasks {
+                t.await.unwrap();
+            }
+            // Let probe collect a couple more ticks cleanly.
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            stop.store(true, Ordering::Relaxed);
+            let mut lags = probe.await.unwrap();
+            lags.sort();
+            let p95 = lags
+                .get(((lags.len() as f64 * 0.95).ceil() as usize).saturating_sub(1))
+                .copied()
+                .unwrap_or_default();
+            let max_lag = lags.last().copied().unwrap_or_default();
+            (p95, max_lag)
+        });
+
+        let _ = std::fs::remove_dir_all(&dir);
+        (p95, max_lag)
+    };
+
+    let (baseline_p95, baseline_max) = run_workload(false);
+    let (offloaded_p95, offloaded_max) = run_workload(true);
+    eprintln!(
+        "[bench] 2-thread Tokio timer-tick lag: baseline=(p95={baseline_p95:?}, max={baseline_max:?}), offloaded=(p95={offloaded_p95:?}, max={offloaded_max:?})"
+    );
+    assert!(
+        offloaded_max < baseline_max,
+        "expected offloaded max timer lag ({offloaded_max:?}) to be lower than baseline ({baseline_max:?})"
+    );
 }
 
 #[tokio::test]

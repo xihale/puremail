@@ -20,7 +20,7 @@ use mail_model::{
 };
 use mail_store::Store;
 use tokio::runtime::Handle;
-use tokio::sync::{Notify, mpsc, oneshot};
+use tokio::sync::{Notify, Semaphore, mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use credentials::TokenCache;
@@ -38,6 +38,50 @@ const IDLE_BACKOFF_SECS: [u64; 5] = [15, 30, 60, 300, 900];
 const UNSUBSCRIBE_TIMEOUT: Duration = Duration::from_secs(15);
 const STALLED_WORKER_TIMEOUT_MS: i64 = 20 * 60 * 1000;
 const REMOTE_SEARCH_MAX_PER_MAILBOX: usize = 50;
+pub(crate) const BACKGROUND_BLOCKING_PERMITS: usize = 4;
+const BODY_TOUCH_FLUSH_INTERVAL: Duration = Duration::from_millis(500);
+
+pub(crate) async fn run_blocking<T, F>(work: F) -> Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T> + Send + 'static,
+{
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|error| Error::Storage(error.to_string()))?
+}
+
+pub(crate) async fn run_bg_blocking<T, F>(semaphore: &Arc<Semaphore>, work: F) -> Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T> + Send + 'static,
+{
+    let permit = semaphore
+        .clone()
+        .acquire_owned()
+        .await
+        .map_err(|_| Error::Cancelled)?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        work()
+    })
+    .await
+    .map_err(|error| Error::Storage(error.to_string()))?
+}
+
+pub(crate) async fn run_bg_blocking_opt<T, F>(
+    semaphore: Option<Arc<Semaphore>>,
+    work: F,
+) -> Result<T>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T> + Send + 'static,
+{
+    match semaphore {
+        Some(sem) => run_bg_blocking(&sem, work).await,
+        None => run_blocking(work).await,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Destination {
@@ -121,6 +165,10 @@ pub struct Engine {
     events: Events,
     accounts: Mutex<HashMap<String, AccountHandle>>,
     in_flight_bodies: Mutex<HashMap<i64, InFlightBodyRx>>,
+    bg_blocking: Arc<Semaphore>,
+    pending_body_touches: Arc<Mutex<HashMap<i64, i64>>>,
+    body_touch_notify: Arc<Notify>,
+    body_touch_flusher: Mutex<Option<JoinHandle<()>>>,
     foreground: Arc<AtomicBool>,
     background_watch: Arc<AtomicBool>,
     backgrounded_at: AtomicI64,
@@ -136,6 +184,15 @@ struct PendingAccount {
 
 impl Drop for Engine {
     fn drop(&mut self) {
+        if let Some(flusher) = self
+            .body_touch_flusher
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+        {
+            flusher.abort();
+        }
+        self.flush_pending_body_touches();
         if let Some(ticker) = self
             .ticker
             .lock()
@@ -165,12 +222,42 @@ impl Engine {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
         });
+        let bg_blocking = Arc::new(Semaphore::new(BACKGROUND_BLOCKING_PERMITS));
+        let pending_body_touches: Arc<Mutex<HashMap<i64, i64>>> = Arc::default();
+        let body_touch_notify = Arc::new(Notify::new());
+        let flusher_store = store.clone();
+        let flusher_pending = pending_body_touches.clone();
+        let flusher_notify = body_touch_notify.clone();
+        let flusher_sem = bg_blocking.clone();
+        let body_touch_flusher = runtime.spawn(async move {
+            loop {
+                flusher_notify.notified().await;
+                tokio::time::sleep(BODY_TOUCH_FLUSH_INTERVAL).await;
+                let batch: Vec<(i64, i64)> = {
+                    let mut pending = flusher_pending
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    pending.drain().collect()
+                };
+                if !batch.is_empty() {
+                    let store = flusher_store.clone();
+                    let _ = run_bg_blocking(&flusher_sem, move || {
+                        store.touch_body_access_batch(&batch)
+                    })
+                    .await;
+                }
+            }
+        });
         let engine = Arc::new(Engine {
             store,
             runtime,
             events: Events::start(),
             accounts: Mutex::default(),
             in_flight_bodies: Mutex::default(),
+            bg_blocking,
+            pending_body_touches,
+            body_touch_notify,
+            body_touch_flusher: Mutex::new(Some(body_touch_flusher)),
             foreground: Arc::default(),
             background_watch: Arc::default(),
             backgrounded_at: AtomicI64::new(0),
@@ -181,6 +268,37 @@ impl Engine {
             engine.start_worker(account, None, None);
         }
         Ok(engine)
+    }
+
+    fn record_body_touch(&self, email_id: i64, now_ms: i64) {
+        let should_notify = {
+            let mut pending = self
+                .pending_body_touches
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let was_empty = pending.is_empty();
+            pending
+                .entry(email_id)
+                .and_modify(|ts| *ts = (*ts).max(now_ms))
+                .or_insert(now_ms);
+            was_empty
+        };
+        if should_notify {
+            self.body_touch_notify.notify_one();
+        }
+    }
+
+    fn flush_pending_body_touches(&self) {
+        let batch: Vec<(i64, i64)> = {
+            let mut pending = self
+                .pending_body_touches
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            pending.drain().collect()
+        };
+        if !batch.is_empty() {
+            let _ = self.store.touch_body_access_batch(&batch);
+        }
     }
 
     pub fn set_event_sink(&self, sink: EventSink) {
@@ -226,6 +344,7 @@ impl Engine {
             self.store.clone(),
             self.events.clone(),
             receiver,
+            self.bg_blocking.clone(),
         );
         let heartbeat = worker.heartbeat.clone();
         AccountHandle {
@@ -307,7 +426,7 @@ impl Engine {
         secret: String,
         smtp_secret: Option<String>,
     ) -> Result<Account> {
-        self.ensure_new(&config.email)?;
+        self.ensure_new(&config.email).await?;
         let credential = Credential::Password(secret.clone());
         let connection = proto_imap::connect(&config.imap, &config.username, &credential).await?;
         connection.logout().await;
@@ -317,6 +436,8 @@ impl Engine {
             &Credential::Password(smtp_secret.clone().unwrap_or_else(|| secret.clone())),
         )
         .await?;
+        let store = self.store.clone();
+        let color = run_blocking(move || store.next_account_color()).await?;
         let account = Account {
             id: uuid::Uuid::new_v4().to_string(),
             email: config.email.trim().to_owned(),
@@ -325,33 +446,42 @@ impl Engine {
             smtp_username: config.smtp_username,
             imap: config.imap,
             smtp: config.smtp,
-            color: self.store.next_account_color()?,
+            color,
             created_at: now_millis(),
             authentication: Authentication::Password,
             oauth_server: None,
         };
-        self.register(&account, secret, None)?;
+        self.register(&account, secret, None).await?;
         if let Some(smtp_secret) = smtp_secret {
             self.unlock_smtp(&account.id, smtp_secret);
         }
         Ok(account)
     }
 
-    fn ensure_new(&self, email: &str) -> Result<()> {
-        if self.store.has_account_for(email)? {
+    async fn ensure_new(&self, email: &str) -> Result<()> {
+        let store = self.store.clone();
+        let email = email.to_owned();
+        if run_blocking(move || store.has_account_for(&email)).await? {
             return Err(Error::AccountExists);
         }
         Ok(())
     }
 
-    fn register(
+    async fn register(
         &self,
         account: &Account,
         secret: String,
         token: Option<(String, i64)>,
     ) -> Result<()> {
-        self.store.insert_account(account)?;
-        self.store.set_notified_until(&account.id, now_millis())?;
+        let store = self.store.clone();
+        let account_for_store = account.clone();
+        let now = now_millis();
+        run_blocking(move || {
+            store.insert_account(&account_for_store)?;
+            store.set_notified_until(&account_for_store.id, now)?;
+            Ok(())
+        })
+        .await?;
         self.start_worker(account.clone(), Some(secret), token);
         if self.watching() {
             self.start_idle(&account.id);
@@ -408,7 +538,7 @@ impl Engine {
         servers: ServerConfig,
     ) -> Result<SignInRequest> {
         let email = email.trim();
-        self.ensure_new(email)?;
+        self.ensure_new(email).await?;
         let configuration = proto_imap::oauth_configuration(&servers.imap, email)
             .await?
             .ok_or_else(|| Error::Server("this server does not offer OAuth sign-in".into()))?;
@@ -497,7 +627,7 @@ impl Engine {
     ) -> Result<Account> {
         let (pending, grant, identity, refresh_token) = self.finish_sign_in(callback_url).await?;
         let authentication = pending.sign_in.provider;
-        self.ensure_new(&identity.email)?;
+        self.ensure_new(&identity.email).await?;
         let config = match pending.servers {
             Some(mut servers) => {
                 if servers.username.trim().is_empty() {
@@ -524,6 +654,8 @@ impl Engine {
             .find(|name| !name.is_empty())
             .unwrap_or(&identity.email)
             .to_owned();
+        let store = self.store.clone();
+        let color = run_blocking(move || store.next_account_color()).await?;
         let account = Account {
             id: uuid::Uuid::new_v4().to_string(),
             email: identity.email.clone(),
@@ -532,7 +664,7 @@ impl Engine {
             smtp_username: None,
             imap: config.imap,
             smtp: config.smtp,
-            color: self.store.next_account_color()?,
+            color,
             created_at: now_millis(),
             authentication,
             oauth_server: pending.sign_in.server,
@@ -541,7 +673,8 @@ impl Engine {
             &account,
             refresh_token.clone(),
             Some((grant.access_token, grant.expires_at)),
-        )?;
+        )
+        .await?;
         self.events.emit(CoreEvent::SecretChanged {
             account_id: account.id.clone(),
             secret: refresh_token,
@@ -550,7 +683,9 @@ impl Engine {
     }
 
     pub async fn reauthorize(&self, account_id: &str, callback_url: &str) -> Result<()> {
-        let account = self.store.account(account_id)?;
+        let store = self.store.clone();
+        let account_id_owned = account_id.to_owned();
+        let account = run_blocking(move || store.account(&account_id_owned)).await?;
         let (pending, grant, identity, refresh_token) = self.finish_sign_in(callback_url).await?;
         let authentication = pending.sign_in.provider;
         if authentication != account.authentication
@@ -640,7 +775,9 @@ impl Engine {
         secret: Option<String>,
         smtp_secret: Option<String>,
     ) -> Result<()> {
-        let account = self.store.account(account_id)?;
+        let store = self.store.clone();
+        let account_id_owned = account_id.to_owned();
+        let account = run_blocking(move || store.account(&account_id_owned)).await?;
         if account.authentication != Authentication::Password {
             return Err(Error::InvalidInput(
                 "only password accounts have server settings".into(),
@@ -680,7 +817,14 @@ impl Engine {
             &Credential::Password(outgoing),
         )
         .await?;
-        self.store.update_servers(account_id, &servers)?;
+        let store = self.store.clone();
+        let account_id_owned = account_id.to_owned();
+        let servers_for_store = servers.clone();
+        let account = run_blocking(move || {
+            store.update_servers(&account_id_owned, &servers_for_store)?;
+            store.account(&account_id_owned)
+        })
+        .await?;
         *held_secret
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(incoming);
@@ -693,22 +837,34 @@ impl Engine {
                 .write()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()) = smtp_secret;
         }
-        let account = self.store.account(account_id)?;
-        if let Some(handle) = self.accounts().get_mut(account_id) {
-            handle.worker.abort();
-            if let Some(idle) = handle.idle.take() {
-                idle.abort();
+        let has_handle = {
+            let mut accounts = self.accounts();
+            if let Some(handle) = accounts.get_mut(account_id) {
+                handle.worker.abort();
+                if let Some(idle) = handle.idle.take() {
+                    idle.abort();
+                }
+                true
+            } else {
+                false
             }
-            let _ = self.store.reset_in_flight_operations(Some(account_id));
-            *handle = self.spawn_worker(
-                account,
-                handle.secret.clone(),
-                handle.smtp_secret.clone(),
-                handle.tokens.clone(),
-                None,
-                Arc::default(),
-                Arc::default(),
-            );
+        };
+        if has_handle {
+            let store = self.store.clone();
+            let account_id_owned = account_id.to_owned();
+            let _ = run_blocking(move || store.reset_in_flight_operations(Some(&account_id_owned)))
+                .await;
+            if let Some(handle) = self.accounts().get_mut(account_id) {
+                *handle = self.spawn_worker(
+                    account,
+                    handle.secret.clone(),
+                    handle.smtp_secret.clone(),
+                    handle.tokens.clone(),
+                    None,
+                    Arc::default(),
+                    Arc::default(),
+                );
+            }
         }
         if self.watching() {
             self.start_idle(account_id);
@@ -834,12 +990,18 @@ impl Engine {
                 .map(|handle| (handle.account.id.clone(), handle.account.email.clone()))
                 .collect()
         } else {
-            let mut account_ids = std::collections::HashSet::new();
-            for &mailbox_id in mailbox_ids {
-                if let Ok(mailbox) = self.store.mailbox(mailbox_id) {
-                    account_ids.insert(mailbox.account_id);
+            let store = self.store.clone();
+            let mailbox_ids_vec = mailbox_ids.to_vec();
+            let account_ids = run_blocking(move || {
+                let mut account_ids = std::collections::HashSet::new();
+                for mailbox_id in mailbox_ids_vec {
+                    if let Ok(mailbox) = store.mailbox(mailbox_id) {
+                        account_ids.insert(mailbox.account_id);
+                    }
                 }
-            }
+                Ok(account_ids)
+            })
+            .await?;
             self.accounts()
                 .values()
                 .filter(|handle| account_ids.contains(&handle.account.id))
@@ -880,7 +1042,10 @@ impl Engine {
             }
         }
 
-        let hits = self.store.search(query, limit, mailbox_ids)?;
+        let store = self.store.clone();
+        let query = query.to_owned();
+        let mailbox_ids = mailbox_ids.to_vec();
+        let hits = run_blocking(move || store.search(&query, limit, &mailbox_ids)).await?;
         Ok(RemoteSearchResult {
             hits,
             fetched_count,
@@ -889,8 +1054,9 @@ impl Engine {
     }
 
     pub async fn body(&self, email_id: i64) -> Result<RenderedBody> {
-        if let Some(body) = self.store.body(email_id)? {
-            let _ = self.store.touch_body_access(email_id, now_millis());
+        let store = self.store.clone();
+        if let Some(body) = run_blocking(move || store.body(email_id)).await? {
+            self.record_body_touch(email_id, now_millis());
             return Ok(body);
         }
         enum BodyFlight<'a> {
@@ -924,7 +1090,8 @@ impl Engine {
             }
             BodyFlight::Leader(guard) => guard,
         };
-        let account_id = match self.store.account_of_email(email_id) {
+        let store = self.store.clone();
+        let account_id = match run_blocking(move || store.account_of_email(email_id)).await {
             Ok(id) => id,
             Err(err) => return guard.finish(Err(err)),
         };
@@ -975,6 +1142,7 @@ impl Engine {
         max_age_ms: Option<i64>,
         preserve_flagged_and_unread: bool,
     ) -> Result<u64> {
+        self.flush_pending_body_touches();
         self.store
             .evict_bodies(max_bytes, max_age_ms, preserve_flagged_and_unread)
     }
@@ -993,11 +1161,26 @@ impl Engine {
         index: u32,
         directory: PathBuf,
     ) -> Result<String> {
-        let subdir = format!("{email_id}-{index}");
-        if let Some(cached) = find_cached_contained_file(&directory, &subdir) {
-            return Ok(cached);
+        enum AttachmentLookup {
+            Cached(String),
+            FetchForAccount(String),
         }
-        let account_id = self.store.account_of_email(email_id)?;
+        let store = self.store.clone();
+        let dir_for_lookup = directory.clone();
+        let lookup = run_blocking(move || {
+            let subdir = format!("{email_id}-{index}");
+            if let Some(cached) = find_cached_contained_file(&dir_for_lookup, &subdir) {
+                return Ok(AttachmentLookup::Cached(cached));
+            }
+            Ok(AttachmentLookup::FetchForAccount(
+                store.account_of_email(email_id)?,
+            ))
+        })
+        .await?;
+        let account_id = match lookup {
+            AttachmentLookup::Cached(cached) => return Ok(cached),
+            AttachmentLookup::FetchForAccount(account_id) => account_id,
+        };
         self.request(&account_id, |reply| Command::SaveAttachment {
             email_id,
             index,
@@ -1008,7 +1191,8 @@ impl Engine {
     }
 
     pub async fn save_source(&self, email_id: i64, directory: PathBuf) -> Result<String> {
-        let account_id = self.store.account_of_email(email_id)?;
+        let store = self.store.clone();
+        let account_id = run_blocking(move || store.account_of_email(email_id)).await?;
         self.request(&account_id, |reply| Command::SaveSource {
             email_id,
             directory,
@@ -1577,17 +1761,23 @@ impl Engine {
         if watching_in_background {
             self.refresh_idle();
         }
-        let mut found = Vec::new();
-        match target_account_id {
-            Some(account_id) => {
-                found.extend(self.store.take_new_mail(account_id)?);
-            }
-            None => {
-                for account in self.store.list_accounts()? {
-                    found.extend(self.store.take_new_mail(&account.id)?);
+        let store = self.store.clone();
+        let target_owned = target_account_id.map(str::to_owned);
+        let mut found = run_blocking(move || {
+            let mut found = Vec::new();
+            match target_owned {
+                Some(account_id) => {
+                    found.extend(store.take_new_mail(&account_id)?);
+                }
+                None => {
+                    for account in store.list_accounts()? {
+                        found.extend(store.take_new_mail(&account.id)?);
+                    }
                 }
             }
-        }
+            Ok(found)
+        })
+        .await?;
         found.sort_by_key(|message| message.email.received_at);
         if !self.foreground.load(Ordering::SeqCst) {
             for (id, handle) in self.accounts().iter() {
@@ -1828,9 +2018,10 @@ impl InboxWatch {
                 self.refresh.notified().await;
                 continue;
             }
-            let inbox = self
-                .store
-                .mailbox_by_role(&self.account.id, MailboxRole::Inbox)
+            let store = self.store.clone();
+            let account_id = self.account.id.clone();
+            let inbox = run_blocking(move || store.mailbox_by_role(&account_id, MailboxRole::Inbox))
+                .await
                 .ok()
                 .flatten();
             if let Some(inbox) = inbox {
@@ -1922,13 +2113,16 @@ impl InboxWatch {
     async fn catch_up(&self) {
         let (reply, synced) = oneshot::channel();
         if self.commands.send(Command::SyncInboxes { reply }).is_ok() && synced.await.is_ok() {
-            announce_new_mail(
-                &self.store,
-                &self.events,
-                &self.foreground,
-                &self.background_watch,
-                &self.account.id,
-            );
+            let store = self.store.clone();
+            let events = self.events.clone();
+            let foreground = self.foreground.clone();
+            let background_watch = self.background_watch.clone();
+            let account_id = self.account.id.clone();
+            let _ = run_blocking(move || {
+                announce_new_mail(&store, &events, &foreground, &background_watch, &account_id);
+                Ok(())
+            })
+            .await;
         }
     }
 }
