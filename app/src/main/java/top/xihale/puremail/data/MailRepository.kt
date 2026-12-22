@@ -323,6 +323,8 @@ class MailRepository(
         config: AccountConfig,
         secret: String,
         smtpSecret: String? = null,
+        refreshAfter: Boolean = true,
+        syncPushRelay: Boolean = true,
     ): Account = withContext(ioDispatcher) {
         val account = gateway.addAccount(config, secret, smtpSecret)
         secretStore.putAccountSecret(account.id, secret)
@@ -330,21 +332,38 @@ class MailRepository(
             secretStore.putSmtpSecret(account.id, smtpSecret)
         }
         _authRequiredAccountIds.update { it - account.id }
-        refreshAccountsAndMailboxes()
-        scope.launch(ioDispatcher) {
-            autoSyncNewAccountToPushRelay(account)
+        if (refreshAfter) {
+            refreshAccountsAndMailboxes()
+        }
+        if (syncPushRelay) {
+            scheduleAutoSyncNewAccountsToPushRelay(listOf(account))
         }
         account
     }
 
+    internal fun scheduleAutoSyncNewAccountsToPushRelay(accounts: List<Account>) {
+        if (accounts.isEmpty()) return
+        scope.launch(ioDispatcher) {
+            autoSyncNewAccountsToPushRelay(accounts)
+        }
+    }
+
     internal suspend fun autoSyncNewAccountToPushRelay(account: Account) {
-        if (account.authentication != Authentication.PASSWORD) return
+        autoSyncNewAccountsToPushRelay(listOf(account))
+    }
+
+    internal suspend fun autoSyncNewAccountsToPushRelay(accounts: List<Account>) {
+        val passwordAccounts = accounts.filter { it.authentication == Authentication.PASSWORD }
+        if (passwordAccounts.isEmpty()) return
         val currentSettings = settingsRepository.settings.value
         if (!currentSettings.pushRelayEnabled || !currentSettings.pushRelayAutoSyncNewAccounts) return
         val relayUrl = PushRelayClient.validateServerUrl(currentSettings.pushRelayUrl) ?: return
 
-        settingsRepository.setPushRelayAccountOptIn(account.id, true)
-        val updatedOptInIds = settingsRepository.settings.value.pushRelayAccountIds + account.id
+        val newIds = passwordAccounts.map { it.id }.toSet()
+        settingsRepository.update { current ->
+            current.copy(pushRelayAccountIds = current.pushRelayAccountIds + newIds)
+        }
+        val updatedOptInIds = settingsRepository.settings.value.pushRelayAccountIds + newIds
         val currentAccounts = _accounts.value.ifEmpty {
             withContext(ioDispatcher) { gateway.listAccounts() }
         }
@@ -360,7 +379,7 @@ class MailRepository(
         if (result is PushRelayResult.Failure) {
             Log.w(
                 TAG,
-                "Failed to auto-sync new account ${account.id} to push relay " +
+                "Failed to auto-sync new accounts ${newIds.joinToString()} to push relay " +
                     "(reason=${result.reason}, status=${result.statusCode}, detail=${result.detail})",
             )
         }
@@ -400,6 +419,7 @@ class MailRepository(
         servers: ServerConfig,
         secret: String? = null,
         smtpSecret: String? = null,
+        refreshAfter: Boolean = true,
     ) = withContext(ioDispatcher) {
         gateway.updateServers(accountId, servers, secret, smtpSecret)
         if (secret != null) {
@@ -409,20 +429,32 @@ class MailRepository(
         if (smtpSecret != null) {
             secretStore.putSmtpSecret(accountId, smtpSecret)
         }
-        refreshAccountsAndMailboxes()
+        if (refreshAfter) {
+            refreshAccountsAndMailboxes()
+        }
     }
 
-    suspend fun renameAccount(accountId: String, displayName: String) =
-        withContext(ioDispatcher) {
-            gateway.renameAccount(accountId, displayName)
+    suspend fun renameAccount(
+        accountId: String,
+        displayName: String,
+        refreshAfter: Boolean = true,
+    ) = withContext(ioDispatcher) {
+        gateway.renameAccount(accountId, displayName)
+        if (refreshAfter) {
             refreshAccountsAndMailboxes()
         }
+    }
 
-    suspend fun setAccountColor(accountId: String, color: Long) =
-        withContext(ioDispatcher) {
-            gateway.setAccountColor(accountId, color)
+    suspend fun setAccountColor(
+        accountId: String,
+        color: Long,
+        refreshAfter: Boolean = true,
+    ) = withContext(ioDispatcher) {
+        gateway.setAccountColor(accountId, color)
+        if (refreshAfter) {
             refreshAccountsAndMailboxes()
         }
+    }
 
     suspend fun removeAccount(accountId: String) = withContext(ioDispatcher) {
         gateway.removeAccount(accountId)
