@@ -36,6 +36,8 @@ const WHOLE_TEXT_PREVIEW_MAX_SIZE: u32 = 16 * 1024;
 const MAX_RAW_MESSAGE_BYTES: usize = 32 * 1024 * 1024;
 const MAX_BODYSTRUCTURE_DEPTH: usize = 32;
 const MAX_MESSAGE_ID_BYTES: usize = 998;
+const MAX_SEARCH_QUERY_BYTES: usize = 2048;
+const HEADER_FETCH_BATCH_SIZE: usize = 500;
 
 type Session = async_imap::Session<TlsStream<TcpStream>>;
 
@@ -126,6 +128,10 @@ pub struct ImapConnection {
 impl ImapConnection {
     pub fn is_poisoned(&self) -> bool {
         self.poisoned
+    }
+
+    pub fn selected_mailbox(&self) -> Option<&str> {
+        self.selected.as_deref()
     }
 }
 
@@ -826,15 +832,23 @@ impl ImapConnection {
     }
 
     pub async fn search_message_id(&mut self, message_id: &str) -> Result<Vec<u32>> {
-        validate_message_id(message_id)?;
-        let quoted = message_id.replace('\\', "\\\\").replace('"', "\\\"");
-        let uids = search_complete(
-            &mut self.session,
-            &mut self.poisoned,
-            format!("HEADER Message-ID \"<{quoted}>\""),
-        )
-        .await?;
+        let query = message_id_search_term(message_id)?;
+        let uids = search_complete(&mut self.session, &mut self.poisoned, query).await?;
         Ok(uids.into_iter().collect())
+    }
+
+    pub async fn search_message_ids(&mut self, message_ids: &[&str]) -> Result<Vec<u32>> {
+        let queries = build_message_id_search_queries(message_ids, MAX_SEARCH_QUERY_BYTES)?;
+        let mut all_uids = HashSet::new();
+        for query in queries {
+            let uids = search_complete(&mut self.session, &mut self.poisoned, query).await?;
+            all_uids.extend(uids);
+        }
+        Ok(all_uids.into_iter().collect())
+    }
+
+    pub async fn fetch_message_id_headers(&mut self, uids: &[u32]) -> Result<Vec<(u32, Vec<u8>)>> {
+        fetch_message_id_headers_on_session(&mut self.session, &mut self.poisoned, uids).await
     }
 
     pub async fn search_since(&mut self, since_millis: i64) -> Result<Vec<u32>> {
@@ -1411,6 +1425,75 @@ pub fn build_imap_search_query(
     }
 }
 
+fn message_id_search_term(message_id: &str) -> Result<String> {
+    validate_message_id(message_id)?;
+    let quoted = message_id.replace('\\', "\\\\").replace('"', "\\\"");
+    Ok(format!("HEADER Message-ID \"<{quoted}>\""))
+}
+
+fn join_or_terms(terms: &[String]) -> String {
+    match terms {
+        [] => String::new(),
+        [only] => only.clone(),
+        _ => {
+            let total = terms.iter().map(String::len).sum::<usize>() + 4 * (terms.len() - 1);
+            let mut query = String::with_capacity(total);
+            for (index, term) in terms.iter().enumerate() {
+                if index + 1 < terms.len() {
+                    query.push_str("OR ");
+                    query.push_str(term);
+                    query.push(' ');
+                } else {
+                    query.push_str(term);
+                }
+            }
+            query
+        }
+    }
+}
+
+fn build_message_id_search_queries(
+    message_ids: &[&str],
+    max_query_bytes: usize,
+) -> Result<Vec<String>> {
+    let mut seen = HashSet::with_capacity(message_ids.len());
+    let mut terms = Vec::with_capacity(message_ids.len());
+    for &message_id in message_ids {
+        let term = message_id_search_term(message_id)?;
+        if seen.insert(message_id) {
+            terms.push(term);
+        }
+    }
+    if terms.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut queries = Vec::new();
+    let mut chunk: Vec<String> = Vec::new();
+    let mut chunk_len: usize = 0;
+    for term in terms {
+        let additional = if chunk.is_empty() {
+            term.len()
+        } else {
+            4 + term.len()
+        };
+        if !chunk.is_empty() && chunk_len + additional > max_query_bytes {
+            queries.push(join_or_terms(&chunk));
+            chunk.clear();
+            chunk_len = 0;
+        }
+        chunk_len += if chunk.is_empty() {
+            term.len()
+        } else {
+            4 + term.len()
+        };
+        chunk.push(term);
+    }
+    if !chunk.is_empty() {
+        queries.push(join_or_terms(&chunk));
+    }
+    Ok(queries)
+}
+
 async fn search_complete<T>(
     session: &mut async_imap::Session<T>,
     poisoned: &mut bool,
@@ -1419,11 +1502,73 @@ async fn search_complete<T>(
 where
     T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
 {
-    let uids = timed_on(poisoned, NETWORK_TIMEOUT, session.uid_search(query)).await?;
+    timed_on(poisoned, NETWORK_TIMEOUT, async {
+        use async_imap::error::Error as ImapError;
+        use async_imap::imap_proto::{MailboxDatum, Response, Status};
+
+        let tag = session.run_command(format!("UID SEARCH {query}")).await?;
+        let mut uids = HashSet::new();
+        loop {
+            let response = session
+                .read_response()
+                .await?
+                .ok_or(ImapError::ConnectionLost)?;
+            match response.parsed() {
+                Response::MailboxData(MailboxDatum::Search(ids)) => {
+                    uids.extend(ids.iter().copied());
+                }
+                Response::Done {
+                    tag: done,
+                    status,
+                    outcome,
+                } if *done == tag => {
+                    let information = outcome
+                        .information
+                        .as_deref()
+                        .unwrap_or_default()
+                        .to_owned();
+                    return match status {
+                        Status::Ok => Ok(uids),
+                        Status::No => Err(ImapError::No(information)),
+                        _ => Err(ImapError::Bad(information)),
+                    };
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+}
+
+async fn fetch_message_id_headers_on_session<T>(
+    session: &mut async_imap::Session<T>,
+    poisoned: &mut bool,
+    uids: &[u32],
+) -> Result<Vec<(u32, Vec<u8>)>>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
+{
     if uids.is_empty() {
-        timed_on(poisoned, NOOP_TIMEOUT, session.noop()).await?;
+        return Ok(Vec::new());
     }
-    Ok(uids)
+    let mut headers = Vec::with_capacity(uids.len());
+    for chunk in uids.chunks(HEADER_FETCH_BATCH_SIZE) {
+        let set = uid_set(chunk);
+        let fetches: Vec<Fetch> = timed_on(poisoned, NETWORK_TIMEOUT, async {
+            session
+                .uid_fetch(&set, "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])")
+                .await?
+                .try_collect()
+                .await
+        })
+        .await?;
+        headers.extend(
+            fetches
+                .iter()
+                .filter_map(|fetch| Some((fetch.uid?, fetch.header()?.to_vec()))),
+        );
+    }
+    Ok(headers)
 }
 
 async fn fetch_raw_on_session<T>(
