@@ -16,6 +16,7 @@ import uniffi.mail_ffi.Address as FfiAddress
 import uniffi.mail_ffi.Attachment as FfiAttachment
 import uniffi.mail_ffi.Authentication as FfiAuthentication
 import uniffi.mail_ffi.BodyCacheStats as FfiBodyCacheStats
+import uniffi.mail_ffi.BypassSignals as FfiBypassSignals
 import uniffi.mail_ffi.Category as FfiCategory
 import uniffi.mail_ffi.CoreEvent as FfiCoreEvent
 import uniffi.mail_ffi.Destination as FfiDestination
@@ -475,6 +476,15 @@ private fun FfiEmailSummary.toDomain(): EmailSummary = EmailSummary(
     isAnswered = isAnswered,
     hasAttachment = hasAttachment,
     originalSender = originalSender,
+    bypassSignals = bypassSignals.toDomain(),
+)
+
+private fun FfiBypassSignals.toDomain(): BypassSignals = BypassSignals(
+    otpCode = otpCode,
+    securityAlert = securityAlert,
+    hasCalendar = hasCalendar,
+    humanCorrespondent = humanCorrespondent,
+    userRepliedOrStarred = userRepliedOrStarred,
 )
 
 private fun FfiSearchHit.toDomain(): SearchHit = SearchHit(
@@ -519,6 +529,7 @@ private fun FfiThreadSummary.toDomain(): ThreadSummary = ThreadSummary(
     category = category.toDomain(),
     remindAt = remindAt,
     reminded = reminded,
+    bypassSignals = bypassSignals.toDomain(),
 )
 
 private fun FfiThreadReminder.toDomain(): ThreadReminder = ThreadReminder(
@@ -530,6 +541,7 @@ private fun FfiNewMessage.toDomain(): NewMessage = NewMessage(
     mailboxId = mailboxId,
     email = email.toDomain(),
     category = category.toDomain(),
+    bypassSignals = bypassSignals.toDomain(),
 )
 
 private fun FfiThreadPage.toDomain(): ThreadPage = ThreadPage(

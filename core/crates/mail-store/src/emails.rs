@@ -2,8 +2,8 @@ use std::borrow::Cow;
 use std::collections::HashSet;
 
 use mail_model::{
-    Address, Category, Error, FetchedMessage, Flags, Keyword, NewMessage, RenderedBody, Result,
-    SearchHit, now_millis,
+    Address, BypassSignals, Category, Error, FetchedMessage, Flags, Keyword, NewMessage,
+    RenderedBody, Result, SearchHit, now_millis,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
 
@@ -36,10 +36,13 @@ fn new_mail(connection: &Connection, account_id: &str) -> Result<Vec<NewMessage>
         .storage()?;
     statement
         .query_map([account_id], |row| {
+            let email = email_from_row(row, 0)?;
+            let bypass_signals = email.bypass_signals;
             Ok(NewMessage {
-                email: email_from_row(row, 0)?,
-                mailbox_id: row.get(15)?,
-                category: Category::from_code(row.get(16)?),
+                email,
+                mailbox_id: row.get(16)?,
+                category: Category::from_code(row.get(17)?),
+                bypass_signals,
             })
         })
         .storage()?
@@ -245,9 +248,16 @@ impl Store {
                 let (email_id, thread_id) = match existing {
                     Some(found) => found,
                     None => {
-                        let category = category_of(transaction, &account_email, &message.headers)?;
-                        let inserted =
-                            insert_email(transaction, account_id, mailbox_id, message, category)?;
+                        let (category, bypass_signals) =
+                            category_of(transaction, &account_email, &message.headers)?;
+                        let inserted = insert_email(
+                            transaction,
+                            account_id,
+                            mailbox_id,
+                            message,
+                            category,
+                            bypass_signals,
+                        )?;
                         record_received(
                             transaction,
                             &account_email,
@@ -740,8 +750,18 @@ impl Store {
 
     pub fn save_body(&self, email_id: i64, body: &RenderedBody) -> Result<Vec<i64>> {
         self.write(|transaction| {
-            let (previous_has_attachment, thread_id, search_key, subject, from_json, to_json, cc_json): (
+            let (
+                previous_has_attachment,
+                previous_bypass_signals,
+                thread_id,
+                search_key,
+                subject,
+                from_json,
+                to_json,
+                cc_json,
+            ): (
                 bool,
+                i64,
                 i64,
                 Option<i64>,
                 Option<String>,
@@ -750,7 +770,7 @@ impl Store {
                 String,
             ) = transaction
                 .prepare_cached(
-                    "SELECT has_attachment, thread_id, search_key, subject, from_json, to_json, cc_json
+                    "SELECT has_attachment, bypass_signals, thread_id, search_key, subject, from_json, to_json, cc_json
                      FROM email WHERE id = ?1",
                 )
                 .storage()?
@@ -763,10 +783,16 @@ impl Store {
                         row.get(4)?,
                         row.get(5)?,
                         row.get(6)?,
+                        row.get(7)?,
                     ))
                 })
                 .storage()?;
             let has_attachment = !body.attachments.is_empty();
+            let next_bypass_signals = if body.calendar.is_some() {
+                previous_bypass_signals | BypassSignals::HAS_CALENDAR_BIT
+            } else {
+                previous_bypass_signals
+            };
             let attachments_json =
                 serde_json::to_string(&body.attachments).unwrap_or_else(|_| "[]".into());
             let unsubscribe_json = body
@@ -802,13 +828,15 @@ impl Store {
                 .storage()?;
             transaction
                 .prepare_cached(
-                    "UPDATE email SET body_state = 2, has_attachment = ?2, attachment_verified = 1 WHERE id = ?1",
+                    "UPDATE email SET body_state = 2, has_attachment = ?2, attachment_verified = 1, bypass_signals = ?3 WHERE id = ?1",
                 )
                 .storage()?
-                .execute(params![email_id, has_attachment])
+                .execute(params![email_id, has_attachment, next_bypass_signals])
                 .storage()?;
             let mut changed_mailboxes = Vec::new();
-            if previous_has_attachment != has_attachment {
+            if previous_has_attachment != has_attachment
+                || previous_bypass_signals != next_bypass_signals
+            {
                 let mut touched = HashSet::new();
                 touched.insert(thread_id);
                 refresh_threads(transaction, &touched)?;
@@ -914,7 +942,7 @@ impl Store {
         let map_row = |row: &rusqlite::Row<'_>| {
             Ok(SearchHit {
                 email: email_from_row(row, 0)?,
-                mailbox_id: row.get(16)?,
+                mailbox_id: row.get(17)?,
             })
         };
         if mailbox_ids.is_empty() {
@@ -1059,6 +1087,7 @@ fn insert_email(
     mailbox_id: i64,
     message: &FetchedMessage,
     category: Category,
+    bypass_signals: BypassSignals,
 ) -> Result<(i64, i64)> {
     let headers = &message.headers;
     let root = headers
@@ -1082,8 +1111,8 @@ fn insert_email(
         .prepare_cached(
             "INSERT INTO email (account_id, thread_id, message_id, references_header, subject, from_json, to_json,
                cc_json, reply_to_json, received_at, size, preview, has_attachment, attachment_verified, is_seen, is_flagged,
-               is_answered, is_draft, category, sender, signals, original_sender)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
+               is_answered, is_draft, category, sender, signals, original_sender, bypass_signals)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
              RETURNING id",
         )
         .storage()?
@@ -1110,6 +1139,7 @@ fn insert_email(
                 headers.from.first().map(|address| address.email.to_lowercase()),
                 headers.signals.bits(),
                 headers.original_sender,
+                bypass_signals.bits(),
             ],
             |row| row.get(0),
         )

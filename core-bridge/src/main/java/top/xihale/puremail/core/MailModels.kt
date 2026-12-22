@@ -91,6 +91,17 @@ data class Address(
     val email: String,
 )
 
+data class BypassSignals(
+    val otpCode: Boolean = false,
+    val securityAlert: Boolean = false,
+    val hasCalendar: Boolean = false,
+    val humanCorrespondent: Boolean = false,
+    val userRepliedOrStarred: Boolean = false,
+) {
+    fun any(): Boolean =
+        otpCode || securityAlert || hasCalendar || humanCorrespondent || userRepliedOrStarred
+}
+
 data class EmailSummary(
     val id: String,
     val accountId: String,
@@ -107,6 +118,7 @@ data class EmailSummary(
     val isAnswered: Boolean = false,
     val hasAttachment: Boolean = false,
     val originalSender: String? = null,
+    val bypassSignals: BypassSignals = BypassSignals(),
 )
 
 data class SearchHit(
@@ -144,6 +156,7 @@ data class ThreadSummary(
     val category: Category,
     val remindAt: Double? = null,
     val reminded: Boolean = false,
+    val bypassSignals: BypassSignals = BypassSignals(),
 )
 
 data class ThreadReminder(
@@ -155,6 +168,7 @@ data class NewMessage(
     val mailboxId: String,
     val email: EmailSummary,
     val category: Category,
+    val bypassSignals: BypassSignals = BypassSignals(),
 )
 
 data class ThreadPage(

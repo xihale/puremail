@@ -1,7 +1,9 @@
 mod category;
 mod proxy;
 
-pub use category::{CLASSIFIER_VERSION, Category, SendingSignals, classify};
+pub use category::{
+    BypassSignals, CLASSIFIER_VERSION, Category, SendingSignals, classify, detect_bypass_signals,
+};
 pub use proxy::{HttpProxy, http_proxy_for, http_proxy_url_for, set_http_proxy};
 
 use serde::{Deserialize, Serialize};
@@ -276,6 +278,7 @@ pub struct EmailSummary {
     pub is_answered: bool,
     pub has_attachment: bool,
     pub original_sender: Option<String>,
+    pub bypass_signals: BypassSignals,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -302,6 +305,7 @@ pub struct ThreadSummary {
     pub category: Category,
     pub remind_at: Option<i64>,
     pub reminded: bool,
+    pub bypass_signals: BypassSignals,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -327,6 +331,7 @@ pub struct NewMessage {
     pub mailbox_id: i64,
     pub email: EmailSummary,
     pub category: Category,
+    pub bypass_signals: BypassSignals,
 }
 
 #[derive(Debug, Clone)]
@@ -423,6 +428,7 @@ pub struct ParsedHeaders {
     pub reply_to: Vec<Address>,
     pub date: Option<i64>,
     pub has_attachment: bool,
+    pub has_calendar: bool,
     pub preview: Option<String>,
     pub signals: SendingSignals,
     pub original_sender: Option<String>,

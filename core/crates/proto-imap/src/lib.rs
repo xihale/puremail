@@ -90,6 +90,7 @@ pub struct FetchedSummary {
     pub text: Vec<u8>,
     pub preview: Option<String>,
     pub has_attachment: Option<bool>,
+    pub has_calendar: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -907,6 +908,7 @@ impl ImapConnection {
                     text: fetch.text().unwrap_or_default().to_vec(),
                     preview: None,
                     has_attachment: fetch.bodystructure().map(body_structure_has_attachment),
+                    has_calendar: fetch.bodystructure().map(body_structure_has_calendar),
                 })
             })
             .collect();
@@ -1404,6 +1406,7 @@ fn add_to_summaries(
             text: Vec::new(),
             preview: None,
             has_attachment: None,
+            has_calendar: None,
         });
         index
     });
@@ -1425,6 +1428,7 @@ fn add_to_summaries(
             AttributeValue::Rfc822Size(size) => summary.size = *size,
             AttributeValue::BodyStructure(structure) => {
                 summary.has_attachment = Some(body_structure_has_attachment(structure));
+                summary.has_calendar = Some(body_structure_has_calendar(structure));
             }
             AttributeValue::BodySection {
                 section: Some(SectionPath::Full(MessageSection::Header)),
@@ -1439,6 +1443,64 @@ fn add_to_summaries(
 
 pub fn body_structure_has_attachment(structure: &BodyStructure<'_>) -> bool {
     has_real_attachment(structure, false, 0)
+}
+
+pub fn body_structure_has_calendar(structure: &BodyStructure<'_>) -> bool {
+    has_calendar_part(structure, 0)
+}
+
+fn has_calendar_part(structure: &BodyStructure<'_>, depth: usize) -> bool {
+    if depth > MAX_BODYSTRUCTURE_DEPTH {
+        return false;
+    }
+    match structure {
+        BodyStructure::Multipart { bodies, .. } => bodies
+            .iter()
+            .any(|child| has_calendar_part(child, depth + 1)),
+        BodyStructure::Text { common, .. } => is_calendar_part(common, true),
+        BodyStructure::Basic { common, .. } => is_calendar_part(common, false),
+        BodyStructure::Message { common, body, .. } => {
+            is_calendar_part(common, false) || has_calendar_part(body, depth + 1)
+        }
+    }
+}
+
+fn is_ics_filename(value: &str) -> bool {
+    let trimmed = value.trim();
+    trimmed.len() >= 4 && trimmed[trimmed.len() - 4..].eq_ignore_ascii_case(".ics")
+}
+
+fn is_calendar_part(common: &BodyContentCommon<'_>, is_text: bool) -> bool {
+    let ty = common.ty.ty.as_ref();
+    let subtype = common.ty.subtype.as_ref();
+
+    if (is_text || ty.eq_ignore_ascii_case("text")) && subtype.eq_ignore_ascii_case("calendar") {
+        return true;
+    }
+    if ty.eq_ignore_ascii_case("application") && subtype.eq_ignore_ascii_case("ics") {
+        return true;
+    }
+    if let Some(disposition) = common.disposition.as_ref()
+        && let Some(params) = disposition.params.as_ref()
+        && params.iter().any(|(k, v)| {
+            (k.eq_ignore_ascii_case("filename") || k.eq_ignore_ascii_case("filename*"))
+                && is_ics_filename(v.as_ref())
+        })
+    {
+        return true;
+    }
+    if let Some(params) = common.ty.params.as_ref()
+        && params.iter().any(|(k, v)| {
+            (k.eq_ignore_ascii_case("name")
+                || k.eq_ignore_ascii_case("name*")
+                || k.eq_ignore_ascii_case("filename")
+                || k.eq_ignore_ascii_case("filename*"))
+                && is_ics_filename(v.as_ref())
+        })
+    {
+        return true;
+    }
+    false
 }
 
 fn has_real_attachment(structure: &BodyStructure<'_>, in_related: bool, depth: usize) -> bool {
@@ -1996,6 +2058,7 @@ mod regression_tests {
             text: Vec::new(),
             preview: None,
             has_attachment: None,
+            has_calendar: None,
         }];
         fetch_whole_texts_on_session(&mut session, &mut poisoned, &mut summaries, 10)
             .await

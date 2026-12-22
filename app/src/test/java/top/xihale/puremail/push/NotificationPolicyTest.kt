@@ -1,5 +1,6 @@
 package top.xihale.puremail.push
 
+import top.xihale.puremail.core.BypassSignals
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.data.UserSettings
 import org.junit.Assert.assertEquals
@@ -65,6 +66,52 @@ class NotificationPolicyTest {
                 base.copy(notificationsEnabled = false),
             ),
         )
+    }
+
+    @Test
+    fun shouldNotifyAccountBypassesCategorySuppressionForActiveBypassSignals() {
+        val base = UserSettings(
+            notificationsEnabled = true,
+            silencedAccountIds = setOf("acc-muted"),
+            notificationCategories = setOf(Category.PRIMARY),
+        )
+        val signals = listOf(
+            BypassSignals(otpCode = true),
+            BypassSignals(securityAlert = true),
+            BypassSignals(hasCalendar = true),
+            BypassSignals(humanCorrespondent = true),
+            BypassSignals(userRepliedOrStarred = true),
+        )
+
+        for (bypass in signals) {
+            assertTrue(
+                "Expected bypass $bypass to notify for excluded category",
+                NotificationPolicy.shouldNotifyAccount(
+                    accountId = "acc-1",
+                    category = Category.PROMOTIONS,
+                    settings = base,
+                    bypassSignals = bypass,
+                ),
+            )
+            assertFalse(
+                "Expected global mute to override bypass $bypass",
+                NotificationPolicy.shouldNotifyAccount(
+                    accountId = "acc-1",
+                    category = Category.UPDATES,
+                    settings = base.copy(notificationsEnabled = false),
+                    bypassSignals = bypass,
+                ),
+            )
+            assertFalse(
+                "Expected silenced account to override bypass $bypass",
+                NotificationPolicy.shouldNotifyAccount(
+                    accountId = "acc-muted",
+                    category = Category.UPDATES,
+                    settings = base,
+                    bypassSignals = bypass,
+                ),
+            )
+        }
     }
 
     @Test

@@ -1,4 +1,4 @@
-pub const CLASSIFIER_VERSION: i64 = 5;
+pub const CLASSIFIER_VERSION: i64 = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Hash)]
 pub enum Category {
@@ -47,6 +47,45 @@ impl SendingSignals {
             marketing: bits & 1 << 2 != 0,
             one_click: bits & 1 << 3 != 0,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BypassSignals {
+    pub otp_code: bool,
+    pub security_alert: bool,
+    pub has_calendar: bool,
+    pub human_correspondent: bool,
+    pub user_replied_or_starred: bool,
+}
+
+impl BypassSignals {
+    pub const OTP_CODE_BIT: i64 = 1 << 0;
+    pub const SECURITY_ALERT_BIT: i64 = 1 << 1;
+    pub const HAS_CALENDAR_BIT: i64 = 1 << 2;
+    pub const HUMAN_CORRESPONDENT_BIT: i64 = 1 << 3;
+    pub const USER_REPLIED_OR_STARRED_BIT: i64 = 1 << 4;
+
+    pub fn bits(self) -> i64 {
+        i64::from(self.otp_code)
+            | i64::from(self.security_alert) << 1
+            | i64::from(self.has_calendar) << 2
+            | i64::from(self.human_correspondent) << 3
+            | i64::from(self.user_replied_or_starred) << 4
+    }
+
+    pub fn from_bits(bits: i64) -> BypassSignals {
+        BypassSignals {
+            otp_code: bits & Self::OTP_CODE_BIT != 0,
+            security_alert: bits & Self::SECURITY_ALERT_BIT != 0,
+            has_calendar: bits & Self::HAS_CALENDAR_BIT != 0,
+            human_correspondent: bits & Self::HUMAN_CORRESPONDENT_BIT != 0,
+            user_replied_or_starred: bits & Self::USER_REPLIED_OR_STARRED_BIT != 0,
+        }
+    }
+
+    pub fn any(self) -> bool {
+        self.bits() != 0
     }
 }
 
@@ -342,7 +381,7 @@ const BOUNCES: &[&str] = &[
     "недоставлен*",
 ];
 
-const TIME_SENSITIVE: &[&str] = &[
+const OTP_AND_VERIFICATION: &[&str] = &[
     "verify your",
     "please verify",
     "verify email",
@@ -451,6 +490,9 @@ const TIME_SENSITIVE: &[&str] = &[
     "link di accesso",
     "inloglink",
     "ссылка для входа",
+];
+
+const SECURITY_ALERTS: &[&str] = &[
     "security alert",
     "alerte de securite",
     "alerte securite",
@@ -949,6 +991,19 @@ fn mentions_a_code(text: &str, words: &[&str]) -> bool {
         })
 }
 
+pub fn detect_bypass_signals(subject: Option<&str>) -> BypassSignals {
+    let text = fold(subject.unwrap_or_default());
+    if quotes_content(&text) {
+        return BypassSignals::default();
+    }
+    let subject = words(&text);
+    BypassSignals {
+        otp_code: mentions(&subject, OTP_AND_VERIFICATION) || mentions_a_code(&text, &subject),
+        security_alert: mentions(&subject, SECURITY_ALERTS),
+        ..BypassSignals::default()
+    }
+}
+
 pub fn classify(sender: Option<&str>, subject: Option<&str>, signals: SendingSignals) -> Category {
     let sender = fold(sender.unwrap_or_default());
     let (local_part, domain) = sender.rsplit_once('@').unwrap_or((sender.as_str(), ""));
@@ -996,7 +1051,9 @@ pub fn classify(sender: Option<&str>, subject: Option<&str>, signals: SendingSig
         return Category::Primary;
     }
     if !quotes_content(&text)
-        && (mentions(&subject, TIME_SENSITIVE) || mentions_a_code(&text, &subject))
+        && (mentions(&subject, OTP_AND_VERIFICATION)
+            || mentions(&subject, SECURITY_ALERTS)
+            || mentions_a_code(&text, &subject))
     {
         return Category::Primary;
     }

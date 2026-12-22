@@ -145,6 +145,39 @@ pub struct Address {
     pub email: String,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, uniffi::Record)]
+pub struct BypassSignals {
+    pub otp_code: bool,
+    pub security_alert: bool,
+    pub has_calendar: bool,
+    pub human_correspondent: bool,
+    pub user_replied_or_starred: bool,
+}
+
+impl From<mail_model::BypassSignals> for BypassSignals {
+    fn from(signals: mail_model::BypassSignals) -> BypassSignals {
+        BypassSignals {
+            otp_code: signals.otp_code,
+            security_alert: signals.security_alert,
+            has_calendar: signals.has_calendar,
+            human_correspondent: signals.human_correspondent,
+            user_replied_or_starred: signals.user_replied_or_starred,
+        }
+    }
+}
+
+impl From<BypassSignals> for mail_model::BypassSignals {
+    fn from(signals: BypassSignals) -> mail_model::BypassSignals {
+        mail_model::BypassSignals {
+            otp_code: signals.otp_code,
+            security_alert: signals.security_alert,
+            has_calendar: signals.has_calendar,
+            human_correspondent: signals.human_correspondent,
+            user_replied_or_starred: signals.user_replied_or_starred,
+        }
+    }
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct EmailSummary {
     pub id: String,
@@ -162,6 +195,7 @@ pub struct EmailSummary {
     pub is_answered: bool,
     pub has_attachment: bool,
     pub original_sender: Option<String>,
+    pub bypass_signals: BypassSignals,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
@@ -244,6 +278,7 @@ pub struct ThreadSummary {
     pub category: Category,
     pub remind_at: Option<f64>,
     pub reminded: bool,
+    pub bypass_signals: BypassSignals,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -257,6 +292,7 @@ pub struct NewMessage {
     pub mailbox_id: String,
     pub email: EmailSummary,
     pub category: Category,
+    pub bypass_signals: BypassSignals,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -687,6 +723,7 @@ impl From<mail_model::EmailSummary> for EmailSummary {
             is_answered: email.is_answered,
             has_attachment: email.has_attachment,
             original_sender: email.original_sender,
+            bypass_signals: email.bypass_signals.into(),
         }
     }
 }
@@ -718,6 +755,7 @@ impl From<mail_model::ThreadSummary> for ThreadSummary {
             category: thread.category.into(),
             remind_at: thread.remind_at.map(|at| at as f64),
             reminded: thread.reminded,
+            bypass_signals: thread.bypass_signals.into(),
         }
     }
 }
@@ -1524,6 +1562,7 @@ impl From<mail_model::NewMessage> for NewMessage {
             mailbox_id: message.mailbox_id.to_string(),
             email: message.email.into(),
             category: message.category.into(),
+            bypass_signals: message.bypass_signals.into(),
         }
     }
 }

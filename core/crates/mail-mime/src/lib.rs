@@ -38,6 +38,7 @@ pub fn parse_summary(header: &[u8], partial_text: &[u8]) -> ParsedHeaders {
         && message
             .attachments()
             .any(|part| is_user_attachment(&part, &empty_cids));
+    let has_calendar = !partial_text.is_empty() && calendar(&message).is_some();
     ParsedHeaders {
         message_id: message.message_id().map(str::to_owned),
         in_reply_to: message
@@ -54,6 +55,7 @@ pub fn parse_summary(header: &[u8], partial_text: &[u8]) -> ParsedHeaders {
         reply_to: addresses(message.reply_to()),
         date: message.date().map(|date| date.to_timestamp() * 1000),
         has_attachment,
+        has_calendar,
         preview: message.body_preview(PREVIEW_LENGTH * 2).map(|preview| {
             normalize_whitespace(preview.trim_end_matches('\u{fffd}'), PREVIEW_LENGTH)
         }),

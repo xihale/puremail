@@ -3634,6 +3634,59 @@ public object FfiConverterTypeBodyCacheStats: FfiConverterRustBuffer<BodyCacheSt
 
 
 
+data class BypassSignals (
+    var `otpCode`: kotlin.Boolean
+    , 
+    var `securityAlert`: kotlin.Boolean
+    , 
+    var `hasCalendar`: kotlin.Boolean
+    , 
+    var `humanCorrespondent`: kotlin.Boolean
+    , 
+    var `userRepliedOrStarred`: kotlin.Boolean
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeBypassSignals: FfiConverterRustBuffer<BypassSignals> {
+    override fun read(buf: ByteBuffer): BypassSignals {
+        return BypassSignals(
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: BypassSignals) = (
+            FfiConverterBoolean.allocationSize(value.`otpCode`) +
+            FfiConverterBoolean.allocationSize(value.`securityAlert`) +
+            FfiConverterBoolean.allocationSize(value.`hasCalendar`) +
+            FfiConverterBoolean.allocationSize(value.`humanCorrespondent`) +
+            FfiConverterBoolean.allocationSize(value.`userRepliedOrStarred`)
+    )
+
+    override fun write(value: BypassSignals, buf: ByteBuffer) {
+            FfiConverterBoolean.write(value.`otpCode`, buf)
+            FfiConverterBoolean.write(value.`securityAlert`, buf)
+            FfiConverterBoolean.write(value.`hasCalendar`, buf)
+            FfiConverterBoolean.write(value.`humanCorrespondent`, buf)
+            FfiConverterBoolean.write(value.`userRepliedOrStarred`, buf)
+    }
+}
+
+
+
 data class Draft (
     var `accountId`: kotlin.String
     , 
@@ -3752,6 +3805,8 @@ data class EmailSummary (
     var `hasAttachment`: kotlin.Boolean
     , 
     var `originalSender`: kotlin.String?
+    , 
+    var `bypassSignals`: BypassSignals
     
 ){
     
@@ -3783,6 +3838,7 @@ public object FfiConverterTypeEmailSummary: FfiConverterRustBuffer<EmailSummary>
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterTypeBypassSignals.read(buf),
         )
     }
 
@@ -3801,7 +3857,8 @@ public object FfiConverterTypeEmailSummary: FfiConverterRustBuffer<EmailSummary>
             FfiConverterBoolean.allocationSize(value.`isFlagged`) +
             FfiConverterBoolean.allocationSize(value.`isAnswered`) +
             FfiConverterBoolean.allocationSize(value.`hasAttachment`) +
-            FfiConverterOptionalString.allocationSize(value.`originalSender`)
+            FfiConverterOptionalString.allocationSize(value.`originalSender`) +
+            FfiConverterTypeBypassSignals.allocationSize(value.`bypassSignals`)
     )
 
     override fun write(value: EmailSummary, buf: ByteBuffer) {
@@ -3820,6 +3877,7 @@ public object FfiConverterTypeEmailSummary: FfiConverterRustBuffer<EmailSummary>
             FfiConverterBoolean.write(value.`isAnswered`, buf)
             FfiConverterBoolean.write(value.`hasAttachment`, buf)
             FfiConverterOptionalString.write(value.`originalSender`, buf)
+            FfiConverterTypeBypassSignals.write(value.`bypassSignals`, buf)
     }
 }
 
@@ -3909,6 +3967,8 @@ data class NewMessage (
     var `email`: EmailSummary
     , 
     var `category`: Category
+    , 
+    var `bypassSignals`: BypassSignals
     
 ){
     
@@ -3928,19 +3988,22 @@ public object FfiConverterTypeNewMessage: FfiConverterRustBuffer<NewMessage> {
             FfiConverterString.read(buf),
             FfiConverterTypeEmailSummary.read(buf),
             FfiConverterTypeCategory.read(buf),
+            FfiConverterTypeBypassSignals.read(buf),
         )
     }
 
     override fun allocationSize(value: NewMessage) = (
             FfiConverterString.allocationSize(value.`mailboxId`) +
             FfiConverterTypeEmailSummary.allocationSize(value.`email`) +
-            FfiConverterTypeCategory.allocationSize(value.`category`)
+            FfiConverterTypeCategory.allocationSize(value.`category`) +
+            FfiConverterTypeBypassSignals.allocationSize(value.`bypassSignals`)
     )
 
     override fun write(value: NewMessage, buf: ByteBuffer) {
             FfiConverterString.write(value.`mailboxId`, buf)
             FfiConverterTypeEmailSummary.write(value.`email`, buf)
             FfiConverterTypeCategory.write(value.`category`, buf)
+            FfiConverterTypeBypassSignals.write(value.`bypassSignals`, buf)
     }
 }
 
@@ -4540,6 +4603,8 @@ data class ThreadSummary (
     var `remindAt`: kotlin.Double?
     , 
     var `reminded`: kotlin.Boolean
+    , 
+    var `bypassSignals`: BypassSignals
     
 ){
     
@@ -4570,6 +4635,7 @@ public object FfiConverterTypeThreadSummary: FfiConverterRustBuffer<ThreadSummar
             FfiConverterTypeCategory.read(buf),
             FfiConverterOptionalDouble.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterTypeBypassSignals.read(buf),
         )
     }
 
@@ -4587,7 +4653,8 @@ public object FfiConverterTypeThreadSummary: FfiConverterRustBuffer<ThreadSummar
             FfiConverterDouble.allocationSize(value.`lastReceivedAt`) +
             FfiConverterTypeCategory.allocationSize(value.`category`) +
             FfiConverterOptionalDouble.allocationSize(value.`remindAt`) +
-            FfiConverterBoolean.allocationSize(value.`reminded`)
+            FfiConverterBoolean.allocationSize(value.`reminded`) +
+            FfiConverterTypeBypassSignals.allocationSize(value.`bypassSignals`)
     )
 
     override fun write(value: ThreadSummary, buf: ByteBuffer) {
@@ -4605,6 +4672,7 @@ public object FfiConverterTypeThreadSummary: FfiConverterRustBuffer<ThreadSummar
             FfiConverterTypeCategory.write(value.`category`, buf)
             FfiConverterOptionalDouble.write(value.`remindAt`, buf)
             FfiConverterBoolean.write(value.`reminded`, buf)
+            FfiConverterTypeBypassSignals.write(value.`bypassSignals`, buf)
     }
 }
 
