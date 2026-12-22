@@ -1066,3 +1066,68 @@ fn burst_bundles_bypass_calendar_and_reminded_threads() {
             .all(|item| matches!(item, InboxListItem::SingleThread { .. }))
     );
 }
+#[test]
+fn refresh_threads_query_plan_does_not_scan_unread_index_or_use_correlated_subqueries() {
+    let (store, _directory, inbox, _) = setup();
+    let sample_thread_id: i64 = store
+        .write(|tx| {
+            let mut ins_thread = tx
+                .prepare("INSERT INTO thread (account_id, root) VALUES ('alice', ?1)")
+                .storage()?;
+            let mut ins_email = tx
+                .prepare(
+                    "INSERT INTO email (account_id, thread_id, message_id, subject, from_json, to_json, cc_json, reply_to_json, received_at, is_seen)
+                     VALUES ('alice', ?1, ?2, 'Subj', '[]', '[]', '[]', '[]', ?3, 0)",
+                )
+                .storage()?;
+            let mut ins_em = tx
+                .prepare(
+                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen)
+                     VALUES (?1, ?2, ?3, 0)",
+                )
+                .storage()?;
+            let mut first_thread = 0;
+            for i in 1..=2_500 {
+                ins_thread.execute([format!("root-{i}@x")]).storage()?;
+                let tid = tx.last_insert_rowid();
+                if i == 1 {
+                    first_thread = tid;
+                }
+                ins_email
+                    .execute(params![tid, format!("m-{i}@x"), i as i64 * 10])
+                    .storage()?;
+                let eid = tx.last_insert_rowid();
+                ins_em.execute(params![inbox, eid, i as i64]).storage()?;
+            }
+            Ok(first_thread)
+        })
+        .unwrap();
+
+    let plan_lines: Vec<String> = store
+        .write(|tx| {
+            let eqp_sql = format!("EXPLAIN QUERY PLAN {}", refresh_thread_upsert_sql());
+            let mut stmt = tx.prepare(&eqp_sql).storage()?;
+            let rows = stmt
+                .query_map([sample_thread_id], |row| row.get::<_, String>(3))
+                .storage()?
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .storage()?;
+            Ok(rows)
+        })
+        .unwrap();
+
+    let joined = plan_lines.join("\n");
+    assert!(
+        !joined.contains("email_mailbox_unseen"),
+        "refresh_threads must not scan email_mailbox_unseen:\n{joined}"
+    );
+    assert!(
+        !joined.contains("CORRELATED SCALAR SUBQUERY") && !joined.contains("SCALAR SUBQUERY"),
+        "refresh_threads must not use correlated reminder subqueries:\n{joined}"
+    );
+    assert!(
+        joined.contains("email_by_thread"),
+        "refresh_threads should scope email lookup by email_by_thread:\n{joined}"
+    );
+}
+
