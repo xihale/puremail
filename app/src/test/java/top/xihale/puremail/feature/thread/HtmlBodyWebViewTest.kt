@@ -432,12 +432,111 @@ class HtmlBodyWebViewTest {
         assertTrue(doc.contains("background-color: transparent !important;"))
         assertTrue(doc.contains("height: 0 !important;"))
         assertTrue(doc.contains("#puremail-body-root .om-mono"))
+        assertTrue(doc.contains("#puremail-body-root hr"))
+        assertTrue(doc.contains("border-top: 1px solid #313844 !important;"))
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("border-top-color"))
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("border-bottom-color"))
-        assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("hr.style.setProperty('border-top', '1px solid var(--om-outline-variant)', 'important')"))
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("div, section, article, center, p, td, th"))
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("monoFontRe"))
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("addEventListener('load'"))
         assertTrue(LAYOUT_NORMALIZE_AND_MEASURE_JS.contains("prev2.tagName === 'BR'"))
+    }
+
+    @Test
+    fun layoutNormalizeAndMeasureJs_batchesDomReadsBeforeWritesAndDelegatesStaticCss() {
+        val doc = buildStyledHtmlDocument(
+            bodyHtml = """<div><p>Hello</p><hr /></div>""",
+            allowRemoteImages = false,
+            renderMode = HtmlRenderMode.CLEAN,
+            palette = darkPalette,
+        )
+        assertTrue(doc.contains("#puremail-body-root .om-hidden"))
+        assertTrue(doc.contains("div:not(.om-callout-card):not(.om-table-scroll)"))
+        assertTrue(doc.contains("#puremail-body-root hr"))
+
+        val js = LAYOUT_NORMALIZE_AND_MEASURE_JS
+        // Strip JS line comments so comments never cause false positives.
+        val codeOnly = js.lines()
+            .joinToString("\n") { line ->
+                val idx = line.indexOf("//")
+                if (idx >= 0 && !line.substring(0, idx).contains("://")) line.substring(0, idx) else line
+            }
+
+        // Passes 6 and 7 must use in-memory hiddenSet / isHiddenEl with zero getComputedStyle calls.
+        val pass6Start = js.indexOf("// 6.")
+        val pass8Start = js.indexOf("// 8.")
+        assertTrue("Expected Pass 6 and Pass 8 markers in JS", pass6Start > 0 && pass8Start > pass6Start)
+        val passes6And7Code = js.substring(pass6Start, pass8Start).lines()
+            .joinToString("\n") { line ->
+                val idx = line.indexOf("//")
+                if (idx >= 0 && !line.substring(0, idx).contains("://")) line.substring(0, idx) else line
+            }
+        assertFalse(
+            "Passes 6 and 7 must not call window.getComputedStyle",
+            passes6And7Code.contains("getComputedStyle"),
+        )
+        assertTrue(passes6And7Code.contains("isHiddenEl("))
+
+        // Pass 1 must use bottom-up propagation instead of nested querySelectorAll('*') + getComputedStyle.
+        assertTrue(js.contains("hasVisibleFontDescendant"))
+        assertTrue(js.contains("hiddenSet"))
+
+        val mutationTokens = listOf(
+            ".style.setProperty(",
+            ".style.removeProperty(",
+            ".classList.add(",
+            ".classList.remove(",
+            ".removeAttribute(",
+            ".setAttribute(",
+            ".insertBefore(",
+            ".appendChild(",
+            ".replaceChild(",
+            "hideNode(",
+            "harmonizeCta(",
+        )
+
+        // Every for/while loop body must not combine window.getComputedStyle with DOM/style mutations.
+        val loopHeaderRegex = Regex("""\b(?:for|while)\s*\(""")
+        for (match in loopHeaderRegex.findAll(codeOnly)) {
+            // Find matching closing ')' of loop header
+            var parenDepth = 0
+            var i = match.range.last
+            while (i < codeOnly.length) {
+                when (codeOnly[i]) {
+                    '(' -> parenDepth++
+                    ')' -> {
+                        parenDepth--
+                        if (parenDepth == 0) break
+                    }
+                }
+                i++
+            }
+            var bodyStart = i + 1
+            while (bodyStart < codeOnly.length && codeOnly[bodyStart].isWhitespace()) bodyStart++
+            if (bodyStart >= codeOnly.length || codeOnly[bodyStart] != '{') continue
+
+            var braceDepth = 0
+            var j = bodyStart
+            while (j < codeOnly.length) {
+                when (codeOnly[j]) {
+                    '{' -> braceDepth++
+                    '}' -> {
+                        braceDepth--
+                        if (braceDepth == 0) break
+                    }
+                }
+                j++
+            }
+            val loopBody = codeOnly.substring(bodyStart, (j + 1).coerceAtMost(codeOnly.length))
+            val hasComputedStyleRead = loopBody.contains("getComputedStyle(")
+            if (hasComputedStyleRead) {
+                val foundMutation = mutationTokens.firstOrNull { loopBody.contains(it) }
+                assertNull(
+                    "Loop calling getComputedStyle must not also mutate DOM/styles (found '$foundMutation'):\n" +
+                        loopBody.take(300),
+                    foundMutation,
+                )
+            }
+        }
     }
 }
