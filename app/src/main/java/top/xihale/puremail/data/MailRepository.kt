@@ -49,6 +49,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -121,8 +122,19 @@ class MailRepository(
     private val _newMailEvents = MutableSharedFlow<List<NewMessage>>(extraBufferCapacity = 32)
     val newMailEvents: SharedFlow<List<NewMessage>> = _newMailEvents.asSharedFlow()
 
+    private sealed interface PendingMailboxRefresh {
+        data object All : PendingMailboxRefresh
+        data class Specific(val mailboxIds: Set<String>) : PendingMailboxRefresh
+    }
+
     private val bootMutex = Mutex()
     private var eventJob: Job? = null
+    private var mailboxRefreshJob: Job? = null
+    private val mailboxRefreshLock = Any()
+    private var pendingMailboxRefresh: PendingMailboxRefresh? = null
+    private val mailboxRefreshSignals = Channel<Unit>(Channel.CONFLATED)
+    private val mailboxStateLock = Any()
+    private var mailboxGeneration: Long = 0L
     @Volatile
     private var unlockJob: Job? = null
 
@@ -141,6 +153,11 @@ class MailRepository(
         bootMutex.withLock {
             if (_isBooted.value) return
             withContext(ioDispatcher) {
+                if (mailboxRefreshJob == null) {
+                    mailboxRefreshJob = scope.launch(ioDispatcher) {
+                        runMailboxRefreshLoop()
+                    }
+                }
                 if (eventJob == null) {
                     eventJob = scope.launch(ioDispatcher) {
                         gateway.events.collect { event -> handleCoreEvent(event) }
@@ -153,6 +170,7 @@ class MailRepository(
                         settingsRepository.settings.value
                     }
                     val accountsDeferred = async { gateway.listAccounts() }
+                    val bootGeneration = synchronized(mailboxStateLock) { ++mailboxGeneration }
                     val mailboxesDeferred = async { gateway.listMailboxes(null) }
 
                     val currentSettings = settingsDeferred.await()
@@ -191,9 +209,7 @@ class MailRepository(
                     }
 
                     val loadedMailboxes = mailboxesDeferred.await()
-                    if (loadedMailboxes != _mailboxes.value) {
-                        _mailboxes.value = loadedMailboxes
-                    }
+                    updateMailboxesIfCurrent(bootGeneration, loadedMailboxes)
                     val prefetched = initialPageDeferred?.await()
                     if (prefetched != null) {
                         val (filter, category, page) = prefetched
@@ -233,10 +249,9 @@ class MailRepository(
             unlockAllAccounts(ordered)
         }
 
+        val refreshGeneration = synchronized(mailboxStateLock) { ++mailboxGeneration }
         val loadedMailboxes = gateway.listMailboxes(null)
-        if (loadedMailboxes != _mailboxes.value) {
-            _mailboxes.value = loadedMailboxes
-        }
+        updateMailboxesIfCurrent(refreshGeneration, loadedMailboxes)
         accountAvatarRepository?.refreshInBackground(ordered)
     }
 
@@ -265,16 +280,7 @@ class MailRepository(
                 _mailboxChanges.tryEmit(emptySet())
             }
             is CoreEvent.MailboxesChanged -> {
-                val updatedMailboxes = withContext(ioDispatcher) { gateway.listMailboxes(null) }
-                if (updatedMailboxes != _mailboxes.value) {
-                    _mailboxes.value = updatedMailboxes
-                }
-                val inboxIds = updatedMailboxes
-                    .asSequence()
-                    .filter { it.role == MailboxRole.INBOX }
-                    .mapTo(HashSet()) { it.id }
-                memoryCache.invalidateThreadPages(event.mailboxIds.toSet(), inboxIds)
-                _mailboxChanges.tryEmit(event.mailboxIds.toSet())
+                enqueueMailboxRefresh(event.mailboxIds)
             }
             is CoreEvent.SyncState -> {
                 val status = event.status
@@ -316,6 +322,69 @@ class MailRepository(
                 }
             }
         }
+    }
+
+    private fun enqueueMailboxRefresh(mailboxIds: List<String>) {
+        synchronized(mailboxRefreshLock) {
+            pendingMailboxRefresh = if (mailboxIds.isEmpty()) {
+                PendingMailboxRefresh.All
+            } else {
+                when (val current = pendingMailboxRefresh) {
+                    null -> PendingMailboxRefresh.Specific(mailboxIds.toSet())
+                    PendingMailboxRefresh.All -> PendingMailboxRefresh.All
+                    is PendingMailboxRefresh.Specific ->
+                        PendingMailboxRefresh.Specific(current.mailboxIds + mailboxIds)
+                }
+            }
+        }
+        mailboxRefreshSignals.trySend(Unit)
+    }
+
+    private fun takePendingMailboxRefresh(): PendingMailboxRefresh? = synchronized(mailboxRefreshLock) {
+        val pending = pendingMailboxRefresh
+        pendingMailboxRefresh = null
+        pending
+    }
+
+    private suspend fun runMailboxRefreshLoop() {
+        while (true) {
+            mailboxRefreshSignals.receive()
+            while (true) {
+                val pending = takePendingMailboxRefresh() ?: break
+                processMailboxRefresh(pending)
+            }
+        }
+    }
+
+    private suspend fun processMailboxRefresh(pending: PendingMailboxRefresh) {
+        val startGeneration = synchronized(mailboxStateLock) { mailboxGeneration }
+        val updatedMailboxes = runSuspendCatching { gateway.listMailboxes(null) }
+            .onFailure { err ->
+                Log.w(TAG, "Failed to refresh mailboxes: ${err.message}")
+            }
+            .getOrNull() ?: return
+
+        val effectiveMailboxes = updateMailboxesIfCurrent(startGeneration, updatedMailboxes)
+        val inboxIds = effectiveMailboxes
+            .asSequence()
+            .filter { it.role == MailboxRole.INBOX }
+            .mapTo(HashSet()) { it.id }
+        val changedIds = when (pending) {
+            PendingMailboxRefresh.All -> emptySet()
+            is PendingMailboxRefresh.Specific -> pending.mailboxIds
+        }
+        memoryCache.invalidateThreadPages(changedIds, inboxIds)
+        _mailboxChanges.tryEmit(changedIds)
+    }
+
+    private fun updateMailboxesIfCurrent(
+        expectedGeneration: Long,
+        loadedMailboxes: List<Mailbox>,
+    ): List<Mailbox> = synchronized(mailboxStateLock) {
+        if (mailboxGeneration == expectedGeneration && loadedMailboxes != _mailboxes.value) {
+            _mailboxes.value = loadedMailboxes
+        }
+        _mailboxes.value
     }
 
     private fun applyAccountOrder(accounts: List<Account>, order: List<String>): List<Account> {
