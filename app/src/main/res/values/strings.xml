@@ -288,6 +288,7 @@
     <string name="sync_interval_short_hour">%1$dh</string>
     <string name="sync_interval_warning_moderate">May use more battery</string>
     <string name="sync_interval_warning_high">High battery drain · Use UnifiedPush instead</string>
+    <string name="setup_guide_battery_friendly">Battery-friendly</string>
     <string name="setup_guide_battery_granted">Unrestricted</string>
     <string name="setup_guide_battery_needed">Needs exemption</string>
     <string name="setup_guide_battery_on_select">Requested on select</string>
