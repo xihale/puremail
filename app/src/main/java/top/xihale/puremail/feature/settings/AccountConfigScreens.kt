@@ -33,6 +33,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -71,6 +73,7 @@ import top.xihale.puremail.ui.components.SettingsSubpageTopBar
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import top.xihale.puremail.ui.components.thingsDialogContainerColor
+import top.xihale.puremail.util.isValidEmailAddress
 
 /**
  * Identity & Signature settings screen for a specific account:
@@ -102,19 +105,30 @@ fun IdentitySettingsScreen(
         AddAliasDialog(
             onDismiss = { showAddAliasDialog = false },
             onAdd = { name, email ->
-                viewModel.addIdentity(accountId, name, email)
-                showAddAliasDialog = false
+                val trimmedEmail = email.trim()
+                if (isValidEmailAddress(trimmedEmail)) {
+                    viewModel.addIdentity(accountId, name, trimmedEmail)
+                    showAddAliasDialog = false
+                }
             },
         )
     }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    SettingsFeedbackHost(
+        state = state,
+        snackbarHostState = snackbarHostState,
+        onClearFeedback = viewModel::clearStatusAndError,
+    )
 
     Scaffold(
         modifier = modifier
             .fillMaxSize()
             .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             SettingsSubpageTopBar(
                 title = stringResource(R.string.account_identity_title),
@@ -164,9 +178,17 @@ fun IdentitySettingsScreen(
                     ) {
                         Button(
                             onClick = { viewModel.setSignature(accountId, signatureDraft) },
+                            enabled = !state.isBusy,
                             shape = CircleShape,
                         ) {
-                            Text(stringResource(R.string.account_save_signature))
+                            if (state.isBusy) {
+                                ExpressiveLoadingIndicator(
+                                    size = 18.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                )
+                            } else {
+                                Text(stringResource(R.string.account_save_signature))
+                            }
                         }
                     }
                 }
@@ -254,6 +276,9 @@ private fun AddAliasDialog(
 ) {
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
+    val trimmedEmail = email.trim()
+    val isEmailValid = isValidEmailAddress(trimmedEmail)
+    val showEmailError = trimmedEmail.isNotEmpty() && !isEmailValid
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -277,6 +302,12 @@ private fun AddAliasDialog(
                     label = { Text(stringResource(R.string.account_alias_email_label)) },
                     placeholder = { Text(stringResource(R.string.account_alias_email_placeholder)) },
                     singleLine = true,
+                    isError = showEmailError,
+                    supportingText = if (showEmailError) {
+                        { Text(stringResource(R.string.settings_error_invalid_alias)) }
+                    } else {
+                        null
+                    },
                     shape = StationeryInputShape,
                     colors = stationeryTextFieldColors(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
@@ -286,8 +317,12 @@ private fun AddAliasDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onAdd(name, email) },
-                enabled = email.contains("@"),
+                onClick = {
+                    if (isEmailValid) {
+                        onAdd(name.trim(), trimmedEmail)
+                    }
+                },
+                enabled = isEmailValid,
                 shape = CircleShape,
             ) {
                 Text(stringResource(R.string.account_add_button_short))

@@ -83,7 +83,6 @@ func (s *mailboxState) observe(count *uint32, uidNext goimap.UID) bool {
 // AccountSpec describes an IMAP account watched by the self-hosted relay.
 type AccountSpec struct {
 	AccountID string
-	Email     string
 	Host      string
 	Port      int
 	TLSMode   string // "tls" (default) or "starttls"; plaintext "none" is disallowed

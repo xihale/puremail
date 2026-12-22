@@ -1,5 +1,6 @@
 package top.xihale.puremail.data.backup
 
+import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SecretStore
@@ -7,6 +8,11 @@ import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.UserSettings
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -129,14 +135,33 @@ class BackupManager(
     }
 
     /**
-     * Decrypts an `.ombak` archive and returns a summary without modifying local state.
-     * Zeroizes [passphrase] after key derivation.
+     * Decrypts and parses an `.ombak` archive so callers can both preview and import it without
+     * running PBKDF2 key derivation twice.
      */
-    suspend fun previewBackup(
+    suspend fun decryptArchive(
+        inputStream: InputStream,
+        passphrase: String,
+    ): BackupArchive {
+        val chars = passphrase.toCharArray()
+        try {
+            return decryptArchive(inputStream, chars)
+        } finally {
+            Arrays.fill(chars, '\u0000')
+        }
+    }
+
+    /**
+     * Decrypts and parses an `.ombak` archive. Zeroizes [passphrase] after key derivation.
+     */
+    suspend fun decryptArchive(
         inputStream: InputStream,
         passphrase: CharArray,
-    ): BackupPreview {
-        val archive = readArchive(inputStream, passphrase)
+    ): BackupArchive = readArchive(inputStream, passphrase)
+
+    /**
+     * Builds a [BackupPreview] from an already-decrypted [archive].
+     */
+    fun buildPreview(archive: BackupArchive): BackupPreview {
         val oauthAccounts = archive.accounts
             .filter { it.authentication != Authentication.PASSWORD }
             .map { OAuthAccountHint(it.email, it.authentication, it.displayName) }
@@ -157,6 +182,15 @@ class BackupManager(
             oauthAccounts = oauthAccounts,
         )
     }
+
+    /**
+     * Decrypts an `.ombak` archive and returns a summary without modifying local state.
+     * Zeroizes [passphrase] after key derivation.
+     */
+    suspend fun previewBackup(
+        inputStream: InputStream,
+        passphrase: CharArray,
+    ): BackupPreview = buildPreview(readArchive(inputStream, passphrase))
 
     /**
      * Restores settings and accounts from an `.ombak` archive using [conflictPolicy].
@@ -182,13 +216,36 @@ class BackupManager(
         inputStream: InputStream,
         passphrase: CharArray,
         conflictPolicy: ConflictPolicy,
-    ): BackupImportResult {
-        val archive = readArchive(inputStream, passphrase)
+    ): BackupImportResult = importBackup(readArchive(inputStream, passphrase), conflictPolicy)
 
+    /**
+     * Restores settings and accounts from an already-decrypted [archive] using [conflictPolicy].
+     * Password accounts are validated and imported with bounded concurrency; repository refreshes
+     * and push-relay sync are deferred until all accounts finish.
+     */
+    suspend fun importBackup(
+        archive: BackupArchive,
+        conflictPolicy: ConflictPolicy,
+    ): BackupImportResult {
         val currentAccounts = mailRepository.accounts.value.ifEmpty { mailRepository.gateway.listAccounts() }
         val existingByEmail = currentAccounts.associateBy { it.email.lowercase() }
         val emailToAccountId = existingByEmail.mapValues { it.value.id }.toMutableMap()
         val newlyImportedEmails = mutableSetOf<String>()
+
+        val semaphore = Semaphore(IMPORT_CONCURRENCY)
+        val outcomes = coroutineScope {
+            archive.accounts.map { accBackup ->
+                async(ioDispatcher) {
+                    semaphore.withPermit {
+                        importSingleAccount(
+                            accBackup = accBackup,
+                            existing = existingByEmail[accBackup.email.lowercase()],
+                            conflictPolicy = conflictPolicy,
+                        )
+                    }
+                }
+            }.awaitAll()
+        }
 
         var importedCount = 0
         var updatedCount = 0
@@ -196,95 +253,22 @@ class BackupManager(
         val oauthNeedingReauth = mutableListOf<String>()
         val oauthHints = mutableListOf<OAuthAccountHint>()
         val errors = mutableListOf<String>()
+        val newPasswordAccounts = mutableListOf<Account>()
 
-        for (accBackup in archive.accounts) {
-            val emailKey = accBackup.email.lowercase()
-            val existing = existingByEmail[emailKey]
-
-            if (accBackup.authentication != Authentication.PASSWORD) {
-                if (existing != null) {
-                    when (conflictPolicy) {
-                        ConflictPolicy.SKIP, ConflictPolicy.MERGE -> {
-                            skippedCount++
-                        }
-                        ConflictPolicy.OVERWRITE -> {
-                            runCatching {
-                                if (existing.displayName != accBackup.displayName) {
-                                    mailRepository.renameAccount(existing.id, accBackup.displayName)
-                                }
-                                if (existing.color != accBackup.color) {
-                                    mailRepository.setAccountColor(existing.id, accBackup.color)
-                                }
-                            }.onSuccess {
-                                updatedCount++
-                            }.onFailure { err ->
-                                errors += "${accBackup.email}: ${err.message ?: "failed to update"}"
-                            }
-                        }
-                    }
-                } else {
-                    oauthNeedingReauth += accBackup.email
-                    oauthHints += OAuthAccountHint(
-                        email = accBackup.email,
-                        authentication = accBackup.authentication,
-                        displayName = accBackup.displayName,
-                    )
-                }
-                continue
-            }
-
-            // Password account handling
-            if (existing != null) {
-                when (conflictPolicy) {
-                    ConflictPolicy.SKIP, ConflictPolicy.MERGE -> {
-                        skippedCount++
-                    }
-                    ConflictPolicy.OVERWRITE -> {
-                        runCatching {
-                            mailRepository.updateServers(
-                                accountId = existing.id,
-                                servers = accBackup.toServerConfig(),
-                                secret = accBackup.password,
-                                smtpSecret = accBackup.smtpPassword,
-                            )
-                            if (existing.displayName != accBackup.displayName) {
-                                mailRepository.renameAccount(existing.id, accBackup.displayName)
-                            }
-                            if (existing.color != accBackup.color) {
-                                mailRepository.setAccountColor(existing.id, accBackup.color)
-                            }
-                        }.onSuccess {
-                            updatedCount++
-                        }.onFailure { err ->
-                            errors += "${accBackup.email}: ${err.message ?: "failed to overwrite"}"
-                        }
-                    }
-                }
-            } else {
-                val password = accBackup.password
-                if (password.isNullOrEmpty()) {
-                    skippedCount++
-                    errors += "${accBackup.email}: credentials not included in backup"
-                    continue
-                }
-                runCatching {
-                    val created = mailRepository.addAccount(
-                        config = accBackup.toAccountConfig(),
-                        secret = password,
-                        smtpSecret = accBackup.smtpPassword,
-                    )
-                    if (created.color != accBackup.color) {
-                        mailRepository.setAccountColor(created.id, accBackup.color)
-                    }
-                    created
-                }.onSuccess { created ->
-                    emailToAccountId[emailKey] = created.id
-                    newlyImportedEmails += emailKey
-                    importedCount++
-                }.onFailure { err ->
-                    errors += "${accBackup.email}: ${err.message ?: "failed to add account"}"
+        for (outcome in outcomes) {
+            if (outcome.imported) {
+                importedCount++
+                outcome.importedAccount?.let { created ->
+                    emailToAccountId[outcome.emailKey] = created.id
+                    newlyImportedEmails += outcome.emailKey
+                    newPasswordAccounts += created
                 }
             }
+            if (outcome.updated) updatedCount++
+            if (outcome.skipped) skippedCount++
+            outcome.oauthReauthEmail?.let { oauthNeedingReauth += it }
+            outcome.oauthHint?.let { oauthHints += it }
+            outcome.error?.let { errors += it }
         }
 
         restoreSettings(
@@ -295,6 +279,9 @@ class BackupManager(
         )
 
         mailRepository.refreshAccountsAndMailboxes()
+        if (newPasswordAccounts.isNotEmpty()) {
+            mailRepository.scheduleAutoSyncNewAccountsToPushRelay(newPasswordAccounts)
+        }
 
         return BackupImportResult(
             importedCount = importedCount,
@@ -305,6 +292,157 @@ class BackupManager(
             oauthHints = oauthHints,
             errors = errors,
         )
+    }
+
+    private suspend fun importSingleAccount(
+        accBackup: AccountBackup,
+        existing: Account?,
+        conflictPolicy: ConflictPolicy,
+    ): AccountImportOutcome {
+        val emailKey = accBackup.email.lowercase()
+
+        if (accBackup.authentication != Authentication.PASSWORD) {
+            if (existing != null) {
+                return when (conflictPolicy) {
+                    ConflictPolicy.SKIP, ConflictPolicy.MERGE -> {
+                        AccountImportOutcome(emailKey = emailKey, skipped = true)
+                    }
+                    ConflictPolicy.OVERWRITE -> {
+                        runCatching {
+                            if (existing.displayName != accBackup.displayName) {
+                                mailRepository.renameAccount(
+                                    accountId = existing.id,
+                                    displayName = accBackup.displayName,
+                                    refreshAfter = false,
+                                )
+                            }
+                            if (existing.color != accBackup.color) {
+                                mailRepository.setAccountColor(
+                                    accountId = existing.id,
+                                    color = accBackup.color,
+                                    refreshAfter = false,
+                                )
+                            }
+                        }.fold(
+                            onSuccess = { AccountImportOutcome(emailKey = emailKey, updated = true) },
+                            onFailure = { err ->
+                                AccountImportOutcome(
+                                    emailKey = emailKey,
+                                    error = "${accBackup.email}: ${err.message ?: "failed to update"}",
+                                )
+                            },
+                        )
+                    }
+                }
+            } else {
+                return AccountImportOutcome(
+                    emailKey = emailKey,
+                    oauthReauthEmail = accBackup.email,
+                    oauthHint = OAuthAccountHint(
+                        email = accBackup.email,
+                        authentication = accBackup.authentication,
+                        displayName = accBackup.displayName,
+                    ),
+                )
+            }
+        }
+
+        // Password account handling
+        if (existing != null) {
+            return when (conflictPolicy) {
+                ConflictPolicy.SKIP, ConflictPolicy.MERGE -> {
+                    AccountImportOutcome(emailKey = emailKey, skipped = true)
+                }
+                ConflictPolicy.OVERWRITE -> {
+                    runCatching {
+                        mailRepository.updateServers(
+                            accountId = existing.id,
+                            servers = accBackup.toServerConfig(),
+                            secret = accBackup.password,
+                            smtpSecret = accBackup.smtpPassword,
+                            refreshAfter = false,
+                        )
+                        if (existing.displayName != accBackup.displayName) {
+                            mailRepository.renameAccount(
+                                accountId = existing.id,
+                                displayName = accBackup.displayName,
+                                refreshAfter = false,
+                            )
+                        }
+                        if (existing.color != accBackup.color) {
+                            mailRepository.setAccountColor(
+                                accountId = existing.id,
+                                color = accBackup.color,
+                                refreshAfter = false,
+                            )
+                        }
+                    }.fold(
+                        onSuccess = { AccountImportOutcome(emailKey = emailKey, updated = true) },
+                        onFailure = { err ->
+                            AccountImportOutcome(
+                                emailKey = emailKey,
+                                error = "${accBackup.email}: ${err.message ?: "failed to overwrite"}",
+                            )
+                        },
+                    )
+                }
+            }
+        }
+
+        val password = accBackup.password
+        if (password.isNullOrEmpty()) {
+            return AccountImportOutcome(
+                emailKey = emailKey,
+                skipped = true,
+                error = "${accBackup.email}: credentials not included in backup",
+            )
+        }
+        return runCatching {
+            val created = mailRepository.addAccount(
+                config = accBackup.toAccountConfig(),
+                secret = password,
+                smtpSecret = accBackup.smtpPassword,
+                refreshAfter = false,
+                syncPushRelay = false,
+            )
+            if (created.color != accBackup.color) {
+                mailRepository.setAccountColor(
+                    accountId = created.id,
+                    color = accBackup.color,
+                    refreshAfter = false,
+                )
+            }
+            created
+        }.fold(
+            onSuccess = { created ->
+                AccountImportOutcome(
+                    emailKey = emailKey,
+                    imported = true,
+                    importedAccount = created,
+                )
+            },
+            onFailure = { err ->
+                AccountImportOutcome(
+                    emailKey = emailKey,
+                    error = "${accBackup.email}: ${err.message ?: "failed to add account"}",
+                )
+            },
+        )
+    }
+
+    private data class AccountImportOutcome(
+        val emailKey: String,
+        val imported: Boolean = false,
+        val importedAccount: Account? = null,
+        val updated: Boolean = false,
+        val skipped: Boolean = false,
+        val oauthReauthEmail: String? = null,
+        val oauthHint: OAuthAccountHint? = null,
+        val error: String? = null,
+    )
+
+    companion object {
+        internal const val IMPORT_CONCURRENCY = 4
     }
 
     private suspend fun restoreSettings(

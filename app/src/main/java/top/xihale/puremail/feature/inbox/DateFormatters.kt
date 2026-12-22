@@ -111,6 +111,37 @@ internal fun formatFullDateTime(
     return zoned.format(if (use24h) formatters.full24h else formatters.full12h)
 }
 
+internal fun formatTimeWindow(
+    windowStartMillis: Double,
+    windowEndMillis: Double,
+    timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
+    is24HourSystem: Boolean = true,
+    nowMillis: Long = System.currentTimeMillis(),
+    yesterdayLabel: String = "Yesterday",
+): String {
+    val zone = ZoneId.systemDefault()
+    val startZoned = Instant.ofEpochMilli(windowStartMillis.toLong()).atZone(zone)
+    val endZoned = Instant.ofEpochMilli(windowEndMillis.toLong()).atZone(zone)
+    val bounds = resolveTodayBounds(nowMillis, zone)
+    val formatters = formattersForDefaultLocale()
+    val use24h = when (timeFormat) {
+        TimeFormatPreference.H24 -> true
+        TimeFormatPreference.H12 -> false
+        TimeFormatPreference.SYSTEM -> is24HourSystem
+    }
+    val timeFormatter = if (use24h) formatters.time24h else formatters.time12h
+    val startTime = startZoned.format(timeFormatter)
+    val endTime = endZoned.format(timeFormatter)
+    val rangeText = if (startTime == endTime) endTime else "$startTime - $endTime"
+    val endDate = endZoned.toLocalDate()
+    return when {
+        endDate == bounds.today -> rangeText
+        endDate == bounds.yesterday -> "$yesterdayLabel · $rangeText"
+        endDate.year == bounds.today.year -> "${endZoned.format(formatters.monthDay)} · $rangeText"
+        else -> "${endZoned.format(formatters.monthDayYear)} · $rangeText"
+    }
+}
+
 internal fun formatFileSize(bytes: Double): String {
     if (bytes < 1024.0) return "${bytes.toLong()} B"
     val kb = bytes / 1024.0

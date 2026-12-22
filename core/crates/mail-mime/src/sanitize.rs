@@ -1,8 +1,9 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::ops::ControlFlow;
 use std::sync::LazyLock;
 
-use cssparser::{ParseError, Parser, ToCss, Token};
+use cssparser::{ParseError, Parser, SourcePosition, ToCss, Token};
 use html5ever::tendril::StrTendril;
 use html5ever::tokenizer::{
     BufferQueue, Tag, TagKind, Token as HtmlToken, TokenSink, TokenSinkResult, Tokenizer,
@@ -219,6 +220,61 @@ fn strip_comments_via_cssparser(input: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
+fn walk_nested_css_block<'i>(
+    parser: &mut Parser<'i>,
+    token: &Token<'_>,
+    raw_start: Option<SourcePosition>,
+    out: &mut String,
+    depth: usize,
+    walk: impl FnOnce(&mut Parser<'i>, &mut String, usize),
+) -> bool {
+    if depth >= MAX_CSS_DEPTH {
+        let _ = parser.parse_nested_block(|_| Ok::<_, ParseError<()>>(()));
+        return false;
+    }
+    if let Some(start) = raw_start {
+        out.push_str(parser.slice_from(start));
+    } else {
+        let _ = token.to_css(out);
+    }
+    let closing = match token {
+        Token::Function(_) | Token::ParenthesisBlock => ')',
+        Token::SquareBracketBlock => ']',
+        Token::CurlyBracketBlock => '}',
+        _ => unreachable!(),
+    };
+    let _ = parser.parse_nested_block(|nested| {
+        walk(nested, out, depth + 1);
+        Ok::<_, ParseError<()>>(())
+    });
+    out.push(closing);
+    true
+}
+
+fn write_sanitized_url_function(parser: &mut Parser<'_>, out: &mut String) -> bool {
+    let url_res: Result<Option<String>, ParseError<()>> = parser.parse_nested_block(|nested| {
+        let mut found: Option<String> = None;
+        while let Ok(tok) = nested.next() {
+            match tok {
+                Token::QuotedString(s) | Token::UnquotedUrl(s) if found.is_none() => {
+                    found = Some(s.as_ref().to_owned());
+                }
+                _ => return Ok(None),
+            }
+        }
+        Ok(found)
+    });
+    match url_res {
+        Ok(Some(url)) if !is_dangerous_css_url(&url) => {
+            out.push_str("url(");
+            let _ = Token::QuotedString(url.into()).to_css(out);
+            out.push(')');
+            true
+        }
+        _ => false,
+    }
+}
+
 fn copy_without_comments(parser: &mut Parser<'_>, out: &mut String, depth: usize) {
     loop {
         let start = parser.position();
@@ -232,22 +288,14 @@ fn copy_without_comments(parser: &mut Parser<'_>, out: &mut String, depth: usize
             | Token::ParenthesisBlock
             | Token::SquareBracketBlock
             | Token::CurlyBracketBlock => {
-                if depth >= MAX_CSS_DEPTH {
-                    let _ = parser.parse_nested_block(|_| Ok::<_, ParseError<()>>(()));
-                    continue;
-                }
-                out.push_str(parser.slice_from(start));
-                let closing = match token {
-                    Token::Function(_) | Token::ParenthesisBlock => ')',
-                    Token::SquareBracketBlock => ']',
-                    Token::CurlyBracketBlock => '}',
-                    _ => unreachable!(),
-                };
-                let _ = parser.parse_nested_block(|nested| {
-                    copy_without_comments(nested, out, depth + 1);
-                    Ok::<_, ParseError<()>>(())
-                });
-                out.push(closing);
+                walk_nested_css_block(
+                    parser,
+                    &token,
+                    Some(start),
+                    out,
+                    depth,
+                    copy_without_comments,
+                );
             }
             _ => {
                 out.push_str(parser.slice_from(start));
@@ -298,10 +346,12 @@ fn sanitize_css_tokens(parser: &mut Parser<'_>, out: &mut String, depth: usize) 
                 skip_statement_tokens(parser);
             }
 
-            // 2. Drop `behavior:` and `-moz-binding:` declarations.
+            // 2. Drop `behavior:` / `-moz-binding:` declarations and standalone `javascript:` / `vbscript:` schemes.
             Token::Ident(ref name)
                 if name.eq_ignore_ascii_case("-moz-binding")
-                    || name.eq_ignore_ascii_case("behavior") =>
+                    || name.eq_ignore_ascii_case("behavior")
+                    || name.eq_ignore_ascii_case("javascript")
+                    || name.eq_ignore_ascii_case("vbscript") =>
             {
                 let saved = parser.state();
                 if matches!(parser.next(), Ok(Token::Colon)) {
@@ -357,50 +407,16 @@ fn sanitize_css_tokens(parser: &mut Parser<'_>, out: &mut String, depth: usize) 
                 let _ = token.to_css(out);
             }
 
-            // 4. Neutralize standalone `javascript:` / `vbscript:` schemes in CSS.
-            Token::Ident(ref name)
-                if name.eq_ignore_ascii_case("javascript")
-                    || name.eq_ignore_ascii_case("vbscript") =>
-            {
-                let saved = parser.state();
-                if matches!(parser.next(), Ok(Token::Colon)) {
-                    skip_statement_tokens(parser);
-                    continue;
-                }
-                parser.reset(&saved);
-                let _ = token.to_css(out);
-            }
-
-            // 5. Neutralize `expression(...)`.
+            // 4. Neutralize `expression(...)`.
             Token::Function(ref name) if name.eq_ignore_ascii_case("expression") => {
                 let _ = parser.parse_nested_block(|_| Ok::<_, ParseError<()>>(()));
                 out.push_str("none");
             }
 
-            // 6. Filter `url("...")` function calls.
+            // 5. Filter `url("...")` function calls.
             Token::Function(ref name) if name.eq_ignore_ascii_case("url") => {
-                let url_res: Result<Option<String>, ParseError<()>> =
-                    parser.parse_nested_block(|nested| {
-                        let mut found: Option<String> = None;
-                        while let Ok(tok) = nested.next() {
-                            match tok {
-                                Token::QuotedString(s) | Token::UnquotedUrl(s)
-                                    if found.is_none() =>
-                                {
-                                    found = Some(s.as_ref().to_owned());
-                                }
-                                _ => return Ok(None),
-                            }
-                        }
-                        Ok(found)
-                    });
-                match url_res {
-                    Ok(Some(url)) if !is_dangerous_css_url(&url) => {
-                        out.push_str("url(");
-                        let _ = Token::QuotedString(url.into()).to_css(out);
-                        out.push(')');
-                    }
-                    _ => out.push_str("none"),
+                if !write_sanitized_url_function(parser, out) {
+                    out.push_str("none");
                 }
             }
 
@@ -466,22 +482,7 @@ fn sanitize_css_tokens(parser: &mut Parser<'_>, out: &mut String, depth: usize) 
             | Token::ParenthesisBlock
             | Token::SquareBracketBlock
             | Token::CurlyBracketBlock => {
-                if depth >= MAX_CSS_DEPTH {
-                    let _ = parser.parse_nested_block(|_| Ok::<_, ParseError<()>>(()));
-                    continue;
-                }
-                let _ = token.to_css(out);
-                let closing = match token {
-                    Token::Function(_) | Token::ParenthesisBlock => ')',
-                    Token::SquareBracketBlock => ']',
-                    Token::CurlyBracketBlock => '}',
-                    _ => unreachable!(),
-                };
-                let _ = parser.parse_nested_block(|nested| {
-                    sanitize_css_tokens(nested, out, depth + 1);
-                    Ok::<_, ParseError<()>>(())
-                });
-                out.push(closing);
+                walk_nested_css_block(parser, &token, None, out, depth, sanitize_css_tokens);
             }
 
             _ => {
@@ -523,28 +524,8 @@ fn sanitize_url_function_tokens(
                 *has_dangerous_url = true;
             }
             Token::Function(ref name) if name.eq_ignore_ascii_case("url") => {
-                let url_res: Result<Option<String>, ParseError<()>> =
-                    parser.parse_nested_block(|nested| {
-                        let mut found: Option<String> = None;
-                        while let Ok(tok) = nested.next() {
-                            match tok {
-                                Token::QuotedString(s) | Token::UnquotedUrl(s)
-                                    if found.is_none() =>
-                                {
-                                    found = Some(s.as_ref().to_owned());
-                                }
-                                _ => return Ok(None),
-                            }
-                        }
-                        Ok(found)
-                    });
-                match url_res {
-                    Ok(Some(url)) if !is_dangerous_css_url(&url) => {
-                        out.push_str("url(");
-                        let _ = Token::QuotedString(url.into()).to_css(out);
-                        out.push(')');
-                    }
-                    _ => *has_dangerous_url = true,
+                if !write_sanitized_url_function(parser, out) {
+                    *has_dangerous_url = true;
                 }
             }
             Token::Function(ref name)
@@ -556,39 +537,26 @@ fn sanitize_url_function_tokens(
                 *has_dangerous_url = true;
             }
             Token::Function(ref name) if name.eq_ignore_ascii_case("type") => {
-                if depth >= MAX_CSS_DEPTH {
-                    let _ = parser.parse_nested_block(|_| Ok::<_, ParseError<()>>(()));
+                if !walk_nested_css_block(parser, &token, None, out, depth, sanitize_css_tokens) {
                     *has_dangerous_url = true;
-                    continue;
                 }
-                let _ = token.to_css(out);
-                let _ = parser.parse_nested_block(|nested| {
-                    sanitize_css_tokens(nested, out, depth + 1);
-                    Ok::<_, ParseError<()>>(())
-                });
-                out.push(')');
             }
             Token::Function(_)
             | Token::ParenthesisBlock
             | Token::SquareBracketBlock
             | Token::CurlyBracketBlock => {
-                if depth >= MAX_CSS_DEPTH {
-                    let _ = parser.parse_nested_block(|_| Ok::<_, ParseError<()>>(()));
+                if !walk_nested_css_block(
+                    parser,
+                    &token,
+                    None,
+                    out,
+                    depth,
+                    |nested, out, next_depth| {
+                        sanitize_url_function_tokens(nested, out, has_dangerous_url, next_depth);
+                    },
+                ) {
                     *has_dangerous_url = true;
-                    continue;
                 }
-                let _ = token.to_css(out);
-                let closing = match token {
-                    Token::Function(_) | Token::ParenthesisBlock => ')',
-                    Token::SquareBracketBlock => ']',
-                    Token::CurlyBracketBlock => '}',
-                    _ => unreachable!(),
-                };
-                let _ = parser.parse_nested_block(|nested| {
-                    sanitize_url_function_tokens(nested, out, has_dangerous_url, depth + 1);
-                    Ok::<_, ParseError<()>>(())
-                });
-                out.push(closing);
             }
             _ => {
                 let _ = token.to_css(out);
@@ -687,7 +655,7 @@ impl PostProcessState {
             } else {
                 &mut self.out
             };
-            write_escaped_text(out, &cleaned);
+            write_escaped_html(out, &cleaned, false);
         }
         self.text_buf.clear();
     }
@@ -1012,8 +980,11 @@ fn classify_length_token(tok: &Token<'_>, allow_unitless_tiny: bool) -> (bool, b
     }
 }
 
-fn parse_inline_style(style: &str) -> ParsedInlineStyle {
-    let mut parsed = ParsedInlineStyle::default();
+fn for_each_inline_style_declaration<B>(
+    style: &str,
+    skip_empty_value_immediately: bool,
+    mut on_decl: impl FnMut(&str, &Token<'_>) -> ControlFlow<B>,
+) -> Option<B> {
     let mut parser = Parser::new(style);
     loop {
         let prop = match parser.next() {
@@ -1030,18 +1001,28 @@ fn parse_inline_style(style: &str) -> ParsedInlineStyle {
             continue;
         }
         let val = match parser.next() {
-            Ok(Token::Semicolon) => continue,
+            Ok(Token::Semicolon) if skip_empty_value_immediately => continue,
             Ok(tok) => tok.clone(),
             Err(_) => break,
         };
+        if let ControlFlow::Break(result) = on_decl(&prop, &val) {
+            return Some(result);
+        }
+        skip_statement_tokens(&mut parser);
+    }
+    None
+}
 
+fn parse_inline_style(style: &str) -> ParsedInlineStyle {
+    let mut parsed = ParsedInlineStyle::default();
+    for_each_inline_style_declaration::<()>(style, true, |prop, val| {
         if prop.eq_ignore_ascii_case("display") {
             parsed.display_none =
-                matches!(&val, Token::Ident(v) if v.eq_ignore_ascii_case("none"));
+                matches!(val, Token::Ident(v) if v.eq_ignore_ascii_case("none"));
         } else if prop.eq_ignore_ascii_case("mso-hide") {
-            parsed.mso_hide_all = matches!(&val, Token::Ident(v) if v.eq_ignore_ascii_case("all"));
+            parsed.mso_hide_all = matches!(val, Token::Ident(v) if v.eq_ignore_ascii_case("all"));
         } else if prop.eq_ignore_ascii_case("opacity") {
-            parsed.opacity_zero = match &val {
+            parsed.opacity_zero = match val {
                 Token::Number { value, .. } if value.is_finite() => *value <= 0.0,
                 Token::Percentage { unit_value, .. } if unit_value.is_finite() => {
                     *unit_value <= 0.0
@@ -1050,7 +1031,7 @@ fn parse_inline_style(style: &str) -> ParsedInlineStyle {
             };
         } else if prop.eq_ignore_ascii_case("visibility") {
             parsed.visibility_hidden = matches!(
-                &val,
+                val,
                 Token::Ident(v)
                     if v.eq_ignore_ascii_case("hidden") || v.eq_ignore_ascii_case("collapse")
             );
@@ -1059,7 +1040,7 @@ fn parse_inline_style(style: &str) -> ParsedInlineStyle {
             || prop.eq_ignore_ascii_case("overflow-y")
         {
             let is_hidden = matches!(
-                &val,
+                val,
                 Token::Ident(v)
                     if v.eq_ignore_ascii_case("hidden") || v.eq_ignore_ascii_case("clip")
             );
@@ -1069,26 +1050,26 @@ fn parse_inline_style(style: &str) -> ParsedInlineStyle {
                 parsed.overflow_hidden = false;
             }
         } else if prop.eq_ignore_ascii_case("max-height") {
-            let (zero, tiny) = classify_length_token(&val, true);
+            let (zero, tiny) = classify_length_token(val, true);
             parsed.max_height_zero = zero;
             parsed.max_height_tiny = tiny;
         } else if prop.eq_ignore_ascii_case("height") {
-            let (zero, tiny) = classify_length_token(&val, true);
+            let (zero, tiny) = classify_length_token(val, true);
             parsed.height_zero = zero;
             parsed.height_tiny = tiny;
         } else if prop.eq_ignore_ascii_case("max-width") {
-            let (zero, tiny) = classify_length_token(&val, true);
+            let (zero, tiny) = classify_length_token(val, true);
             parsed.max_width_zero = zero;
             parsed.max_width_tiny = tiny;
         } else if prop.eq_ignore_ascii_case("width") {
-            let (zero, tiny) = classify_length_token(&val, true);
+            let (zero, tiny) = classify_length_token(val, true);
             parsed.width_zero = zero;
             parsed.width_tiny = tiny;
         } else if prop.eq_ignore_ascii_case("line-height") {
-            let (_, tiny) = classify_length_token(&val, false);
+            let (_, tiny) = classify_length_token(val, false);
             parsed.line_height_tiny = tiny;
         } else if prop.eq_ignore_ascii_case("font-size") {
-            match &val {
+            match val {
                 Token::Number { value, .. } if value.is_finite() && *value >= 0.0 => {
                     parsed.font_size_zero = *value == 0.0;
                     parsed.font_size_tiny = *value <= 1.0;
@@ -1119,8 +1100,8 @@ fn parse_inline_style(style: &str) -> ParsedInlineStyle {
             }
         }
 
-        skip_statement_tokens(&mut parser);
-    }
+        ControlFlow::Continue(())
+    });
     parsed
 }
 
@@ -1218,7 +1199,7 @@ fn write_start_tag(out: &mut String, tag: &Tag) {
         out.push(' ');
         out.push_str(attr.name.local.as_ref());
         out.push_str("=\"");
-        write_escaped_attr(out, attr.value.as_ref());
+        write_escaped_html(out, attr.value.as_ref(), true);
         out.push('"');
     }
     if tag.self_closing {
@@ -1228,12 +1209,13 @@ fn write_start_tag(out: &mut String, tag: &Tag) {
     }
 }
 
-fn write_escaped_text(out: &mut String, text: &str) {
+fn write_escaped_html(out: &mut String, text: &str, escape_quotes: bool) {
     let bytes = text.as_bytes();
     let mut last = 0;
     for (i, &b) in bytes.iter().enumerate() {
         let escaped = match b {
             b'&' => "&amp;",
+            b'"' if escape_quotes => "&quot;",
             b'<' => "&lt;",
             b'>' => "&gt;",
             _ => continue,
@@ -1246,28 +1228,6 @@ fn write_escaped_text(out: &mut String, text: &str) {
     }
     if last < bytes.len() {
         out.push_str(&text[last..]);
-    }
-}
-
-fn write_escaped_attr(out: &mut String, value: &str) {
-    let bytes = value.as_bytes();
-    let mut last = 0;
-    for (i, &b) in bytes.iter().enumerate() {
-        let escaped = match b {
-            b'&' => "&amp;",
-            b'"' => "&quot;",
-            b'<' => "&lt;",
-            b'>' => "&gt;",
-            _ => continue,
-        };
-        if last < i {
-            out.push_str(&value[last..i]);
-        }
-        out.push_str(escaped);
-        last = i + 1;
-    }
-    if last < bytes.len() {
-        out.push_str(&value[last..]);
     }
 }
 
@@ -1332,37 +1292,23 @@ fn parse_css_px_length(raw: &str) -> Option<f32> {
 }
 
 fn inspect_img_style(style: &str, width: &mut Option<f32>, height: &mut Option<f32>) -> bool {
-    let mut parser = Parser::new(style);
-    loop {
-        let prop = match parser.next() {
-            Ok(Token::Ident(name)) => name.as_ref().to_owned(),
-            Ok(Token::Semicolon) => continue,
-            Ok(_) => {
-                skip_statement_tokens(&mut parser);
-                continue;
-            }
-            Err(_) => break,
-        };
-        if !matches!(parser.next(), Ok(Token::Colon)) {
-            skip_statement_tokens(&mut parser);
-            continue;
-        }
-        match parser.next() {
-            Ok(Token::Ident(val))
+    for_each_inline_style_declaration(style, false, |prop, val| {
+        match val {
+            Token::Ident(val)
                 if (prop.eq_ignore_ascii_case("display") && val.eq_ignore_ascii_case("none"))
                     || (prop.eq_ignore_ascii_case("visibility")
                         && val.eq_ignore_ascii_case("hidden")) =>
             {
-                return true;
+                return ControlFlow::Break(());
             }
-            Ok(Token::Number { value, .. }) if value.is_finite() && *value >= 0.0 => {
+            Token::Number { value, .. } if value.is_finite() && *value >= 0.0 => {
                 if prop.eq_ignore_ascii_case("width") {
                     *width = Some(*value);
                 } else if prop.eq_ignore_ascii_case("height") {
                     *height = Some(*value);
                 }
             }
-            Ok(Token::Dimension { value, unit, .. })
+            Token::Dimension { value, unit, .. }
                 if unit.eq_ignore_ascii_case("px") && value.is_finite() && *value >= 0.0 =>
             {
                 if prop.eq_ignore_ascii_case("width") {
@@ -1373,9 +1319,9 @@ fn inspect_img_style(style: &str, width: &mut Option<f32>, height: &mut Option<f
             }
             _ => {}
         }
-        skip_statement_tokens(&mut parser);
-    }
-    false
+        ControlFlow::Continue(())
+    })
+    .is_some()
 }
 
 #[cfg(test)]
@@ -1935,6 +1881,49 @@ mod tests {
         assert!(
             html.contains(&format!("<pre>code{}indent</pre>", "\u{00A0}".repeat(20))),
             "nbsp inside <pre> should be preserved: {html}"
+        );
+    }
+
+    #[test]
+    fn empty_inline_style_value_preserves_caller_semantics() {
+        let parsed = parse_inline_style("color:; display: none");
+        assert!(parsed.display_none);
+
+        let mut width = None;
+        let mut height = None;
+        assert!(!inspect_img_style(
+            "color:; display: none",
+            &mut width,
+            &mut height
+        ));
+        assert!(inspect_img_style(
+            "color: red; display: none",
+            &mut width,
+            &mut height
+        ));
+    }
+
+    #[test]
+    fn html_escaping_handles_text_and_attribute_modes() {
+        let mut text_out = String::new();
+        write_escaped_html(&mut text_out, r#"a & "b" <c> d"#, false);
+        assert_eq!(text_out, r#"a &amp; "b" &lt;c&gt; d"#);
+
+        let mut attr_out = String::new();
+        write_escaped_html(&mut attr_out, r#"a & "b" <c> d"#, true);
+        assert_eq!(attr_out, r#"a &amp; &quot;b&quot; &lt;c&gt; d"#);
+    }
+
+    #[test]
+    fn css_depth_overflow_in_url_function_type_is_neutralized() {
+        let padding = "(".repeat(MAX_CSS_DEPTH - 2);
+        let closing = ")".repeat(MAX_CSS_DEPTH - 2);
+        let css = sanitize_css(&format!(
+            r#"a {{ background-image: image-set({padding}"data:image/png;base64,AAAA" type("image/png"){closing}); }}"#
+        ));
+        assert!(
+            css.contains("none"),
+            "depth overflow in image-set type() should be neutralized: {css}"
         );
     }
 }

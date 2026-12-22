@@ -275,3 +275,55 @@ fn migration_0026_scopes_duplicate_ignores_to_canonical_email_id() {
     assert!(store.ignored_uids(1).unwrap().is_empty());
     std::fs::remove_dir_all(&directory).ok();
 }
+
+#[test]
+fn migration_0027_adds_stream_key_and_list_id_and_backfills_existing_emails() {
+    let directory =
+        std::env::temp_dir().join(format!("mail-store-mig27-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("mail.db");
+    let _ = std::fs::remove_file(&path);
+    {
+        let connection = Connection::open(&path).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..26]).unwrap();
+        connection
+            .execute_batch(
+                r#"INSERT INTO account (id, email, display_name, username, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, color, created_at)
+                     VALUES ('a', 'a@x.org', 'A', 'a', 'h', 993, 'tls', 'h', 465, 'tls', 0, 0);
+                   INSERT INTO mailbox (id, account_id, remote_name, name, role) VALUES (1, 'a', 'INBOX', 'INBOX', 'inbox');
+                   INSERT INTO thread (id, account_id, root) VALUES (1, 'a', 't1'), (2, 'a', 't2');
+                   INSERT INTO email (id, account_id, thread_id, message_id, subject, from_json, to_json, cc_json, reply_to_json, received_at, sender, signals, original_sender)
+                     VALUES
+                       (10, 'a', 1, 'm1@x', '[ci] Build #42 failed', '[{"name":null,"email":"alias@relay.example"}]', '[]', '[]', '[]', 1000, 'alias@relay.example', 2, 'noreply@runner.example'),
+                       (11, 'a', 2, 'm2@x', 'Lunch?', '[{"name":null,"email":"friend@example.com"}]', '[]', '[]', '[]', 2000, 'friend@example.com', 0, NULL);
+                   INSERT INTO email_mailbox (mailbox_id, email_id, uid) VALUES (1, 10, 1), (1, 11, 2);
+                   INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, latest_email_id, last_received_at, message_count, unread_count, is_flagged, has_attachment, category)
+                     VALUES
+                       (1, 1, 'a', 1, 10, 1000, 1, 1, 0, 0, 0),
+                       (1, 2, 'a', 1, 11, 2000, 1, 1, 0, 0, 0);
+                   INSERT INTO store_setting (key, value) VALUES ('classifier', 5)
+                     ON CONFLICT (key) DO UPDATE SET value = 5;"#,
+            )
+            .unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    let e10 = store.thread_emails(1, Some(1)).unwrap();
+    let e11 = store.thread_emails(2, Some(1)).unwrap();
+    assert_eq!(
+        e10[0].stream_key.as_deref(),
+        Some("sender:noreply@runner.example#ci")
+    );
+    assert_eq!(e10[0].list_id, None);
+    assert_eq!(e11[0].stream_key, None);
+
+    let index_exists: bool = store
+        .read()
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'email_account_stream_received')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(index_exists);
+    std::fs::remove_dir_all(&directory).ok();
+}

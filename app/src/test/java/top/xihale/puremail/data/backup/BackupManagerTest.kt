@@ -435,4 +435,57 @@ class BackupManagerTest {
         )
         assertTrue(overwriteSettings.settings.value.setupGuideCompleted)
     }
+
+    @Test
+    fun `decryptArchive can be previewed and imported directly with single final refresh`() = runTest {
+        val srcGateway = FakeMailCoreGateway(seedSampleData = false)
+        val srcSecrets = InMemorySecretStore()
+        val srcSettings = InMemorySettingsRepository()
+        val srcRepo = MailRepository(srcGateway, srcSecrets, srcSettings, UndoManager(backgroundScope), backgroundScope)
+        srcRepo.boot()
+        repeat(5) { idx ->
+            srcRepo.addAccount(
+                config = AccountConfig(
+                    email = "user$idx@example.com",
+                    displayName = "User $idx",
+                    username = "user$idx@example.com",
+                    imap = ServerEndpoint("imap.example.com", 993, Security.TLS),
+                    smtp = ServerEndpoint("smtp.example.com", 465, Security.TLS),
+                ),
+                secret = "secret-$idx",
+            )
+        }
+        runCurrent()
+
+        val backupBytes = ByteArrayOutputStream().use { out ->
+            BackupManager(srcRepo, srcSettings, srcSecrets).exportBackup(out, "batch-pass", includeCredentials = true)
+            out.toByteArray()
+        }
+
+        val dstGateway = FakeMailCoreGateway(seedSampleData = false)
+        val dstSecrets = InMemorySecretStore()
+        val dstSettings = InMemorySettingsRepository()
+        val dstRepo = MailRepository(dstGateway, dstSecrets, dstSettings, UndoManager(backgroundScope), backgroundScope)
+        dstRepo.boot()
+        runCurrent()
+
+        val dstManager = BackupManager(dstRepo, dstSettings, dstSecrets)
+        val archive = dstManager.decryptArchive(ByteArrayInputStream(backupBytes), "batch-pass")
+        val preview = dstManager.buildPreview(archive)
+        assertEquals(5, preview.accountCount)
+        assertEquals(5, preview.passwordAccountCount)
+        assertTrue(preview.includesCredentials)
+
+        val result = dstManager.importBackup(archive, ConflictPolicy.OVERWRITE)
+        runCurrent()
+
+        assertEquals(5, result.importedCount)
+        assertEquals(0, result.skippedCount)
+        assertTrue(result.errors.isEmpty())
+        assertEquals(5, dstRepo.accounts.value.size)
+        repeat(5) { idx ->
+            val account = dstRepo.accounts.value.first { it.email == "user$idx@example.com" }
+            assertEquals("secret-$idx", dstSecrets.getAccountSecret(account.id))
+        }
+    }
 }
