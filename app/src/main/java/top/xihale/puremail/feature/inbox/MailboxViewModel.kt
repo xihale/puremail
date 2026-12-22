@@ -67,6 +67,7 @@ sealed interface PaginationState {
 @Immutable
 sealed interface MailboxSheet {
     data object Filters : MailboxSheet
+    data object AccountSwitcher : MailboxSheet
     data class Remind(val thread: ThreadSummary) : MailboxSheet
     data class Move(val threads: List<ThreadSummary>) : MailboxSheet
 }
@@ -1182,6 +1183,8 @@ class MailboxViewModel(
     // --- Filters, Reminders, Drawer, Undo ---
 
     fun openFiltersSheet() = _uiState.update { it.copy(activeSheet = MailboxSheet.Filters) }
+
+    fun openAccountSwitcherSheet() = _uiState.update { it.copy(activeSheet = MailboxSheet.AccountSwitcher) }
 
     fun applyFilter(criteria: FilterCriteria) {
         viewModelScope.launch {
