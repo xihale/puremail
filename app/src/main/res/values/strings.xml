@@ -768,6 +768,7 @@
     <string name="account_provider_google">Google</string>
     <string name="account_provider_google_subtitle">Gmail &amp; Google Workspace</string>
     <string name="account_provider_google_hint">Use a 16-char App Password (spaces stripped).</string>
+    <string name="account_provider_google_oauth_hint">Sign in with your Google account in Chrome Custom Tabs.</string>
     <string name="account_provider_google_badge">App Password</string>
     <string name="account_google_app_password_label">16-char App Password</string>
     <string name="account_google_app_password_helper">Spaces stripped automatically</string>
@@ -776,6 +777,9 @@
     <string name="account_google_guide_step2">2. Enable 2-Step Verification</string>
     <string name="account_google_guide_step3">3. App passwords → generate one</string>
     <string name="account_use_google_oauth_instead">Use OAuth</string>
+    <string name="account_use_app_password">Use App Password</string>
+    <string name="account_back_to_google_oauth">Back to Google OAuth</string>
+    <string name="account_switch_to_app_password">Switch to App Password</string>
     <string name="account_provider_qq">QQ Mail</string>
     <string name="account_provider_qq_subtitle">@qq.com · IMAP Authorization Code</string>
     <string name="account_provider_qq_hint">Enable IMAP/SMTP in QQ Mail web; use 16-char auth code.</string>

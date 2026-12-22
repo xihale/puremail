@@ -145,6 +145,7 @@ internal data class AddAccountFormCallbacks(
     val onConnectManual: () -> Unit = {},
     val onStartOAuthSignIn: () -> Unit = {},
     val onSetShowManualServerFields: (Boolean) -> Unit = {},
+    val onSwitchToAppPasswordFallback: () -> Unit = {},
 )
 
 /**
@@ -280,6 +281,7 @@ fun AddAccountCredentialsScreen(
                     onConnectManual = viewModel::connectManual,
                     onStartOAuthSignIn = viewModel::startOAuthSignIn,
                     onSetShowManualServerFields = viewModel::setShowManualServerFields,
+                    onSwitchToAppPasswordFallback = viewModel::switchToAppPasswordFallback,
                 ),
             )
         }
@@ -619,27 +621,53 @@ internal fun EditorialCredentialsStep(
                 enter = PureMailMotion.expandEnter(),
                 exit = PureMailMotion.shrinkExit(),
             ) {
+                val showGoogleAppPasswordFallback = state.provider == EmailProvider.GOOGLE &&
+                    state.isOAuthError &&
+                    !state.showManualServerFields
                 Surface(
                     shape = StationeryInputShape,
                     color = MaterialTheme.colorScheme.errorContainer,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    Column(
+                        modifier = Modifier.padding(
+                            start = 14.dp,
+                            end = 14.dp,
+                            top = 12.dp,
+                            bottom = if (showGoogleAppPasswordFallback) 4.dp else 12.dp,
+                        ),
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ErrorOutline,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text(
-                            text = resolvedError.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = resolvedError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                            )
+                        }
+                        if (showGoogleAppPasswordFallback) {
+                            TextButton(
+                                onClick = callbacks.onSwitchToAppPasswordFallback,
+                                contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(start = 28.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.account_switch_to_app_password),
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -804,7 +832,9 @@ internal fun EditorialCredentialsStep(
                     )
                     Text(
                         text = stringResource(
-                            state.provider.credentialHintRes ?: R.string.account_provider_microsoft_hint,
+                            state.provider.oauthHintRes
+                                ?: state.provider.credentialHintRes
+                                ?: R.string.account_provider_microsoft_hint,
                         ),
                         style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1209,7 +1239,13 @@ internal fun EditorialCredentialsStep(
                         modifier = Modifier.height(42.dp),
                     ) {
                         Text(
-                            text = stringResource(R.string.account_use_manual_setup),
+                            text = stringResource(
+                                if (state.provider == EmailProvider.GOOGLE) {
+                                    R.string.account_use_app_password
+                                } else {
+                                    R.string.account_use_manual_setup
+                                },
+                            ),
                             style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -1272,7 +1308,13 @@ internal fun EditorialCredentialsStep(
                             modifier = Modifier.height(42.dp),
                         ) {
                             Text(
-                                text = stringResource(R.string.account_hide_manual_setup),
+                                text = stringResource(
+                                    if (state.provider == EmailProvider.GOOGLE) {
+                                        R.string.account_back_to_google_oauth
+                                    } else {
+                                        R.string.account_hide_manual_setup
+                                    },
+                                ),
                                 style = MaterialTheme.typography.labelLarge.copy(
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.Medium,

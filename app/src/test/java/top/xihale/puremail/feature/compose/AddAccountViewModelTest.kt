@@ -1,7 +1,13 @@
 package top.xihale.puremail.feature.compose
 
+import top.xihale.puremail.R
+import top.xihale.puremail.core.Account
+import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.core.FakeMailCoreGateway
+import top.xihale.puremail.core.MailCoreException
+import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.Security
+import top.xihale.puremail.core.SignInRequest
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
@@ -17,6 +23,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -130,7 +138,33 @@ class AddAccountViewModelTest {
     }
 
     @Test
-    fun `Google provider defaults to 16-char App Password mode and strips spaces`() = runTest {
+    fun `Google provider defaults to OAuth-first mode with separate OAuth hint and Gmail presets`() = runTest(testDispatcher) {
+        val repo = MailRepository(
+            FakeMailCoreGateway(seedSampleData = false),
+            InMemorySecretStore(),
+            InMemorySettingsRepository(),
+            UndoManager(backgroundScope),
+            backgroundScope,
+        )
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = AddAccountViewModel(repo, initialProvider = EmailProvider.GOOGLE)
+        val initial = vm.uiState.value
+        assertFalse(EmailProvider.GOOGLE.defaultToAppPassword)
+        assertFalse(initial.showManualServerFields)
+        assertFalse(initial.isOAuthError)
+        assertEquals(R.string.account_provider_google_oauth_hint, EmailProvider.GOOGLE.oauthHintRes)
+        assertEquals(R.string.account_provider_google_hint, EmailProvider.GOOGLE.credentialHintRes)
+        assertNotEquals(EmailProvider.GOOGLE.oauthHintRes, EmailProvider.GOOGLE.credentialHintRes)
+        assertEquals("imap.gmail.com", initial.imapHost)
+        assertEquals("993", initial.imapPort)
+        assertEquals("smtp.gmail.com", initial.smtpHost)
+        assertEquals("465", initial.smtpPort)
+    }
+
+    @Test
+    fun `Google manual App Password fallback toggles cleanly preserves email and strips spaces`() = runTest(testDispatcher) {
         val secrets = InMemorySecretStore()
         val repo = MailRepository(
             FakeMailCoreGateway(seedSampleData = false),
@@ -143,15 +177,22 @@ class AddAccountViewModelTest {
         advanceUntilIdle()
 
         val vm = AddAccountViewModel(repo, initialProvider = EmailProvider.GOOGLE)
-        val initial = vm.uiState.value
-        assertTrue(initial.showManualServerFields)
-        assertEquals("imap.gmail.com", initial.imapHost)
-        assertEquals("993", initial.imapPort)
-        assertEquals("smtp.gmail.com", initial.smtpHost)
-        assertEquals("465", initial.smtpPort)
-
         vm.updateEmail("user@gmail.com")
         vm.updateDisplayName("Gmail User")
+
+        // Switch to App Password fallback
+        vm.setShowManualServerFields(true)
+        assertTrue(vm.uiState.value.showManualServerFields)
+        assertEquals("user@gmail.com", vm.uiState.value.email)
+        assertEquals("Gmail User", vm.uiState.value.displayName)
+
+        // Back to Google OAuth
+        vm.setShowManualServerFields(false)
+        assertFalse(vm.uiState.value.showManualServerFields)
+        assertEquals("user@gmail.com", vm.uiState.value.email)
+
+        // Switch back to App Password and connect with spaced 16-char password
+        vm.setShowManualServerFields(true)
         vm.updatePassword("abcd efgh ijkl mnop")
         vm.connectManual()
         advanceUntilIdle()
@@ -160,5 +201,95 @@ class AddAccountViewModelTest {
         assertNotNull(added)
         assertEquals("user@gmail.com", added!!.email)
         assertEquals("abcdefghijklmnop", secrets.getAccountSecret(added.id))
+    }
+
+    @Test
+    fun `Google OAuth start error offers App Password recovery without clearing email or name`() = runTest(testDispatcher) {
+        val gateway = FailingOAuthGateway(
+            beginSignInError = MailCoreException.Server("OAuth verification restricted"),
+        )
+        val repo = MailRepository(
+            gateway,
+            InMemorySecretStore(),
+            InMemorySettingsRepository(),
+            UndoManager(backgroundScope),
+            backgroundScope,
+        )
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = AddAccountViewModel(repo, initialProvider = EmailProvider.GOOGLE)
+        vm.updateEmail("workspace@company.com")
+        vm.updateDisplayName("Workspace User")
+        vm.startOAuthSignIn()
+        advanceUntilIdle()
+
+        val errored = vm.uiState.value
+        assertNotNull(errored.error)
+        assertTrue(errored.isOAuthError)
+        assertFalse(errored.showManualServerFields)
+
+        vm.switchToAppPasswordFallback()
+
+        val recovered = vm.uiState.value
+        assertNull(recovered.error)
+        assertNull(recovered.errorText)
+        assertFalse(recovered.isOAuthError)
+        assertTrue(recovered.showManualServerFields)
+        assertEquals("workspace@company.com", recovered.email)
+        assertEquals("Workspace User", recovered.displayName)
+    }
+
+    @Test
+    fun `Google OAuth callback error offers App Password recovery without clearing email or name`() = runTest(testDispatcher) {
+        val gateway = FailingOAuthGateway(
+            callbackError = MailCoreException.Cancelled(),
+        )
+        val repo = MailRepository(
+            gateway,
+            InMemorySecretStore(),
+            InMemorySettingsRepository(),
+            UndoManager(backgroundScope),
+            backgroundScope,
+        )
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = AddAccountViewModel(repo, initialProvider = EmailProvider.GOOGLE)
+        vm.updateEmail("alex@gmail.com")
+        vm.updateDisplayName("Alex")
+        vm.completeOAuthCallback("top.xihale.puremail:/oauth2redirect?error=access_denied")
+        advanceUntilIdle()
+
+        val errored = vm.uiState.value
+        assertNotNull(errored.error)
+        assertTrue(errored.isOAuthError)
+        assertFalse(errored.showManualServerFields)
+
+        vm.switchToAppPasswordFallback()
+
+        val recovered = vm.uiState.value
+        assertNull(recovered.error)
+        assertNull(recovered.errorText)
+        assertFalse(recovered.isOAuthError)
+        assertTrue(recovered.showManualServerFields)
+        assertEquals("alex@gmail.com", recovered.email)
+        assertEquals("Alex", recovered.displayName)
+    }
+
+    private class FailingOAuthGateway(
+        private val delegate: FakeMailCoreGateway = FakeMailCoreGateway(seedSampleData = false),
+        private val beginSignInError: Throwable? = null,
+        private val callbackError: Throwable? = null,
+    ) : MailCoreGateway by delegate {
+        override fun beginSignIn(provider: Authentication, loginHint: String?): SignInRequest {
+            beginSignInError?.let { throw it }
+            return delegate.beginSignIn(provider, loginHint)
+        }
+
+        override suspend fun addOAuthAccount(callbackUrl: String, displayName: String): Account {
+            callbackError?.let { throw it }
+            return delegate.addOAuthAccount(callbackUrl, displayName)
+        }
     }
 }
