@@ -8,7 +8,7 @@ use mail_model::{
 use rusqlite::{ToSql, Transaction, params, params_from_iter};
 use serde::Deserialize;
 
-use crate::categories::{THREAD_BYPASS_SIGNALS, THREAD_CATEGORY};
+use crate::categories::THREAD_CATEGORY;
 use crate::{SCOPED_EMAIL_COLUMNS, StorageResult, Store, email_from_row};
 
 const NO_MAILBOX: i64 = -1;
@@ -64,9 +64,50 @@ fn build_burst_summary_rollup(threads: &[ThreadSummary]) -> String {
     }
     parts.join(" · ")
 }
-const REMINDERS: &str = "reminder r JOIN email x ON x.id = r.email_id
-     JOIN email_mailbox rm ON rm.email_id = r.email_id
-     WHERE x.thread_id = ?1 AND rm.mailbox_id = em.mailbox_id";
+fn refresh_thread_upsert_sql() -> String {
+    format!(
+        "WITH thread_messages AS (
+           SELECT em.mailbox_id, e.thread_id, e.account_id, COALESCE(m.role = 'inbox', 0) AS unified,
+             e.id, e.received_at, em.is_seen, em.is_flagged, e.has_attachment, e.category,
+             e.bypass_signals, em.is_answered, r.remind_at, r.surfaced_at,
+             ROW_NUMBER() OVER (PARTITION BY em.mailbox_id ORDER BY e.received_at DESC, e.id DESC) AS rn
+           FROM email e
+           JOIN email_mailbox em ON em.email_id = e.id
+           JOIN mailbox m ON m.id = em.mailbox_id
+           LEFT JOIN reminder r ON r.email_id = e.id
+           WHERE e.thread_id = ?1
+         )
+         INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, latest_email_id,
+           last_received_at, message_count, unread_count, is_flagged, has_attachment, category,
+           remind_at, reminded, bypass_signals)
+         SELECT e.mailbox_id, e.thread_id, e.account_id, e.unified,
+           MAX(CASE WHEN e.rn = 1 THEN e.id END),
+           max(MAX(e.received_at), COALESCE(MAX(CASE WHEN e.surfaced_at IS NOT NULL THEN e.remind_at END), 0)),
+           COUNT(*), SUM(1 - e.is_seen), SUM(e.is_flagged) > 0, SUM(e.has_attachment) > 0,
+           {THREAD_CATEGORY},
+           MIN(CASE WHEN e.surfaced_at IS NULL THEN e.remind_at END),
+           MAX(CASE WHEN e.surfaced_at IS NOT NULL AND e.is_seen = 0 THEN 1 ELSE 0 END),
+           (CASE WHEN SUM((e.bypass_signals & 1) != 0) > 0 THEN 1 ELSE 0 END)
+           | (CASE WHEN SUM((e.bypass_signals & 2) != 0) > 0 THEN 2 ELSE 0 END)
+           | (CASE WHEN SUM((e.bypass_signals & 4) != 0) > 0 THEN 4 ELSE 0 END)
+           | (CASE WHEN SUM((e.bypass_signals & 8) != 0) > 0 THEN 8 ELSE 0 END)
+           | (CASE WHEN SUM(e.is_flagged) > 0 OR SUM(e.is_answered) > 0 THEN 16 ELSE 0 END)
+         FROM thread_messages e
+         GROUP BY e.mailbox_id
+         ON CONFLICT (mailbox_id, thread_id) DO UPDATE SET
+           unified = excluded.unified,
+           latest_email_id = excluded.latest_email_id,
+           last_received_at = excluded.last_received_at,
+           message_count = excluded.message_count,
+           unread_count = excluded.unread_count,
+           is_flagged = excluded.is_flagged,
+           has_attachment = excluded.has_attachment,
+           category = excluded.category,
+           remind_at = excluded.remind_at,
+           reminded = excluded.reminded,
+           bypass_signals = excluded.bypass_signals"
+    )
+}
 
 pub(crate) fn refresh_threads(transaction: &Transaction, thread_ids: &HashSet<i64>) -> Result<()> {
     let mut remove_stale = transaction
@@ -75,37 +116,8 @@ pub(crate) fn refresh_threads(transaction: &Transaction, thread_ids: &HashSet<i6
                SELECT em.mailbox_id FROM email_mailbox em JOIN email e ON e.id = em.email_id WHERE e.thread_id = ?1)",
         )
         .storage()?;
-    let mut upsert = transaction
-        .prepare_cached(&format!(
-            "INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, latest_email_id,
-               last_received_at, message_count, unread_count, is_flagged, has_attachment, category,
-               remind_at, reminded, bypass_signals)
-             SELECT em.mailbox_id, e.thread_id, e.account_id, COALESCE(m.role = 'inbox', 0), e.id,
-               max(MAX(e.received_at), COALESCE((SELECT MAX(r.remind_at) FROM {REMINDERS} AND r.surfaced_at IS NOT NULL), 0)),
-               COUNT(*), SUM(1 - em.is_seen), SUM(em.is_flagged) > 0, SUM(e.has_attachment) > 0,
-               {THREAD_CATEGORY},
-               (SELECT MIN(r.remind_at) FROM {REMINDERS} AND r.surfaced_at IS NULL),
-               EXISTS (SELECT 1 FROM {REMINDERS} AND r.surfaced_at IS NOT NULL AND rm.is_seen = 0),
-               {THREAD_BYPASS_SIGNALS}
-             FROM email e
-             JOIN email_mailbox em ON em.email_id = e.id
-             JOIN mailbox m ON m.id = em.mailbox_id
-             WHERE e.thread_id = ?1
-             GROUP BY em.mailbox_id
-             ON CONFLICT (mailbox_id, thread_id) DO UPDATE SET
-               unified = excluded.unified,
-               latest_email_id = excluded.latest_email_id,
-               last_received_at = excluded.last_received_at,
-               message_count = excluded.message_count,
-               unread_count = excluded.unread_count,
-               is_flagged = excluded.is_flagged,
-               has_attachment = excluded.has_attachment,
-               category = excluded.category,
-               remind_at = excluded.remind_at,
-               reminded = excluded.reminded,
-               bypass_signals = excluded.bypass_signals"
-        ))
-        .storage()?;
+    let upsert_sql = refresh_thread_upsert_sql();
+    let mut upsert = transaction.prepare_cached(&upsert_sql).storage()?;
     let mut remove_empty = transaction
         .prepare_cached("DELETE FROM thread WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM email WHERE thread_id = ?1)")
         .storage()?;

@@ -242,3 +242,168 @@ fn the_reader_gets_the_reminder_of_its_thread() {
     );
     assert_eq!(store.thread_reminder(inbox, 999).unwrap(), (None, false));
 }
+
+#[test]
+fn multi_mailbox_threads_compute_per_mailbox_reminder_and_latest_aggregates() {
+    let (store, _directory) = test_support::store();
+    store
+        .insert_account(&test_support::account("alice"))
+        .unwrap();
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                RemoteMailbox {
+                    remote_name: "INBOX".into(),
+                    name: "INBOX".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Inbox),
+                    selectable: true,
+                },
+                RemoteMailbox {
+                    remote_name: "Archive".into(),
+                    name: "Archive".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Archive),
+                    selectable: true,
+                },
+            ],
+        )
+        .unwrap();
+    let inbox = store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let archive = store
+        .mailbox_by_role("alice", MailboxRole::Archive)
+        .unwrap()
+        .unwrap()
+        .id;
+
+    // Older message is in both INBOX (unread) and Archive (read); newer reply is only in INBOX.
+    let mut root_inbox = message(1, "root@x", &[], 1_000);
+    root_inbox.flags.seen = false;
+    let reply_inbox = message(2, "reply@x", &["root@x"], 3_000);
+    let root_archive = message(10, "root@x", &[], 1_000);
+
+    store
+        .insert_messages("alice", inbox, &[root_inbox, reply_inbox])
+        .unwrap();
+    store
+        .insert_messages("alice", archive, &[root_archive])
+        .unwrap();
+
+    let mailbox_thread = |mb: i64| {
+        store
+            .list_threads(
+                ThreadScope::Mailbox(mb),
+                &ThreadFilter::default(),
+                None,
+                None,
+                10,
+            )
+            .unwrap()
+            .threads
+            .into_iter()
+            .next()
+            .unwrap()
+    };
+
+    let inbox_before = mailbox_thread(inbox);
+    let archive_before = mailbox_thread(archive);
+    assert_eq!(inbox_before.thread_id, archive_before.thread_id);
+    assert_eq!(inbox_before.latest.subject.as_deref(), Some("Subject 2"));
+    assert_eq!(archive_before.latest.subject.as_deref(), Some("Subject 1"));
+    let root_id = archive_before.latest.id;
+    let reply_id = inbox_before.latest.id;
+    assert_ne!(root_id, reply_id);
+
+    // Pending reminder on non-latest root message: shown in both mailboxes without altering latest_email_id or last_received_at.
+    store.set_reminder(root_id, 7_000).unwrap();
+    let inbox_pending = mailbox_thread(inbox);
+    let archive_pending = mailbox_thread(archive);
+    assert_eq!(inbox_pending.latest.id, reply_id);
+    assert_eq!(inbox_pending.last_received_at, 3_000);
+    assert_eq!(inbox_pending.remind_at, Some(7_000));
+    assert!(!inbox_pending.reminded);
+    assert_eq!(inbox_pending.message_count, 2);
+    assert_eq!(inbox_pending.unread_count, 1);
+
+    assert_eq!(archive_pending.latest.id, root_id);
+    assert_eq!(archive_pending.last_received_at, 1_000);
+    assert_eq!(archive_pending.remind_at, Some(7_000));
+    assert!(!archive_pending.reminded);
+    assert_eq!(archive_pending.message_count, 1);
+    assert_eq!(archive_pending.unread_count, 0);
+
+    // Surfaced reminder: INBOX has root unread -> reminded = true; Archive has root read -> reminded = false.
+    store.surface_due_reminders(8_000).unwrap();
+    let inbox_surfaced = mailbox_thread(inbox);
+    let archive_surfaced = mailbox_thread(archive);
+    assert_eq!(inbox_surfaced.latest.id, reply_id);
+    assert_eq!(inbox_surfaced.last_received_at, 7_000);
+    assert_eq!(inbox_surfaced.remind_at, None);
+    assert!(inbox_surfaced.reminded);
+
+    assert_eq!(archive_surfaced.latest.id, root_id);
+    assert_eq!(archive_surfaced.last_received_at, 7_000);
+    assert_eq!(archive_surfaced.remind_at, None);
+    assert!(!archive_surfaced.reminded);
+
+    // Marking root read in INBOX clears reminded while preserving last_received_at and latest_email_id.
+    store
+        .update_flags(
+            inbox,
+            &[(
+                1,
+                Flags {
+                    seen: true,
+                    ..Flags::default()
+                },
+            )],
+        )
+        .unwrap();
+    let inbox_read = mailbox_thread(inbox);
+    assert_eq!(inbox_read.latest.id, reply_id);
+    assert_eq!(inbox_read.last_received_at, 7_000);
+    assert_eq!(inbox_read.remind_at, None);
+    assert!(!inbox_read.reminded);
+    assert_eq!(inbox_read.unread_count, 0);
+}
+
+#[test]
+fn non_latest_reminder_and_equal_timestamps_keep_deterministic_latest_email_id() {
+    let (store, _directory, inbox) = setup();
+    // Insert two messages in a new thread with identical received_at timestamps.
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[
+                message(10, "tie-1@x", &[], 6_000),
+                message(11, "tie-2@x", &["tie-1@x"], 6_000),
+            ],
+        )
+        .unwrap();
+    let tie_thread = thread_with(&store, "Subject 11");
+    let emails = store.thread_emails(tie_thread.thread_id, None).unwrap();
+    assert_eq!(emails.len(), 2);
+    let older_id = emails[0].id;
+    let newer_id = emails[1].id;
+    assert!(newer_id > older_id);
+    assert_eq!(tie_thread.latest.id, newer_id);
+
+    // Set and surface a reminder on the lower-id message; latest_email_id must remain newer_id.
+    store.set_reminder(older_id, 9_500).unwrap();
+    assert_eq!(thread_with(&store, "Subject 11").latest.id, newer_id);
+    assert_eq!(thread_with(&store, "Subject 11").remind_at, Some(9_500));
+
+    store.surface_due_reminders(10_000).unwrap();
+    let after = thread_with(&store, "Subject 11");
+    assert_eq!(after.latest.id, newer_id);
+    assert_eq!(after.last_received_at, 9_500);
+    assert_eq!(after.remind_at, None);
+    assert!(!after.reminded);
+    assert_eq!(after.message_count, 2);
+}
