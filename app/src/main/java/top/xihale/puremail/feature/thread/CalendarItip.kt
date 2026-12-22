@@ -319,6 +319,9 @@ internal fun createCalendarInsertIntent(event: ParsedCalendarEvent): Intent =
         if (!event.description.isNullOrBlank()) {
             putExtra(CalendarContract.Events.DESCRIPTION, event.description)
         }
+        event.organizerEmail?.takeIf { it.isNotBlank() }?.let {
+            putExtra(Intent.EXTRA_EMAIL, it)
+        }
     }
 
 private fun unfoldIcsLines(ics: String): List<String> {
