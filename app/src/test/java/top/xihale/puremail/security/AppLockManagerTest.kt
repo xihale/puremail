@@ -4,6 +4,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.xihale.puremail.feature.settings.AppLockToggleDecision
+import top.xihale.puremail.feature.settings.resolveAppLockToggleDecision
 import top.xihale.puremail.shouldSecureWindow
 
 class AppLockManagerTest {
@@ -126,5 +128,85 @@ class AppLockManagerTest {
         assertTrue(shouldSecureWindow(settingsLoaded = true, appLockEnabled = true, hideAppInRecents = false))
         assertTrue(shouldSecureWindow(settingsLoaded = true, appLockEnabled = false, hideAppInRecents = true))
         assertFalse(shouldSecureWindow(settingsLoaded = true, appLockEnabled = false, hideAppInRecents = false))
+    }
+
+    @Test
+    fun appLockToggleRequiresAuthenticationWhenEnablingAndDisabling() {
+        assertEquals(
+            AppLockToggleDecision.AUTHENTICATE_TO_ENABLE,
+            resolveAppLockToggleDecision(
+                requestedEnabled = true,
+                canAuthenticate = true,
+                hasFragmentActivity = true,
+            ),
+        )
+        assertEquals(
+            AppLockToggleDecision.AUTHENTICATE_TO_DISABLE,
+            resolveAppLockToggleDecision(
+                requestedEnabled = false,
+                canAuthenticate = true,
+                hasFragmentActivity = true,
+            ),
+        )
+    }
+
+    @Test
+    fun appLockToggleFallsBackToDirectDisableWhenDeviceCredentialsRemoved() {
+        assertEquals(
+            AppLockToggleDecision.DISABLE_WITHOUT_AUTH,
+            resolveAppLockToggleDecision(
+                requestedEnabled = false,
+                canAuthenticate = false,
+                hasFragmentActivity = true,
+            ),
+        )
+        assertEquals(
+            AppLockToggleDecision.DISABLE_WITHOUT_AUTH,
+            resolveAppLockToggleDecision(
+                requestedEnabled = false,
+                canAuthenticate = false,
+                hasFragmentActivity = false,
+            ),
+        )
+    }
+
+    @Test
+    fun appLockToggleRefusesToBypassAuthWhenFragmentActivityIsMissing() {
+        assertEquals(
+            AppLockToggleDecision.SHOW_AUTH_START_FAILED,
+            resolveAppLockToggleDecision(
+                requestedEnabled = false,
+                canAuthenticate = true,
+                hasFragmentActivity = false,
+            ),
+        )
+        assertEquals(
+            AppLockToggleDecision.SHOW_AUTH_START_FAILED,
+            resolveAppLockToggleDecision(
+                requestedEnabled = true,
+                canAuthenticate = true,
+                hasFragmentActivity = false,
+            ),
+        )
+    }
+
+    @Test
+    fun appLockToggleReportsUnavailableWhenEnablingWithoutDeviceCredentials() {
+        assertEquals(
+            AppLockToggleDecision.SHOW_BIOMETRIC_UNAVAILABLE,
+            resolveAppLockToggleDecision(
+                requestedEnabled = true,
+                canAuthenticate = false,
+                hasFragmentActivity = true,
+            ),
+        )
+        assertEquals(
+            AppLockToggleDecision.SHOW_BIOMETRIC_UNAVAILABLE,
+            resolveAppLockToggleDecision(
+                requestedEnabled = true,
+                canAuthenticate = false,
+                hasFragmentActivity = false,
+            ),
+        )
     }
 }

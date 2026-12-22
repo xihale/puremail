@@ -48,11 +48,8 @@ import top.xihale.puremail.push.isIgnoringBatteryOptimizations
 import top.xihale.puremail.push.isPromotedNotificationsSupported
 import top.xihale.puremail.push.openAppNotificationPromotionSettings
 import top.xihale.puremail.push.requestIgnoreBatteryOptimizations
-import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import top.xihale.puremail.ui.components.SyncIntervalSlider
+import top.xihale.puremail.ui.components.rememberOnResumeState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -79,6 +76,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import top.xihale.puremail.R
@@ -455,28 +454,22 @@ fun NotificationsSettingsScreen(
     ),
 ) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val settings = state.settings
     var pickingQuietStart by remember { mutableStateOf(false) }
     var pickingQuietEnd by remember { mutableStateOf(false) }
     var editingStreamRule by remember { mutableStateOf<StreamRule?>(null) }
-    var batteryIgnored by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
+    val batteryIgnored by rememberOnResumeState(context) {
+        isIgnoringBatteryOptimizations(context)
+    }
     val relayActive = settings.pushRelayEnabled && settings.unifiedPushEndpoint.isNotBlank()
     val showIntervalSlider = settings.notificationsEnabled && settings.backgroundSyncEnabled && !settings.pushEnabled && !relayActive
     var sliderMinutes by remember(settings.backgroundSyncIntervalMinutes) {
         mutableStateOf(settings.backgroundSyncIntervalMinutes)
     }
 
-    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                batteryIgnored = isIgnoringBatteryOptimizations(context)
-                viewModel.refreshStreamRules()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshStreamRules()
     }
 
     editingStreamRule?.let { rule ->
@@ -614,7 +607,7 @@ fun NotificationsSettingsScreen(
             }
 
             val liveUpdatesSupported = isPromotedNotificationsSupported()
-            val canPromoteLiveUpdates = remember(context, settings.liveUpdatesEnabled) {
+            val canPromoteLiveUpdates by rememberOnResumeState(context, settings.liveUpdatesEnabled) {
                 canPostPromotedNotifications(context)
             }
             SectionHeader(stringResource(R.string.settings_notifications_section_behavior))

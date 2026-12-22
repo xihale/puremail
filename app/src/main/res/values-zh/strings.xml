@@ -687,6 +687,8 @@
     <string name="security_require_auth_unavailable">需先设置系统锁屏</string>
     <string name="security_enable_lock_prompt_title">开启应用锁</string>
     <string name="security_enable_lock_prompt_subtitle">请验证身份以开启应用锁</string>
+    <string name="security_disable_lock_prompt_title">关闭应用锁</string>
+    <string name="security_disable_lock_prompt_subtitle">请验证身份以关闭应用锁</string>
     <string name="security_no_biometric_snackbar">未配置生物识别或设备锁屏密码</string>
     <string name="security_auto_lock_timeout_title">自动锁定超时</string>
     <string name="security_timeout_immediately">立即</string>
