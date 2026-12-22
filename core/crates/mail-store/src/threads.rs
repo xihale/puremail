@@ -210,6 +210,47 @@ fn filter_sql(filter: &ThreadFilter, values: &mut Vec<Box<dyn ToSql>>) -> String
     }
 }
 
+fn list_threads_query(
+    scope: ThreadScope,
+    filter: &ThreadFilter,
+    category: Option<Category>,
+    cursor: Option<&str>,
+    limit: u32,
+) -> (String, Vec<Box<dyn ToSql>>) {
+    let (cursor_received_at, cursor_row_id) = parse_cursor(cursor);
+    let (scope_filter, scope_value) = match scope {
+        ThreadScope::Unified => ("mt.unified = 1", 0),
+        ThreadScope::Mailbox(mailbox_id) => ("mt.mailbox_id = ?1", mailbox_id),
+    };
+    let mut values: Vec<Box<dyn ToSql>> = vec![
+        Box::new(scope_value),
+        Box::new(cursor_received_at),
+        Box::new(cursor_row_id),
+        Box::new(limit),
+    ];
+    let category_sql = match category {
+        Some(category) => {
+            values.push(Box::new(category.code()));
+            "\n               AND mt.category = ?5"
+        }
+        None => "",
+    };
+    let filter_sql = filter_sql(filter, &mut values);
+    let sql = format!(
+        "SELECT mt.rowid, mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
+           mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded, mt.bypass_signals, {SCOPED_EMAIL_COLUMNS}
+         FROM mailbox_thread mt
+         JOIN email e ON e.id = mt.latest_email_id
+         LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
+         WHERE {scope_filter}
+           AND {filter_sql}{category_sql}
+           AND (mt.last_received_at < ?2 OR (mt.last_received_at = ?2 AND mt.rowid < ?3))
+         ORDER BY mt.last_received_at DESC, mt.rowid DESC
+         LIMIT ?4"
+    );
+    (sql, values)
+}
+
 impl Store {
     pub fn list_threads(
         &self,
@@ -219,32 +260,7 @@ impl Store {
         cursor: Option<&str>,
         limit: u32,
     ) -> Result<ThreadPage> {
-        let (cursor_received_at, cursor_row_id) = parse_cursor(cursor);
-        let (scope_filter, scope_value) = match scope {
-            ThreadScope::Unified => ("mt.unified = 1", 0),
-            ThreadScope::Mailbox(mailbox_id) => ("mt.mailbox_id = ?1", mailbox_id),
-        };
-        let mut values: Vec<Box<dyn ToSql>> = vec![
-            Box::new(scope_value),
-            Box::new(cursor_received_at),
-            Box::new(cursor_row_id),
-            Box::new(limit),
-            Box::new(category.map(Category::code)),
-        ];
-        let filter_sql = filter_sql(filter, &mut values);
-        let sql = format!(
-            "SELECT mt.rowid, mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
-               mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded, mt.bypass_signals, {SCOPED_EMAIL_COLUMNS}
-             FROM mailbox_thread mt
-             JOIN email e ON e.id = mt.latest_email_id
-             LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
-             WHERE {scope_filter}
-               AND {filter_sql}
-               AND (?5 IS NULL OR mt.category = ?5)
-               AND (mt.last_received_at < ?2 OR (mt.last_received_at = ?2 AND mt.rowid < ?3))
-             ORDER BY mt.last_received_at DESC, mt.rowid DESC
-             LIMIT ?4"
-        );
+        let (sql, values) = list_threads_query(scope, filter, category, cursor, limit);
         let connection = self.read();
         let mut last_position = None;
         let query_threads = |statement: &mut rusqlite::Statement<'_>,
