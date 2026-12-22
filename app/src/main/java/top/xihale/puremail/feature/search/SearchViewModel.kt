@@ -288,6 +288,10 @@ class SearchViewModel(
         }
     }
 
+    fun clearError() {
+        _uiState.update { it.copy(errorMessage = null, errorMessageResId = null) }
+    }
+
     private suspend fun executeSearch(query: String, recordRecent: Boolean) {
         _uiState.update { it.copy(isSearching = true, errorMessage = null, errorMessageResId = null) }
         val mailboxIds = _uiState.value.scopeToMailboxId?.let { listOf(it) } ?: emptyList()
@@ -307,7 +311,7 @@ class SearchViewModel(
             _uiState.update {
                 it.copy(
                     isSearching = false,
-                    errorMessage = err.message ?: "Search failed",
+                    errorMessage = err.message?.takeIf { msg -> msg.isNotBlank() },
                     errorMessageResId = if (err.message.isNullOrBlank()) R.string.search_failed else null,
                 )
             }

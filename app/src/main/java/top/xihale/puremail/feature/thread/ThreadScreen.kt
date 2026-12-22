@@ -152,7 +152,7 @@ import top.xihale.puremail.feature.inbox.primarySenderLabel
 import top.xihale.puremail.feature.remind.RemindSheet
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
-import top.xihale.puremail.ui.components.EmptyState
+import top.xihale.puremail.ui.components.ErrorState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
@@ -378,14 +378,13 @@ fun ThreadScreen(
                     FullScreenExpressiveLoading(message = stringResource(R.string.thread_loading_conversation))
                 }
                 uiState.emails.isEmpty() -> {
-                    EmptyState(
-                        icon = Icons.Outlined.MarkEmailUnread,
+                    ErrorState(
                         title = stringResource(R.string.thread_unavailable_title),
-                        subtitle = uiState.errorMessage
+                        message = uiState.errorMessage?.takeIf { it.isNotBlank() }
                             ?: uiState.errorMessageRes?.let { stringResource(it) }
                             ?: stringResource(R.string.thread_unavailable_subtitle),
-                        actionLabel = stringResource(R.string.thread_retry),
-                        onAction = viewModel::loadThread,
+                        retryLabel = stringResource(R.string.thread_retry),
+                        onRetry = viewModel::loadThread,
                         secondaryActionLabel = stringResource(R.string.thread_go_back),
                         onSecondaryAction = onBack,
                         modifier = Modifier.fillMaxSize(),
