@@ -225,6 +225,13 @@ pub struct SearchHit {
     pub mailbox_id: String,
 }
 
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct RemoteSearchResult {
+    pub hits: Vec<SearchHit>,
+    pub fetched_count: u32,
+    pub failed_accounts: Vec<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
 pub enum Category {
     Primary,
@@ -1864,6 +1871,30 @@ impl MailCore {
                 mailbox_id: hit.mailbox_id.to_string(),
             })
             .collect())
+    }
+
+    pub async fn search_remote(
+        &self,
+        query: String,
+        limit: u32,
+        mailbox_ids: Vec<String>,
+    ) -> CoreResult<RemoteSearchResult> {
+        let mailbox_ids = parse_ids(&mailbox_ids)?;
+        let result = self
+            .asynchronous(async move |engine| engine.search_remote(&query, limit, &mailbox_ids).await)
+            .await?;
+        Ok(RemoteSearchResult {
+            hits: result
+                .hits
+                .into_iter()
+                .map(|hit| SearchHit {
+                    email: hit.email.into(),
+                    mailbox_id: hit.mailbox_id.to_string(),
+                })
+                .collect(),
+            fetched_count: result.fetched_count,
+            failed_accounts: result.failed_accounts,
+        })
     }
 
     pub async fn set_sender_category(&self, sender: String, category: Category) -> CoreResult<()> {

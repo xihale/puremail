@@ -191,6 +191,12 @@ interface MailCoreGateway {
         mailboxIds: List<String> = emptyList(),
     ): List<SearchHit>
 
+    suspend fun searchRemote(
+        query: String,
+        limit: Int = 50,
+        mailboxIds: List<String> = emptyList(),
+    ): RemoteSearchResult
+
     suspend fun setSenderCategory(
         sender: String,
         category: Category,

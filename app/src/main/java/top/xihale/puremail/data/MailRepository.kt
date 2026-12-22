@@ -24,6 +24,7 @@ import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.NewMessage
 import top.xihale.puremail.core.Relocation
+import top.xihale.puremail.core.RemoteSearchResult
 import top.xihale.puremail.core.RenderedBody
 import top.xihale.puremail.core.SavedMessage
 import top.xihale.puremail.core.SearchHit
@@ -617,6 +618,12 @@ class MailRepository(
         limit: Int = 50,
         mailboxIds: List<String> = emptyList(),
     ): List<SearchHit> = withContext(ioDispatcher) { gateway.search(query, limit, mailboxIds) }
+
+    suspend fun searchRemote(
+        query: String,
+        limit: Int = 50,
+        mailboxIds: List<String> = emptyList(),
+    ): RemoteSearchResult = withContext(ioDispatcher) { gateway.searchRemote(query, limit, mailboxIds) }
 
     suspend fun suggestAddresses(query: String, limit: Int = 10): List<Address> =
         withContext(ioDispatcher) { gateway.suggestAddresses(query, limit) }

@@ -28,6 +28,13 @@ class FakeMailCoreGateway(
     private val remindedEmailIds = mutableSetOf<String>()
     private val pendingNewMail = mutableMapOf<String, MutableList<NewMessage>>()
     private val customBursts = mutableListOf<BurstStreamSummary>()
+    private val remoteOnlyEmails = mutableMapOf<String, Pair<EmailSummary, String>>()
+    var remoteSearchFailedAccounts: List<String> = emptyList()
+    var remoteSearchError: Throwable? = null
+
+    fun seedRemoteOnlyEmail(email: EmailSummary, mailboxId: String) {
+        remoteOnlyEmails[email.id] = email to mailboxId
+    }
 
     fun setActiveBursts(bursts: List<BurstStreamSummary>) {
         customBursts.clear()
@@ -863,19 +870,175 @@ class FakeMailCoreGateway(
     }
 
     override suspend fun search(query: String, limit: Int, mailboxIds: List<String>): List<SearchHit> {
-        val q = query.lowercase()
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptyList()
         val mbSet = mailboxIds.toSet()
+        val fromFilters = mutableListOf<String>()
+        val toFilters = mutableListOf<String>()
+        var hasAttachment = false
+        var isUnread: Boolean? = null
+        var isStarred = false
+        var afterMs: Double? = null
+        var beforeMs: Double? = null
+        val terms = mutableListOf<String>()
+
+        for (token in tokenizeFakeQuery(trimmed)) {
+            val colon = token.indexOf(':')
+            if (colon > 0 && token.substring(0, colon).all { it.isLetter() }) {
+                val key = token.substring(0, colon).lowercase()
+                val value = token.substring(colon + 1).trim().removeSurrounding("\"")
+                if (value.isNotEmpty()) {
+                    when (key) {
+                        "from" -> {
+                            fromFilters += value.lowercase()
+                            continue
+                        }
+                        "to" -> {
+                            toFilters += value.lowercase()
+                            continue
+                        }
+                        "has" -> {
+                            if (value.equals("attachment", true) || value.equals("attachments", true)) {
+                                hasAttachment = true
+                                continue
+                            }
+                        }
+                        "is" -> {
+                            if (value.equals("unread", true)) {
+                                isUnread = true
+                                continue
+                            }
+                            if (value.equals("read", true)) {
+                                isUnread = false
+                                continue
+                            }
+                            if (value.equals("starred", true) || value.equals("flagged", true)) {
+                                isStarred = true
+                                continue
+                            }
+                        }
+                        "after" -> {
+                            parseIsoDateMillis(value)?.let {
+                                afterMs = it
+                                continue
+                            }
+                        }
+                        "before" -> {
+                            parseIsoDateMillis(value)?.let {
+                                beforeMs = it
+                                continue
+                            }
+                        }
+                    }
+                }
+            }
+            val cleaned = token.removeSurrounding("\"").trim().lowercase()
+            if (cleaned.isNotEmpty()) terms += cleaned
+        }
+
+        if (terms.isEmpty() && fromFilters.isEmpty() && toFilters.isEmpty() &&
+            !hasAttachment && isUnread == null && !isStarred && afterMs == null && beforeMs == null
+        ) {
+            return emptyList()
+        }
+
         return emails.values
             .filter { email ->
                 val mbId = emailMailbox[email.id] ?: return@filter false
                 if (mbSet.isNotEmpty() && mbId !in mbSet) return@filter false
-                (email.subject?.lowercase()?.contains(q) == true) ||
-                    (email.preview?.lowercase()?.contains(q) == true) ||
-                    email.from.any { it.email.lowercase().contains(q) || (it.name?.lowercase()?.contains(q) == true) }
+                if (hasAttachment && !email.hasAttachment) return@filter false
+                if (isUnread != null && email.isSeen == isUnread) return@filter false
+                if (isStarred && !email.isFlagged) return@filter false
+                if (afterMs != null && email.receivedAt < afterMs!!) return@filter false
+                if (beforeMs != null && email.receivedAt >= beforeMs!!) return@filter false
+                if (fromFilters.any { needle ->
+                        email.from.none {
+                            it.email.lowercase().contains(needle) ||
+                                (it.name?.lowercase()?.contains(needle) == true)
+                        }
+                    }
+                ) return@filter false
+                if (toFilters.any { needle ->
+                        email.to.none {
+                            it.email.lowercase().contains(needle) ||
+                                (it.name?.lowercase()?.contains(needle) == true)
+                        }
+                    }
+                ) return@filter false
+                terms.all { q ->
+                    (email.subject?.lowercase()?.contains(q) == true) ||
+                        (email.preview?.lowercase()?.contains(q) == true) ||
+                        email.from.any { it.email.lowercase().contains(q) || (it.name?.lowercase()?.contains(q) == true) } ||
+                        email.to.any { it.email.lowercase().contains(q) || (it.name?.lowercase()?.contains(q) == true) }
+                }
             }
             .sortedByDescending { it.receivedAt }
             .take(limit)
             .map { SearchHit(email = it, mailboxId = emailMailbox[it.id]!!) }
+    }
+
+    override suspend fun searchRemote(
+        query: String,
+        limit: Int,
+        mailboxIds: List<String>,
+    ): RemoteSearchResult {
+        remoteSearchError?.let { throw it }
+        val mbSet = mailboxIds.toSet()
+        var fetched = 0
+        val toPromote = remoteOnlyEmails.values.filter { (_, mbId) ->
+            mbSet.isEmpty() || mbId in mbSet
+        }
+        for ((email, mbId) in toPromote) {
+            if (email.id !in emails) {
+                emails[email.id] = email
+                emailMailbox[email.id] = mbId
+                fetched += 1
+            }
+        }
+        val hits = search(query, limit, mailboxIds)
+        return RemoteSearchResult(
+            hits = hits,
+            fetchedCount = fetched,
+            failedAccounts = remoteSearchFailedAccounts,
+        )
+    }
+
+    private fun tokenizeFakeQuery(raw: String): List<String> {
+        val tokens = mutableListOf<String>()
+        val current = StringBuilder()
+        var inQuotes = false
+        for (ch in raw) {
+            when {
+                ch == '"' -> {
+                    inQuotes = !inQuotes
+                    current.append(ch)
+                }
+                ch.isWhitespace() && !inQuotes -> {
+                    if (current.isNotEmpty()) {
+                        tokens += current.toString()
+                        current.clear()
+                    }
+                }
+                else -> current.append(ch)
+            }
+        }
+        if (current.isNotEmpty()) tokens += current.toString()
+        return tokens
+    }
+
+    private fun parseIsoDateMillis(value: String): Double? {
+        val parts = value.split('-', '/')
+        if (parts.size != 3) return null
+        val y = parts[0].toIntOrNull() ?: return null
+        val m = parts[1].toIntOrNull() ?: return null
+        val d = parts[2].toIntOrNull() ?: return null
+        return runCatching {
+            java.time.LocalDate.of(y, m, d)
+                .atStartOfDay(java.time.ZoneOffset.UTC)
+                .toInstant()
+                .toEpochMilli()
+                .toDouble()
+        }.getOrNull()
     }
 
     override suspend fun setSenderCategory(sender: String, category: Category) {

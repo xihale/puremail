@@ -35,6 +35,7 @@ import uniffi.mail_ffi.MailboxRole as FfiMailboxRole
 import uniffi.mail_ffi.NewMessage as FfiNewMessage
 import uniffi.mail_ffi.OutgoingAttachment as FfiOutgoingAttachment
 import uniffi.mail_ffi.Relocation as FfiRelocation
+import uniffi.mail_ffi.RemoteSearchResult as FfiRemoteSearchResult
 import uniffi.mail_ffi.RenderedBody as FfiRenderedBody
 import uniffi.mail_ffi.SavedMessage as FfiSavedMessage
 import uniffi.mail_ffi.SearchHit as FfiSearchHit
@@ -342,6 +343,19 @@ class NativeMailCoreGateway private constructor(
         mailboxIds: List<String>,
     ): List<SearchHit> = withIo {
         core.search(query, limit.toUInt(), mailboxIds).map { it.toDomain() }
+    }
+
+    override suspend fun searchRemote(
+        query: String,
+        limit: Int,
+        mailboxIds: List<String>,
+    ): RemoteSearchResult = withIo {
+        val result: FfiRemoteSearchResult = core.searchRemote(query, limit.toUInt(), mailboxIds)
+        RemoteSearchResult(
+            hits = result.hits.map { it.toDomain() },
+            fetchedCount = result.fetchedCount.toInt(),
+            failedAccounts = result.failedAccounts,
+        )
     }
 
     override suspend fun setSenderCategory(sender: String, category: Category) =

@@ -3,8 +3,9 @@ use std::collections::HashSet;
 
 use mail_model::{
     Address, BypassSignals, Category, Error, FetchedMessage, Flags, Keyword, NewMessage,
-    RenderedBody, Result, SearchHit, SendingSignals, StreamKey, now_millis,
+    ParsedSearchQuery, RenderedBody, Result, SearchHit, SendingSignals, StreamKey, now_millis,
 };
+use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
 
 use crate::accounts::advance_notified;
@@ -1007,8 +1008,9 @@ impl Store {
     }
 
     pub fn search(&self, query: &str, limit: u32, mailbox_ids: &[i64]) -> Result<Vec<SearchHit>> {
-        let match_expression = fts_query(query);
-        if match_expression.is_empty() {
+        let parsed = ParsedSearchQuery::parse(query);
+        let match_expression = fts_query_terms(&parsed.terms);
+        if match_expression.is_empty() && !parsed.has_structured_filters() {
             return Ok(Vec::new());
         }
         let connection = self.read();
@@ -1018,67 +1020,73 @@ impl Store {
                 mailbox_id: row.get(19)?,
             })
         };
-        if mailbox_ids.is_empty() {
-            let mut statement = connection
-                .prepare_cached(&format!(
-                    "SELECT * FROM (
-                       SELECT {EMAIL_COLUMNS}, e.search_key,
-                         (SELECT em.mailbox_id FROM email_mailbox em JOIN mailbox m ON m.id = em.mailbox_id
-                          WHERE em.email_id = e.id
-                          ORDER BY m.role = 'inbox' DESC LIMIT 1) AS hit_mailbox_id
-                       FROM email e
-                       WHERE e.search_key IN (
-                         SELECT email_fts.rowid
-                         FROM email_fts
-                         CROSS JOIN email fe ON fe.search_key = email_fts.rowid
-                         WHERE email_fts MATCH ?1
-                           AND EXISTS (
-                             SELECT 1 FROM email_mailbox em
-                             WHERE em.email_id = fe.id
-                           )
-                         ORDER BY email_fts.rowid DESC
-                         LIMIT ?2))
-                     WHERE hit_mailbox_id IS NOT NULL
-                     ORDER BY search_key DESC LIMIT ?2"
-                ))
-                .storage()?;
-            return statement
-                .query_map(params![match_expression, limit], map_row)
-                .storage()?
-                .collect::<rusqlite::Result<_>>()
-                .storage();
-        }
-        let scope = serde_json::to_string(mailbox_ids).unwrap_or_else(|_| "[]".to_owned());
-        let mut statement = connection
-            .prepare_cached(&format!(
-                "WITH scoped_mailboxes(id) AS MATERIALIZED (
-                   SELECT value FROM json_each(?3)
-                 )
-                 SELECT * FROM (
+
+        let mut values: Vec<Value> = Vec::new();
+        values.push(Value::Integer(i64::from(limit)));
+
+        let (cte, hit_scope_clause, exists_scope_clause) = if mailbox_ids.is_empty() {
+            ("", "", "")
+        } else {
+            let scope = serde_json::to_string(mailbox_ids).unwrap_or_else(|_| "[]".to_owned());
+            values.push(Value::Text(scope));
+            (
+                "WITH scoped_mailboxes(id) AS MATERIALIZED (SELECT value FROM json_each(?2)) ",
+                "AND em.mailbox_id IN (SELECT id FROM scoped_mailboxes)",
+                "AND em.mailbox_id IN (SELECT id FROM scoped_mailboxes)",
+            )
+        };
+
+        let sql = if !match_expression.is_empty() {
+            values.push(Value::Text(match_expression));
+            let fts_param = values.len();
+            let structured = build_structured_predicates("fe", &parsed, &mut values);
+            format!(
+                "{cte}SELECT * FROM (
                    SELECT {EMAIL_COLUMNS}, e.search_key,
                      (SELECT em.mailbox_id FROM email_mailbox em JOIN mailbox m ON m.id = em.mailbox_id
-                      WHERE em.email_id = e.id
-                        AND em.mailbox_id IN (SELECT id FROM scoped_mailboxes)
+                      WHERE em.email_id = e.id {hit_scope_clause}
                       ORDER BY m.role = 'inbox' DESC LIMIT 1) AS hit_mailbox_id
                    FROM email e
                    WHERE e.search_key IN (
                      SELECT email_fts.rowid
                      FROM email_fts
                      CROSS JOIN email fe ON fe.search_key = email_fts.rowid
-                     WHERE email_fts MATCH ?1
+                     WHERE email_fts MATCH ?{fts_param}
+                       {structured}
                        AND EXISTS (
                          SELECT 1 FROM email_mailbox em
-                         WHERE em.email_id = fe.id
-                           AND em.mailbox_id IN (SELECT id FROM scoped_mailboxes)
+                         WHERE em.email_id = fe.id {exists_scope_clause}
                        )
                      ORDER BY email_fts.rowid DESC
-                     LIMIT ?2))
+                     LIMIT ?1))
                  WHERE hit_mailbox_id IS NOT NULL
-                 ORDER BY search_key DESC LIMIT ?2"
-            ))
-            .storage()?;
+                 ORDER BY search_key DESC LIMIT ?1"
+            )
+        } else {
+            let structured = build_structured_predicates("e", &parsed, &mut values);
+            format!(
+                "{cte}SELECT * FROM (
+                   SELECT {EMAIL_COLUMNS}, e.search_key,
+                     (SELECT em.mailbox_id FROM email_mailbox em JOIN mailbox m ON m.id = em.mailbox_id
+                      WHERE em.email_id = e.id {hit_scope_clause}
+                      ORDER BY m.role = 'inbox' DESC LIMIT 1) AS hit_mailbox_id
+                   FROM email e
+                   WHERE 1 = 1
+                     {structured}
+                     AND EXISTS (
+                       SELECT 1 FROM email_mailbox em
+                       WHERE em.email_id = e.id {exists_scope_clause}
+                     )
+                   ORDER BY e.search_key DESC
+                   LIMIT ?1)
+                 WHERE hit_mailbox_id IS NOT NULL
+                 ORDER BY search_key DESC LIMIT ?1"
+            )
+        };
+
+        let mut statement = connection.prepare_cached(&sql).storage()?;
         statement
-            .query_map(params![match_expression, limit, scope], map_row)
+            .query_map(params_from_iter(values), map_row)
             .storage()?
             .collect::<rusqlite::Result<_>>()
             .storage()
@@ -1390,14 +1398,61 @@ fn adjust_counts(
     Ok(())
 }
 
-fn fts_query(query: &str) -> String {
-    query
-        .split_whitespace()
+fn build_structured_predicates(
+    alias: &str,
+    parsed: &ParsedSearchQuery,
+    values: &mut Vec<Value>,
+) -> String {
+    let mut clauses = String::new();
+    for sender in &parsed.from {
+        values.push(Value::Text(sender.to_lowercase()));
+        let idx = values.len();
+        clauses.push_str(&format!(" AND instr(lower({alias}.from_json), ?{idx}) > 0"));
+    }
+    for recipient in &parsed.to {
+        values.push(Value::Text(recipient.to_lowercase()));
+        let idx = values.len();
+        clauses.push_str(&format!(" AND instr(lower({alias}.to_json), ?{idx}) > 0"));
+    }
+    if parsed.has_attachment {
+        clauses.push_str(&format!(" AND {alias}.has_attachment = 1"));
+    }
+    if let Some(unread) = parsed.is_unread {
+        values.push(Value::Integer(if unread { 0 } else { 1 }));
+        let idx = values.len();
+        clauses.push_str(&format!(" AND {alias}.is_seen = ?{idx}"));
+    }
+    if parsed.is_starred {
+        clauses.push_str(&format!(" AND {alias}.is_flagged = 1"));
+    }
+    if let Some(after) = parsed.after {
+        values.push(Value::Integer(after.to_utc_millis()));
+        let idx = values.len();
+        clauses.push_str(&format!(" AND {alias}.received_at >= ?{idx}"));
+    }
+    if let Some(before) = parsed.before {
+        values.push(Value::Integer(before.to_utc_millis()));
+        let idx = values.len();
+        clauses.push_str(&format!(" AND {alias}.received_at < ?{idx}"));
+    }
+    clauses
+}
+
+fn fts_query_terms(terms: &[String]) -> String {
+    terms
+        .iter()
+        .flat_map(|term| term.split_whitespace())
         .map(|term| searchable(&term.replace('"', "")).trim().to_owned())
         .filter(|term| !term.is_empty())
         .map(|term| format!("\"{term}\"*"))
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+#[allow(dead_code)]
+fn fts_query(query: &str) -> String {
+    let parsed = ParsedSearchQuery::parse(query);
+    fts_query_terms(&parsed.terms)
 }
 
 fn written_without_spaces(character: char) -> bool {
