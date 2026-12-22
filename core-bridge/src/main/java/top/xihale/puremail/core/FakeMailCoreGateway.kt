@@ -1252,7 +1252,13 @@ class FakeMailCoreGateway(
     ): Relocation {
         val fromMb = mailboxes.firstOrNull { it.id == fromMailboxId }
         val targetId = when (destination) {
-            is Destination.Mailbox -> destination.mailboxId
+            is Destination.Mailbox -> {
+                val targetMb = mailboxes.firstOrNull { it.id == destination.mailboxId }
+                if (fromMb != null && targetMb != null && targetMb.accountId != fromMb.accountId) {
+                    throw MailCoreException.InvalidInput("destination mailbox belongs to a different account")
+                }
+                destination.mailboxId
+            }
             Destination.Inbox -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.INBOX }?.id
             Destination.Archive -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.ARCHIVE }?.id
             Destination.Junk -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.JUNK }?.id

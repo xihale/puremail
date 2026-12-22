@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.res.Resources
 import android.os.Build
 import android.os.PersistableBundle
 import androidx.activity.compose.PredictiveBackHandler
@@ -118,9 +119,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -138,6 +141,9 @@ import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.feature.filters.FiltersSheet
 import top.xihale.puremail.feature.mailboxes.MailboxesDrawerContent
+import top.xihale.puremail.feature.mailboxes.mailboxDisplayName
+import top.xihale.puremail.feature.mailboxes.mailboxIconFor
+import top.xihale.puremail.feature.mailboxes.mailboxRoleDisplayName
 import top.xihale.puremail.feature.remind.RemindSheet
 import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
@@ -916,6 +922,15 @@ fun MailboxScreen(
                     val anyUnread = remember(uiState.threads, uiState.selectedThreadKeys) {
                         uiState.threads.any { it.key in uiState.selectedThreadKeys && it.unreadCount > 0 }
                     }
+                    val hasMultipleSelectedAccounts = remember(uiState.threads, uiState.selectedThreadKeys) {
+                        uiState.threads
+                            .asSequence()
+                            .filter { it.key in uiState.selectedThreadKeys }
+                            .map { it.accountId }
+                            .distinct()
+                            .take(2)
+                            .count() > 1
+                    }
                     HorizontalFloatingToolbar(
                         expanded = true,
                         colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
@@ -992,7 +1007,16 @@ fun MailboxScreen(
                                 viewModel.openMoveSheetForSelection()
                             },
                         ) {
-                            Icon(Icons.AutoMirrored.Outlined.DriveFileMove, contentDescription = stringResource(R.string.inbox_action_move))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.DriveFileMove,
+                                contentDescription = stringResource(
+                                    if (hasMultipleSelectedAccounts) {
+                                        R.string.inbox_move_to_folder
+                                    } else {
+                                        R.string.inbox_action_move
+                                    },
+                                ),
+                            )
                         }
                     }
                 }
@@ -1110,15 +1134,28 @@ fun MailboxScreen(
         }
         is MailboxSheet.Move -> {
             val targets = sheet.threads
-            val targetAccountId = targets.firstOrNull()?.accountId
-            val destinationMailboxes = remember(mailboxes, targetAccountId) {
-                mailboxes.filter { mb ->
-                    mb.selectable && (targetAccountId == null || mb.accountId == targetAccountId)
+            val distinctAccountIds = remember(targets) {
+                targets.mapTo(LinkedHashSet()) { it.accountId }
+            }
+            val isMultiAccount = distinctAccountIds.size > 1
+            val targetAccountId = distinctAccountIds.singleOrNull()
+            val destinationMailboxes = remember(mailboxes, targetAccountId, isMultiAccount) {
+                if (isMultiAccount || targetAccountId == null) {
+                    emptyList()
+                } else {
+                    mailboxes.filter { mb ->
+                        mb.selectable && mb.accountId == targetAccountId
+                    }
                 }
             }
             MoveToMailboxSheet(
                 mailboxes = destinationMailboxes,
-                onSelectDestination = viewModel::moveTargetsTo,
+                isMultiAccount = isMultiAccount,
+                onSelectDestination = { destination ->
+                    viewModel.moveTargetsTo(destination) { count ->
+                        moveUndoMessage(resources, destination, count)
+                    }
+                },
                 onDismiss = viewModel::dismissSheet,
             )
         }
@@ -1565,12 +1602,58 @@ private fun ActiveFiltersBar(
     }
 }
 
+internal fun moveUndoMessage(
+    resources: Resources,
+    destination: Destination,
+    count: Int,
+): String = when (destination) {
+    Destination.Archive -> if (count == 1) {
+        resources.getString(R.string.inbox_undo_archived)
+    } else {
+        resources.getString(R.string.inbox_undo_archived_count, count)
+    }
+    Destination.Trash -> if (count == 1) {
+        resources.getString(R.string.inbox_undo_moved_to_trash)
+    } else {
+        resources.getString(R.string.inbox_undo_moved_to_trash_count, count)
+    }
+    Destination.Inbox -> if (count == 1) {
+        resources.getString(R.string.inbox_undo_moved_to_inbox)
+    } else {
+        resources.getString(R.string.inbox_undo_moved_to_inbox_count, count)
+    }
+    Destination.Junk -> if (count == 1) {
+        resources.getString(R.string.inbox_undo_moved_to_junk)
+    } else {
+        resources.getString(R.string.inbox_undo_moved_to_junk_count, count)
+    }
+    is Destination.Mailbox -> if (count == 1) {
+        resources.getString(R.string.inbox_undo_moved)
+    } else {
+        resources.getString(R.string.inbox_undo_moved_count, count)
+    }
+}
+
+private data class RoleMoveOption(
+    val key: String,
+    val role: MailboxRole,
+    val destination: Destination,
+)
+
+private val MULTI_ACCOUNT_ROLE_OPTIONS = listOf(
+    RoleMoveOption("role_inbox", MailboxRole.INBOX, Destination.Inbox),
+    RoleMoveOption("role_archive", MailboxRole.ARCHIVE, Destination.Archive),
+    RoleMoveOption("role_junk", MailboxRole.JUNK, Destination.Junk),
+    RoleMoveOption("role_trash", MailboxRole.TRASH, Destination.Trash),
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MoveToMailboxSheet(
     mailboxes: List<Mailbox>,
     onSelectDestination: (Destination) -> Unit,
     onDismiss: () -> Unit,
+    isMultiAccount: Boolean = false,
 ) {
     StationeryModalBottomSheet(
         onDismiss = onDismiss,
@@ -1591,48 +1674,118 @@ fun MoveToMailboxSheet(
                     vertical = OpenMailboxSpacing.sm,
                 ),
             )
-            LazyColumn(
-                contentPadding = PaddingValues(
-                    start = OpenMailboxSpacing.lg,
-                    end = OpenMailboxSpacing.lg,
-                    top = OpenMailboxSpacing.xs,
-                    bottom = OpenMailboxSpacing.xl,
-                ),
-                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                items(
-                    items = mailboxes,
-                    key = { it.id },
-                    contentType = { "move_mailbox" },
-                ) { mailbox ->
-                    SheetPaperItem(
-                        onClick = { onSelectDestination(Destination.Mailbox(mailbox.id)) },
-                    ) {
-                        ListItem(
-                            headlineContent = {
-                                Text(
-                                    text = mailbox.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            leadingContent = {
-                                Icon(
-                                    imageVector = Icons.Outlined.Folder,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                            },
-                            colors = ListItemDefaults.colors(
-                                containerColor = Color.Transparent,
-                            ),
-                        )
+            if (isMultiAccount) {
+                Text(
+                    text = stringResource(R.string.inbox_move_multi_account_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(
+                        start = OpenMailboxSpacing.xl,
+                        end = OpenMailboxSpacing.xl,
+                        bottom = OpenMailboxSpacing.sm,
+                    ),
+                )
+            }
+            if (!isMultiAccount && mailboxes.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            horizontal = OpenMailboxSpacing.xl,
+                            vertical = OpenMailboxSpacing.xxl,
+                        ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Folder,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(32.dp),
+                    )
+                    Text(
+                        text = stringResource(R.string.inbox_move_empty),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            } else {
+                LazyColumn(
+                    contentPadding = PaddingValues(
+                        start = OpenMailboxSpacing.lg,
+                        end = OpenMailboxSpacing.lg,
+                        top = OpenMailboxSpacing.xs,
+                        bottom = OpenMailboxSpacing.xl,
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (isMultiAccount) {
+                        items(
+                            items = MULTI_ACCOUNT_ROLE_OPTIONS,
+                            key = { it.key },
+                            contentType = { "move_role" },
+                        ) { option ->
+                            MoveDestinationRow(
+                                label = mailboxRoleDisplayName(option.role).orEmpty(),
+                                icon = mailboxIconFor(option.role),
+                                onClick = { onSelectDestination(option.destination) },
+                            )
+                        }
+                    } else {
+                        items(
+                            items = mailboxes,
+                            key = { it.id },
+                            contentType = { "move_mailbox" },
+                        ) { mailbox ->
+                            MoveDestinationRow(
+                                label = mailboxDisplayName(mailbox),
+                                icon = mailboxIconFor(mailbox.role),
+                                onClick = { onSelectDestination(Destination.Mailbox(mailbox.id)) },
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MoveDestinationRow(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = StationeryInputShape,
+        color = thingsSheetItemContainerColor(),
+        border = thingsPaperBorder(),
+        shadowElevation = thingsPaperShadowElevation(),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        ListItem(
+            headlineContent = {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            leadingContent = {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            },
+            colors = ListItemDefaults.colors(
+                containerColor = Color.Transparent,
+            ),
+        )
     }
 }
 

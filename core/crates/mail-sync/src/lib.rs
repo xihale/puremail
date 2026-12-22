@@ -1420,7 +1420,15 @@ impl Engine {
     fn resolve(&self, from: &Mailbox, destination: Destination) -> Result<Option<i64>> {
         let by_role = |role| self.store.mailbox_by_role(&from.account_id, role);
         Ok(match destination {
-            Destination::Mailbox(mailbox_id) => Some(mailbox_id),
+            Destination::Mailbox(mailbox_id) => {
+                let target = self.store.mailbox(mailbox_id)?;
+                if target.account_id != from.account_id {
+                    return Err(Error::InvalidInput(
+                        "destination mailbox belongs to a different account".into(),
+                    ));
+                }
+                Some(target.id)
+            }
             Destination::Inbox => Some(
                 by_role(MailboxRole::Inbox)?
                     .ok_or_else(|| Error::InvalidInput("no inbox".into()))?

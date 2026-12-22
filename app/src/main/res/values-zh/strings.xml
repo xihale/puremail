@@ -340,6 +340,12 @@
     <string name="inbox_undo_archived_count">已归档 %1$d 封会话</string>
     <string name="inbox_undo_moved_to_trash">已移至回收站</string>
     <string name="inbox_undo_moved_to_trash_count">已将 %1$d 封会话移至回收站</string>
+    <string name="inbox_undo_moved">已移动会话</string>
+    <string name="inbox_undo_moved_count">已移动 %1$d 封会话</string>
+    <string name="inbox_undo_moved_to_inbox">已移至收件箱</string>
+    <string name="inbox_undo_moved_to_inbox_count">已将 %1$d 封会话移至收件箱</string>
+    <string name="inbox_undo_moved_to_junk">已移至垃圾邮件</string>
+    <string name="inbox_undo_moved_to_junk_count">已将 %1$d 封会话移至垃圾邮件</string>
     <string name="inbox_search_mail">搜索邮件</string>
     <string name="inbox_search_mailbox">搜索 %1$s</string>
     <string name="inbox_mailbox_fallback">邮箱</string>
@@ -375,6 +381,9 @@
     <string name="inbox_cd_cancel_selection">取消选择</string>
     <string name="inbox_cd_select_all">全选</string>
     <string name="inbox_move_to_folder">移至文件夹</string>
+    <string name="inbox_move_empty">暂无可用文件夹</string>
+    <string name="inbox_move_multi_account_note">所选会话属于多个账户，仅可移至通用文件夹。</string>
+    <string name="inbox_error_cross_account_move">无法将不同账户的会话移至单个账户的文件夹。</string>
     <string name="inbox_filter_recent">最近</string>
     <string name="inbox_no_subject">(无主题)</string>
     <string name="inbox_cd_selected">已选中</string>

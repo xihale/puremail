@@ -1,7 +1,9 @@
 package top.xihale.puremail.feature.inbox
 
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.CoreEvent
+import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.SyncErrorKind
@@ -24,6 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -331,5 +334,78 @@ class MailboxViewModelTest {
 
         bannerCollector.cancel()
         attentionCollector.cancel()
+    }
+
+    @Test
+    fun moveTargetsToRejectsCrossAccountCustomFolderWithoutMovingThreads() = runTest {
+        val (_, settings, repo) = createEnv(backgroundScope)
+        repo.boot()
+
+        val vm = MailboxViewModel(repo, settings)
+        advanceUntilIdle()
+
+        val personalThread = vm.uiState.value.threads.first { it.accountId == "acc-1" }
+        val workThread = vm.uiState.value.threads.first { it.accountId == "acc-2" }
+        val initialCount = vm.uiState.value.threads.size
+
+        vm.toggleSelection(personalThread.key)
+        vm.toggleSelection(workThread.key)
+        vm.openMoveSheetForSelection()
+
+        // Attempt to move both accounts' threads into acc-1's Archive folder by mailbox ID ("4").
+        vm.moveTargetsTo(Destination.Mailbox("4")) { count -> "Moved $count" }
+        advanceUntilIdle()
+
+        assertEquals(R.string.inbox_error_cross_account_move, vm.uiState.value.errorMessageRes)
+        assertNull(vm.activeUndo.value)
+        assertEquals(initialCount, vm.uiState.value.threads.size)
+        assertTrue(vm.uiState.value.threads.any { it.key == personalThread.key })
+        assertTrue(vm.uiState.value.threads.any { it.key == workThread.key })
+    }
+
+    @Test
+    fun moveTargetsToAllowsRoleDestinationAcrossAccountsWithLocalizedUndoMessage() = runTest {
+        val (_, settings, repo) = createEnv(backgroundScope)
+        repo.boot()
+
+        val vm = MailboxViewModel(repo, settings)
+        advanceUntilIdle()
+
+        val personalThread = vm.uiState.value.threads.first { it.accountId == "acc-1" }
+        val workThread = vm.uiState.value.threads.first { it.accountId == "acc-2" }
+        val initialCount = vm.uiState.value.threads.size
+
+        vm.toggleSelection(personalThread.key)
+        vm.toggleSelection(workThread.key)
+        vm.openMoveSheetForSelection()
+
+        vm.moveTargetsTo(Destination.Archive) { count -> "已归档 $count 封会话" }
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.errorMessageRes)
+        assertEquals("已归档 2 封会话", vm.activeUndo.value?.message)
+        assertEquals(initialCount - 2, vm.uiState.value.threads.size)
+    }
+
+    @Test
+    fun moveTargetsToSameAccountMailboxUsesLocalizedUndoMessage() = runTest {
+        val (_, settings, repo) = createEnv(backgroundScope)
+        repo.boot()
+
+        val vm = MailboxViewModel(repo, settings)
+        advanceUntilIdle()
+
+        val personalThread = vm.uiState.value.threads.first { it.accountId == "acc-1" }
+        vm.toggleSelection(personalThread.key)
+        vm.openMoveSheetForSelection()
+
+        vm.moveTargetsTo(Destination.Mailbox("4")) { count ->
+            if (count == 1) "已移动会话" else "已移动 $count 封会话"
+        }
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.errorMessageRes)
+        assertEquals("已移动会话", vm.activeUndo.value?.message)
+        assertFalse(vm.uiState.value.threads.any { it.key == personalThread.key })
     }
 }

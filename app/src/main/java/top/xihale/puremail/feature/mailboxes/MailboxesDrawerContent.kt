@@ -579,7 +579,11 @@ private fun UnreadBadge(count: Int, color: Color) {
 }
 
 @Composable
-private fun mailboxDisplayName(mailbox: Mailbox): String = when (mailbox.role) {
+internal fun mailboxDisplayName(mailbox: Mailbox): String =
+    mailboxRoleDisplayName(mailbox.role) ?: mailbox.name
+
+@Composable
+internal fun mailboxRoleDisplayName(role: MailboxRole?): String? = when (role) {
     MailboxRole.INBOX -> stringResource(R.string.mailbox_role_inbox)
     MailboxRole.DRAFTS -> stringResource(R.string.mailbox_role_drafts)
     MailboxRole.SENT -> stringResource(R.string.mailbox_role_sent)
@@ -588,10 +592,10 @@ private fun mailboxDisplayName(mailbox: Mailbox): String = when (mailbox.role) {
     MailboxRole.JUNK -> stringResource(R.string.mailbox_role_junk)
     MailboxRole.FLAGGED -> stringResource(R.string.mailbox_role_flagged)
     MailboxRole.ALL -> stringResource(R.string.mailbox_role_all)
-    null -> mailbox.name
+    null -> null
 }
 
-private fun mailboxIconFor(role: MailboxRole?): ImageVector = when (role) {
+internal fun mailboxIconFor(role: MailboxRole?): ImageVector = when (role) {
     MailboxRole.INBOX -> Icons.Outlined.Inbox
     MailboxRole.DRAFTS -> Icons.Outlined.Drafts
     MailboxRole.SENT -> Icons.AutoMirrored.Outlined.Send
