@@ -1,5 +1,6 @@
 package top.xihale.puremail.feature.search
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -86,7 +87,9 @@ import top.xihale.puremail.ui.components.AdaptiveCenteredBox
 import top.xihale.puremail.ui.components.AdaptiveCenteredRowContainer
 import top.xihale.puremail.ui.components.AdaptiveReaderMaxWidth
 import top.xihale.puremail.ui.components.EmptyState
+import top.xihale.puremail.ui.components.ErrorState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
+import top.xihale.puremail.ui.components.InlineErrorBanner
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationerySheetShape
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
@@ -264,6 +267,9 @@ fun SearchScreen(
             maxWidth = AdaptiveReaderMaxWidth,
             modifier = Modifier.padding(innerPadding),
         ) {
+            val resolvedError = uiState.errorMessageResId?.let { stringResource(it) }
+                ?: uiState.errorMessage?.takeIf { it.isNotBlank() }
+
             when {
                 uiState.isSearching -> {
                     Box(
@@ -376,6 +382,15 @@ fun SearchScreen(
                     }
                 }
 
+                uiState.results.isEmpty() && resolvedError != null -> {
+                    ErrorState(
+                        title = stringResource(R.string.search_error_title),
+                        message = resolvedError,
+                        onRetry = { viewModel.submitQuery() },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+
                 uiState.results.isEmpty() -> {
                     LazyColumn(
                         contentPadding = PaddingValues(
@@ -409,53 +424,72 @@ fun SearchScreen(
                     val reduceMotion = LocalReduceMotion.current
                     val resultFadeSpec = PureMailMotion.fastEffectsSpec<Float>()
                     val highlightNeedle = uiState.filters.freeText
-                    LazyColumn(
-                        contentPadding = PaddingValues(
-                            start = OpenMailboxSpacing.lg,
-                            end = OpenMailboxSpacing.lg,
-                            top = OpenMailboxSpacing.sm,
-                            bottom = OpenMailboxSpacing.xl,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxSize(),
-                    ) {
-                        items(
-                            items = uiState.results,
-                            key = { "${it.mailboxId}:${it.email.id}" },
-                            contentType = { "search_hit" },
-                        ) { hit ->
-                            val dotColor = if (showAccountDot) {
-                                accountColorById[hit.email.accountId]
-                            } else {
-                                null
-                            }
-                            SearchHitRow(
-                                hit = hit,
-                                highlightQuery = highlightNeedle,
-                                accountDotColor = dotColor,
-                                showContactPicture = settings.contactPictures,
-                                timeFormat = settings.timeFormat,
-                                onClick = {
-                                    viewModel.recordRecentQuery(uiState.query)
-                                    onOpenThread(hit.email.threadId, hit.mailboxId)
-                                },
-                                modifier = if (reduceMotion) {
-                                    Modifier
-                                } else {
-                                    Modifier.animateItem(
-                                        fadeInSpec = resultFadeSpec,
-                                        placementSpec = null,
-                                        fadeOutSpec = resultFadeSpec,
-                                    )
-                                },
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        AnimatedVisibility(
+                            visible = resolvedError != null,
+                            enter = PureMailMotion.expandEnter(),
+                            exit = PureMailMotion.shrinkExit(),
+                        ) {
+                            InlineErrorBanner(
+                                message = resolvedError.orEmpty(),
+                                onRetry = { viewModel.submitQuery() },
+                                onDismiss = viewModel::clearError,
+                                modifier = Modifier.padding(
+                                    horizontal = OpenMailboxSpacing.lg,
+                                    vertical = OpenMailboxSpacing.xs,
+                                ),
                             )
                         }
-                        item(key = "remote_search_card", contentType = "remote_search_card") {
-                            Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
-                            SearchOnServerCard(
-                                uiState = uiState,
-                                onSearchOnServer = viewModel::searchOnServer,
-                            )
+                        LazyColumn(
+                            contentPadding = PaddingValues(
+                                start = OpenMailboxSpacing.lg,
+                                end = OpenMailboxSpacing.lg,
+                                top = OpenMailboxSpacing.sm,
+                                bottom = OpenMailboxSpacing.xl,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth(),
+                        ) {
+                            items(
+                                items = uiState.results,
+                                key = { "${it.mailboxId}:${it.email.id}" },
+                                contentType = { "search_hit" },
+                            ) { hit ->
+                                val dotColor = if (showAccountDot) {
+                                    accountColorById[hit.email.accountId]
+                                } else {
+                                    null
+                                }
+                                SearchHitRow(
+                                    hit = hit,
+                                    highlightQuery = highlightNeedle,
+                                    accountDotColor = dotColor,
+                                    showContactPicture = settings.contactPictures,
+                                    timeFormat = settings.timeFormat,
+                                    onClick = {
+                                        viewModel.recordRecentQuery(uiState.query)
+                                        onOpenThread(hit.email.threadId, hit.mailboxId)
+                                    },
+                                    modifier = if (reduceMotion) {
+                                        Modifier
+                                    } else {
+                                        Modifier.animateItem(
+                                            fadeInSpec = resultFadeSpec,
+                                            placementSpec = null,
+                                            fadeOutSpec = resultFadeSpec,
+                                        )
+                                    },
+                                )
+                            }
+                            item(key = "remote_search_card", contentType = "remote_search_card") {
+                                Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
+                                SearchOnServerCard(
+                                    uiState = uiState,
+                                    onSearchOnServer = viewModel::searchOnServer,
+                                )
+                            }
                         }
                     }
                 }

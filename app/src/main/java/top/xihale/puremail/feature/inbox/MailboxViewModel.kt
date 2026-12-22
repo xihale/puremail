@@ -410,7 +410,7 @@ class MailboxViewModel(
                         _uiState.update {
                             it.copy(
                                 errorMessage = errMsg,
-                                errorMessageRes = if (errMsg == null) R.string.drawer_sync_error else null,
+                                errorMessageRes = if (errMsg == null) R.string.inbox_error_sync_failed else null,
                             )
                         }
                     }
@@ -432,7 +432,7 @@ class MailboxViewModel(
                         _uiState.update {
                             it.copy(
                                 errorMessage = errMsg,
-                                errorMessageRes = if (errMsg == null) R.string.drawer_sync_error else null,
+                                errorMessageRes = if (errMsg == null) R.string.inbox_error_sync_failed else null,
                             )
                         }
                     }
@@ -608,11 +608,13 @@ class MailboxViewModel(
                 }
                 if (scopeGeneration != expectedGeneration) return@launch
                 if (dispatchResult.isFailure) {
+                    val err = dispatchResult.exceptionOrNull()
                     _uiState.update { state ->
                         if (scopeGeneration != expectedGeneration) return@update state
                         state.copy(
                             pagination = PaginationState.ReachedServerEnd,
-                            errorMessage = dispatchResult.exceptionOrNull()?.message,
+                            errorMessage = err?.message?.takeIf { it.isNotBlank() },
+                            errorMessageRes = if (err?.message.isNullOrBlank()) R.string.inbox_error_sync_failed else null,
                         )
                     }
                     return@launch
@@ -635,7 +637,8 @@ class MailboxViewModel(
                     _uiState.update {
                         it.copy(
                             pagination = PaginationState.Idle,
-                            errorMessage = failedStatus.message,
+                            errorMessage = failedStatus.message.takeIf { msg -> msg.isNotBlank() },
+                            errorMessageRes = if (failedStatus.message.isBlank()) R.string.inbox_error_sync_failed else null,
                         )
                     }
                     return@launch

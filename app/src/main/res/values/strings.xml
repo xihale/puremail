@@ -245,6 +245,12 @@
     <string name="search_remote_partial_failure">Couldn\u2019t reach server for %1$s. Local results are kept.</string>
     <string name="search_remote_failed">Couldn\u2019t reach server. Check your connection and try again.</string>
 
+    <string name="search_error_title">Couldn\'t complete search</string>
+
+    <!-- Shared Error & Retry -->
+    <string name="error_action_retry">Retry</string>
+    <string name="error_dismiss">Dismiss error</string>
+
     <!-- Attachment Preview -->
     <string name="attach_default_name">Attachment</string>
     <string name="attach_back">Back</string>
@@ -329,6 +335,8 @@
     <string name="inbox_yesterday">Yesterday</string>
     <string name="inbox_unknown_sender">Unknown</string>
     <string name="inbox_error_load_conversations">Failed to load conversations</string>
+    <string name="inbox_error_title">Couldn\'t load inbox</string>
+    <string name="inbox_error_sync_failed">Sync failed. Check your connection and try again.</string>
     <string name="inbox_undo">Undo</string>
     <string name="inbox_undo_archived">Conversation archived</string>
     <string name="inbox_undo_archived_count">%1$d archived</string>

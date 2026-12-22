@@ -3,6 +3,7 @@ package top.xihale.puremail.feature.inbox
 import app.cash.turbine.test
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Draft
+import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.RenderedBody
@@ -339,5 +340,42 @@ class ThreadViewModelTest {
         assertEquals(1, delegate.sentDrafts.size)
         assertEquals("TENTATIVE", settings.settings.value.inviteAnswers["105"])
         assertTrue(vm.uiState.value.sendingInviteAnswers.isEmpty())
+    }
+
+    @Test
+    fun threadLoadFailureSetsErrorAndLoadThreadRetriesAndRecovers() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        var failThreadLoad = true
+        val flakyGateway = object : MailCoreGateway by delegate {
+            override suspend fun threadEmails(threadId: String, contextMailboxId: String?): List<EmailSummary> {
+                if (failThreadLoad) throw RuntimeException("Database busy")
+                return delegate.threadEmails(threadId, contextMailboxId)
+            }
+        }
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = flakyGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot()
+
+        val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isLoading)
+        assertTrue(vm.uiState.value.emails.isEmpty())
+        assertEquals("Database busy", vm.uiState.value.errorMessage)
+
+        failThreadLoad = false
+        vm.loadThread()
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isLoading)
+        assertEquals(2, vm.uiState.value.emails.size)
+        assertNull(vm.uiState.value.errorMessage)
+        assertNull(vm.uiState.value.errorMessageRes)
     }
 }

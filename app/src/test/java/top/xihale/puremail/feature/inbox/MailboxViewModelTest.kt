@@ -535,4 +535,113 @@ class MailboxViewModelTest {
         assertEquals(3, moveThreadsCalls.get())
         assertEquals(0, moveThreadCalls.get())
     }
+
+    @Test
+    fun refreshPropagatesSyncNowFailureAndRetainsErrorUntilDismissOrRetry() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        var failSync = true
+        val failingGateway = object : MailCoreGateway by delegate {
+            override fun syncNow(accountId: String?) {
+                if (failSync) throw RuntimeException("IMAP connection timed out")
+                delegate.syncNow(accountId)
+            }
+        }
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = failingGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot()
+
+        val vm = MailboxViewModel(repo, settings)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.threads.isNotEmpty())
+
+        vm.refresh()
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isRefreshing)
+        assertEquals("IMAP connection timed out", vm.uiState.value.errorMessage)
+        assertNull(vm.uiState.value.errorMessageRes)
+        assertTrue(vm.uiState.value.threads.isNotEmpty())
+
+        // Error remains until explicitly dismissed or retried successfully
+        vm.clearError()
+        assertNull(vm.uiState.value.errorMessage)
+
+        // Blank exception message falls back to localized sync failed resource
+        val blankFailGateway = object : MailCoreGateway by delegate {
+            override fun syncNow(accountId: String?) {
+                throw RuntimeException("")
+            }
+        }
+        val blankRepo = MailRepository(
+            gateway = blankFailGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+        blankRepo.boot()
+        val blankVm = MailboxViewModel(blankRepo, settings)
+        advanceUntilIdle()
+        blankVm.refresh()
+        advanceUntilIdle()
+        assertNull(blankVm.uiState.value.errorMessage)
+        assertEquals(R.string.inbox_error_sync_failed, blankVm.uiState.value.errorMessageRes)
+
+        // Subsequent successful retry clears error
+        failSync = false
+        vm.refresh()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.errorMessage)
+        assertNull(vm.uiState.value.errorMessageRes)
+    }
+
+    @Test
+    fun refreshPropagatesSyncStatusFailedToUiState() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        var failSync = true
+        val statusFailingGateway = object : MailCoreGateway by delegate {
+            override fun syncNow(accountId: String?) {
+                val targetId = accountId ?: "acc-1"
+                delegate.emitEvent(CoreEvent.SyncState(targetId, SyncStatus.Syncing))
+                if (failSync) {
+                    delegate.emitEvent(CoreEvent.SyncState(targetId, SyncStatus.Failed(SyncErrorKind.AUTH, "Server rejected login")))
+                } else {
+                    delegate.emitEvent(CoreEvent.SyncState(targetId, SyncStatus.Idle()))
+                }
+            }
+        }
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = statusFailingGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot()
+
+        val vm = MailboxViewModel(repo, settings)
+        advanceUntilIdle()
+
+        vm.refresh()
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isRefreshing)
+        assertEquals("Server rejected login", vm.uiState.value.errorMessage)
+        assertNull(vm.uiState.value.errorMessageRes)
+
+        failSync = false
+        vm.refresh()
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isRefreshing)
+        assertNull(vm.uiState.value.errorMessage)
+        assertNull(vm.uiState.value.errorMessageRes)
+    }
 }

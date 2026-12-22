@@ -46,6 +46,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import top.xihale.puremail.ui.icons.Archive
+import top.xihale.puremail.ui.icons.CloudOff
 import androidx.compose.material.icons.outlined.Close
 import top.xihale.puremail.ui.icons.CloudOff
 import top.xihale.puremail.ui.icons.DeleteOutline
@@ -151,8 +152,10 @@ import top.xihale.puremail.theme.accountColorFromArgb
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.CategoryButtonGroup
 import top.xihale.puremail.ui.components.EmptyState
+import top.xihale.puremail.ui.components.ErrorState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
+import top.xihale.puremail.ui.components.InlineErrorBanner
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
@@ -283,14 +286,8 @@ fun MailboxScreen(
         snackbarHostState = snackbarHostState,
     )
 
-    // Error snackbar
-    LaunchedEffect(uiState.errorMessage, uiState.errorMessageRes) {
-        val msg = uiState.errorMessage
-            ?: uiState.errorMessageRes?.let { resources.getString(it) }
-            ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(message = msg, duration = SnackbarDuration.Short)
-        viewModel.clearError()
-    }
+    val resolvedError = uiState.errorMessage?.takeIf { it.isNotBlank() }
+        ?: uiState.errorMessageRes?.let { stringResource(it) }
 
     val accountById = remember(accounts) { accounts.associateBy { it.id } }
     val accountColorById = remember(accounts) {
@@ -569,6 +566,23 @@ fun MailboxScreen(
                         onReconnectAccount = onReconnectAccount,
                     )
 
+                    AnimatedVisibility(
+                        visible = resolvedError != null && uiState.threads.isNotEmpty(),
+                        enter = PureMailMotion.expandEnter(),
+                        exit = PureMailMotion.shrinkExit(),
+                    ) {
+                        InlineErrorBanner(
+                            message = resolvedError.orEmpty(),
+                            onRetry = { viewModel.refresh() },
+                            onDismiss = viewModel::clearError,
+                            isRetrying = uiState.isRefreshing,
+                            modifier = Modifier.padding(
+                                horizontal = OpenMailboxSpacing.md,
+                                vertical = OpenMailboxSpacing.xs,
+                            ),
+                        )
+                    }
+
                     PullToRefreshBox(
                         isRefreshing = uiState.isRefreshing,
                         onRefresh = {
@@ -832,8 +846,17 @@ fun MailboxScreen(
                                 }
                             }
 
-                            if (uiState.isLoading && uiState.threads.isEmpty()) {
+                            if ((uiState.isLoading || uiState.isRefreshing) && uiState.threads.isEmpty()) {
                                 FullScreenExpressiveLoading(message = stringResource(R.string.inbox_loading_conversations))
+                            } else if (uiState.threads.isEmpty() && resolvedError != null) {
+                                ErrorState(
+                                    icon = Icons.Outlined.CloudOff,
+                                    title = stringResource(R.string.inbox_error_title),
+                                    message = resolvedError,
+                                    onRetry = { viewModel.refresh() },
+                                    isRetrying = uiState.isRefreshing,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
                             } else if (uiState.threads.isEmpty()) {
                                 val onlyUnreadOrAccount = settings.filterEnabled &&
                                     settings.filterCriteria.unread &&
