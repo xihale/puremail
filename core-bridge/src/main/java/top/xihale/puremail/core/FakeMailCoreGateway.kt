@@ -1222,26 +1222,20 @@ class FakeMailCoreGateway(
         holdMs: Int,
     ): List<ThreadRelocation> {
         if (threads.isEmpty()) return emptyList()
-        val byMailbox = linkedMapOf<String, MutableList<ThreadKey>>()
-        threads.forEach { key ->
-            byMailbox.getOrPut(key.mailboxId) { mutableListOf() }.add(key)
-        }
-        val results = mutableListOf<ThreadRelocation>()
-        byMailbox.forEach { (mailboxId, keys) ->
-            val threadIdSet = keys.map { it.threadId }.toSet()
+        val moves = threads.map { key ->
             val ids = emails.values
-                .filter { it.threadId in threadIdSet && emailMailbox[it.id] == mailboxId }
+                .filter { it.threadId == key.threadId && emailMailbox[it.id] == key.mailboxId }
                 .map { it.id }
-            if (ids.isNotEmpty()) {
-                val rel = moveEmails(ids, mailboxId, destination, holdMs)
-                results += ThreadRelocation(
-                    mailboxId = mailboxId,
-                    emailIds = rel.emailIds,
-                    targetMailboxId = rel.targetMailboxId,
-                )
-            }
+            EmailMove(emailIds = ids, fromMailboxId = key.mailboxId, destination = destination)
         }
-        return results
+        val relocations = moveEmailsBatch(moves, holdMs)
+        return threads.zip(relocations).map { (key, rel) ->
+            ThreadRelocation(
+                mailboxId = key.mailboxId,
+                emailIds = rel.emailIds,
+                targetMailboxId = rel.targetMailboxId,
+            )
+        }
     }
 
     override suspend fun moveEmails(
@@ -1281,6 +1275,62 @@ class FakeMailCoreGateway(
         _events.tryEmit(CoreEvent.MailboxesChanged(affected))
         return Relocation(emailIds = moved, targetMailboxId = targetId)
     }
+
+    override suspend fun moveEmailsBatch(
+        moves: List<EmailMove>,
+        holdMs: Int,
+    ): List<Relocation> {
+        if (moves.isEmpty()) return emptyList()
+        val affected = LinkedHashSet<String>()
+        val relocations = moves.map { move ->
+            val fromMb = mailboxes.firstOrNull { it.id == move.fromMailboxId }
+            val targetId = resolveTargetMailboxId(fromMb, move.destination)
+            if (move.emailIds.isEmpty() || targetId == move.fromMailboxId) {
+                return@map Relocation(emailIds = move.emailIds, targetMailboxId = targetId)
+            }
+            val moved = mutableListOf<String>()
+            move.emailIds.forEach { id ->
+                if (id in emails && emailMailbox[id] == move.fromMailboxId) {
+                    if (targetId != null) {
+                        emailMailbox[id] = targetId
+                    } else {
+                        emails.remove(id)
+                        emailMailbox.remove(id)
+                    }
+                    moved += id
+                }
+            }
+            if (moved.isNotEmpty()) {
+                affected += move.fromMailboxId
+                if (targetId != null) affected += targetId
+            }
+            Relocation(emailIds = moved, targetMailboxId = targetId)
+        }
+        if (affected.isNotEmpty()) {
+            recomputeMailboxCounts()
+            _events.tryEmit(CoreEvent.MailboxesChanged(affected.toList()))
+        }
+        return relocations
+    }
+
+    private fun resolveTargetMailboxId(fromMb: Mailbox?, destination: Destination): String? =
+        when (destination) {
+            is Destination.Mailbox -> {
+                val targetMb = mailboxes.firstOrNull { it.id == destination.mailboxId }
+                if (fromMb != null && targetMb != null && targetMb.accountId != fromMb.accountId) {
+                    throw MailCoreException.InvalidInput("destination mailbox belongs to a different account")
+                }
+                destination.mailboxId
+            }
+            Destination.Inbox -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.INBOX }?.id
+            Destination.Archive -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.ARCHIVE }?.id
+            Destination.Junk -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.JUNK }?.id
+            Destination.Trash -> if (fromMb?.role == MailboxRole.TRASH) {
+                null
+            } else {
+                mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.TRASH }?.id
+            }
+        }
 
     override suspend fun send(draft: Draft) {
         sentDrafts += draft

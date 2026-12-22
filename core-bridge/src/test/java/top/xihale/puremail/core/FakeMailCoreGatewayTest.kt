@@ -162,4 +162,44 @@ class FakeMailCoreGatewayTest {
         assertEquals(8, unbundled.items.size)
         assertTrue(unbundled.items.all { it is InboxListItem.SingleThread })
     }
+
+    @Test
+    fun batchMutationsEmitOneMailboxesChangedEventAndRestoreOnUndo() = runTest {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val unified = gateway.listThreads(ThreadScope.Unified).threads
+        assertTrue(unified.size >= 2)
+        val refs = unified.map { ThreadKey(mailboxId = it.mailboxId, threadId = it.threadId) }
+
+        gateway.events.test {
+            gateway.setThreadsKeywords(refs, add = listOf(Keyword.SEEN, Keyword.FLAGGED))
+            val kwEvent = awaitItem()
+            assertTrue(kwEvent is CoreEvent.MailboxesChanged)
+            assertEquals(
+                refs.map { it.mailboxId }.toSet(),
+                (kwEvent as CoreEvent.MailboxesChanged).mailboxIds.toSet(),
+            )
+            expectNoEvents()
+
+            val relocations = gateway.moveThreads(refs, Destination.Archive, holdMs = 5000)
+            assertEquals(refs.size, relocations.size)
+            val moveEvent = awaitItem()
+            assertTrue(moveEvent is CoreEvent.MailboxesChanged)
+            expectNoEvents()
+            assertTrue(gateway.listThreads(ThreadScope.Unified).threads.isEmpty())
+
+            val undoMoves = refs.zip(relocations).asReversed().map { (ref, rel) ->
+                EmailMove(
+                    emailIds = rel.emailIds,
+                    fromMailboxId = rel.targetMailboxId!!,
+                    destination = Destination.Mailbox(ref.mailboxId),
+                )
+            }
+            gateway.moveEmailsBatch(undoMoves, holdMs = 0)
+            val undoEvent = awaitItem()
+            assertTrue(undoEvent is CoreEvent.MailboxesChanged)
+            expectNoEvents()
+            assertEquals(unified.size, gateway.listThreads(ThreadScope.Unified).threads.size)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
 }

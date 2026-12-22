@@ -26,6 +26,7 @@ import uniffi.mail_ffi.DeliveryMode as FfiDeliveryMode
 import uniffi.mail_ffi.Destination as FfiDestination
 import uniffi.mail_ffi.DigestItem as FfiDigestItem
 import uniffi.mail_ffi.Draft as FfiDraft
+import uniffi.mail_ffi.EmailMove as FfiEmailMove
 import uniffi.mail_ffi.EmailSummary as FfiEmailSummary
 import uniffi.mail_ffi.InboxListItem as FfiInboxListItem
 import uniffi.mail_ffi.InboxListPage as FfiInboxListPage
@@ -445,6 +446,13 @@ class NativeMailCoreGateway private constructor(
         holdMs: Int,
     ): Relocation = withIo {
         core.moveEmails(emailIds, fromMailboxId, destination.toFfi(), holdMs.toUInt()).toDomain()
+    }
+
+    override suspend fun moveEmailsBatch(
+        moves: List<EmailMove>,
+        holdMs: Int,
+    ): List<Relocation> = withIo {
+        core.moveEmailsBatch(moves.map { it.toFfi() }, holdMs.toUInt()).map { it.toDomain() }
     }
 
     override suspend fun send(draft: Draft) = withIo { core.send(draft.toFfi()) }
@@ -867,6 +875,12 @@ private fun Destination.toFfi(): FfiDestination = when (this) {
     Destination.Junk -> FfiDestination.Junk
     Destination.Trash -> FfiDestination.Trash
 }
+
+private fun EmailMove.toFfi(): FfiEmailMove = FfiEmailMove(
+    emailIds = emailIds,
+    fromMailboxId = fromMailboxId,
+    destination = destination.toFfi(),
+)
 
 private fun FfiRelocation.toDomain(): Relocation = Relocation(
     emailIds = emailIds,

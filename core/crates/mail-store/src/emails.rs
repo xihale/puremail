@@ -1,9 +1,10 @@
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use mail_model::{
     Address, BypassSignals, Category, Error, FetchedMessage, Flags, Keyword, NewMessage,
-    ParsedSearchQuery, RenderedBody, Result, SearchHit, SendingSignals, StreamKey, now_millis,
+    ParsedSearchQuery, RenderedBody, Result, SearchHit, SendingSignals, StreamKey, ThreadRef,
+    now_millis,
 };
 use rusqlite::types::Value;
 use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
@@ -13,11 +14,12 @@ use crate::categories::category_of;
 use crate::correspondents::record_received;
 use crate::threads::refresh_threads;
 use crate::{
-    EMAIL_COLUMNS, StorageResult, Store, addresses_from_json, addresses_to_json, email_from_row,
-    placeholders,
+    EMAIL_COLUMNS, StorageResult, Store, WriteTx, addresses_from_json, addresses_to_json,
+    email_from_row, placeholders,
 };
 
 const INDEXED_BODY_LIMIT: usize = 20_000;
+const SQLITE_IN_CHUNK_SIZE: usize = 500;
 
 // Allow a small 10-second clock-skew / SMTP transit tolerance on received_at while still
 // relying on `e.id > a.notified_email_id` to guarantee every email is notified at most once
@@ -462,34 +464,6 @@ impl Store {
             .storage()
     }
 
-    pub fn threads_email_ids(&self, threads: &[(i64, i64)]) -> Result<Vec<i64>> {
-        if threads.is_empty() {
-            return Ok(Vec::new());
-        }
-        let connection = self.read();
-        let mut statement = connection
-            .prepare_cached(
-                "SELECT e.id FROM email e
-                 WHERE e.thread_id = ?2
-                   AND EXISTS (SELECT 1 FROM email_mailbox em WHERE em.mailbox_id = ?1 AND em.email_id = e.id)",
-            )
-            .storage()?;
-        let mut seen = HashSet::new();
-        let mut out = Vec::new();
-        for &(mailbox_id, thread_id) in threads {
-            let ids = statement
-                .query_map([mailbox_id, thread_id], |row| row.get::<_, i64>(0))
-                .storage()?;
-            for id in ids {
-                let id = id.storage()?;
-                if seen.insert(id) {
-                    out.push(id);
-                }
-            }
-        }
-        Ok(out)
-    }
-
     pub fn set_keywords(
         &self,
         email_ids: &[i64],
@@ -509,77 +483,82 @@ impl Store {
         if email_ids.is_empty() {
             return Ok((Vec::new(), Vec::new()));
         }
-        self.write(|transaction| {
-            let mut touched_threads = HashSet::new();
-            let mut touched_emails = HashSet::new();
-            let id_list = placeholders(email_ids.len());
-            let changes = add
-                .iter()
-                .map(|keyword| (*keyword, true))
-                .chain(remove.iter().map(|keyword| (*keyword, false)));
-            for (keyword, value) in changes {
-                let column = keyword.column();
-                let changed_links: Vec<(i64, i64)> = transaction
+        self.write(|transaction| set_keywords_tx(transaction, email_ids, add, remove))
+    }
+
+    pub fn threads_email_ids(&self, threads: &[ThreadRef]) -> Result<Vec<Vec<i64>>> {
+        if threads.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut by_mailbox: HashMap<i64, Vec<i64>> = HashMap::new();
+        for thread in threads {
+            by_mailbox
+                .entry(thread.mailbox_id)
+                .or_default()
+                .push(thread.thread_id);
+        }
+        let connection = self.read();
+        let mut resolved: HashMap<ThreadRef, Vec<i64>> = HashMap::with_capacity(threads.len());
+        for (mailbox_id, mut thread_ids) in by_mailbox {
+            thread_ids.sort_unstable();
+            thread_ids.dedup();
+            for chunk in thread_ids.chunks(SQLITE_IN_CHUNK_SIZE) {
+                let id_list = placeholders(chunk.len());
+                let mut statement = connection
                     .prepare(&format!(
-                        "UPDATE email_mailbox SET {column} = ?1
-                         WHERE {column} != ?1 AND email_id IN ({id_list})
-                         RETURNING mailbox_id, email_id"
+                        "SELECT e.thread_id, e.id FROM email e
+                         WHERE EXISTS (SELECT 1 FROM email_mailbox em WHERE em.mailbox_id = ? AND em.email_id = e.id)
+                           AND e.thread_id IN ({id_list})"
                     ))
-                    .storage()?
-                    .query_map(
-                        params_from_iter(
-                            std::iter::once(value as i64).chain(email_ids.iter().copied()),
-                        ),
-                        |row| Ok((row.get(0)?, row.get(1)?)),
-                    )
-                    .storage()?
-                    .collect::<rusqlite::Result<_>>()
                     .storage()?;
-                if keyword == Keyword::Seen && !changed_links.is_empty() {
-                    let delta = if value { -1 } else { 1 };
-                    let mut mailbox_deltas: std::collections::HashMap<i64, i64> =
-                        std::collections::HashMap::new();
-                    for (mailbox_id, _) in &changed_links {
-                        *mailbox_deltas.entry(*mailbox_id).or_default() += delta;
-                    }
-                    let mut update_unread = transaction
-                        .prepare_cached(
-                            "UPDATE mailbox SET unread_count = MAX(unread_count + ?2, 0) WHERE id = ?1",
-                        )
-                        .storage()?;
-                    for (mailbox_id, total_delta) in mailbox_deltas {
-                        update_unread
-                            .execute(params![mailbox_id, total_delta])
-                            .storage()?;
-                    }
-                }
-                for (_, email_id) in changed_links {
-                    touched_emails.insert(email_id);
+                let rows = statement
+                    .query_map(
+                        params_from_iter(std::iter::once(mailbox_id).chain(chunk.iter().copied())),
+                        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+                    )
+                    .storage()?;
+                for row in rows {
+                    let (thread_id, email_id) = row.storage()?;
+                    resolved
+                        .entry(ThreadRef {
+                            mailbox_id,
+                            thread_id,
+                        })
+                        .or_default()
+                        .push(email_id);
                 }
             }
-            let mut find_thread = transaction
-                .prepare_cached("SELECT thread_id FROM email WHERE id = ?1")
+        }
+        Ok(threads
+            .iter()
+            .map(|thread| resolved.get(thread).cloned().unwrap_or_default())
+            .collect())
+    }
+
+    pub fn accounts_of_emails(&self, email_ids: &[i64]) -> Result<HashMap<i64, String>> {
+        if email_ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let connection = self.read();
+        let mut accounts = HashMap::with_capacity(email_ids.len());
+        for chunk in email_ids.chunks(SQLITE_IN_CHUNK_SIZE) {
+            let mut statement = connection
+                .prepare(&format!(
+                    "SELECT id, account_id FROM email WHERE id IN ({})",
+                    placeholders(chunk.len())
+                ))
                 .storage()?;
-            let mut changed_email_ids: Vec<i64> = Vec::with_capacity(touched_emails.len());
-            for email_id in email_ids {
-                if touched_emails.remove(email_id) {
-                    changed_email_ids.push(*email_id);
-                    sync_email_flag_projection(transaction, *email_id)?;
-                    let thread_id: i64 = find_thread
-                        .query_row([*email_id], |row| row.get(0))
-                        .storage()?;
-                    touched_threads.insert(thread_id);
-                }
+            let rows = statement
+                .query_map(params_from_iter(chunk), |row| {
+                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                })
+                .storage()?;
+            for row in rows {
+                let (email_id, account_id) = row.storage()?;
+                accounts.insert(email_id, account_id);
             }
-            drop(find_thread);
-            refresh_threads(transaction, &touched_threads)?;
-            let changed_mailboxes = if changed_email_ids.is_empty() {
-                Vec::new()
-            } else {
-                mailboxes_of(transaction, &changed_email_ids)?
-            };
-            Ok((changed_mailboxes, changed_email_ids))
-        })
+        }
+        Ok(accounts)
     }
 
     pub fn move_emails(
@@ -589,61 +568,7 @@ impl Store {
         to_mailbox_id: Option<i64>,
     ) -> Result<Vec<MessageLocation>> {
         self.write(|transaction| {
-            let id_list = placeholders(email_ids.len());
-            let sources: Vec<(MessageLocation, Flags)> = transaction
-                .prepare(&format!(
-                    "DELETE FROM email_mailbox WHERE mailbox_id = ? AND email_id IN ({id_list})
-                     RETURNING email_id, uid, is_seen, is_flagged, is_answered, is_draft"
-                ))
-                .storage()?
-                .query_map(
-                    params_from_iter(std::iter::once(from_mailbox_id).chain(email_ids.iter().copied())),
-                    |row| {
-                        Ok((
-                            MessageLocation { email_id: row.get(0)?, mailbox_id: from_mailbox_id, uid: row.get(1)? },
-                            Flags {
-                                seen: row.get(2)?,
-                                flagged: row.get(3)?,
-                                answered: row.get(4)?,
-                                draft: row.get(5)?,
-                                deleted: false,
-                            },
-                        ))
-                    },
-                )
-                .storage()?
-                .collect::<rusqlite::Result<_>>()
-                .storage()?;
-            let moved = sources.len() as i64;
-            let moved_unread = sources.iter().filter(|(_, flags)| !flags.seen).count() as i64;
-            adjust_counts(transaction, from_mailbox_id, -moved, -moved_unread)?;
-            let moved_ids: Vec<i64> = sources.iter().map(|(location, _)| location.email_id).collect();
-            match to_mailbox_id {
-                Some(target) => {
-                    let mut link = transaction
-                        .prepare_cached(
-                            "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen, is_flagged, is_answered, is_draft)
-                             VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6)
-                             ON CONFLICT DO NOTHING",
-                        )
-                        .storage()?;
-                    for (location, flags) in &sources {
-                        link.execute(params![
-                            target,
-                            location.email_id,
-                            flags.seen,
-                            flags.flagged,
-                            flags.answered,
-                            flags.draft,
-                        ])
-                        .storage()?;
-                    }
-                    adjust_counts(transaction, target, moved, moved_unread)?;
-                    refresh_threads(transaction, &thread_ids_of(transaction, &moved_ids)?)?;
-                }
-                None => remove_orphans(transaction, &moved_ids)?,
-            }
-            Ok(sources.into_iter().map(|(location, _)| location).collect())
+            move_emails_tx(transaction, email_ids, from_mailbox_id, to_mailbox_id)
         })
     }
 
@@ -1295,32 +1220,230 @@ pub(crate) fn thread_ids_of(transaction: &Transaction, email_ids: &[i64]) -> Res
     if email_ids.is_empty() {
         return Ok(HashSet::new());
     }
-    transaction
-        .prepare(&format!(
-            "SELECT DISTINCT thread_id FROM email WHERE id IN ({})",
-            placeholders(email_ids.len())
-        ))
-        .storage()?
-        .query_map(params_from_iter(email_ids), |row| row.get(0))
-        .storage()?
-        .collect::<rusqlite::Result<_>>()
-        .storage()
+    let mut threads = HashSet::new();
+    for chunk in email_ids.chunks(SQLITE_IN_CHUNK_SIZE) {
+        let mut statement = transaction
+            .prepare(&format!(
+                "SELECT DISTINCT thread_id FROM email WHERE id IN ({})",
+                placeholders(chunk.len())
+            ))
+            .storage()?;
+        let rows = statement
+            .query_map(params_from_iter(chunk), |row| row.get::<_, i64>(0))
+            .storage()?;
+        for row in rows {
+            threads.insert(row.storage()?);
+        }
+    }
+    Ok(threads)
 }
 
 pub(crate) fn mailboxes_of(transaction: &Transaction, email_ids: &[i64]) -> Result<Vec<i64>> {
     if email_ids.is_empty() {
         return Ok(Vec::new());
     }
-    transaction
-        .prepare(&format!(
-            "SELECT DISTINCT mailbox_id FROM email_mailbox WHERE email_id IN ({})",
-            placeholders(email_ids.len())
-        ))
-        .storage()?
-        .query_map(params_from_iter(email_ids), |row| row.get(0))
-        .storage()?
-        .collect::<rusqlite::Result<_>>()
-        .storage()
+    let mut mailboxes = HashSet::new();
+    for chunk in email_ids.chunks(SQLITE_IN_CHUNK_SIZE) {
+        let mut statement = transaction
+            .prepare(&format!(
+                "SELECT DISTINCT mailbox_id FROM email_mailbox WHERE email_id IN ({})",
+                placeholders(chunk.len())
+            ))
+            .storage()?;
+        let rows = statement
+            .query_map(params_from_iter(chunk), |row| row.get::<_, i64>(0))
+            .storage()?;
+        for row in rows {
+            mailboxes.insert(row.storage()?);
+        }
+    }
+    Ok(mailboxes.into_iter().collect())
+}
+
+impl WriteTx<'_> {
+    pub fn set_keywords(
+        &mut self,
+        email_ids: &[i64],
+        add: &[Keyword],
+        remove: &[Keyword],
+    ) -> Result<Vec<i64>> {
+        let (mailboxes, _) = set_keywords_tx(self.transaction, email_ids, add, remove)?;
+        Ok(mailboxes)
+    }
+
+    pub fn set_keywords_returning_changed(
+        &mut self,
+        email_ids: &[i64],
+        add: &[Keyword],
+        remove: &[Keyword],
+    ) -> Result<(Vec<i64>, Vec<i64>)> {
+        set_keywords_tx(self.transaction, email_ids, add, remove)
+    }
+
+    pub fn move_emails(
+        &mut self,
+        email_ids: &[i64],
+        from_mailbox_id: i64,
+        to_mailbox_id: Option<i64>,
+    ) -> Result<Vec<MessageLocation>> {
+        move_emails_tx(self.transaction, email_ids, from_mailbox_id, to_mailbox_id)
+    }
+}
+
+fn set_keywords_tx(
+    transaction: &Transaction,
+    email_ids: &[i64],
+    add: &[Keyword],
+    remove: &[Keyword],
+) -> Result<(Vec<i64>, Vec<i64>)> {
+    if email_ids.is_empty() {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let mut touched_threads = HashSet::new();
+    let mut touched_emails = HashSet::new();
+    let changes = add
+        .iter()
+        .map(|keyword| (*keyword, true))
+        .chain(remove.iter().map(|keyword| (*keyword, false)));
+    for (keyword, value) in changes {
+        let column = keyword.column();
+        let mut mailbox_deltas: HashMap<i64, i64> = HashMap::new();
+        for chunk in email_ids.chunks(SQLITE_IN_CHUNK_SIZE) {
+            let id_list = placeholders(chunk.len());
+            let changed_links: Vec<(i64, i64)> = transaction
+                .prepare(&format!(
+                    "UPDATE email_mailbox SET {column} = ?1
+                     WHERE {column} != ?1 AND email_id IN ({id_list})
+                     RETURNING mailbox_id, email_id"
+                ))
+                .storage()?
+                .query_map(
+                    params_from_iter(std::iter::once(value as i64).chain(chunk.iter().copied())),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .storage()?
+                .collect::<rusqlite::Result<_>>()
+                .storage()?;
+            if keyword == Keyword::Seen && !changed_links.is_empty() {
+                let delta = if value { -1 } else { 1 };
+                for (mailbox_id, _) in &changed_links {
+                    *mailbox_deltas.entry(*mailbox_id).or_default() += delta;
+                }
+            }
+            for (_, email_id) in changed_links {
+                touched_emails.insert(email_id);
+            }
+        }
+        if keyword == Keyword::Seen && !mailbox_deltas.is_empty() {
+            let mut update_unread = transaction
+                .prepare_cached(
+                    "UPDATE mailbox SET unread_count = MAX(unread_count + ?2, 0) WHERE id = ?1",
+                )
+                .storage()?;
+            for (mailbox_id, total_delta) in mailbox_deltas {
+                update_unread
+                    .execute(params![mailbox_id, total_delta])
+                    .storage()?;
+            }
+        }
+    }
+    let mut find_thread = transaction
+        .prepare_cached("SELECT thread_id FROM email WHERE id = ?1")
+        .storage()?;
+    let mut changed_email_ids: Vec<i64> = Vec::with_capacity(touched_emails.len());
+    for email_id in email_ids {
+        if touched_emails.remove(email_id) {
+            changed_email_ids.push(*email_id);
+            sync_email_flag_projection(transaction, *email_id)?;
+            let thread_id: i64 = find_thread
+                .query_row([*email_id], |row| row.get(0))
+                .storage()?;
+            touched_threads.insert(thread_id);
+        }
+    }
+    drop(find_thread);
+    refresh_threads(transaction, &touched_threads)?;
+    let changed_mailboxes = if changed_email_ids.is_empty() {
+        Vec::new()
+    } else {
+        mailboxes_of(transaction, &changed_email_ids)?
+    };
+    Ok((changed_mailboxes, changed_email_ids))
+}
+
+fn move_emails_tx(
+    transaction: &Transaction,
+    email_ids: &[i64],
+    from_mailbox_id: i64,
+    to_mailbox_id: Option<i64>,
+) -> Result<Vec<MessageLocation>> {
+    if email_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut sources: Vec<(MessageLocation, Flags)> = Vec::new();
+    for chunk in email_ids.chunks(SQLITE_IN_CHUNK_SIZE) {
+        let id_list = placeholders(chunk.len());
+        let mut statement = transaction
+            .prepare(&format!(
+                "DELETE FROM email_mailbox WHERE mailbox_id = ? AND email_id IN ({id_list})
+                 RETURNING email_id, uid, is_seen, is_flagged, is_answered, is_draft"
+            ))
+            .storage()?;
+        let rows = statement
+            .query_map(
+                params_from_iter(std::iter::once(from_mailbox_id).chain(chunk.iter().copied())),
+                |row| {
+                    Ok((
+                        MessageLocation {
+                            email_id: row.get(0)?,
+                            mailbox_id: from_mailbox_id,
+                            uid: row.get(1)?,
+                        },
+                        Flags {
+                            seen: row.get(2)?,
+                            flagged: row.get(3)?,
+                            answered: row.get(4)?,
+                            draft: row.get(5)?,
+                            deleted: false,
+                        },
+                    ))
+                },
+            )
+            .storage()?;
+        for row in rows {
+            sources.push(row.storage()?);
+        }
+    }
+    let moved = sources.len() as i64;
+    let moved_unread = sources.iter().filter(|(_, flags)| !flags.seen).count() as i64;
+    adjust_counts(transaction, from_mailbox_id, -moved, -moved_unread)?;
+    let moved_ids: Vec<i64> = sources.iter().map(|(location, _)| location.email_id).collect();
+    match to_mailbox_id {
+        Some(target) => {
+            let mut link = transaction
+                .prepare_cached(
+                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen, is_flagged, is_answered, is_draft)
+                     VALUES (?1, ?2, NULL, ?3, ?4, ?5, ?6)
+                     ON CONFLICT DO NOTHING",
+                )
+                .storage()?;
+            for (location, flags) in &sources {
+                link.execute(params![
+                    target,
+                    location.email_id,
+                    flags.seen,
+                    flags.flagged,
+                    flags.answered,
+                    flags.draft,
+                ])
+                .storage()?;
+            }
+            adjust_counts(transaction, target, moved, moved_unread)?;
+            refresh_threads(transaction, &thread_ids_of(transaction, &moved_ids)?)?;
+        }
+        None => remove_orphans(transaction, &moved_ids)?,
+    }
+    Ok(sources.into_iter().map(|(location, _)| location).collect())
 }
 
 fn remove_orphans(transaction: &Transaction, email_ids: &[i64]) -> Result<()> {

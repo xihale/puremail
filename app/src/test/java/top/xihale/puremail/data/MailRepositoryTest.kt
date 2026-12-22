@@ -6,17 +6,21 @@ import top.xihale.puremail.core.AccountConfig
 import top.xihale.puremail.core.CoreEvent
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
+import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
+import top.xihale.puremail.core.Relocation
 import top.xihale.puremail.core.Security
 import top.xihale.puremail.core.ServerEndpoint
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.core.ThreadFilter
 import top.xihale.puremail.core.ThreadPage
+import top.xihale.puremail.core.ThreadKey
+import top.xihale.puremail.core.ThreadRelocation
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.data.cache.ThreadPageCacheKey
 import kotlinx.coroutines.CompletableDeferred
@@ -885,5 +889,98 @@ class MailRepositoryTest {
         assertTrue(repo.isBooted.value)
         assertEquals(2, attempts.get())
         assertEquals(2, repo.accounts.value.size)
+    }
+
+    @Test
+    fun `moveThreadsWithUndo uses single batch calls for move and undo and reloads mailboxes once`() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val moveThreadsCalls = AtomicInteger(0)
+        val moveThreadCalls = AtomicInteger(0)
+        val moveEmailsBatchCalls = AtomicInteger(0)
+        val moveEmailsCalls = AtomicInteger(0)
+        val listMailboxesCalls = AtomicInteger(0)
+
+        val countingGateway = object : MailCoreGateway by delegate {
+            override suspend fun listMailboxes(accountId: String?): List<Mailbox> {
+                listMailboxesCalls.incrementAndGet()
+                return delegate.listMailboxes(accountId)
+            }
+
+            override suspend fun moveThread(
+                mailboxId: String,
+                threadId: String,
+                destination: Destination,
+                holdMs: Int,
+            ): Relocation {
+                moveThreadCalls.incrementAndGet()
+                return delegate.moveThread(mailboxId, threadId, destination, holdMs)
+            }
+
+            override suspend fun moveThreads(
+                threads: List<ThreadKey>,
+                destination: Destination,
+                holdMs: Int,
+            ): List<ThreadRelocation> {
+                moveThreadsCalls.incrementAndGet()
+                return delegate.moveThreads(threads, destination, holdMs)
+            }
+
+            override suspend fun moveEmails(
+                emailIds: List<String>,
+                fromMailboxId: String,
+                destination: Destination,
+                holdMs: Int,
+            ): Relocation {
+                moveEmailsCalls.incrementAndGet()
+                return delegate.moveEmails(emailIds, fromMailboxId, destination, holdMs)
+            }
+
+            override suspend fun moveEmailsBatch(
+                moves: List<EmailMove>,
+                holdMs: Int,
+            ): List<Relocation> {
+                moveEmailsBatchCalls.incrementAndGet()
+                return delegate.moveEmailsBatch(moves, holdMs)
+            }
+        }
+
+        val undo = UndoManager(backgroundScope)
+        val repo = MailRepository(
+            gateway = countingGateway,
+            secretStore = InMemorySecretStore(mapOf("acc-1" to "s1", "acc-2" to "s2")),
+            settingsRepository = InMemorySettingsRepository(),
+            undoManager = undo,
+            scope = backgroundScope,
+        )
+        repo.boot()
+        runCurrent()
+
+        val unifiedThreads = repo.listThreads(ThreadScope.Unified).threads
+        assertTrue(unifiedThreads.size >= 2)
+        assertTrue(unifiedThreads.map { it.accountId }.distinct().size >= 2)
+
+        val reloadsBeforeMove = listMailboxesCalls.get()
+        repo.moveThreadsWithUndo(
+            threads = unifiedThreads,
+            destination = Destination.Archive,
+        )
+        runCurrent()
+
+        assertEquals(1, moveThreadsCalls.get())
+        assertEquals(0, moveThreadCalls.get())
+        assertEquals(1, listMailboxesCalls.get() - reloadsBeforeMove)
+        assertTrue(repo.listThreads(ThreadScope.Unified).threads.isEmpty())
+
+        val reloadsBeforeUndo = listMailboxesCalls.get()
+        assertTrue(undo.undo())
+        runCurrent()
+
+        assertEquals(1, moveEmailsBatchCalls.get())
+        assertEquals(0, moveEmailsCalls.get())
+        assertEquals(1, listMailboxesCalls.get() - reloadsBeforeUndo)
+        assertEquals(
+            unifiedThreads.map { it.key }.toSet(),
+            repo.listThreads(ThreadScope.Unified).threads.map { it.key }.toSet(),
+        )
     }
 }

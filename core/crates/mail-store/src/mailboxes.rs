@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
 use mail_model::{Error, Mailbox, MailboxRole, RemoteMailbox, Result};
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
-use crate::{StorageResult, Store};
+use crate::{StorageResult, Store, WriteTx};
 
 const MAILBOX_BASE_COLUMNS: &str = "m.id, m.account_id, m.remote_name, m.name, m.depth, m.role, m.selectable, m.total_count, m.unread_count, m.remote_unfetched_unread";
 
@@ -171,97 +171,21 @@ impl Store {
 
     pub fn mailbox(&self, mailbox_id: i64) -> Result<Mailbox> {
         let connection = self.read();
-        connection
-            .query_row(
-                &format!("SELECT {MAILBOX_COLUMNS} FROM mailbox m WHERE m.id = ?1"),
-                [mailbox_id],
-                mailbox_from_row,
-            )
-            .optional()
-            .storage()?
-            .ok_or(Error::NotFound)
+        mailbox_conn(&connection, mailbox_id)
     }
 
     pub fn mailbox_by_role(&self, account_id: &str, role: MailboxRole) -> Result<Option<Mailbox>> {
         let connection = self.read();
-        connection
-            .query_row(
-                &format!("SELECT {MAILBOX_COLUMNS} FROM mailbox m WHERE m.account_id = ?1 AND m.role = ?2 LIMIT 1"),
-                params![account_id, role.as_str()],
-                mailbox_from_row,
-            )
-            .optional()
-            .storage()
+        mailbox_by_role_conn(&connection, account_id, role)
     }
 
     pub fn ensure_archive_mailbox(&self, account_id: &str) -> Result<Mailbox> {
-        self.write(|transaction| {
-            if let Some(existing) = transaction
-                .query_row(
-                    &format!(
-                        "SELECT {MAILBOX_COLUMNS} FROM mailbox m
-                         WHERE m.account_id = ?1
-                           AND (m.role = 'archive' OR lower(m.remote_name) = 'archive' OR lower(m.name) = 'archive')
-                         ORDER BY CASE WHEN m.role = 'archive' THEN 0 ELSE 1 END, m.depth, m.id
-                         LIMIT 1"
-                    ),
-                    [account_id],
-                    mailbox_from_row,
-                )
-                .optional()
-                .storage()?
-            {
-                if existing.role.is_none() {
-                    transaction
-                        .execute(
-                            "UPDATE mailbox SET role = 'archive' WHERE id = ?1",
-                            [existing.id],
-                        )
-                        .storage()?;
-                    return Ok(Mailbox {
-                        role: Some(MailboxRole::Archive),
-                        ..existing
-                    });
-                }
-                return Ok(existing);
-            }
-            transaction
-                .execute(
-                    "INSERT INTO mailbox (account_id, remote_name, name, depth, role, selectable)
-                     VALUES (?1, 'Archive', 'Archive', 0, 'archive', 1)",
-                    [account_id],
-                )
-                .storage()?;
-            let id = transaction.last_insert_rowid();
-            transaction
-                .query_row(
-                    &format!("SELECT {MAILBOX_COLUMNS} FROM mailbox m WHERE m.id = ?1"),
-                    [id],
-                    mailbox_from_row,
-                )
-                .storage()
-        })
+        self.write(|transaction| ensure_archive_mailbox_tx(transaction, account_id))
     }
 
     pub fn mailbox_sync_state(&self, mailbox_id: i64) -> Result<MailboxSyncState> {
         let connection = self.read();
-        connection
-            .query_row(
-                "SELECT uidvalidity, uidnext, highest_modseq, sync_since, synced_at FROM mailbox WHERE id = ?1",
-                [mailbox_id],
-                |row| {
-                    Ok(MailboxSyncState {
-                        uidvalidity: row.get(0)?,
-                        uidnext: row.get(1)?,
-                        highest_modseq: row.get::<_, Option<i64>>(2)?.map(|value| value as u64),
-                        sync_since: row.get(3)?,
-                        synced_at: row.get(4)?,
-                    })
-                },
-            )
-            .optional()
-            .storage()?
-            .ok_or(Error::NotFound)
+        mailbox_sync_state_conn(&connection, mailbox_id)
     }
 
     pub fn save_mailbox_sync_state(&self, mailbox_id: i64, state: &MailboxSyncState) -> Result<()> {
@@ -336,6 +260,118 @@ impl Store {
             Ok(changed > 0)
         })
     }
+}
+
+impl WriteTx<'_> {
+    pub fn mailbox(&self, mailbox_id: i64) -> Result<Mailbox> {
+        mailbox_conn(self.transaction, mailbox_id)
+    }
+
+    pub fn mailbox_by_role(&self, account_id: &str, role: MailboxRole) -> Result<Option<Mailbox>> {
+        mailbox_by_role_conn(self.transaction, account_id, role)
+    }
+
+    pub fn ensure_archive_mailbox(&mut self, account_id: &str) -> Result<Mailbox> {
+        ensure_archive_mailbox_tx(self.transaction, account_id)
+    }
+
+    pub fn mailbox_sync_state(&self, mailbox_id: i64) -> Result<MailboxSyncState> {
+        mailbox_sync_state_conn(self.transaction, mailbox_id)
+    }
+}
+
+fn mailbox_conn(connection: &Connection, mailbox_id: i64) -> Result<Mailbox> {
+    connection
+        .query_row(
+            &format!("SELECT {MAILBOX_COLUMNS} FROM mailbox m WHERE m.id = ?1"),
+            [mailbox_id],
+            mailbox_from_row,
+        )
+        .optional()
+        .storage()?
+        .ok_or(Error::NotFound)
+}
+
+fn mailbox_by_role_conn(
+    connection: &Connection,
+    account_id: &str,
+    role: MailboxRole,
+) -> Result<Option<Mailbox>> {
+    connection
+        .query_row(
+            &format!("SELECT {MAILBOX_COLUMNS} FROM mailbox m WHERE m.account_id = ?1 AND m.role = ?2 LIMIT 1"),
+            params![account_id, role.as_str()],
+            mailbox_from_row,
+        )
+        .optional()
+        .storage()
+}
+
+fn ensure_archive_mailbox_tx(transaction: &Transaction, account_id: &str) -> Result<Mailbox> {
+    if let Some(existing) = transaction
+        .query_row(
+            &format!(
+                "SELECT {MAILBOX_COLUMNS} FROM mailbox m
+                 WHERE m.account_id = ?1
+                   AND (m.role = 'archive' OR lower(m.remote_name) = 'archive' OR lower(m.name) = 'archive')
+                 ORDER BY CASE WHEN m.role = 'archive' THEN 0 ELSE 1 END, m.depth, m.id
+                 LIMIT 1"
+            ),
+            [account_id],
+            mailbox_from_row,
+        )
+        .optional()
+        .storage()?
+    {
+        if existing.role.is_none() {
+            transaction
+                .execute(
+                    "UPDATE mailbox SET role = 'archive' WHERE id = ?1",
+                    [existing.id],
+                )
+                .storage()?;
+            return Ok(Mailbox {
+                role: Some(MailboxRole::Archive),
+                ..existing
+            });
+        }
+        return Ok(existing);
+    }
+    transaction
+        .execute(
+            "INSERT INTO mailbox (account_id, remote_name, name, depth, role, selectable)
+             VALUES (?1, 'Archive', 'Archive', 0, 'archive', 1)",
+            [account_id],
+        )
+        .storage()?;
+    let id = transaction.last_insert_rowid();
+    transaction
+        .query_row(
+            &format!("SELECT {MAILBOX_COLUMNS} FROM mailbox m WHERE m.id = ?1"),
+            [id],
+            mailbox_from_row,
+        )
+        .storage()
+}
+
+fn mailbox_sync_state_conn(connection: &Connection, mailbox_id: i64) -> Result<MailboxSyncState> {
+    connection
+        .query_row(
+            "SELECT uidvalidity, uidnext, highest_modseq, sync_since, synced_at FROM mailbox WHERE id = ?1",
+            [mailbox_id],
+            |row| {
+                Ok(MailboxSyncState {
+                    uidvalidity: row.get(0)?,
+                    uidnext: row.get(1)?,
+                    highest_modseq: row.get::<_, Option<i64>>(2)?.map(|value| value as u64),
+                    sync_since: row.get(3)?,
+                    synced_at: row.get(4)?,
+                })
+            },
+        )
+        .optional()
+        .storage()?
+        .ok_or(Error::NotFound)
 }
 
 #[cfg(test)]

@@ -623,6 +623,25 @@ impl Destination {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
+pub struct EmailMove {
+    pub email_ids: Vec<String>,
+    pub from_mailbox_id: String,
+    pub destination: Destination,
+}
+
+impl TryFrom<EmailMove> for mail_sync::EmailMove {
+    type Error = CoreError;
+
+    fn try_from(item: EmailMove) -> CoreResult<Self> {
+        Ok(Self {
+            email_ids: parse_ids(&item.email_ids)?,
+            from_mailbox_id: parse_id(&item.from_mailbox_id)?,
+            destination: item.destination.into_engine()?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct Relocation {
     pub email_ids: Vec<String>,
     pub target_mailbox_id: Option<String>,
@@ -2078,6 +2097,24 @@ impl MailCore {
         .await
     }
 
+    pub async fn move_emails_batch(
+        &self,
+        moves: Vec<EmailMove>,
+        hold_ms: u32,
+    ) -> CoreResult<Vec<Relocation>> {
+        let moves: Vec<mail_sync::EmailMove> = moves
+            .into_iter()
+            .map(mail_sync::EmailMove::try_from)
+            .collect::<CoreResult<_>>()?;
+        let hold = Duration::from_millis(hold_ms.into());
+        self.blocking(move |engine| {
+            engine
+                .move_emails_batch(&moves, hold)
+                .map(|relocations| relocations.into_iter().map(Relocation::from).collect())
+        })
+        .await
+    }
+
     pub async fn send(&self, draft: Draft) -> CoreResult<()> {
         let draft = model_draft(draft)?;
         self.blocking(move |engine| engine.send(draft)).await
@@ -2177,6 +2214,36 @@ mod tests {
         assert!(validated_directory("").is_err());
         assert!(validated_directory("/tmp/foo\0bar").is_err());
         assert!(validated_directory("/tmp/safe").is_ok());
+    }
+
+    #[test]
+    fn email_move_parses_ids_and_rejects_invalid() {
+        let parsed_move = mail_sync::EmailMove::try_from(EmailMove {
+            email_ids: vec!["10".into(), "20".into()],
+            from_mailbox_id: "4".into(),
+            destination: Destination::Mailbox {
+                mailbox_id: "1".into(),
+            },
+        })
+        .unwrap();
+        assert_eq!(
+            parsed_move,
+            mail_sync::EmailMove {
+                email_ids: vec![10, 20],
+                from_mailbox_id: 4,
+                destination: mail_sync::Destination::Mailbox(1),
+            }
+        );
+        assert!(
+            mail_sync::EmailMove::try_from(EmailMove {
+                email_ids: vec!["bad".into()],
+                from_mailbox_id: "4".into(),
+                destination: Destination::Mailbox {
+                    mailbox_id: "1".into(),
+                },
+            })
+            .is_err()
+        );
     }
 
     #[test]

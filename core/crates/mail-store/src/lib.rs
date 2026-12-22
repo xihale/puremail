@@ -11,6 +11,7 @@ mod stream_rules;
 mod threads;
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, TryLockError};
 
 use mail_model::{Address, BypassSignals, EmailSummary, Error, Result};
@@ -58,6 +59,11 @@ const MIGRATIONS: &[&str] = &[
 pub struct Store {
     writer: Mutex<Connection>,
     readers: [Mutex<Connection>; 2],
+    write_transactions: AtomicU64,
+}
+
+pub struct WriteTx<'a> {
+    pub(crate) transaction: &'a Transaction<'a>,
 }
 
 impl Store {
@@ -69,6 +75,18 @@ impl Store {
         Ok(Store {
             writer: Mutex::new(writer),
             readers: [Mutex::new(reader_primary), Mutex::new(reader_secondary)],
+            write_transactions: AtomicU64::new(0),
+        })
+    }
+
+    pub fn write_transaction_count(&self) -> u64 {
+        self.write_transactions.load(Ordering::Relaxed)
+    }
+
+    pub fn write_tx<T>(&self, operation: impl FnOnce(&mut WriteTx<'_>) -> Result<T>) -> Result<T> {
+        self.write(|transaction| {
+            let mut tx = WriteTx { transaction };
+            operation(&mut tx)
         })
     }
 
@@ -91,6 +109,7 @@ impl Store {
         let transaction = connection.transaction().storage()?;
         let result = operation(&transaction)?;
         transaction.commit().storage()?;
+        self.write_transactions.fetch_add(1, Ordering::Relaxed);
         Ok(result)
     }
 

@@ -3,7 +3,7 @@ mod events;
 mod operations;
 mod worker;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
@@ -18,7 +18,7 @@ use mail_model::{
     StreamDeliveryMode, StreamNotificationState, StreamRule, StreamScopeKind, ThreadFilter,
     ThreadKey, ThreadPage, ThreadRelocation, ThreadScope, UnsubscribeOutcome, now_millis,
 };
-use mail_store::Store;
+use mail_store::{Store, WriteTx};
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, Semaphore, mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -28,6 +28,7 @@ pub use events::EventSink;
 use events::Events;
 pub use mail_auth::oauth::SignInRequest;
 use mail_auth::oauth::{self, Grant, Identity, PendingSignIn};
+pub use mail_model::ThreadRef;
 use operations::Operation;
 use worker::{Command, Heartbeat, Secret, Worker};
 
@@ -83,7 +84,7 @@ where
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Destination {
     Mailbox(i64),
     Inbox,
@@ -96,6 +97,13 @@ pub enum Destination {
 pub struct Relocation {
     pub email_ids: Vec<i64>,
     pub target_mailbox_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EmailMove {
+    pub email_ids: Vec<i64>,
+    pub from_mailbox_id: i64,
+    pub destination: Destination,
 }
 
 struct Built {
@@ -1303,43 +1311,62 @@ impl Engine {
         add: &[Keyword],
         remove: &[Keyword],
     ) -> Result<Vec<i64>> {
-        if threads.is_empty() {
+        if threads.is_empty() || (add.is_empty() && remove.is_empty()) {
             return Ok(Vec::new());
         }
-        let pairs: Vec<(i64, i64)> = threads
+        let refs: Vec<ThreadRef> = threads
             .iter()
-            .map(|key| (key.mailbox_id, key.thread_id))
+            .map(|key| ThreadRef {
+                mailbox_id: key.mailbox_id,
+                thread_id: key.thread_id,
+            })
             .collect();
-        let email_ids = self.store.threads_email_ids(&pairs)?;
-        if email_ids.is_empty() {
+        let thread_emails = self.store.threads_email_ids(&refs)?;
+        let mut seen_ids = HashSet::new();
+        let mut all_email_ids = Vec::new();
+        for ids in thread_emails {
+            for email_id in ids {
+                if seen_ids.insert(email_id) {
+                    all_email_ids.push(email_id);
+                }
+            }
+        }
+        if all_email_ids.is_empty() {
             return Ok(Vec::new());
         }
-        let mut by_account: HashMap<String, Vec<i64>> = HashMap::new();
-        for email_id in email_ids {
-            by_account
-                .entry(self.store.account_of_email(email_id)?)
-                .or_default()
-                .push(email_id);
+        let accounts = self.store.accounts_of_emails(&all_email_ids)?;
+        let mut by_account: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+        for email_id in all_email_ids {
+            let account_id = accounts.get(&email_id).ok_or(Error::NotFound)?.clone();
+            by_account.entry(account_id).or_default().push(email_id);
         }
-        let mut all_changed = Vec::new();
-        for (account_id, ids) in by_account {
-            let (changed_mailboxes, changed_email_ids) =
-                self.store.set_keywords_returning_changed(&ids, add, remove)?;
-            if changed_email_ids.is_empty() {
-                continue;
+        let (changed_mailboxes, changed_email_ids) = self.store.write_tx(|tx| {
+            let mut changed = BTreeSet::new();
+            let mut changed_ids = Vec::new();
+            for (account_id, ids) in &by_account {
+                let (mailboxes, emails) = tx.set_keywords_returning_changed(ids, add, remove)?;
+                if emails.is_empty() {
+                    continue;
+                }
+                changed.extend(mailboxes);
+                operations::enqueue_keywords_tx(
+                    tx,
+                    account_id,
+                    emails.clone(),
+                    add.to_vec(),
+                    remove.to_vec(),
+                )?;
+                changed_ids.extend(emails);
             }
+            Ok((changed, changed_ids))
+        })?;
+        if !changed_mailboxes.is_empty() {
             self.events.mailboxes_changed(changed_mailboxes);
-            operations::enqueue_keywords(
-                &self.store,
-                &account_id,
-                changed_email_ids.clone(),
-                add.to_vec(),
-                remove.to_vec(),
-            )?;
-            self.dispatch(&account_id, Command::DrainOperations);
-            all_changed.extend(changed_email_ids);
         }
-        Ok(all_changed)
+        for account_id in by_account.keys() {
+            self.dispatch(account_id, Command::DrainOperations);
+        }
+        Ok(changed_email_ids)
     }
 
     pub fn move_thread(
@@ -1366,30 +1393,33 @@ impl Engine {
         if threads.is_empty() {
             return Ok(Vec::new());
         }
-        let mut mailbox_order: Vec<i64> = Vec::new();
-        let mut by_mailbox: HashMap<i64, Vec<(i64, i64)>> = HashMap::new();
-        for key in threads {
-            let entry = by_mailbox.entry(key.mailbox_id).or_insert_with(|| {
-                mailbox_order.push(key.mailbox_id);
-                Vec::new()
-            });
-            entry.push((key.mailbox_id, key.thread_id));
-        }
-        let mut relocations = Vec::with_capacity(mailbox_order.len());
-        for mailbox_id in mailbox_order {
-            let pairs = &by_mailbox[&mailbox_id];
-            let email_ids = self.store.threads_email_ids(pairs)?;
-            if email_ids.is_empty() {
-                continue;
-            }
-            let relocation = self.move_emails(&email_ids, mailbox_id, destination, hold)?;
-            relocations.push(ThreadRelocation {
-                mailbox_id,
+        let refs: Vec<ThreadRef> = threads
+            .iter()
+            .map(|key| ThreadRef {
+                mailbox_id: key.mailbox_id,
+                thread_id: key.thread_id,
+            })
+            .collect();
+        let thread_emails = self.store.threads_email_ids(&refs)?;
+        let moves: Vec<EmailMove> = threads
+            .iter()
+            .zip(thread_emails)
+            .map(|(thread, email_ids)| EmailMove {
+                email_ids,
+                from_mailbox_id: thread.mailbox_id,
+                destination,
+            })
+            .collect();
+        let relocations = self.move_emails_batch(&moves, hold)?;
+        Ok(threads
+            .iter()
+            .zip(relocations)
+            .map(|(key, relocation)| ThreadRelocation {
+                mailbox_id: key.mailbox_id,
                 email_ids: relocation.email_ids,
                 target_mailbox_id: relocation.target_mailbox_id,
-            });
-        }
-        Ok(relocations)
+            })
+            .collect())
     }
 
     pub fn move_emails(
@@ -1415,6 +1445,80 @@ impl Engine {
             .mailboxes_changed(std::iter::once(from.id).chain(target));
         self.dispatch(&from.account_id, Command::DrainOperations);
         Ok(relocation)
+    }
+
+    pub fn move_emails_batch(
+        &self,
+        moves: &[EmailMove],
+        hold: Duration,
+    ) -> Result<Vec<Relocation>> {
+        if moves.is_empty() {
+            return Ok(Vec::new());
+        }
+        let not_before = now_millis() + hold.as_millis() as i64;
+        let (relocations, changed_mailboxes, affected_accounts) = self.store.write_tx(|tx| {
+            let mut mailboxes: HashMap<i64, Mailbox> = HashMap::new();
+            let mut resolved_targets: HashMap<(i64, Destination), Option<i64>> = HashMap::new();
+            let mut relocations = Vec::with_capacity(moves.len());
+            let mut grouped: BTreeMap<(i64, Option<i64>), (String, Vec<i64>, HashSet<i64>)> =
+                BTreeMap::new();
+
+            for item in moves {
+                let from = if let Some(cached) = mailboxes.get(&item.from_mailbox_id) {
+                    cached.clone()
+                } else {
+                    let loaded = tx.mailbox(item.from_mailbox_id)?;
+                    mailboxes.insert(item.from_mailbox_id, loaded.clone());
+                    loaded
+                };
+                let target =
+                    if let Some(&cached) = resolved_targets.get(&(from.id, item.destination)) {
+                        cached
+                    } else {
+                        let resolved = Self::resolve_tx(tx, &from, item.destination)?;
+                        resolved_targets.insert((from.id, item.destination), resolved);
+                        resolved
+                    };
+                relocations.push(Relocation {
+                    email_ids: item.email_ids.clone(),
+                    target_mailbox_id: target,
+                });
+                if item.email_ids.is_empty() || target == Some(from.id) {
+                    continue;
+                }
+                let entry = grouped
+                    .entry((from.id, target))
+                    .or_insert_with(|| (from.account_id.clone(), Vec::new(), HashSet::new()));
+                for &email_id in &item.email_ids {
+                    if entry.2.insert(email_id) {
+                        entry.1.push(email_id);
+                    }
+                }
+            }
+
+            let mut changed_mailboxes = BTreeSet::new();
+            let mut affected_accounts = BTreeSet::new();
+            for ((from_id, target), (account_id, ids, _)) in grouped {
+                let sources = tx.move_emails(&ids, from_id, target)?;
+                if sources.is_empty() {
+                    continue;
+                }
+                operations::enqueue_relocation_tx(tx, &account_id, sources, target, not_before)?;
+                changed_mailboxes.insert(from_id);
+                if let Some(target_id) = target {
+                    changed_mailboxes.insert(target_id);
+                }
+                affected_accounts.insert(account_id);
+            }
+            Ok((relocations, changed_mailboxes, affected_accounts))
+        })?;
+        if !changed_mailboxes.is_empty() {
+            self.events.mailboxes_changed(changed_mailboxes);
+        }
+        for account_id in affected_accounts {
+            self.dispatch(&account_id, Command::DrainOperations);
+        }
+        Ok(relocations)
     }
 
     fn resolve(&self, from: &Mailbox, destination: Destination) -> Result<Option<i64>> {
@@ -1448,6 +1552,48 @@ impl Engine {
             }
             Destination::Trash if from.role == Some(MailboxRole::Trash) => None,
             Destination::Trash => by_role(MailboxRole::Trash)?.map(|trash| trash.id),
+        })
+    }
+
+    fn resolve_tx(
+        tx: &mut WriteTx<'_>,
+        from: &Mailbox,
+        destination: Destination,
+    ) -> Result<Option<i64>> {
+        Ok(match destination {
+            Destination::Mailbox(mailbox_id) => {
+                let target = tx.mailbox(mailbox_id)?;
+                if target.account_id != from.account_id {
+                    return Err(Error::InvalidInput(
+                        "destination mailbox belongs to a different account".into(),
+                    ));
+                }
+                Some(target.id)
+            }
+            Destination::Inbox => Some(
+                tx.mailbox_by_role(&from.account_id, MailboxRole::Inbox)?
+                    .ok_or_else(|| Error::InvalidInput("no inbox".into()))?
+                    .id,
+            ),
+            Destination::Junk => Some(
+                tx.mailbox_by_role(&from.account_id, MailboxRole::Junk)?
+                    .ok_or_else(|| Error::InvalidInput("no junk mailbox".into()))?
+                    .id,
+            ),
+            Destination::Archive => {
+                let target = match tx
+                    .mailbox_by_role(&from.account_id, MailboxRole::Archive)?
+                    .or(tx.mailbox_by_role(&from.account_id, MailboxRole::All)?)
+                {
+                    Some(mailbox) => mailbox,
+                    None => tx.ensure_archive_mailbox(&from.account_id)?,
+                };
+                Some(target.id)
+            }
+            Destination::Trash if from.role == Some(MailboxRole::Trash) => None,
+            Destination::Trash => tx
+                .mailbox_by_role(&from.account_id, MailboxRole::Trash)?
+                .map(|trash| trash.id),
         })
     }
 
