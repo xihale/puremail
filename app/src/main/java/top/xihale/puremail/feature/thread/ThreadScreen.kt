@@ -85,7 +85,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -100,13 +99,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import top.xihale.puremail.ui.components.AdaptiveCenteredBox
 import top.xihale.puremail.ui.components.AdaptiveReaderMaxWidth
@@ -157,11 +154,10 @@ import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryInputShape
-import top.xihale.puremail.ui.components.StationerySheetShape
+import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
-import top.xihale.puremail.ui.components.thingsSheetContainerColor
 import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
 import top.xihale.puremail.ui.components.thingsTodayYellowColor
 import top.xihale.puremail.ui.components.displayLabel
@@ -170,7 +166,6 @@ import top.xihale.puremail.util.ExtractedVerificationCode
 import top.xihale.puremail.util.VerificationCodeExtractor
 import java.io.File
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /**
  * Conversation detail screen aligned with PureMail's Things 3 Paper-on-Tray × M3 Expressive language:
@@ -1648,33 +1643,12 @@ private fun ThreadBottomToolbar(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CategoryPickerSheet(
     onSelect: (Category) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var isDismissing by remember { mutableStateOf(false) }
-    val hideSheet: (() -> Unit) -> Unit = { onHidden ->
-        if (!isDismissing) {
-            isDismissing = true
-            scope.launch { sheetState.hide() }.invokeOnCompletion {
-                if (!sheetState.isVisible) {
-                    onHidden()
-                } else {
-                    isDismissing = false
-                }
-            }
-        }
-    }
-    ModalBottomSheet(
-        onDismissRequest = { if (!isDismissing) hideSheet(onDismiss) },
-        sheetState = sheetState,
-        shape = StationerySheetShape,
-        containerColor = thingsSheetContainerColor(),
-    ) {
+    StationeryModalBottomSheet(onDismiss = onDismiss) { dismiss ->
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1690,7 +1664,7 @@ private fun CategoryPickerSheet(
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
             Category.entries.forEach { category ->
                 Surface(
-                    onClick = { hideSheet { onSelect(category) } },
+                    onClick = { dismiss { onSelect(category) } },
                     shape = StationeryInputShape,
                     color = thingsSheetItemContainerColor(),
                     border = thingsPaperBorder(),
@@ -1731,22 +1705,6 @@ private fun DeliveryCadenceSheet(
     onReset: (StreamScopeKind) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var isDismissing by remember { mutableStateOf(false) }
-    val hideSheet: (() -> Unit) -> Unit = { onHidden ->
-        if (!isDismissing) {
-            isDismissing = true
-            scope.launch { sheetState.hide() }.invokeOnCompletion {
-                if (!sheetState.isVisible) {
-                    onHidden()
-                } else {
-                    isDismissing = false
-                }
-            }
-        }
-    }
-
     val scopeSegments = remember {
         listOf(
             StreamScopeKind.STREAM to R.string.cadence_scope_stream,
@@ -1787,12 +1745,7 @@ private fun DeliveryCadenceSheet(
         )
     }
 
-    ModalBottomSheet(
-        onDismissRequest = { if (!isDismissing) hideSheet(onDismiss) },
-        sheetState = sheetState,
-        shape = StationerySheetShape,
-        containerColor = thingsSheetContainerColor(),
-    ) {
+    StationeryModalBottomSheet(onDismiss = onDismiss) { dismiss ->
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1926,7 +1879,7 @@ private fun DeliveryCadenceSheet(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Button(
-                    onClick = { hideSheet { onSave(selectedScope, selectedMode) } },
+                    onClick = { dismiss { onSave(selectedScope, selectedMode) } },
                     enabled = !currentScopeValue.isNullOrBlank(),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
@@ -1939,7 +1892,7 @@ private fun DeliveryCadenceSheet(
                     )
                 }
                 TextButton(
-                    onClick = { hideSheet { onReset(selectedScope) } },
+                    onClick = { dismiss { onReset(selectedScope) } },
                     enabled = matchingRule != null,
                     shape = CircleShape,
                 ) {

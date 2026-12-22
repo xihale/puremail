@@ -77,7 +77,6 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -150,12 +149,12 @@ import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryInputShape
-import top.xihale.puremail.ui.components.StationerySheetShape
+import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.displayLabel
 import top.xihale.puremail.ui.components.editorialHairlineColor
+import top.xihale.puremail.ui.components.rememberStationerySheetState
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
-import top.xihale.puremail.ui.components.thingsSheetContainerColor
 import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
 import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
 import top.xihale.puremail.ui.motion.PureMailMotion
@@ -1575,11 +1574,11 @@ fun MoveToMailboxSheet(
     onSelectDestination: (Destination) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        shape = StationerySheetShape,
-        containerColor = thingsSheetContainerColor(),
-    ) {
+    StationeryModalBottomSheet(
+        onDismiss = onDismiss,
+        state = rememberStationerySheetState(skipPartiallyExpanded = false),
+        animateOnDismissRequest = false,
+    ) { _ ->
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1647,11 +1646,11 @@ private fun ThreadAttachmentsSheet(
     onDismiss: () -> Unit,
 ) {
     val fallbackTitle = stringResource(R.string.inbox_attachment_badge)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        shape = StationerySheetShape,
-        containerColor = thingsSheetContainerColor(),
-    ) {
+    StationeryModalBottomSheet(
+        onDismiss = onDismiss,
+        state = rememberStationerySheetState(skipPartiallyExpanded = false),
+        animateOnDismissRequest = false,
+    ) { _ ->
         Column(
             modifier = Modifier
                 .fillMaxWidth()
