@@ -158,6 +158,8 @@ data class UserSettings(
     // Virtual Burst Bundles & Per-Stream Delivery Cadence
     val unbundledBundleIds: Set<String> = emptySet(),
     val streamCadences: Map<String, StreamDeliveryCadence> = emptyMap(),
+    // Search History (local only, capped at 12)
+    val recentSearchQueries: List<String> = emptyList(),
 ) {
     fun toPushRelayConfig(): PushRelayConfig = PushRelayConfig(
         enabled = pushRelayEnabled,
@@ -273,6 +275,25 @@ interface SettingsRepository {
     suspend fun clearFilter() =
         update { it.copy(filterCriteria = FilterCriteria(), filterEnabled = false) }
 
+    suspend fun recordSearchQuery(query: String) {
+        val normalized = query.trim()
+        if (normalized.isEmpty()) return
+        update { current ->
+            val updated = (listOf(normalized) + current.recentSearchQueries.filterNot {
+                it.equals(normalized, ignoreCase = true)
+            }).take(MAX_RECENT_SEARCH_QUERIES)
+            current.copy(recentSearchQueries = updated)
+        }
+    }
+
+    suspend fun removeSearchQuery(query: String) = update { current ->
+        current.copy(recentSearchQueries = current.recentSearchQueries.filterNot { it == query })
+    }
+
+    suspend fun clearSearchHistory() = update { current ->
+        if (current.recentSearchQueries.isEmpty()) current else current.copy(recentSearchQueries = emptyList())
+    }
+
     suspend fun setInviteAnswer(emailId: String, answer: String) = update { current ->
         current.copy(inviteAnswers = current.inviteAnswers + (emailId to answer))
     }
@@ -357,6 +378,10 @@ interface SettingsRepository {
         update { it.copy(bodyPrefetchPolicy = policy) }
 
     suspend fun resetAll() = update { UserSettings() }
+
+    companion object {
+        const val MAX_RECENT_SEARCH_QUERIES: Int = 12
+    }
 }
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "puremail_settings")

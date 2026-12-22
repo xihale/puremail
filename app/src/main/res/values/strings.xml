@@ -220,6 +220,32 @@
     <string name="search_no_subject">(No subject)</string>
     <string name="search_has_attachment">Has attachment</string>
     <string name="search_failed">Search failed</string>
+    <string name="search_clear_history">Clear all</string>
+    <string name="search_filter_from">From</string>
+    <string name="search_filter_from_value">From: %1$s</string>
+    <string name="search_filter_unread">Unread</string>
+    <string name="search_filter_date">Date</string>
+    <string name="search_filter_date_after">After %1$s</string>
+    <string name="search_filter_date_before">Before %1$s</string>
+    <string name="search_from_dialog_title">Filter by sender</string>
+    <string name="search_from_dialog_hint">Name or email address</string>
+    <string name="search_from_dialog_apply">Apply</string>
+    <string name="search_from_dialog_clear">Clear</string>
+    <string name="search_date_sheet_title">Filter by date</string>
+    <string name="search_date_any">Any time</string>
+    <string name="search_date_last_7_days">Last 7 days</string>
+    <string name="search_date_last_30_days">Last 30 days</string>
+    <string name="search_date_last_6_months">Last 6 months</string>
+    <string name="search_date_older_than_30_days">Older than 30 days</string>
+    <string name="search_remote_title">Search on server</string>
+    <string name="search_remote_subtitle">Look for older messages beyond 30 days</string>
+    <string name="search_remote_action">Search</string>
+    <string name="search_remote_retry">Retry</string>
+    <string name="search_remote_searching">Searching server…</string>
+    <string name="search_remote_found_count">Found %1$d older messages on server</string>
+    <string name="search_remote_none_found">No additional messages found on server</string>
+    <string name="search_remote_partial_failure">Couldn\u2019t reach server for %1$s. Local results are kept.</string>
+    <string name="search_remote_failed">Couldn\u2019t reach server. Check your connection and try again.</string>
 
     <!-- Attachment Preview -->
     <string name="attach_default_name">Attachment</string>

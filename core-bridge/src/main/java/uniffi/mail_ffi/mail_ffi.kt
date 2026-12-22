@@ -759,6 +759,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_search(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_search_remote(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_send(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_set_account_color(
@@ -931,6 +933,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_save_draft(`ptr`: Long,`draft`: 
 external fun uniffi_mail_ffi_fn_method_mailcore_save_source(`ptr`: Long,`emailId`: RustBuffer.ByValue,`directory`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_search(`ptr`: Long,`query`: RustBuffer.ByValue,`limit`: Int,`mailboxIds`: RustBuffer.ByValue,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_search_remote(`ptr`: Long,`query`: RustBuffer.ByValue,`limit`: Int,`mailboxIds`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_send(`ptr`: Long,`draft`: RustBuffer.ByValue,
 ): Long
@@ -1240,6 +1244,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_search() != 62065) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_search_remote() != 50195) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_send() != 1994) {
@@ -2259,6 +2266,8 @@ public interface MailCoreInterface {
     suspend fun `saveSource`(`emailId`: kotlin.String, `directory`: kotlin.String): kotlin.String
     
     suspend fun `search`(`query`: kotlin.String, `limit`: kotlin.UInt, `mailboxIds`: List<kotlin.String>): List<SearchHit>
+    
+    suspend fun `searchRemote`(`query`: kotlin.String, `limit`: kotlin.UInt, `mailboxIds`: List<kotlin.String>): RemoteSearchResult
     
     suspend fun `send`(`draft`: Draft)
     
@@ -3323,6 +3332,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
         { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterSequenceTypeSearchHit.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `searchRemote`(`query`: kotlin.String, `limit`: kotlin.UInt, `mailboxIds`: List<kotlin.String>) : RemoteSearchResult {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_search_remote(
+                uniffiHandle,
+                FfiConverterString.lower(`query`),FfiConverterUInt.lower(`limit`),FfiConverterSequenceString.lower(`mailboxIds`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeRemoteSearchResult.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
     )
@@ -4799,6 +4829,49 @@ public object FfiConverterTypeRelocation: FfiConverterRustBuffer<Relocation> {
     override fun write(value: Relocation, buf: ByteBuffer) {
             FfiConverterSequenceString.write(value.`emailIds`, buf)
             FfiConverterOptionalString.write(value.`targetMailboxId`, buf)
+    }
+}
+
+
+
+data class RemoteSearchResult (
+    var `hits`: List<SearchHit>
+    , 
+    var `fetchedCount`: kotlin.UInt
+    , 
+    var `failedAccounts`: List<kotlin.String>
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeRemoteSearchResult: FfiConverterRustBuffer<RemoteSearchResult> {
+    override fun read(buf: ByteBuffer): RemoteSearchResult {
+        return RemoteSearchResult(
+            FfiConverterSequenceTypeSearchHit.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterSequenceString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: RemoteSearchResult) = (
+            FfiConverterSequenceTypeSearchHit.allocationSize(value.`hits`) +
+            FfiConverterUInt.allocationSize(value.`fetchedCount`) +
+            FfiConverterSequenceString.allocationSize(value.`failedAccounts`)
+    )
+
+    override fun write(value: RemoteSearchResult, buf: ByteBuffer) {
+            FfiConverterSequenceTypeSearchHit.write(value.`hits`, buf)
+            FfiConverterUInt.write(value.`fetchedCount`, buf)
+            FfiConverterSequenceString.write(value.`failedAccounts`, buf)
     }
 }
 

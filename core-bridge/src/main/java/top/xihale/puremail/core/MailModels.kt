@@ -128,6 +128,12 @@ data class SearchHit(
     val mailboxId: String,
 )
 
+data class RemoteSearchResult(
+    val hits: List<SearchHit>,
+    val fetchedCount: Int = 0,
+    val failedAccounts: List<String> = emptyList(),
+)
+
 enum class Category {
     PRIMARY,
     TRANSACTIONS,

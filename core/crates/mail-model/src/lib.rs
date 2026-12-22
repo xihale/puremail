@@ -844,3 +844,287 @@ pub fn now_millis() -> i64 {
         .map(|duration| duration.as_millis() as i64)
         .unwrap_or_default()
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SearchDate {
+    pub year: i32,
+    pub month: u32,
+    pub day: u32,
+}
+
+impl SearchDate {
+    pub fn parse(value: &str) -> Option<SearchDate> {
+        let trimmed = value.trim();
+        let sep = if trimmed.contains('-') {
+            '-'
+        } else if trimmed.contains('/') {
+            '/'
+        } else {
+            return None;
+        };
+        let mut parts = trimmed.split(sep);
+        let year: i32 = parts.next()?.parse().ok()?;
+        let month: u32 = parts.next()?.parse().ok()?;
+        let day: u32 = parts.next()?.parse().ok()?;
+        if parts.next().is_some() {
+            return None;
+        }
+        if !(1970..=9999).contains(&year) || !(1..=12).contains(&month) {
+            return None;
+        }
+        let max_day = days_in_month(year, month);
+        if day < 1 || day > max_day {
+            return None;
+        }
+        Some(SearchDate { year, month, day })
+    }
+
+    /// Returns UTC start-of-day (00:00:00.000 UTC) in Unix epoch milliseconds.
+    pub fn to_utc_millis(self) -> i64 {
+        days_from_civil(self.year, self.month, self.day) * 86_400_000
+    }
+
+    /// Formats as IMAP date string `DD-Mon-YYYY` (RFC 3501).
+    pub fn to_imap_date(self) -> String {
+        const MONTHS: [&str; 12] = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        let month_name = MONTHS[(self.month.saturating_sub(1) as usize).min(11)];
+        format!("{:02}-{month_name}-{:04}", self.day, self.year)
+    }
+}
+
+fn is_leap_year(year: i32) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+}
+
+fn days_in_month(year: i32, month: u32) -> u32 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if is_leap_year(year) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+/// Howard Hinnant's algorithm: days since 1970-01-01 from proleptic Gregorian civil date.
+fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
+    let y = i64::from(year) - if month <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let m = i64::from(month);
+    let d = i64::from(day);
+    let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ParsedSearchQuery {
+    pub terms: Vec<String>,
+    pub from: Vec<String>,
+    pub to: Vec<String>,
+    pub has_attachment: bool,
+    pub is_unread: Option<bool>,
+    pub is_starred: bool,
+    pub before: Option<SearchDate>,
+    pub after: Option<SearchDate>,
+}
+
+impl ParsedSearchQuery {
+    pub fn parse(raw: &str) -> ParsedSearchQuery {
+        let mut parsed = ParsedSearchQuery::default();
+        for token in tokenize_search_query(raw) {
+            if let Some((prefix, value)) = split_operator(&token) {
+                let value = unquote(value).trim();
+                if value.is_empty() {
+                    continue;
+                }
+                match prefix.to_ascii_lowercase().as_str() {
+                    "from" => {
+                        parsed.from.push(value.to_owned());
+                        continue;
+                    }
+                    "to" => {
+                        parsed.to.push(value.to_owned());
+                        continue;
+                    }
+                    "has" => {
+                        if value.eq_ignore_ascii_case("attachment")
+                            || value.eq_ignore_ascii_case("attachments")
+                        {
+                            parsed.has_attachment = true;
+                            continue;
+                        }
+                    }
+                    "is" => {
+                        if value.eq_ignore_ascii_case("unread") {
+                            parsed.is_unread = Some(true);
+                            continue;
+                        }
+                        if value.eq_ignore_ascii_case("read") {
+                            parsed.is_unread = Some(false);
+                            continue;
+                        }
+                        if value.eq_ignore_ascii_case("starred")
+                            || value.eq_ignore_ascii_case("flagged")
+                        {
+                            parsed.is_starred = true;
+                            continue;
+                        }
+                    }
+                    "before" => {
+                        if let Some(date) = SearchDate::parse(value) {
+                            parsed.before = Some(date);
+                            continue;
+                        }
+                    }
+                    "after" => {
+                        if let Some(date) = SearchDate::parse(value) {
+                            parsed.after = Some(date);
+                            continue;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let cleaned = unquote(&token).trim().to_owned();
+            if !cleaned.is_empty() {
+                parsed.terms.push(cleaned);
+            }
+        }
+        parsed
+    }
+
+    pub fn has_structured_filters(&self) -> bool {
+        !self.from.is_empty()
+            || !self.to.is_empty()
+            || self.has_attachment
+            || self.is_unread.is_some()
+            || self.is_starred
+            || self.before.is_some()
+            || self.after.is_some()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.terms.is_empty() && !self.has_structured_filters()
+    }
+}
+
+fn tokenize_search_query(raw: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut in_quotes = false;
+    for ch in raw.chars() {
+        match ch {
+            '"' => {
+                in_quotes = !in_quotes;
+                current.push(ch);
+            }
+            c if c.is_whitespace() && !in_quotes => {
+                if !current.is_empty() {
+                    tokens.push(std::mem::take(&mut current));
+                }
+            }
+            c => current.push(c),
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}
+
+fn split_operator(token: &str) -> Option<(&str, &str)> {
+    let colon = token.find(':')?;
+    if colon == 0 {
+        return None;
+    }
+    let prefix = &token[..colon];
+    if !prefix.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return None;
+    }
+    Some((prefix, &token[colon + 1..]))
+}
+
+fn unquote(value: &str) -> &str {
+    let trimmed = value.trim();
+    if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+        &trimmed[1..trimmed.len() - 1]
+    } else {
+        trimmed
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct RemoteSearchResult {
+    pub hits: Vec<SearchHit>,
+    pub fetched_count: u32,
+    pub failed_accounts: Vec<String>,
+}
+
+#[cfg(test)]
+mod search_query_tests {
+    use super::*;
+
+    #[test]
+    fn parses_all_structured_operators_and_free_text() {
+        let parsed = ParsedSearchQuery::parse(
+            r#"invoice from:alice@example.com to:"Bob Smith" has:attachment is:unread is:starred after:2026-01-15 before:2026-06-01 "airline receipt""#,
+        );
+        assert_eq!(parsed.terms, vec!["invoice", "airline receipt"]);
+        assert_eq!(parsed.from, vec!["alice@example.com"]);
+        assert_eq!(parsed.to, vec!["Bob Smith"]);
+        assert!(parsed.has_attachment);
+        assert_eq!(parsed.is_unread, Some(true));
+        assert!(parsed.is_starred);
+        assert_eq!(
+            parsed.after,
+            Some(SearchDate {
+                year: 2026,
+                month: 1,
+                day: 15
+            })
+        );
+        assert_eq!(
+            parsed.before,
+            Some(SearchDate {
+                year: 2026,
+                month: 6,
+                day: 1
+            })
+        );
+        assert!(!parsed.is_empty());
+        assert!(parsed.has_structured_filters());
+    }
+
+    #[test]
+    fn unknown_prefixes_and_invalid_dates_fall_back_to_free_text() {
+        let parsed = ParsedSearchQuery::parse("re:hello before:lunch after:2026-02-30");
+        assert_eq!(parsed.terms, vec!["re:hello", "before:lunch", "after:2026-02-30"]);
+        assert!(!parsed.has_structured_filters());
+    }
+
+    #[test]
+    fn date_converts_to_utc_millis_and_imap_date() {
+        let d = SearchDate::parse("2026-03-05").expect("valid date");
+        assert_eq!(d.to_imap_date(), "05-Mar-2026");
+        // 1970-01-01 == 0
+        assert_eq!(SearchDate::parse("1970-01-01").unwrap().to_utc_millis(), 0);
+        // 1970-01-02 == 86_400_000
+        assert_eq!(
+            SearchDate::parse("1970-01-02").unwrap().to_utc_millis(),
+            86_400_000
+        );
+        // Leap day 2024-02-29 valid, 2025-02-29 invalid
+        assert!(SearchDate::parse("2024-02-29").is_some());
+        assert!(SearchDate::parse("2025-02-29").is_none());
+    }
+}
+
