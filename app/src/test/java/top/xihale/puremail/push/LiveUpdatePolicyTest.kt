@@ -59,8 +59,6 @@ class LiveUpdatePolicyTest {
         assertTrue(LiveUpdatePolicy.shouldPromoteSchedule(base, eventTimeMillis = 2000L, nowMillis = 1000L, sdkInt = 36))
         assertFalse(LiveUpdatePolicy.shouldPromoteSchedule(base, eventTimeMillis = 1000L, nowMillis = 1000L, sdkInt = 36))
 
-        assertTrue(LiveUpdatePolicy.shouldPromoteReminder(base, sdkInt = 36))
-        assertFalse(LiveUpdatePolicy.shouldPromoteReminder(base.copy(liveUpdatesEnabled = false), sdkInt = 36))
         assertEquals(
             60_000L + LiveUpdatePolicy.SCHEDULE_GRACE_AFTER_EVENT_MS,
             LiveUpdatePolicy.scheduleTimeoutMillis(eventTimeMillis = 61_000L, nowMillis = 1_000L),

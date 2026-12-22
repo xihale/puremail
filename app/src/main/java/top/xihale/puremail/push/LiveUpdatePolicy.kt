@@ -13,7 +13,6 @@ object LiveUpdatePolicy {
     const val MAX_OTP_TIMEOUT_MS: Long = 30 * 60_000L
 
     const val DEFAULT_PICKUP_TIMEOUT_MS: Long = 2 * 60 * 60_000L
-    const val DEFAULT_REMINDER_TIMEOUT_MS: Long = 30 * 60_000L
     const val SCHEDULE_GRACE_AFTER_EVENT_MS: Long = 30 * 60_000L
 
     /** Maximum character length kept inside the status bar chip without truncation. */
@@ -108,14 +107,6 @@ object LiveUpdatePolicy {
     ): Boolean = canPromoteSensitiveContent(settings, sdkInt) &&
         eventTimeMillis != null &&
         eventTimeMillis > nowMillis
-
-    /**
-     * Determines whether a scheduled follow-up reminder should be promoted.
-     */
-    fun shouldPromoteReminder(
-        settings: UserSettings,
-        sdkInt: Int,
-    ): Boolean = canPromoteSensitiveContent(settings, sdkInt)
 
     /**
      * Timeout duration for a schedule countdown notification (auto-dismiss 30 min after event).
