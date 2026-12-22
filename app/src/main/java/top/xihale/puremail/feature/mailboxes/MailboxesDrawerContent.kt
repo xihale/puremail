@@ -33,7 +33,7 @@ import top.xihale.puremail.ui.icons.Folder
 import top.xihale.puremail.ui.icons.Inbox
 import top.xihale.puremail.ui.icons.MarkEmailRead
 import top.xihale.puremail.ui.icons.ReportGmailerrorred
-import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Settings
 import top.xihale.puremail.ui.icons.StarOutline
 import top.xihale.puremail.ui.icons.Sync
@@ -594,7 +594,7 @@ private fun mailboxDisplayName(mailbox: Mailbox): String = when (mailbox.role) {
 private fun mailboxIconFor(role: MailboxRole?): ImageVector = when (role) {
     MailboxRole.INBOX -> Icons.Outlined.Inbox
     MailboxRole.DRAFTS -> Icons.Outlined.Drafts
-    MailboxRole.SENT -> Icons.Outlined.Send
+    MailboxRole.SENT -> Icons.AutoMirrored.Outlined.Send
     MailboxRole.ARCHIVE -> Icons.Outlined.Archive
     MailboxRole.TRASH -> Icons.Outlined.DeleteOutline
     MailboxRole.JUNK -> Icons.Outlined.ReportGmailerrorred

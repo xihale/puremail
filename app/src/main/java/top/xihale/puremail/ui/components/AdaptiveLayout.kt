@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -38,7 +39,7 @@ fun isLandscapeOrientation(): Boolean =
  */
 @Composable
 fun isTwoPaneLayout(): Boolean =
-    LocalConfiguration.current.screenWidthDp >= TWO_PANE_MIN_WIDTH_DP
+    LocalWindowInfo.current.containerDpSize.width >= TWO_PANE_MIN_WIDTH_DP.dp
 
 /**
  * Applies horizontal display-cutout safe insets so camera notches in landscape
