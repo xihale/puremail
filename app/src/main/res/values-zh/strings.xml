@@ -954,10 +954,10 @@
     <string name="settings_notifications_cadence_empty_title">暂无自定义规则</string>
     <string name="settings_notifications_cadence_empty_subtitle">默认即时提醒，可在会话菜单中调整。</string>
     <string name="settings_notifications_cadence_all_accounts">所有账号</string>
-    <string name="settings_notifications_cadence_reset">重置规则</string>
-    <string name="settings_notifications_cadence_edit_title">编辑送达频率</string>
-    <string name="settings_notifications_cadence_updated">送达频率规则已更新</string>
-    <string name="settings_notifications_cadence_deleted">规则已恢复默认</string>
+    <string name="settings_notifications_cadence_reset">重置</string>
+    <string name="settings_notifications_cadence_edit_title">编辑频率</string>
+    <string name="settings_notifications_cadence_updated">已更新</string>
+    <string name="settings_notifications_cadence_deleted">已恢复默认</string>
     <!-- Virtual burst bundles & Unified Digest Reader -->
     <string name="burst_unread_count_pill">%1$d 未读</string>
     <string name="burst_total_count_pill">%1$d 封</string>
@@ -970,19 +970,19 @@
     <string name="burst_action_archive">归档</string>
     <string name="burst_action_archive_bundle">归档整组</string>
     <string name="burst_action_unbundle">拆分为单条</string>
-    <string name="burst_action_cadence">推送节奏</string>
-    <string name="burst_action_delivery_cadence">推送节奏</string>
+    <string name="burst_action_cadence">送达频率</string>
+    <string name="burst_action_delivery_cadence">送达频率</string>
     <string name="burst_digest_empty_title">已全部处理</string>
-    <string name="burst_digest_empty_subtitle">该合并流中没有剩余邮件。</string>
-    <string name="burst_cadence_updated">已更新推送节奏</string>
-    <string name="burst_cadence_sheet_title">推送节奏</string>
-    <string name="burst_cadence_sheet_subtitle">选择 %1$s 在收件箱中的呈现方式</string>
-    <string name="burst_cadence_instant_title">即时展示</string>
-    <string name="burst_cadence_instant_subtitle">每封邮件到达时立即作为独立条目显示</string>
+    <string name="burst_digest_empty_subtitle">暂无剩余邮件</string>
+    <string name="burst_cadence_updated">已更新</string>
+    <string name="burst_cadence_sheet_title">送达频率</string>
+    <string name="burst_cadence_sheet_subtitle">%1$s</string>
+    <string name="burst_cadence_instant_title">即时提醒</string>
+    <string name="burst_cadence_instant_subtitle">逐封显示</string>
     <string name="burst_cadence_coalesced_title">突发合并</string>
-    <string name="burst_cadence_coalesced_subtitle">将短时间内 3 封及以上同类通知合并为一条摘要</string>
+    <string name="burst_cadence_coalesced_subtitle">密集时合并为一条</string>
     <string name="burst_cadence_digest_title">定时摘要</string>
-    <string name="burst_cadence_digest_subtitle">按周期汇总成一份摘要供集中阅读</string>
-    <string name="burst_cadence_silent_title">静默收纳</string>
-    <string name="burst_cadence_silent_subtitle">静默合并在收件箱中，不触发打扰通知</string>
+    <string name="burst_cadence_digest_subtitle">按时汇总</string>
+    <string name="burst_cadence_silent_title">静默收件</string>
+    <string name="burst_cadence_silent_subtitle">仅收件箱，不提醒</string>
 </resources>
