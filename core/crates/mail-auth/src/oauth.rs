@@ -6,7 +6,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use mail_model::{
     Authentication, Error, OAuthServer, Result, Security, ServerConfig, ServerEndpoint, now_millis,
 };
-use ring::rand::SecureRandom;
+use aws_lc_rs::rand::SecureRandom;
 use serde::Deserialize;
 
 use crate::server::{MAIL_SCOPE, REDIRECT_URI};
@@ -162,12 +162,12 @@ pub fn begin(
 
 fn proof() -> Result<(String, String, String)> {
     let mut random = [0u8; 32];
-    ring::rand::SystemRandom::new()
+    aws_lc_rs::rand::SystemRandom::new()
         .fill(&mut random)
         .map_err(|_| Error::InvalidInput("no randomness".into()))?;
     let verifier = URL_SAFE_NO_PAD.encode(random);
-    let challenge = URL_SAFE_NO_PAD.encode(ring::digest::digest(
-        &ring::digest::SHA256,
+    let challenge = URL_SAFE_NO_PAD.encode(aws_lc_rs::digest::digest(
+        &aws_lc_rs::digest::SHA256,
         verifier.as_bytes(),
     ));
     Ok((
