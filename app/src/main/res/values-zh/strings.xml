@@ -17,6 +17,17 @@
     <!-- Notification Channels -->
     <string name="channel_new_mail_name">新邮件</string>
     <string name="channel_new_mail_description">收到新邮件时的通知</string>
+    <string name="channel_new_mail_primary_name">主要邮件</string>
+    <string name="channel_new_mail_primary_description">重要联系人与需要处理的邮件</string>
+    <string name="channel_new_mail_transactions_name">交易与票据</string>
+    <string name="channel_new_mail_transactions_description">账单、订单与物流通知</string>
+    <string name="channel_new_mail_updates_name">更新通知</string>
+    <string name="channel_new_mail_updates_description">自动化通知、社区动态与订阅更新</string>
+    <string name="channel_new_mail_promotions_name">推广营销</string>
+    <string name="channel_new_mail_promotions_description">促销活动与营销邮件</string>
+    <string name="settings_notifications_category_sound">响铃</string>
+    <string name="settings_notifications_category_silent">静音</string>
+    <string name="settings_notifications_category_off">已关闭</string>
     <string name="channel_push_service_name">后台邮件同步</string>
     <string name="channel_push_service_description">保持 IMAP 连接以即时接收新邮件</string>
     <string name="channel_reminders_name">提醒</string>

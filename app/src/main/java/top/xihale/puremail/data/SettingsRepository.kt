@@ -117,6 +117,7 @@ data class UserSettings(
     val setupGuideCompleted: Boolean = false,
     val silencedAccountIds: Set<String> = emptySet(),
     val notificationCategories: Set<Category> = setOf(Category.PRIMARY, Category.TRANSACTIONS),
+    val silentNotificationCategories: Set<Category> = setOf(Category.UPDATES, Category.PROMOTIONS),
     val categoriesEnabled: Boolean = true,
     val collapsedIds: Set<String> = emptySet(),
     val accountOrder: List<String> = emptyList(),
@@ -234,6 +235,12 @@ interface SettingsRepository {
 
     suspend fun setNotificationCategories(categories: Set<Category>) =
         update { it.copy(notificationCategories = categories) }
+
+    suspend fun setNotificationCategorySilent(category: Category, silent: Boolean) = update { current ->
+        val updated = current.silentNotificationCategories.toMutableSet()
+        if (silent) updated.add(category) else updated.remove(category)
+        current.copy(silentNotificationCategories = updated)
+    }
 
     suspend fun setNotificationBurstWindowMinutes(minutes: Int) = update {
         it.copy(notificationBurstWindowMinutes = minutes.coerceIn(1, 120))

@@ -226,6 +226,13 @@ class SettingsViewModel(
         }
     }
 
+    fun toggleNotificationCategorySound(category: Category) {
+        viewModelScope.launch {
+            val currentlySilent = category in settingsRepository.settings.value.silentNotificationCategories
+            settingsRepository.setNotificationCategorySilent(category, silent = !currentlySilent)
+        }
+    }
+
     fun setNotificationPrivacyHideContent(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setNotificationPrivacyHideContent(enabled) }
     }

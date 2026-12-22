@@ -17,6 +17,17 @@
     <!-- Notification Channels -->
     <string name="channel_new_mail_name">New Mail</string>
     <string name="channel_new_mail_description">Notifications for incoming email messages</string>
+    <string name="channel_new_mail_primary_name">Primary</string>
+    <string name="channel_new_mail_primary_description">Important people and actionable mail</string>
+    <string name="channel_new_mail_transactions_name">Transactions</string>
+    <string name="channel_new_mail_transactions_description">Receipts, orders, and shipping updates</string>
+    <string name="channel_new_mail_updates_name">Updates</string>
+    <string name="channel_new_mail_updates_description">Automated notices, forums, and digests</string>
+    <string name="channel_new_mail_promotions_name">Promotions</string>
+    <string name="channel_new_mail_promotions_description">Offers and marketing email</string>
+    <string name="settings_notifications_category_sound">Sound</string>
+    <string name="settings_notifications_category_silent">Silent</string>
+    <string name="settings_notifications_category_off">Off</string>
     <string name="channel_push_service_name">Background Mail Sync</string>
     <string name="channel_push_service_description">Keeps an IMAP connection open for instant mail delivery</string>
     <string name="channel_reminders_name">Reminders</string>

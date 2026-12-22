@@ -1,6 +1,8 @@
 package top.xihale.puremail.feature.settings
 
+import android.content.Intent
 import android.os.Build
+import android.provider.Settings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -32,6 +34,7 @@ import top.xihale.puremail.ui.icons.Language
 import top.xihale.puremail.ui.icons.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import top.xihale.puremail.ui.icons.NotificationsActive
+import top.xihale.puremail.ui.icons.NotificationsOff
 import top.xihale.puremail.ui.icons.Palette
 import androidx.compose.material.icons.rounded.Person
 import top.xihale.puremail.ui.icons.Quickreply
@@ -703,27 +706,75 @@ fun NotificationsSettingsScreen(
             }
 
             SectionHeader(stringResource(R.string.settings_notifications_section_categories))
-            Surface(
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = thingsPaperBorder(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = OpenMailboxSpacing.lg),
-            ) {
-                FlowRow(
-                    modifier = Modifier.padding(OpenMailboxSpacing.lg),
+            SectionCard(
+                itemCount = Category.entries.size,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { index ->
+                val category = Category.entries[index]
+                val enabled = category in settings.notificationCategories
+                val isSilent = category in settings.silentNotificationCategories
+                val channelId = top.xihale.puremail.push.NotificationHelper.channelIdForCategory(category)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clickable(enabled = settings.notificationsEnabled) {
+                            val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+                            }
+                            runCatching { context.startActivity(intent) }
+                        }
+                        .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                    verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                 ) {
-                    Category.entries.forEach { category ->
-                        FilterChip(
-                            selected = category in settings.notificationCategories,
-                            onClick = { viewModel.toggleNotificationCategory(category) },
-                            enabled = settings.notificationsEnabled,
-                            label = { Text(category.displayLabel()) },
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = category.displayLabel(),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = if (settings.notificationsEnabled && enabled) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                        Text(
+                            text = when {
+                                !enabled -> stringResource(R.string.settings_notifications_category_off)
+                                isSilent -> stringResource(R.string.settings_notifications_category_silent)
+                                else -> stringResource(R.string.settings_notifications_category_sound)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    IconButton(
+                        onClick = { viewModel.toggleNotificationCategorySound(category) },
+                        enabled = settings.notificationsEnabled && enabled,
+                    ) {
+                        Icon(
+                            imageVector = if (isSilent) Icons.Rounded.NotificationsOff else Icons.Rounded.NotificationsActive,
+                            contentDescription = if (isSilent) {
+                                stringResource(R.string.settings_notifications_category_silent)
+                            } else {
+                                stringResource(R.string.settings_notifications_category_sound)
+                            },
+                            tint = if (settings.notificationsEnabled && enabled && !isSilent) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                    Switch(
+                        checked = enabled,
+                        onCheckedChange = { viewModel.toggleNotificationCategory(category) },
+                        enabled = settings.notificationsEnabled,
+                    )
                 }
             }
 

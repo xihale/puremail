@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat
 import top.xihale.puremail.MainActivity
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
+import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.DigestItem
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.NewMessage
@@ -116,9 +117,53 @@ class NotificationHelper(private val context: Context) {
             setShowBadge(true)
         }
 
+        val primaryChannel = NotificationChannel(
+            CHANNEL_NEW_MAIL_PRIMARY,
+            appContext.getString(R.string.channel_new_mail_primary_name),
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = appContext.getString(R.string.channel_new_mail_primary_description)
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            setShowBadge(true)
+        }
+
+        val transactionsChannel = NotificationChannel(
+            CHANNEL_NEW_MAIL_TRANSACTIONS,
+            appContext.getString(R.string.channel_new_mail_transactions_name),
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = appContext.getString(R.string.channel_new_mail_transactions_description)
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            setShowBadge(true)
+        }
+
+        val updatesChannel = NotificationChannel(
+            CHANNEL_NEW_MAIL_UPDATES,
+            appContext.getString(R.string.channel_new_mail_updates_name),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = appContext.getString(R.string.channel_new_mail_updates_description)
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            setShowBadge(true)
+        }
+
+        val promotionsChannel = NotificationChannel(
+            CHANNEL_NEW_MAIL_PROMOTIONS,
+            appContext.getString(R.string.channel_new_mail_promotions_name),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = appContext.getString(R.string.channel_new_mail_promotions_description)
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            setShowBadge(false)
+        }
+
         notificationManager.createNotificationChannels(
             listOf(
                 newMailChannel,
+                primaryChannel,
+                transactionsChannel,
+                updatesChannel,
+                promotionsChannel,
                 pushServiceChannel,
                 remindersChannel,
                 otpLiveUpdatesChannel,
@@ -340,11 +385,12 @@ class NotificationHelper(private val context: Context) {
                 append(preview)
             }
         }
+        val categorySilent = message.category in settings.silentNotificationCategories
         val channelId = when {
             promoteOtpLiveUpdate -> CHANNEL_OTP_LIVE_UPDATES
             promotePickupLiveUpdate -> CHANNEL_PICKUP_LIVE_UPDATES
             promoteScheduleLiveUpdate -> CHANNEL_SCHEDULE_LIVE_UPDATES
-            else -> CHANNEL_NEW_MAIL
+            else -> channelIdForCategory(message.category)
         }
         val builder = NotificationCompat.Builder(appContext, channelId)
             .setSmallIcon(R.drawable.ic_stat_puremail)
@@ -354,11 +400,12 @@ class NotificationHelper(private val context: Context) {
             .setCategory(NotificationCompat.CATEGORY_EMAIL)
             .setPriority(
                 if (isPromoted) NotificationCompat.PRIORITY_HIGH
+                else if (silent || categorySilent) NotificationCompat.PRIORITY_LOW
                 else NotificationCompat.PRIORITY_DEFAULT,
             )
             .setNumber(if (isPromoted) 1 else unreadCount)
             .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
-            .setSilent(silent)
+            .setSilent(silent || categorySilent)
             .setAutoCancel(true)
             .setContentIntent(openPending)
 
@@ -758,9 +805,10 @@ class NotificationHelper(private val context: Context) {
             accountId = email.accountId,
             groupByAccount = settings.notificationGroupByAccount,
         )
-        val effectiveSilent = decision.silent || !decision.isInitialAlert
+        val effectiveSilent = decision.silent || !decision.isInitialAlert ||
+            message.category in settings.silentNotificationCategories
 
-        val builder = NotificationCompat.Builder(appContext, CHANNEL_NEW_MAIL)
+        val builder = NotificationCompat.Builder(appContext, channelIdForCategory(message.category))
             .setSmallIcon(R.drawable.ic_stat_puremail)
             .setContentTitle(sender)
             .setContentText(contentText)
@@ -1123,7 +1171,18 @@ class NotificationHelper(private val context: Context) {
     companion object {
         private const val TAG = "NotificationHelper"
         const val CHANNEL_NEW_MAIL = "new-mail"
+        const val CHANNEL_NEW_MAIL_PRIMARY = "new-mail-primary"
+        const val CHANNEL_NEW_MAIL_TRANSACTIONS = "new-mail-transactions"
+        const val CHANNEL_NEW_MAIL_UPDATES = "new-mail-updates"
+        const val CHANNEL_NEW_MAIL_PROMOTIONS = "new-mail-promotions"
         const val CHANNEL_PUSH_SERVICE = "push-service"
+
+        fun channelIdForCategory(category: Category): String = when (category) {
+            Category.PRIMARY -> CHANNEL_NEW_MAIL_PRIMARY
+            Category.TRANSACTIONS -> CHANNEL_NEW_MAIL_TRANSACTIONS
+            Category.UPDATES -> CHANNEL_NEW_MAIL_UPDATES
+            Category.PROMOTIONS -> CHANNEL_NEW_MAIL_PROMOTIONS
+        }
         const val CHANNEL_REMINDERS = "reminders"
         const val CHANNEL_OTP_LIVE_UPDATES = "otp-live-updates"
         const val CHANNEL_PICKUP_LIVE_UPDATES = "pickup-live-updates"
