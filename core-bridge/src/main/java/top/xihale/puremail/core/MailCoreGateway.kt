@@ -180,6 +180,17 @@ interface MailCoreGateway {
         category: Category,
     )
 
+    suspend fun listStreamRules(accountId: String? = null): List<StreamRule>
+
+    suspend fun setStreamRule(
+        accountId: String? = null,
+        scopeKind: StreamScopeKind,
+        scopeValue: String,
+        deliveryMode: DeliveryMode,
+    ): StreamRule
+
+    suspend fun deleteStreamRule(ruleId: String): Boolean
+
     suspend fun setKeywords(
         emailIds: List<String>,
         add: List<Keyword> = emptyList(),
@@ -206,12 +217,24 @@ interface MailCoreGateway {
         remove: List<Keyword> = emptyList(),
     )
 
+    suspend fun setThreadsKeywords(
+        threads: List<ThreadKey>,
+        add: List<Keyword> = emptyList(),
+        remove: List<Keyword> = emptyList(),
+    ): List<String>
+
     suspend fun moveThread(
         mailboxId: String,
         threadId: String,
         destination: Destination,
         holdMs: Int = 0,
     ): Relocation
+
+    suspend fun moveThreads(
+        threads: List<ThreadKey>,
+        destination: Destination,
+        holdMs: Int = 0,
+    ): List<ThreadRelocation>
 
     suspend fun moveEmails(
         emailIds: List<String>,

@@ -18,7 +18,9 @@ import top.xihale.puremail.MainActivity
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.DigestItem
+import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.NewMessage
+import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.util.PickupCodeExtractor
 import top.xihale.puremail.util.ScheduleExtractor
@@ -143,6 +145,7 @@ class NotificationHelper(private val context: Context) {
         messages: List<NewMessage>,
         accounts: Map<String, Account>,
         settings: UserSettings,
+        streamRules: List<StreamRule> = emptyList(),
         currentHour: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
     ) {
         if (!settings.notificationsEnabled || !hasNotificationPermission()) {
@@ -166,7 +169,7 @@ class NotificationHelper(private val context: Context) {
         if (eligible.isEmpty()) {
             Log.i(
                 TAG,
-                "Filtered out all ${messages.size} new mail(s) by category/silence policy " +
+                "Filtered out all ${messages.size} new mail(s) by cadence/category/silence policy " +
                     "(categories=${messages.map { it.category }}, allowed=${settings.notificationCategories})",
             )
             return
@@ -207,6 +210,7 @@ class NotificationHelper(private val context: Context) {
                     messages = nonPromotedMessages,
                     account = account,
                     settings = settings,
+                    streamRules = streamRules,
                     silent = silent,
                 )
             }
@@ -553,6 +557,7 @@ class NotificationHelper(private val context: Context) {
         messages: List<NewMessage>,
         account: Account?,
         settings: UserSettings,
+        streamRules: List<StreamRule>,
         silent: Boolean,
     ) {
         val appName = appContext.getString(R.string.app_name)
@@ -608,6 +613,64 @@ class NotificationHelper(private val context: Context) {
             builder
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPublicVersion(buildPublicRedactedNotification(count = messages.size))
+        }
+
+        // Attach burst stream actions (Digest stream & Mark all read) for BurstCoalesced bursts.
+        val coalescedMessages = messages.filter { msg ->
+            NotificationPolicy.resolveDeliveryMode(msg, streamRules) == DeliveryMode.BURST_COALESCED
+        }
+        val burstMessages = if (coalescedMessages.isNotEmpty()) coalescedMessages else messages
+        val dominantStream = burstMessages
+            .mapNotNull { msg -> NotificationPolicy.streamKeyFor(msg.email)?.let { it to msg } }
+            .groupBy({ it.first }, { it.second })
+            .maxByOrNull { it.value.size }
+
+        if (settings.notificationShowQuickActions && dominantStream != null) {
+            val (streamKey, streamMsgs) = dominantStream
+            val streamAccountId = streamMsgs.firstOrNull()?.email?.accountId ?: account?.id
+            val unreadEmailIds = streamMsgs
+                .filter { !it.email.isSeen }
+                .map { it.email.id }
+                .ifEmpty { streamMsgs.map { it.email.id } }
+                .toTypedArray()
+
+            val digestIntent = Intent(appContext, NotificationActionReceiver::class.java).apply {
+                action = NotificationActionReceiver.ACTION_DIGEST_STREAM
+                putExtra(EXTRA_ACCOUNT_ID, streamAccountId)
+                putExtra(EXTRA_STREAM_KEY, streamKey)
+                putExtra(EXTRA_STREAM_EMAIL_IDS, unreadEmailIds)
+                putExtra(EXTRA_NOTIFICATION_ID, summaryId)
+            }
+            val digestPending = PendingIntent.getBroadcast(
+                appContext,
+                summaryId + 10,
+                digestIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(
+                0,
+                appContext.getString(R.string.notif_action_digest_stream),
+                digestPending,
+            )
+
+            val markStreamReadIntent = Intent(appContext, NotificationActionReceiver::class.java).apply {
+                action = NotificationActionReceiver.ACTION_MARK_STREAM_READ
+                putExtra(EXTRA_ACCOUNT_ID, streamAccountId)
+                putExtra(EXTRA_STREAM_KEY, streamKey)
+                putExtra(EXTRA_STREAM_EMAIL_IDS, unreadEmailIds)
+                putExtra(EXTRA_NOTIFICATION_ID, summaryId)
+            }
+            val markStreamReadPending = PendingIntent.getBroadcast(
+                appContext,
+                summaryId + 11,
+                markStreamReadIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(
+                0,
+                appContext.getString(R.string.notif_action_mark_stream_read),
+                markStreamReadPending,
+            )
         }
 
         val notification = builder.build()
@@ -1100,6 +1163,7 @@ class NotificationHelper(private val context: Context) {
         const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
         const val EXTRA_VERIFICATION_CODE = "extra_verification_code"
         const val EXTRA_STREAM_KEY = "extra_stream_key"
+        const val EXTRA_STREAM_EMAIL_IDS = "extra_stream_email_ids"
 
         fun notificationIdForEmail(emailId: String): Int =
             NotificationPolicy.notificationIdForEmail(emailId)

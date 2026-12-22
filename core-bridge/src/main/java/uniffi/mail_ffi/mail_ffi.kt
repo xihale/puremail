@@ -693,6 +693,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_compact_database(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_delete_stream_rule(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_discover(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_evict_bodies(
@@ -703,6 +705,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_list_mailboxes(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_list_stream_rules(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_list_threads(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_load_older(
@@ -710,6 +714,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_mail_ffi_checksum_method_mailcore_move_emails(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_move_thread(
+    ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_move_threads(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_on_background(
     ): Int
@@ -753,7 +759,11 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_set_sender_category(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_set_stream_rule(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_set_thread_keywords(
+    ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_set_threads_keywords(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_subscribe(
     ): Int
@@ -838,6 +848,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_clear_thread_reminders(`ptr`: Lo
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_compact_database(`ptr`: Long,
 ): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_delete_stream_rule(`ptr`: Long,`ruleId`: RustBuffer.ByValue,
+): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_discover(`ptr`: Long,`email`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_evict_bodies(`ptr`: Long,`maxBytes`: RustBuffer.ByValue,`maxAgeDays`: RustBuffer.ByValue,`preserveFlaggedAndUnread`: Byte,
@@ -848,6 +860,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_list_active_bursts(`ptr`: Long,`
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_list_mailboxes(`ptr`: Long,`accountId`: RustBuffer.ByValue,
 ): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_list_stream_rules(`ptr`: Long,`accountId`: RustBuffer.ByValue,
+): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_list_threads(`ptr`: Long,`scope`: RustBuffer.ByValue,`filter`: RustBuffer.ByValue,`category`: RustBuffer.ByValue,`cursor`: RustBuffer.ByValue,`limit`: Int,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_load_older(`ptr`: Long,`mailboxId`: RustBuffer.ByValue,
@@ -855,6 +869,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_load_older(`ptr`: Long,`mailboxI
 external fun uniffi_mail_ffi_fn_method_mailcore_move_emails(`ptr`: Long,`emailIds`: RustBuffer.ByValue,`fromMailboxId`: RustBuffer.ByValue,`destination`: RustBuffer.ByValue,`holdMs`: Int,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_move_thread(`ptr`: Long,`mailboxId`: RustBuffer.ByValue,`threadId`: RustBuffer.ByValue,`destination`: RustBuffer.ByValue,`holdMs`: Int,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_move_threads(`ptr`: Long,`threads`: RustBuffer.ByValue,`destination`: RustBuffer.ByValue,`holdMs`: Int,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_on_background(`ptr`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
@@ -898,7 +914,11 @@ external fun uniffi_mail_ffi_fn_method_mailcore_set_reminder(`ptr`: Long,`emailI
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_set_sender_category(`ptr`: Long,`sender`: RustBuffer.ByValue,`category`: RustBuffer.ByValue,
 ): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_set_stream_rule(`ptr`: Long,`accountId`: RustBuffer.ByValue,`scopeKind`: RustBuffer.ByValue,`scopeValue`: RustBuffer.ByValue,`deliveryMode`: RustBuffer.ByValue,
+): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_set_thread_keywords(`ptr`: Long,`mailboxId`: RustBuffer.ByValue,`threadId`: RustBuffer.ByValue,`add`: RustBuffer.ByValue,`remove`: RustBuffer.ByValue,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_set_threads_keywords(`ptr`: Long,`threads`: RustBuffer.ByValue,`add`: RustBuffer.ByValue,`remove`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_subscribe(`ptr`: Long,`listener`: Long,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
@@ -1087,6 +1107,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_compact_database() != 39464) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_delete_stream_rule() != 3913) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_discover() != 13186) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1102,6 +1125,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_mailboxes() != 29520) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_stream_rules() != 6264) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_threads() != 41028) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1112,6 +1138,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_move_thread() != 39353) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_move_threads() != 2045) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_on_background() != 34153) {
@@ -1177,7 +1206,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_set_sender_category() != 27915) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_set_stream_rule() != 36866) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_set_thread_keywords() != 51422) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_set_threads_keywords() != 9906) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_subscribe() != 63803) {
@@ -2073,6 +2108,8 @@ public interface MailCoreInterface {
     
     suspend fun `compactDatabase`(): kotlin.ULong
     
+    suspend fun `deleteStreamRule`(`ruleId`: kotlin.String): kotlin.Boolean
+    
     suspend fun `discover`(`email`: kotlin.String): ServerConfig
     
     suspend fun `evictBodies`(`maxBytes`: kotlin.ULong?, `maxAgeDays`: kotlin.UInt?, `preserveFlaggedAndUnread`: kotlin.Boolean): kotlin.ULong
@@ -2083,6 +2120,8 @@ public interface MailCoreInterface {
     
     suspend fun `listMailboxes`(`accountId`: kotlin.String?): List<Mailbox>
     
+    suspend fun `listStreamRules`(`accountId`: kotlin.String?): List<StreamRule>
+    
     suspend fun `listThreads`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `cursor`: kotlin.String?, `limit`: kotlin.UInt): ThreadPage
     
     suspend fun `loadOlder`(`mailboxId`: kotlin.String)
@@ -2090,6 +2129,8 @@ public interface MailCoreInterface {
     suspend fun `moveEmails`(`emailIds`: List<kotlin.String>, `fromMailboxId`: kotlin.String, `destination`: Destination, `holdMs`: kotlin.UInt): Relocation
     
     suspend fun `moveThread`(`mailboxId`: kotlin.String, `threadId`: kotlin.String, `destination`: Destination, `holdMs`: kotlin.UInt): Relocation
+    
+    suspend fun `moveThreads`(`threads`: List<ThreadKey>, `destination`: Destination, `holdMs`: kotlin.UInt): List<ThreadRelocation>
     
     fun `onBackground`()
     
@@ -2133,7 +2174,11 @@ public interface MailCoreInterface {
     
     suspend fun `setSenderCategory`(`sender`: kotlin.String, `category`: Category)
     
+    suspend fun `setStreamRule`(`accountId`: kotlin.String?, `scopeKind`: StreamScopeKind, `scopeValue`: kotlin.String, `deliveryMode`: DeliveryMode): StreamRule
+    
     suspend fun `setThreadKeywords`(`mailboxId`: kotlin.String, `threadId`: kotlin.String, `add`: List<Keyword>, `remove`: List<Keyword>)
+    
+    suspend fun `setThreadsKeywords`(`threads`: List<ThreadKey>, `add`: List<Keyword>, `remove`: List<Keyword>): List<kotlin.String>
     
     fun `subscribe`(`listener`: EventListener)
     
@@ -2499,6 +2544,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `deleteStreamRule`(`ruleId`: kotlin.String) : kotlin.Boolean {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_delete_stream_rule(
+                uniffiHandle,
+                FfiConverterString.lower(`ruleId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_i8(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_i8(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_i8(future) },
+        // lift function
+        { FfiConverterBoolean.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `discover`(`email`: kotlin.String) : ServerConfig {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
@@ -2604,6 +2670,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `listStreamRules`(`accountId`: kotlin.String?) : List<StreamRule> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_list_stream_rules(
+                uniffiHandle,
+                FfiConverterOptionalString.lower(`accountId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeStreamRule.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `listThreads`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `cursor`: kotlin.String?, `limit`: kotlin.UInt) : ThreadPage {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
@@ -2681,6 +2768,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
         { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterTypeRelocation.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `moveThreads`(`threads`: List<ThreadKey>, `destination`: Destination, `holdMs`: kotlin.UInt) : List<ThreadRelocation> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_move_threads(
+                uniffiHandle,
+                FfiConverterSequenceTypeThreadKey.lower(`threads`),FfiConverterTypeDestination.lower(`destination`),FfiConverterUInt.lower(`holdMs`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeThreadRelocation.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
     )
@@ -3113,6 +3221,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `setStreamRule`(`accountId`: kotlin.String?, `scopeKind`: StreamScopeKind, `scopeValue`: kotlin.String, `deliveryMode`: DeliveryMode) : StreamRule {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_set_stream_rule(
+                uniffiHandle,
+                FfiConverterOptionalString.lower(`accountId`),FfiConverterTypeStreamScopeKind.lower(`scopeKind`),FfiConverterString.lower(`scopeValue`),FfiConverterTypeDeliveryMode.lower(`deliveryMode`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeStreamRule.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `setThreadKeywords`(`mailboxId`: kotlin.String, `threadId`: kotlin.String, `add`: List<Keyword>, `remove`: List<Keyword>) {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
@@ -3127,6 +3256,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
         // lift function
         { Unit },
         
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `setThreadsKeywords`(`threads`: List<ThreadKey>, `add`: List<Keyword>, `remove`: List<Keyword>) : List<kotlin.String> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_set_threads_keywords(
+                uniffiHandle,
+                FfiConverterSequenceTypeThreadKey.lower(`threads`),FfiConverterSequenceTypeKeyword.lower(`add`),FfiConverterSequenceTypeKeyword.lower(`remove`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceString.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
     )
@@ -4438,6 +4588,64 @@ public object FfiConverterTypeSignInRequest: FfiConverterRustBuffer<SignInReques
 
 
 
+data class StreamRule (
+    var `id`: kotlin.String
+    , 
+    var `accountId`: kotlin.String?
+    , 
+    var `scopeKind`: StreamScopeKind
+    , 
+    var `scopeValue`: kotlin.String
+    , 
+    var `deliveryMode`: DeliveryMode
+    , 
+    var `updatedAt`: kotlin.Double
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeStreamRule: FfiConverterRustBuffer<StreamRule> {
+    override fun read(buf: ByteBuffer): StreamRule {
+        return StreamRule(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterTypeStreamScopeKind.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeDeliveryMode.read(buf),
+            FfiConverterDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: StreamRule) = (
+            FfiConverterString.allocationSize(value.`id`) +
+            FfiConverterOptionalString.allocationSize(value.`accountId`) +
+            FfiConverterTypeStreamScopeKind.allocationSize(value.`scopeKind`) +
+            FfiConverterString.allocationSize(value.`scopeValue`) +
+            FfiConverterTypeDeliveryMode.allocationSize(value.`deliveryMode`) +
+            FfiConverterDouble.allocationSize(value.`updatedAt`)
+    )
+
+    override fun write(value: StreamRule, buf: ByteBuffer) {
+            FfiConverterString.write(value.`id`, buf)
+            FfiConverterOptionalString.write(value.`accountId`, buf)
+            FfiConverterTypeStreamScopeKind.write(value.`scopeKind`, buf)
+            FfiConverterString.write(value.`scopeValue`, buf)
+            FfiConverterTypeDeliveryMode.write(value.`deliveryMode`, buf)
+            FfiConverterDouble.write(value.`updatedAt`, buf)
+    }
+}
+
+
+
 data class ThreadAttachmentPreview (
     var `emailId`: kotlin.String
     , 
@@ -4559,6 +4767,44 @@ public object FfiConverterTypeThreadFilter: FfiConverterRustBuffer<ThreadFilter>
 
 
 
+data class ThreadKey (
+    var `mailboxId`: kotlin.String
+    , 
+    var `threadId`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeThreadKey: FfiConverterRustBuffer<ThreadKey> {
+    override fun read(buf: ByteBuffer): ThreadKey {
+        return ThreadKey(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ThreadKey) = (
+            FfiConverterString.allocationSize(value.`mailboxId`) +
+            FfiConverterString.allocationSize(value.`threadId`)
+    )
+
+    override fun write(value: ThreadKey, buf: ByteBuffer) {
+            FfiConverterString.write(value.`mailboxId`, buf)
+            FfiConverterString.write(value.`threadId`, buf)
+    }
+}
+
+
+
 data class ThreadPage (
     var `threads`: List<ThreadSummary>
     , 
@@ -4592,6 +4838,49 @@ public object FfiConverterTypeThreadPage: FfiConverterRustBuffer<ThreadPage> {
     override fun write(value: ThreadPage, buf: ByteBuffer) {
             FfiConverterSequenceTypeThreadSummary.write(value.`threads`, buf)
             FfiConverterOptionalString.write(value.`nextCursor`, buf)
+    }
+}
+
+
+
+data class ThreadRelocation (
+    var `mailboxId`: kotlin.String
+    , 
+    var `emailIds`: List<kotlin.String>
+    , 
+    var `targetMailboxId`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeThreadRelocation: FfiConverterRustBuffer<ThreadRelocation> {
+    override fun read(buf: ByteBuffer): ThreadRelocation {
+        return ThreadRelocation(
+            FfiConverterString.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ThreadRelocation) = (
+            FfiConverterString.allocationSize(value.`mailboxId`) +
+            FfiConverterSequenceString.allocationSize(value.`emailIds`) +
+            FfiConverterOptionalString.allocationSize(value.`targetMailboxId`)
+    )
+
+    override fun write(value: ThreadRelocation, buf: ByteBuffer) {
+            FfiConverterString.write(value.`mailboxId`, buf)
+            FfiConverterSequenceString.write(value.`emailIds`, buf)
+            FfiConverterOptionalString.write(value.`targetMailboxId`, buf)
     }
 }
 
@@ -5238,6 +5527,42 @@ public object FfiConverterTypeCoreEvent : FfiConverterRustBuffer<CoreEvent>{
 
 
 
+
+enum class DeliveryMode {
+    
+    INSTANT,
+    BURST_COALESCED,
+    SCHEDULED_DIGEST,
+    SILENT_IN_INBOX;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeDeliveryMode: FfiConverterRustBuffer<DeliveryMode> {
+    override fun read(buf: ByteBuffer) = try {
+        DeliveryMode.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: DeliveryMode) = 4UL
+
+    override fun write(value: DeliveryMode, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
 sealed class Destination {
     
     data class Mailbox(
@@ -5454,6 +5779,42 @@ public object FfiConverterTypeSecurity: FfiConverterRustBuffer<Security> {
     override fun allocationSize(value: Security) = 4UL
 
     override fun write(value: Security, buf: ByteBuffer) {
+        buf.putInt(value.ordinal + 1)
+    }
+}
+
+
+
+
+
+
+enum class StreamScopeKind {
+    
+    STREAM,
+    SENDER,
+    DOMAIN,
+    CATEGORY;
+
+    
+
+
+    companion object
+}
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeStreamScopeKind: FfiConverterRustBuffer<StreamScopeKind> {
+    override fun read(buf: ByteBuffer) = try {
+        StreamScopeKind.values()[buf.getInt() - 1]
+    } catch (e: IndexOutOfBoundsException) {
+        throw RuntimeException("invalid enum value, something is very wrong!!", e)
+    }
+
+    override fun allocationSize(value: StreamScopeKind) = 4UL
+
+    override fun write(value: StreamScopeKind, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }
@@ -6330,6 +6691,34 @@ public object FfiConverterSequenceTypeSearchHit: FfiConverterRustBuffer<List<Sea
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeStreamRule: FfiConverterRustBuffer<List<StreamRule>> {
+    override fun read(buf: ByteBuffer): List<StreamRule> {
+        val len = buf.getInt()
+        return List<StreamRule>(len) {
+            FfiConverterTypeStreamRule.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<StreamRule>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeStreamRule.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<StreamRule>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeStreamRule.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeThreadAttachmentPreview: FfiConverterRustBuffer<List<ThreadAttachmentPreview>> {
     override fun read(buf: ByteBuffer): List<ThreadAttachmentPreview> {
         val len = buf.getInt()
@@ -6348,6 +6737,62 @@ public object FfiConverterSequenceTypeThreadAttachmentPreview: FfiConverterRustB
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeThreadAttachmentPreview.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeThreadKey: FfiConverterRustBuffer<List<ThreadKey>> {
+    override fun read(buf: ByteBuffer): List<ThreadKey> {
+        val len = buf.getInt()
+        return List<ThreadKey>(len) {
+            FfiConverterTypeThreadKey.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ThreadKey>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeThreadKey.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ThreadKey>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeThreadKey.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeThreadRelocation: FfiConverterRustBuffer<List<ThreadRelocation>> {
+    override fun read(buf: ByteBuffer): List<ThreadRelocation> {
+        val len = buf.getInt()
+        return List<ThreadRelocation>(len) {
+            FfiConverterTypeThreadRelocation.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ThreadRelocation>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeThreadRelocation.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ThreadRelocation>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeThreadRelocation.write(it, buf)
         }
     }
 }

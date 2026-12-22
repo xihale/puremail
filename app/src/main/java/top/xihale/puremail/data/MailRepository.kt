@@ -11,6 +11,7 @@ import top.xihale.puremail.core.Category
 import top.xihale.puremail.data.cache.MemoryMailCache
 import top.xihale.puremail.data.cache.ThreadPageCacheKey
 import top.xihale.puremail.core.CoreEvent
+import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailSummary
@@ -26,8 +27,11 @@ import top.xihale.puremail.core.SearchHit
 import top.xihale.puremail.core.ServerConfig
 import top.xihale.puremail.core.ServerEndpoint
 import top.xihale.puremail.core.SignInRequest
+import top.xihale.puremail.core.StreamRule
+import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.core.ThreadFilter
+import top.xihale.puremail.core.ThreadKey
 import top.xihale.puremail.core.ThreadPage
 import top.xihale.puremail.core.ThreadReminder
 import top.xihale.puremail.core.ThreadScope
@@ -624,12 +628,10 @@ class MailRepository(
         holdMs: Int = UndoManager.DEFAULT_HOLD_MS.toInt(),
     ): List<Relocation> = withContext(ioDispatcher) {
         if (threads.isEmpty()) return@withContext emptyList()
-        val moves = threads.map { thread ->
-            val relocation = gateway.moveThread(thread.mailboxId, thread.threadId, destination, holdMs)
-            thread.mailboxId to relocation
-        }
-        notifyEmailsHandled(moves.flatMap { (_, rel) -> rel.emailIds }.distinct())
-        val reversible = moves.filter { (_, rel) ->
+        val keys = threads.map { ThreadKey(mailboxId = it.mailboxId, threadId = it.threadId) }
+        val relocations = gateway.moveThreads(keys, destination, holdMs)
+        notifyEmailsHandled(relocations.flatMap { it.emailIds }.distinct())
+        val reversible = relocations.filter { rel ->
             rel.targetMailboxId != null && rel.emailIds.isNotEmpty()
         }
         if (reversible.isNotEmpty()) {
@@ -638,19 +640,19 @@ class MailRepository(
                 holdMs = holdMs.toLong(),
             ) {
                 withContext(ioDispatcher) {
-                    reversible.asReversed().forEach { (sourceMailboxId, rel) ->
+                    reversible.asReversed().forEach { rel ->
                         val targetId = rel.targetMailboxId ?: return@forEach
                         gateway.moveEmails(
                             emailIds = rel.emailIds,
                             fromMailboxId = targetId,
-                            destination = Destination.Mailbox(sourceMailboxId),
+                            destination = Destination.Mailbox(rel.mailboxId),
                             holdMs = 0,
                         )
                     }
                 }
             }
         }
-        moves.map { it.second }
+        relocations.map { Relocation(emailIds = it.emailIds, targetMailboxId = it.targetMailboxId) }
     }
 
     suspend fun moveEmailsWithUndo(
@@ -707,6 +709,33 @@ class MailRepository(
         }
     }
 
+    suspend fun setThreadsKeywordsWithUndo(
+        threads: List<ThreadSummary>,
+        add: List<Keyword> = emptyList(),
+        remove: List<Keyword> = emptyList(),
+        undoMessage: String = if (Keyword.SEEN in add) "Marked as read" else "Marked as unread",
+        holdMs: Long = UndoManager.DEFAULT_HOLD_MS,
+    ): List<String> = withContext(ioDispatcher) {
+        if (threads.isEmpty()) return@withContext emptyList()
+        val keys = threads.map { ThreadKey(mailboxId = it.mailboxId, threadId = it.threadId) }
+        val changedEmailIds = gateway.setThreadsKeywords(keys, add, remove)
+        if (changedEmailIds.isNotEmpty()) {
+            undoManager.enqueue(
+                message = undoMessage,
+                holdMs = holdMs,
+            ) {
+                withContext(ioDispatcher) {
+                    gateway.setKeywords(
+                        emailIds = changedEmailIds,
+                        add = remove,
+                        remove = add,
+                    )
+                }
+            }
+        }
+        changedEmailIds
+    }
+
     suspend fun markThreadUnreadWithUndo(
         mailboxId: String,
         threadId: String,
@@ -722,6 +751,41 @@ class MailRepository(
 
     suspend fun setSenderCategory(sender: String, category: Category) =
         withContext(ioDispatcher) { gateway.setSenderCategory(sender, category) }
+
+    // --- Stream Delivery Cadence Rules ---
+
+    private val _streamRules = MutableStateFlow<List<StreamRule>>(emptyList())
+    val streamRules: StateFlow<List<StreamRule>> = _streamRules.asStateFlow()
+
+    suspend fun listStreamRules(accountId: String? = null): List<StreamRule> =
+        withContext(ioDispatcher) {
+            val rules = gateway.listStreamRules(accountId)
+            if (accountId == null) {
+                _streamRules.value = rules
+            }
+            rules
+        }
+
+    suspend fun refreshStreamRules(): List<StreamRule> = listStreamRules(accountId = null)
+
+    suspend fun setStreamRule(
+        accountId: String? = null,
+        scopeKind: StreamScopeKind,
+        scopeValue: String,
+        deliveryMode: DeliveryMode,
+    ): StreamRule = withContext(ioDispatcher) {
+        val rule = gateway.setStreamRule(accountId, scopeKind, scopeValue, deliveryMode)
+        _streamRules.value = gateway.listStreamRules(accountId = null)
+        rule
+    }
+
+    suspend fun deleteStreamRule(ruleId: String): Boolean = withContext(ioDispatcher) {
+        val deleted = gateway.deleteStreamRule(ruleId)
+        if (deleted) {
+            _streamRules.value = gateway.listStreamRules(accountId = null)
+        }
+        deleted
+    }
 
     // --- Reminders ---
 

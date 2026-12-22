@@ -303,6 +303,40 @@ data class Relocation(
     val targetMailboxId: String? = null,
 )
 
+enum class StreamScopeKind {
+    STREAM,
+    SENDER,
+    DOMAIN,
+    CATEGORY,
+}
+
+enum class DeliveryMode {
+    INSTANT,
+    BURST_COALESCED,
+    SCHEDULED_DIGEST,
+    SILENT_IN_INBOX,
+}
+
+data class StreamRule(
+    val id: String,
+    val accountId: String? = null,
+    val scopeKind: StreamScopeKind,
+    val scopeValue: String,
+    val deliveryMode: DeliveryMode,
+    val updatedAt: Double,
+)
+
+data class ThreadKey(
+    val mailboxId: String,
+    val threadId: String,
+)
+
+data class ThreadRelocation(
+    val mailboxId: String,
+    val emailIds: List<String>,
+    val targetMailboxId: String? = null,
+)
+
 sealed class ThreadScope {
     data object Unified : ThreadScope()
     data class Mailbox(val mailboxId: String) : ThreadScope()

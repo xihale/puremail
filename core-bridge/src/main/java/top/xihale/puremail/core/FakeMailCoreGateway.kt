@@ -23,6 +23,7 @@ class FakeMailCoreGateway(
     private val emailMailbox = mutableMapOf<String, String>()
     private val bodies = mutableMapOf<String, RenderedBody>()
     private val senderCategories = mutableMapOf<String, Category>()
+    private val streamRules = mutableListOf<StreamRule>()
     private val reminders = mutableMapOf<String, Double>()
     private val remindedEmailIds = mutableSetOf<String>()
     private val pendingNewMail = mutableMapOf<String, MutableList<NewMessage>>()
@@ -759,6 +760,99 @@ class FakeMailCoreGateway(
         setKeywords(ids, add, remove)
     }
 
+    override suspend fun listStreamRules(accountId: String?): List<StreamRule> =
+        streamRules
+            .filter { rule -> accountId == null || rule.accountId == null || rule.accountId == accountId }
+            .sortedWith(compareByDescending<StreamRule> { it.updatedAt }.thenByDescending { it.id })
+
+    override suspend fun setStreamRule(
+        accountId: String?,
+        scopeKind: StreamScopeKind,
+        scopeValue: String,
+        deliveryMode: DeliveryMode,
+    ): StreamRule {
+        val normalized = scopeValue.trim().lowercase()
+        if (normalized.isEmpty()) {
+            throw MailCoreException.InvalidInput("scopeValue must not be empty")
+        }
+        val normalizedAccountId = accountId?.trim()?.takeIf { it.isNotEmpty() }
+        val now = System.currentTimeMillis().toDouble()
+        val existingIdx = streamRules.indexOfFirst {
+            it.accountId == normalizedAccountId &&
+                it.scopeKind == scopeKind &&
+                it.scopeValue == normalized
+        }
+        return if (existingIdx >= 0) {
+            val updated = streamRules[existingIdx].copy(
+                deliveryMode = deliveryMode,
+                updatedAt = now,
+            )
+            streamRules[existingIdx] = updated
+            updated
+        } else {
+            val created = StreamRule(
+                id = idCounter.incrementAndGet().toString(),
+                accountId = normalizedAccountId,
+                scopeKind = scopeKind,
+                scopeValue = normalized,
+                deliveryMode = deliveryMode,
+                updatedAt = now,
+            )
+            streamRules += created
+            created
+        }
+    }
+
+    override suspend fun deleteStreamRule(ruleId: String): Boolean =
+        streamRules.removeAll { it.id == ruleId }
+
+    override suspend fun setThreadsKeywords(
+        threads: List<ThreadKey>,
+        add: List<Keyword>,
+        remove: List<Keyword>,
+    ): List<String> {
+        if (threads.isEmpty()) return emptyList()
+        val seenIds = linkedSetOf<String>()
+        threads.forEach { key ->
+            emails.values
+                .filter { it.threadId == key.threadId && emailMailbox[it.id] == key.mailboxId }
+                .forEach { seenIds += it.id }
+        }
+        if (seenIds.isEmpty()) return emptyList()
+        val changedIds = mutableListOf<String>()
+        val affectedMailboxes = mutableSetOf<String>()
+        seenIds.forEach { id ->
+            val current = emails[id] ?: return@forEach
+            val updated = current.copy(
+                isSeen = when {
+                    Keyword.SEEN in add -> true
+                    Keyword.SEEN in remove -> false
+                    else -> current.isSeen
+                },
+                isFlagged = when {
+                    Keyword.FLAGGED in add -> true
+                    Keyword.FLAGGED in remove -> false
+                    else -> current.isFlagged
+                },
+                isAnswered = when {
+                    Keyword.ANSWERED in add -> true
+                    Keyword.ANSWERED in remove -> false
+                    else -> current.isAnswered
+                },
+            )
+            if (updated != current) {
+                emails[id] = updated
+                changedIds += id
+                emailMailbox[id]?.let { affectedMailboxes += it }
+            }
+        }
+        if (changedIds.isNotEmpty()) {
+            recomputeMailboxCounts()
+            _events.tryEmit(CoreEvent.MailboxesChanged(affectedMailboxes.toList()))
+        }
+        return changedIds
+    }
+
     override suspend fun moveThread(
         mailboxId: String,
         threadId: String,
@@ -767,6 +861,34 @@ class FakeMailCoreGateway(
     ): Relocation {
         val ids = emails.values.filter { it.threadId == threadId && emailMailbox[it.id] == mailboxId }.map { it.id }
         return moveEmails(ids, mailboxId, destination, holdMs)
+    }
+
+    override suspend fun moveThreads(
+        threads: List<ThreadKey>,
+        destination: Destination,
+        holdMs: Int,
+    ): List<ThreadRelocation> {
+        if (threads.isEmpty()) return emptyList()
+        val byMailbox = linkedMapOf<String, MutableList<ThreadKey>>()
+        threads.forEach { key ->
+            byMailbox.getOrPut(key.mailboxId) { mutableListOf() }.add(key)
+        }
+        val results = mutableListOf<ThreadRelocation>()
+        byMailbox.forEach { (mailboxId, keys) ->
+            val threadIdSet = keys.map { it.threadId }.toSet()
+            val ids = emails.values
+                .filter { it.threadId in threadIdSet && emailMailbox[it.id] == mailboxId }
+                .map { it.id }
+            if (ids.isNotEmpty()) {
+                val rel = moveEmails(ids, mailboxId, destination, holdMs)
+                results += ThreadRelocation(
+                    mailboxId = mailboxId,
+                    emailIds = rel.emailIds,
+                    targetMailboxId = rel.targetMailboxId,
+                )
+            }
+        }
+        return results
     }
 
     override suspend fun moveEmails(

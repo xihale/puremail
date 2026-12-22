@@ -12,9 +12,10 @@ use std::time::Duration;
 use mail_mime::{AttachmentContent, OutgoingMessage};
 use mail_model::{
     Account, AccountConfig, Address, Authentication, BurstStreamSummary, Category, CoreEvent,
-    Credential, DigestItem, Draft, EmailSummary, Error, Keyword, MAX_ATTACHMENTS_BYTES, Mailbox,
-    MailboxRole, NewMessage, OutgoingAttachment, RenderedBody, Result, SearchHit, ServerConfig,
-    StreamDeliveryMode, StreamNotificationState, ThreadFilter, ThreadPage, ThreadScope,
+    Credential, DeliveryMode, DigestItem, Draft, EmailSummary, Error, Keyword,
+    MAX_ATTACHMENTS_BYTES, Mailbox, MailboxRole, NewMessage, OutgoingAttachment, RenderedBody,
+    Result, SearchHit, ServerConfig, StreamDeliveryMode, StreamNotificationState, StreamRule,
+    StreamScopeKind, ThreadFilter, ThreadKey, ThreadPage, ThreadRelocation, ThreadScope,
     UnsubscribeOutcome, now_millis,
 };
 use mail_store::Store;
@@ -986,6 +987,30 @@ impl Engine {
         self.store.pending_reminders()
     }
 
+    pub fn list_stream_rules(&self, account_id: Option<&str>) -> Result<Vec<StreamRule>> {
+        self.store.list_stream_rules(account_id)
+    }
+
+    pub fn set_stream_rule(
+        &self,
+        account_id: Option<&str>,
+        scope_kind: StreamScopeKind,
+        scope_value: &str,
+        delivery_mode: DeliveryMode,
+    ) -> Result<StreamRule> {
+        self.store.set_stream_rule(
+            account_id,
+            scope_kind,
+            scope_value,
+            delivery_mode,
+            now_millis(),
+        )
+    }
+
+    pub fn delete_stream_rule(&self, rule_id: i64) -> Result<bool> {
+        self.store.delete_stream_rule(rule_id)
+    }
+
     pub fn set_thread_keywords(
         &self,
         mailbox_id: i64,
@@ -998,6 +1023,51 @@ impl Engine {
             add,
             remove,
         )
+    }
+
+    pub fn set_threads_keywords(
+        &self,
+        threads: &[ThreadKey],
+        add: &[Keyword],
+        remove: &[Keyword],
+    ) -> Result<Vec<i64>> {
+        if threads.is_empty() {
+            return Ok(Vec::new());
+        }
+        let pairs: Vec<(i64, i64)> = threads
+            .iter()
+            .map(|key| (key.mailbox_id, key.thread_id))
+            .collect();
+        let email_ids = self.store.threads_email_ids(&pairs)?;
+        if email_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut by_account: HashMap<String, Vec<i64>> = HashMap::new();
+        for email_id in email_ids {
+            by_account
+                .entry(self.store.account_of_email(email_id)?)
+                .or_default()
+                .push(email_id);
+        }
+        let mut all_changed = Vec::new();
+        for (account_id, ids) in by_account {
+            let (changed_mailboxes, changed_email_ids) =
+                self.store.set_keywords_returning_changed(&ids, add, remove)?;
+            if changed_email_ids.is_empty() {
+                continue;
+            }
+            self.events.mailboxes_changed(changed_mailboxes);
+            operations::enqueue_keywords(
+                &self.store,
+                &account_id,
+                changed_email_ids.clone(),
+                add.to_vec(),
+                remove.to_vec(),
+            )?;
+            self.dispatch(&account_id, Command::DrainOperations);
+            all_changed.extend(changed_email_ids);
+        }
+        Ok(all_changed)
     }
 
     pub fn move_thread(
@@ -1013,6 +1083,41 @@ impl Engine {
             destination,
             hold,
         )
+    }
+
+    pub fn move_threads(
+        &self,
+        threads: &[ThreadKey],
+        destination: Destination,
+        hold: Duration,
+    ) -> Result<Vec<ThreadRelocation>> {
+        if threads.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut mailbox_order: Vec<i64> = Vec::new();
+        let mut by_mailbox: HashMap<i64, Vec<(i64, i64)>> = HashMap::new();
+        for key in threads {
+            let entry = by_mailbox.entry(key.mailbox_id).or_insert_with(|| {
+                mailbox_order.push(key.mailbox_id);
+                Vec::new()
+            });
+            entry.push((key.mailbox_id, key.thread_id));
+        }
+        let mut relocations = Vec::with_capacity(mailbox_order.len());
+        for mailbox_id in mailbox_order {
+            let pairs = &by_mailbox[&mailbox_id];
+            let email_ids = self.store.threads_email_ids(pairs)?;
+            if email_ids.is_empty() {
+                continue;
+            }
+            let relocation = self.move_emails(&email_ids, mailbox_id, destination, hold)?;
+            relocations.push(ThreadRelocation {
+                mailbox_id,
+                email_ids: relocation.email_ids,
+                target_mailbox_id: relocation.target_mailbox_id,
+            });
+        }
+        Ok(relocations)
     }
 
     pub fn move_emails(

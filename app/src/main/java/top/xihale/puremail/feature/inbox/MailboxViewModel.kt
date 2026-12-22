@@ -907,20 +907,27 @@ class MailboxViewModel(
         }
     }
 
-    fun batchMarkRead(markRead: Boolean) {
+    fun batchMarkRead(
+        markRead: Boolean,
+        undoMessage: ((Int) -> String)? = null,
+    ) {
         val selected = selectedThreads()
         if (selected.isEmpty()) return
+        val resolvedUndoMessage = undoMessage?.invoke(selected.size) ?: when {
+            markRead && selected.size == 1 -> "Marked as read"
+            markRead -> "${selected.size} marked as read"
+            selected.size == 1 -> "Marked as unread"
+            else -> "${selected.size} marked as unread"
+        }
         clearSelection()
         viewModelScope.launch {
             runSuspendCatching {
-                selected.forEach { thread ->
-                    mailRepository.setThreadKeywords(
-                        mailboxId = thread.mailboxId,
-                        threadId = thread.threadId,
-                        add = if (markRead) listOf(Keyword.SEEN) else emptyList(),
-                        remove = if (markRead) emptyList() else listOf(Keyword.SEEN),
-                    )
-                }
+                mailRepository.setThreadsKeywordsWithUndo(
+                    threads = selected,
+                    add = if (markRead) listOf(Keyword.SEEN) else emptyList(),
+                    remove = if (markRead) emptyList() else listOf(Keyword.SEEN),
+                    undoMessage = resolvedUndoMessage,
+                )
             }.onSuccess { requestSoftReload() }
                 .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
         }
@@ -933,14 +940,12 @@ class MailboxViewModel(
         clearSelection()
         viewModelScope.launch {
             runSuspendCatching {
-                selected.forEach { thread ->
-                    mailRepository.setThreadKeywords(
-                        mailboxId = thread.mailboxId,
-                        threadId = thread.threadId,
-                        add = if (shouldFlag) listOf(Keyword.FLAGGED) else emptyList(),
-                        remove = if (shouldFlag) emptyList() else listOf(Keyword.FLAGGED),
-                    )
-                }
+                mailRepository.setThreadsKeywordsWithUndo(
+                    threads = selected,
+                    add = if (shouldFlag) listOf(Keyword.FLAGGED) else emptyList(),
+                    remove = if (shouldFlag) emptyList() else listOf(Keyword.FLAGGED),
+                    undoMessage = if (shouldFlag) "Flagged ${selected.size}" else "Unflagged ${selected.size}",
+                )
             }.onSuccess { requestSoftReload() }
                 .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
         }

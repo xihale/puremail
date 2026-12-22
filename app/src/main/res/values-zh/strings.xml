@@ -911,4 +911,40 @@
     <string name="storage_toast_cleared_temp">已清理 WebView 与临时文件</string>
     <string name="storage_toast_compacted_db">数据库整理完成</string>
     <string name="storage_toast_action_failed">缓存操作失败</string>
+
+    <!-- 送达频率与消息流规则 -->
+    <string name="notif_action_digest_stream">归入摘要</string>
+    <string name="notif_action_mark_stream_read">全部标为已读</string>
+    <string name="inbox_undo_marked_read">已标为已读</string>
+    <string name="inbox_undo_marked_read_count">已将 %1$d 封标为已读</string>
+    <string name="inbox_undo_marked_unread">已标为未读</string>
+    <string name="inbox_undo_marked_unread_count">已将 %1$d 封标为未读</string>
+    <string name="thread_menu_delivery_cadence">送达频率</string>
+    <string name="cadence_sheet_title">送达频率</string>
+    <string name="cadence_scope_stream">此消息流</string>
+    <string name="cadence_scope_sender">发件人</string>
+    <string name="cadence_scope_category">分类</string>
+    <string name="cadence_scope_domain">域名</string>
+    <string name="cadence_mode_instant_title">即时提醒</string>
+    <string name="cadence_mode_instant_desc">邮件到达时立即发出通知</string>
+    <string name="cadence_mode_burst_title">突发合并</string>
+    <string name="cadence_mode_burst_desc">合并来自同一消息流的密集提醒</string>
+    <string name="cadence_mode_default_badge">默认</string>
+    <string name="cadence_mode_digest_title">定时摘要</string>
+    <string name="cadence_mode_digest_desc">静默归入定时摘要统一查看</string>
+    <string name="cadence_mode_silent_title">静默收件</string>
+    <string name="cadence_mode_silent_desc">直接送达收件箱，不发出提醒</string>
+    <string name="cadence_action_save">保存规则</string>
+    <string name="cadence_action_reset">恢复默认</string>
+    <string name="thread_cadence_saved">送达频率已保存</string>
+    <string name="thread_cadence_reset">已恢复默认送达频率</string>
+    <string name="thread_error_update_cadence">更新送达频率失败</string>
+    <string name="settings_notifications_section_cadence_rules">送达频率规则</string>
+    <string name="settings_notifications_cadence_empty_title">暂无自定义送达规则</string>
+    <string name="settings_notifications_cadence_empty_subtitle">所有消息流默认使用突发合并。可在任意会话菜单或发件人详情中调整。</string>
+    <string name="settings_notifications_cadence_all_accounts">所有账号</string>
+    <string name="settings_notifications_cadence_reset">重置规则</string>
+    <string name="settings_notifications_cadence_edit_title">编辑送达频率</string>
+    <string name="settings_notifications_cadence_updated">送达频率规则已更新</string>
+    <string name="settings_notifications_cadence_deleted">规则已恢复默认</string>
 </resources>
