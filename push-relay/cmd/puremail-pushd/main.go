@@ -55,16 +55,16 @@ const (
 	maxAccountsPerUser           = 20
 	defaultWakeupDebounce        = 2 * time.Second
 	maxWakeupFanout              = 8
-	maxAccountIDLen       = 128
-	maxAccountEmailLen    = 320
-	maxAccountHostLen     = 255
-	maxAccountUserLen     = 320
-	maxRateLimitEntries   = 4096
-	rateLimitStaleTTL     = 5 * time.Minute
-	defaultIPRatePerSec   = 10.0
-	defaultIPBurst        = 60.0
-	defaultUserRatePerSec = 10.0
-	defaultUserBurst      = 40.0
+	maxAccountIDLen              = 128
+	maxAccountEmailLen           = 320
+	maxAccountHostLen            = 255
+	maxAccountUserLen            = 320
+	maxRateLimitEntries          = 4096
+	rateLimitStaleTTL            = 5 * time.Minute
+	defaultIPRatePerSec          = 10.0
+	defaultIPBurst               = 60.0
+	defaultUserRatePerSec        = 10.0
+	defaultUserBurst             = 40.0
 )
 
 type tokenBucket struct {

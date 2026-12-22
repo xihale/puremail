@@ -1114,10 +1114,7 @@ impl Engine {
         let guard = match flight {
             BodyFlight::Joined(mut rx) => {
                 let _ = rx.wait_for(Option::is_some).await;
-                return rx
-                    .borrow()
-                    .clone()
-                    .unwrap_or_else(|| Err(Error::Cancelled));
+                return rx.borrow().clone().unwrap_or(Err(Error::Cancelled));
             }
             BodyFlight::Leader(guard) => guard,
         };
@@ -1483,8 +1480,8 @@ impl Engine {
             let mut mailboxes: HashMap<i64, Mailbox> = HashMap::new();
             let mut resolved_targets: HashMap<(i64, Destination), Option<i64>> = HashMap::new();
             let mut relocations = Vec::with_capacity(moves.len());
-            let mut grouped: BTreeMap<(i64, Option<i64>), (String, Vec<i64>, HashSet<i64>)> =
-                BTreeMap::new();
+            type MoveGroup = (String, Vec<i64>, HashSet<i64>);
+            let mut grouped: BTreeMap<(i64, Option<i64>), MoveGroup> = BTreeMap::new();
 
             for item in moves {
                 let from = if let Some(cached) = mailboxes.get(&item.from_mailbox_id) {
@@ -1678,16 +1675,14 @@ impl Engine {
                 raw,
                 envelope_from,
                 recipients,
-                state,
-            }) if state == operations::SendState::Sending => {
-                serde_json::to_string(&Operation::Send {
-                    raw,
-                    envelope_from,
-                    recipients,
-                    state: operations::SendState::Queued,
-                })
-                .ok()
-            }
+                state: operations::SendState::Sending,
+            }) => serde_json::to_string(&Operation::Send {
+                raw,
+                envelope_from,
+                recipients,
+                state: operations::SendState::Queued,
+            })
+            .ok(),
             _ => None,
         };
         let Some(account_id) = self
@@ -2278,10 +2273,11 @@ impl InboxWatch {
             }
             let store = self.store.clone();
             let account_id = self.account.id.clone();
-            let inbox = run_blocking(move || store.mailbox_by_role(&account_id, MailboxRole::Inbox))
-                .await
-                .ok()
-                .flatten();
+            let inbox =
+                run_blocking(move || store.mailbox_by_role(&account_id, MailboxRole::Inbox))
+                    .await
+                    .ok()
+                    .flatten();
             if let Some(inbox) = inbox {
                 let credential = match credentials::credential(
                     &self.account,
@@ -2494,9 +2490,7 @@ pub(crate) fn write_contained_file(
     let canonical_parent =
         std::fs::canonicalize(&parent).map_err(|error| Error::Storage(error.to_string()))?;
     if !canonical_parent.starts_with(&canonical_dir) {
-        return Err(Error::InvalidInput(
-            "target path escapes directory".into(),
-        ));
+        return Err(Error::InvalidInput("target path escapes directory".into()));
     }
     let target = canonical_parent.join(&safe_name);
     if target.parent() != Some(canonical_parent.as_path()) {
@@ -2508,9 +2502,7 @@ pub(crate) fn write_contained_file(
         .map(|meta| meta.file_type().is_symlink())
         .unwrap_or(false)
     {
-        return Err(Error::InvalidInput(
-            "refusing to overwrite symlink".into(),
-        ));
+        return Err(Error::InvalidInput("refusing to overwrite symlink".into()));
     }
     std::fs::write(&target, bytes).map_err(|error| Error::Storage(error.to_string()))?;
     Ok(target.to_string_lossy().into_owned())

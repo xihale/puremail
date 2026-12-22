@@ -262,7 +262,13 @@ fn flags_are_tracked_independently_per_mailbox() {
     assert_eq!(store.local_unread_count(inbox).unwrap(), 1);
     assert_eq!(store.local_unread_count(trash).unwrap(), 0);
     let thread_id = store
-        .list_threads(ThreadScope::Mailbox(inbox), &ThreadFilter::default(), None, None, 1)
+        .list_threads(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            1,
+        )
         .unwrap()
         .threads[0]
         .thread_id;
@@ -757,13 +763,13 @@ fn thread_attachment_previews_include_email_id_index_and_size() {
 fn automated_message(
     uid: u32,
     message_id: &str,
-    sender_name: &str,
-    sender_email: &str,
+    sender: (&str, &str),
     subject: &str,
     received_at: i64,
     list_id: Option<&str>,
     seen: bool,
 ) -> FetchedMessage {
+    let (sender_name, sender_email) = sender;
     FetchedMessage {
         uid,
         flags: Flags {
@@ -801,8 +807,7 @@ fn burst_of_seven_automated_threads_collapses_while_preserving_rfc_threads_and_b
         batch.push(automated_message(
             10 + i,
             &format!("ci-{i}@builds.example.org"),
-            "Build Pipeline",
-            "notifications@builds.example.org",
+            ("Build Pipeline", "notifications@builds.example.org"),
             &format!("Release check #{i} passed"),
             base_ts + (i as i64) * 2 * 60_000,
             Some("Build Pipeline <builds.lists.example.org>"),
@@ -810,13 +815,18 @@ fn burst_of_seven_automated_threads_collapses_while_preserving_rfc_threads_and_b
         ));
     }
     // 1 human Primary thread in the middle of the burst
-    batch.push(message(50, "human@example.com", &[], base_ts + 5 * 60_000, false));
+    batch.push(message(
+        50,
+        "human@example.com",
+        &[],
+        base_ts + 5 * 60_000,
+        false,
+    ));
     // 1 OTP / verification code email from the same automated sender
     batch.push(automated_message(
         51,
         "otp@builds.example.org",
-        "Build Pipeline",
-        "notifications@builds.example.org",
+        ("Build Pipeline", "notifications@builds.example.org"),
         "Your verification code is 482910",
         base_ts + 6 * 60_000,
         Some("Build Pipeline <builds.lists.example.org>"),
@@ -826,8 +836,7 @@ fn burst_of_seven_automated_threads_collapses_while_preserving_rfc_threads_and_b
     let mut starred = automated_message(
         52,
         "starred@builds.example.org",
-        "Build Pipeline",
-        "notifications@builds.example.org",
+        ("Build Pipeline", "notifications@builds.example.org"),
         "Release check starred",
         base_ts + 7 * 60_000,
         Some("Build Pipeline <builds.lists.example.org>"),
@@ -839,8 +848,7 @@ fn burst_of_seven_automated_threads_collapses_while_preserving_rfc_threads_and_b
     let mut answered = automated_message(
         53,
         "answered@builds.example.org",
-        "Build Pipeline",
-        "notifications@builds.example.org",
+        ("Build Pipeline", "notifications@builds.example.org"),
         "Release check answered",
         base_ts + 8 * 60_000,
         Some("Build Pipeline <builds.lists.example.org>"),
@@ -853,7 +861,13 @@ fn burst_of_seven_automated_threads_collapses_while_preserving_rfc_threads_and_b
 
     // Underlying mailbox_thread rows remain strictly 1:1 with RFC thread_id (11 distinct threads)
     let raw_page = store
-        .list_threads(ThreadScope::Unified, &ThreadFilter::default(), None, None, 50)
+        .list_threads(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            50,
+        )
         .unwrap();
     assert_eq!(raw_page.threads.len(), 11);
 
@@ -883,7 +897,14 @@ fn burst_of_seven_automated_threads_collapses_while_preserving_rfc_threads_and_b
                 total_count,
                 threads,
                 ..
-            } => Some((bundle_id, stream_key, stream_label, *unread_count, *total_count, threads.len())),
+            } => Some((
+                bundle_id,
+                stream_key,
+                stream_label,
+                *unread_count,
+                *total_count,
+                threads.len(),
+            )),
             _ => None,
         })
         .collect();
@@ -938,9 +959,7 @@ fn burst_of_seven_automated_threads_collapses_while_preserving_rfc_threads_and_b
 #[test]
 fn burst_bundles_enforce_cross_account_isolation_and_window_bounds() {
     let (store, _directory, alice_inbox, _) = setup();
-    store
-        .insert_account(&test_support::account("bob"))
-        .unwrap();
+    store.insert_account(&test_support::account("bob")).unwrap();
     store
         .replace_mailboxes(
             "bob",
@@ -966,10 +985,34 @@ fn burst_bundles_enforce_cross_account_isolation_and_window_bounds() {
             "alice",
             alice_inbox,
             &[
-                automated_message(1, "a1@x", "Alerts", "alerts@ops.example", "CPU spike 1", base_ts, Some("<alerts.ops.example>"), false),
-                automated_message(2, "a2@x", "Alerts", "alerts@ops.example", "CPU spike 2", base_ts + 60_000, Some("<alerts.ops.example>"), false),
+                automated_message(
+                    1,
+                    "a1@x",
+                    ("Alerts", "alerts@ops.example"),
+                    "CPU spike 1",
+                    base_ts,
+                    Some("<alerts.ops.example>"),
+                    false,
+                ),
+                automated_message(
+                    2,
+                    "a2@x",
+                    ("Alerts", "alerts@ops.example"),
+                    "CPU spike 2",
+                    base_ts + 60_000,
+                    Some("<alerts.ops.example>"),
+                    false,
+                ),
                 // 3rd message for alice arrives 45 minutes later -> outside 15 min window
-                automated_message(3, "a3@x", "Alerts", "alerts@ops.example", "CPU spike 3", base_ts + 45 * 60_000, Some("<alerts.ops.example>"), false),
+                automated_message(
+                    3,
+                    "a3@x",
+                    ("Alerts", "alerts@ops.example"),
+                    "CPU spike 3",
+                    base_ts + 45 * 60_000,
+                    Some("<alerts.ops.example>"),
+                    false,
+                ),
             ],
         )
         .unwrap();
@@ -978,8 +1021,24 @@ fn burst_bundles_enforce_cross_account_isolation_and_window_bounds() {
             "bob",
             bob_inbox,
             &[
-                automated_message(1, "b1@x", "Alerts", "alerts@ops.example", "CPU spike 1", base_ts + 30_000, Some("<alerts.ops.example>"), false),
-                automated_message(2, "b2@x", "Alerts", "alerts@ops.example", "CPU spike 2", base_ts + 90_000, Some("<alerts.ops.example>"), false),
+                automated_message(
+                    1,
+                    "b1@x",
+                    ("Alerts", "alerts@ops.example"),
+                    "CPU spike 1",
+                    base_ts + 30_000,
+                    Some("<alerts.ops.example>"),
+                    false,
+                ),
+                automated_message(
+                    2,
+                    "b2@x",
+                    ("Alerts", "alerts@ops.example"),
+                    "CPU spike 2",
+                    base_ts + 90_000,
+                    Some("<alerts.ops.example>"),
+                    false,
+                ),
             ],
         )
         .unwrap();
@@ -1016,16 +1075,54 @@ fn burst_bundles_bypass_calendar_and_reminded_threads() {
             "alice",
             inbox,
             &[
-                automated_message(1, "c1@x", "Ops", "notify@ops.example", "Job 1", base_ts, Some("<ops.example>"), false),
-                automated_message(2, "c2@x", "Ops", "notify@ops.example", "Job 2", base_ts + 60_000, Some("<ops.example>"), false),
-                automated_message(3, "c3@x", "Ops", "notify@ops.example", "Job 3", base_ts + 120_000, Some("<ops.example>"), false),
-                automated_message(4, "c4@x", "Ops", "notify@ops.example", "Job 4", base_ts + 180_000, Some("<ops.example>"), false),
+                automated_message(
+                    1,
+                    "c1@x",
+                    ("Ops", "notify@ops.example"),
+                    "Job 1",
+                    base_ts,
+                    Some("<ops.example>"),
+                    false,
+                ),
+                automated_message(
+                    2,
+                    "c2@x",
+                    ("Ops", "notify@ops.example"),
+                    "Job 2",
+                    base_ts + 60_000,
+                    Some("<ops.example>"),
+                    false,
+                ),
+                automated_message(
+                    3,
+                    "c3@x",
+                    ("Ops", "notify@ops.example"),
+                    "Job 3",
+                    base_ts + 120_000,
+                    Some("<ops.example>"),
+                    false,
+                ),
+                automated_message(
+                    4,
+                    "c4@x",
+                    ("Ops", "notify@ops.example"),
+                    "Job 4",
+                    base_ts + 180_000,
+                    Some("<ops.example>"),
+                    false,
+                ),
             ],
         )
         .unwrap();
 
     let threads = store
-        .list_threads(ThreadScope::Mailbox(inbox), &ThreadFilter::default(), None, None, 10)
+        .list_threads(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+        )
         .unwrap()
         .threads;
     // Mark newest thread as having a calendar body, and second thread as reminded
@@ -1130,7 +1227,6 @@ fn refresh_threads_query_plan_does_not_scan_unread_index_or_use_correlated_subqu
         "refresh_threads should scope email lookup by email_by_thread:\n{joined}"
     );
 }
-
 
 fn seed_large_inbox(store: &Store, inbox: i64, total: i64, sparse_count: i64) {
     let sparse_every = (total / sparse_count).max(1);

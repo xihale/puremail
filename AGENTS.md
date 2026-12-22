@@ -24,24 +24,34 @@ engine (`core/`), and an optional self-hosted Go push relay (`push-relay/`).
   and NDK 27 (required when running `./tools/build-core-android.sh`).
 - **Go**: `push-relay/go.mod` specifies Go `1.27`.
 - **Pre-commit**: `.pre-commit-config.yaml` pins `gitleaks` `v8.24.2` (matching
-  `.github/workflows/security.yml`).
+  `.github/workflows/security.yml`) plus local Rust (`rustfmt`, `clippy`) and Go (`gofmt`, `go vet`)
+  format/lint hooks.
 
 ## Local CI Verification Commands
 
-Run the checks matching `.github/workflows/test.yml` and the modified subsystems before finishing:
+Run the native formatting, linting, and testing commands matching `.github/workflows/test.yml`,
+`.pre-commit-config.yaml`, and the modified subsystems before committing, opening a pull request, or
+finishing:
 
 ### Rust (`core/`)
 
 ```bash
-# Exact pull-request CI check (.github/workflows/test.yml)
-cd core && cargo test --workspace --locked
+cd core
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+```
 
-# Host workspace tests excluding mail-ffi (README.md)
+To auto-format Rust code before re-running checks:
+
+```bash
+cd core && cargo fmt --all
+```
+
+Host workspace tests excluding mail-ffi (README.md):
+
+```bash
 cargo +1.98.1 test --manifest-path core/Cargo.toml --workspace --exclude mail-ffi
-
-# Formatting and lints
-cd core && cargo fmt --check
-cd core && cargo clippy --workspace --all-targets
 ```
 
 ### Android (repository root)
@@ -63,6 +73,7 @@ Notes:
   gitignored.
 - Do not invoke `*Release*` Gradle tasks in CI or unsigned environments; `app/build.gradle.kts`
   fails release tasks when signing secrets are not configured.
+- Preserve `core-bridge/lint.xml` (generated UniFFI `NewApi` ignore rule).
 - In memory-constrained environments (such as GitHub-hosted runners), override the default heaps
   from `gradle.properties`:
 
@@ -76,9 +87,15 @@ Notes:
 
 ```bash
 cd push-relay
-go test -race ./...
 test -z "$(gofmt -l .)"
 go vet ./...
+go test -race ./...
+```
+
+To auto-format Go code before re-running checks:
+
+```bash
+cd push-relay && gofmt -w .
 ```
 
 ### Pre-commit / Secret Scanning (repository root)

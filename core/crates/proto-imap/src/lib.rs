@@ -194,7 +194,8 @@ fn validate_mailbox_name(remote_name: &str) -> Result<()> {
 }
 
 fn is_valid_seq_number(part: &str) -> bool {
-    part == "*" || (!part.is_empty() && !part.starts_with('0') && part.bytes().all(|b| b.is_ascii_digit()))
+    part == "*"
+        || (!part.is_empty() && !part.starts_with('0') && part.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn validate_sequence_set(uids: &str) -> Result<()> {
@@ -218,7 +219,10 @@ fn validate_flag_token(flag: &str) -> Result<()> {
     if atom.is_empty()
         || !atom.bytes().all(|b| {
             (0x21..=0x7e).contains(&b)
-                && !matches!(b, b'(' | b')' | b'{' | b' ' | b'%' | b'*' | b'"' | b'\\' | b']')
+                && !matches!(
+                    b,
+                    b'(' | b')' | b'{' | b' ' | b'%' | b'*' | b'"' | b'\\' | b']'
+                )
         })
     {
         return Err(Error::InvalidInput("invalid IMAP flag".into()));
@@ -479,7 +483,10 @@ async fn open_tls_stream(endpoint: &ServerEndpoint) -> Result<TlsStream<TcpStrea
         .connect(server_name, tcp)
         .await
         .map_err(|error| {
-            Error::Network(format!("{error} [{}:{} via={via}]", endpoint.host, endpoint.port))
+            Error::Network(format!(
+                "{error} [{}:{} via={via}]",
+                endpoint.host, endpoint.port
+            ))
         })
 }
 
@@ -512,7 +519,10 @@ async fn http_connect_tunnel(stream: &mut TcpStream, host: &str, port: u16) -> R
     let request = format!(
         "CONNECT {authority_host}:{port} HTTP/1.1\r\nHost: {authority_host}:{port}\r\nProxy-Connection: Keep-Alive\r\n\r\n"
     );
-    stream.write_all(request.as_bytes()).await.map_err(network)?;
+    stream
+        .write_all(request.as_bytes())
+        .await
+        .map_err(network)?;
     // Peek chunks so we never over-read bytes belonging to the tunneled TLS/IMAP stream.
     let response = read_until_delimiter(stream, b"\r\n\r\n", 16 * 1024, || {
         Error::Network("proxy CONNECT response too large".into())
@@ -526,7 +536,9 @@ async fn http_connect_tunnel(stream: &mut TcpStream, host: &str, port: u16) -> R
         .to_owned();
     let status_code = status_line.split_whitespace().nth(1).unwrap_or_default();
     if status_code != "200" {
-        return Err(Error::Network(format!("proxy CONNECT failed: {status_line}")));
+        return Err(Error::Network(format!(
+            "proxy CONNECT failed: {status_line}"
+        )));
     }
     Ok(())
 }
@@ -889,8 +901,7 @@ impl ImapConnection {
                 if fallback == primary {
                     return Err(error);
                 }
-                let uids =
-                    search_complete(&mut self.session, &mut self.poisoned, fallback).await?;
+                let uids = search_complete(&mut self.session, &mut self.poisoned, fallback).await?;
                 Ok(uids.into_iter().collect())
             }
             Err(error) => Err(error),
@@ -1290,9 +1301,7 @@ fn complete(
 ) -> Result<async_imap::types::Mailbox> {
     match mailbox.uid_validity {
         Some(_) => Ok(mailbox),
-        None => Err(Error::Network(format!(
-            "missing UIDVALIDITY in {context}"
-        ))),
+        None => Err(Error::Network(format!("missing UIDVALIDITY in {context}"))),
     }
 }
 
@@ -1306,7 +1315,12 @@ where
     T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
 {
     let mailbox = if condstore {
-        timed_on(poisoned, NETWORK_TIMEOUT, session.select_condstore(remote_name)).await?
+        timed_on(
+            poisoned,
+            NETWORK_TIMEOUT,
+            session.select_condstore(remote_name),
+        )
+        .await?
     } else {
         timed_on(poisoned, NETWORK_TIMEOUT, session.select(remote_name)).await?
     };
@@ -1326,7 +1340,12 @@ where
     if selected {
         timed_on(poisoned, NOOP_TIMEOUT, session.noop()).await?;
     }
-    timed_on(poisoned, NETWORK_TIMEOUT, session.status(remote_name, items)).await
+    timed_on(
+        poisoned,
+        NETWORK_TIMEOUT,
+        session.status(remote_name, items),
+    )
+    .await
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1358,10 +1377,7 @@ fn format_imap_quoted(value: &str, ascii_only: bool) -> Option<(String, bool)> {
     Some((format!("\"{escaped}\""), has_non_ascii))
 }
 
-pub fn build_imap_search_query(
-    query: &ParsedSearchQuery,
-    mode: ImapSearchMode,
-) -> Option<String> {
+pub fn build_imap_search_query(query: &ParsedSearchQuery, mode: ImapSearchMode) -> Option<String> {
     if query.is_empty() {
         return None;
     }
@@ -1747,11 +1763,7 @@ where
     let set = uid_set(&small);
     let query = format!("(UID BODY.PEEK[TEXT]<0.{max_bytes}>)");
     let fetches: Vec<Fetch> = timed_on(poisoned, NETWORK_TIMEOUT, async {
-        session
-            .uid_fetch(&set, &query)
-            .await?
-            .try_collect()
-            .await
+        session.uid_fetch(&set, &query).await?.try_collect().await
     })
     .await?;
     let mut texts: std::collections::HashMap<u32, Vec<u8>> = fetches
@@ -2137,21 +2149,22 @@ fn content_encoding_name(encoding: &ContentEncoding<'_>) -> String {
 }
 
 fn part_filename(common: &BodyContentCommon<'_>) -> Option<String> {
-    let find_param = |params: &Option<Vec<(std::borrow::Cow<'_, str>, std::borrow::Cow<'_, str>)>>,
-                      key: &str|
-     -> Option<String> {
-        let params = params.as_ref()?;
-        params
-            .iter()
-            .find(|(k, v)| k.eq_ignore_ascii_case(key) && !v.is_empty())
-            .or_else(|| {
-                let star = format!("{key}*");
-                params
-                    .iter()
-                    .find(|(k, v)| k.eq_ignore_ascii_case(&star) && !v.is_empty())
-            })
-            .map(|(_, v)| v.as_ref().to_owned())
-    };
+    let find_param =
+        |params: &Option<Vec<(std::borrow::Cow<'_, str>, std::borrow::Cow<'_, str>)>>,
+         key: &str|
+         -> Option<String> {
+            let params = params.as_ref()?;
+            params
+                .iter()
+                .find(|(k, v)| k.eq_ignore_ascii_case(key) && !v.is_empty())
+                .or_else(|| {
+                    let star = format!("{key}*");
+                    params
+                        .iter()
+                        .find(|(k, v)| k.eq_ignore_ascii_case(&star) && !v.is_empty())
+                })
+                .map(|(_, v)| v.as_ref().to_owned())
+        };
     common
         .disposition
         .as_ref()
@@ -2160,7 +2173,11 @@ fn part_filename(common: &BodyContentCommon<'_>) -> Option<String> {
 }
 
 fn cleaned_content_id(id: Option<&str>) -> Option<String> {
-    let trimmed = id?.trim().trim_start_matches('<').trim_end_matches('>').trim();
+    let trimmed = id?
+        .trim()
+        .trim_start_matches('<')
+        .trim_end_matches('>')
+        .trim();
     (!trimmed.is_empty()).then(|| trimmed.to_owned())
 }
 
@@ -2227,7 +2244,11 @@ fn walk_body_structure(
             out.push(BodyPart {
                 section,
                 transfer_encoding: content_encoding_name(&other.transfer_encoding),
-                mime_type: format!("{}/{}", ty.to_ascii_lowercase(), subtype.to_ascii_lowercase()),
+                mime_type: format!(
+                    "{}/{}",
+                    ty.to_ascii_lowercase(),
+                    subtype.to_ascii_lowercase()
+                ),
                 disposition: disposition_str,
                 filename,
                 content_id: cleaned_content_id(other.id.as_deref()),
@@ -2250,7 +2271,11 @@ fn walk_body_structure(
             out.push(BodyPart {
                 section,
                 transfer_encoding: content_encoding_name(&other.transfer_encoding),
-                mime_type: format!("{}/{}", ty.to_ascii_lowercase(), subtype.to_ascii_lowercase()),
+                mime_type: format!(
+                    "{}/{}",
+                    ty.to_ascii_lowercase(),
+                    subtype.to_ascii_lowercase()
+                ),
                 disposition: disposition_str,
                 filename,
                 content_id: cleaned_content_id(other.id.as_deref()),
@@ -2268,8 +2293,7 @@ fn has_real_attachment(structure: &BodyStructure<'_>, in_related: bool, depth: u
     }
     match structure {
         BodyStructure::Multipart { common, bodies, .. } => {
-            let sub_in_related =
-                in_related || common.ty.subtype.eq_ignore_ascii_case("related");
+            let sub_in_related = in_related || common.ty.subtype.eq_ignore_ascii_case("related");
             bodies
                 .iter()
                 .any(|child| has_real_attachment(child, sub_in_related, depth + 1))
@@ -2328,10 +2352,7 @@ fn is_real_attachment_part(
             if is_text || ty.eq_ignore_ascii_case("text") || ty.eq_ignore_ascii_case("image") {
                 return false;
             }
-            let has_cid = other
-                .id
-                .as_deref()
-                .is_some_and(|id| !id.trim().is_empty());
+            let has_cid = other.id.as_deref().is_some_and(|id| !id.trim().is_empty());
             if in_related && has_cid {
                 return false;
             }
@@ -2356,10 +2377,7 @@ fn is_real_attachment_part(
     }
 
     if ty.eq_ignore_ascii_case("image") {
-        let has_cid = other
-            .id
-            .as_deref()
-            .is_some_and(|id| !id.trim().is_empty());
+        let has_cid = other.id.as_deref().is_some_and(|id| !id.trim().is_empty());
         return !in_related && !has_cid;
     }
 
@@ -2606,10 +2624,7 @@ mod regression_tests {
         let server = tokio::spawn(async move {
             let (read_half, mut write_half) = tokio::io::split(server_stream);
             let mut reader = BufReader::new(read_half);
-            write_half
-                .write_all(b"* OK ready\r\n")
-                .await
-                .unwrap();
+            write_half.write_all(b"* OK ready\r\n").await.unwrap();
             let mut commands = Vec::new();
             let mut line = String::new();
             loop {
@@ -2664,9 +2679,7 @@ mod regression_tests {
     async fn delete_messages_with_uidplus_sends_uid_expunge() {
         let commands = run_mock_delete(true).await;
         assert!(
-            commands
-                .iter()
-                .any(|cmd| cmd.contains("UID EXPUNGE 10,20")),
+            commands.iter().any(|cmd| cmd.contains("UID EXPUNGE 10,20")),
             "expected UID EXPUNGE in {commands:?}"
         );
     }
@@ -2758,7 +2771,10 @@ mod regression_tests {
         let err = fetch_raw_on_session(&mut session, &mut poisoned, 42, 10, NETWORK_TIMEOUT)
             .await
             .unwrap_err();
-        assert!(matches!(err, Error::Server(ref m) if m.contains("maximum size")), "{err:?}");
+        assert!(
+            matches!(err, Error::Server(ref m) if m.contains("maximum size")),
+            "{err:?}"
+        );
         assert!(!poisoned);
         drop(session);
         let commands = server.await.unwrap();
@@ -2826,9 +2842,7 @@ mod regression_tests {
         drop(session);
         let commands = server.await.unwrap();
         assert!(
-            commands
-                .iter()
-                .any(|c| c.contains("BODY.PEEK[TEXT]<0.10>")),
+            commands.iter().any(|c| c.contains("BODY.PEEK[TEXT]<0.10>")),
             "expected bounded partial text fetch, got {commands:?}"
         );
     }
@@ -2836,14 +2850,10 @@ mod regression_tests {
     #[tokio::test]
     async fn timed_on_poisons_on_timeout_and_blocks_reuse() {
         let mut poisoned = false;
-        let res: Result<()> = timed_on(
-            &mut poisoned,
-            Duration::from_millis(10),
-            async {
-                tokio::time::sleep(Duration::from_secs(5)).await;
-                Ok(())
-            },
-        )
+        let res: Result<()> = timed_on(&mut poisoned, Duration::from_millis(10), async {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            Ok(())
+        })
         .await;
         assert!(matches!(res, Err(Error::Network(ref m)) if m == "timed out"));
         assert!(poisoned);
@@ -2855,7 +2865,10 @@ mod regression_tests {
         })
         .await;
         assert!(matches!(res2, Err(Error::Network(ref m)) if m == "connection poisoned"));
-        assert!(!executed, "poisoned connection must not execute further commands");
+        assert!(
+            !executed,
+            "poisoned connection must not execute further commands"
+        );
     }
 
     #[test]
@@ -2893,7 +2906,10 @@ mod regression_tests {
             "* 1 FETCH (UID 1 BODYSTRUCTURE {} PREVIEW \"hi\")\r\n",
             "(".repeat(MAX_BODYSTRUCTURE_DEPTH + 5) + &")".repeat(MAX_BODYSTRUCTURE_DEPTH + 5)
         );
-        assert!(exceeds_paren_depth(deep.as_bytes(), MAX_BODYSTRUCTURE_DEPTH));
+        assert!(exceeds_paren_depth(
+            deep.as_bytes(),
+            MAX_BODYSTRUCTURE_DEPTH
+        ));
         assert_eq!(preview_in(deep.as_bytes()), None);
 
         // Parentheses inside quoted strings must not trigger false positive.

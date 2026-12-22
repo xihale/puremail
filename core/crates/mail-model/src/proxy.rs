@@ -12,10 +12,7 @@ static SYSTEM_PROXY: LazyLock<RwLock<Option<HttpProxy>>> = LazyLock::new(Default
 pub fn set_http_proxy(proxy: Option<HttpProxy>) {
     let normalized = proxy.and_then(|proxy| {
         let host = proxy.host.trim().to_owned();
-        if host.is_empty()
-            || proxy.port == 0
-            || host.bytes().any(|b| b <= b' ' || b == 0x7f)
-        {
+        if host.is_empty() || proxy.port == 0 || host.bytes().any(|b| b <= b' ' || b == 0x7f) {
             return None;
         }
         let exclusion_list = proxy
@@ -36,7 +33,10 @@ pub fn set_http_proxy(proxy: Option<HttpProxy>) {
 }
 
 pub fn http_proxy_for(host: &str, _port: u16) -> Option<HttpProxy> {
-    let target = host.trim().trim_matches(|c| c == '[' || c == ']').to_ascii_lowercase();
+    let target = host
+        .trim()
+        .trim_matches(|c| c == '[' || c == ']')
+        .to_ascii_lowercase();
     if target.is_empty() || is_loopback_host(&target) {
         return None;
     }

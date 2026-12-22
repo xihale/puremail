@@ -37,8 +37,7 @@ fn a_version_one_database_keeps_its_search_index_after_migrating() {
 
 #[test]
 fn migration_0021_cleans_up_false_positive_has_attachment_flags() {
-    let directory =
-        std::env::temp_dir().join(format!("mail-store-mig21-{}", std::process::id()));
+    let directory = std::env::temp_dir().join(format!("mail-store-mig21-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("mail.db");
     let _ = std::fs::remove_file(&path);
@@ -145,8 +144,7 @@ fn migration_0022_creates_perf_indexes_and_has_local_uids_works() {
 
 #[test]
 fn migration_0024_adds_remote_unfetched_unread_and_ignored_uid_without_losing_data() {
-    let directory =
-        std::env::temp_dir().join(format!("mail-store-mig24-{}", std::process::id()));
+    let directory = std::env::temp_dir().join(format!("mail-store-mig24-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("mail.db");
     let _ = std::fs::remove_file(&path);
@@ -178,8 +176,7 @@ fn migration_0024_adds_remote_unfetched_unread_and_ignored_uid_without_losing_da
 
 #[test]
 fn migration_0025_copies_existing_flags_into_email_mailbox_and_isolates_updates() {
-    let directory =
-        std::env::temp_dir().join(format!("mail-store-mig25-{}", std::process::id()));
+    let directory = std::env::temp_dir().join(format!("mail-store-mig25-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("mail.db");
     let _ = std::fs::remove_file(&path);
@@ -212,8 +209,7 @@ fn migration_0025_copies_existing_flags_into_email_mailbox_and_isolates_updates(
 
 #[test]
 fn migration_0026_scopes_duplicate_ignores_to_canonical_email_id() {
-    let directory =
-        std::env::temp_dir().join(format!("mail-store-mig26-{}", std::process::id()));
+    let directory = std::env::temp_dir().join(format!("mail-store-mig26-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("mail.db");
     let _ = std::fs::remove_file(&path);
@@ -248,7 +244,11 @@ fn migration_0026_scopes_duplicate_ignores_to_canonical_email_id() {
     };
     // Insert canonical UID 200 and older duplicate UID 100 for msg A, plus unrelated UID 300.
     store
-        .insert_messages_tracking_duplicates("a", 1, &[make(200, "a@x", true), make(300, "b@x", true)])
+        .insert_messages_tracking_duplicates(
+            "a",
+            1,
+            &[make(200, "a@x", true), make(300, "b@x", true)],
+        )
         .unwrap();
     assert_eq!(
         store
@@ -278,8 +278,7 @@ fn migration_0026_scopes_duplicate_ignores_to_canonical_email_id() {
 
 #[test]
 fn migration_0027_adds_stream_key_and_list_id_and_backfills_existing_emails() {
-    let directory =
-        std::env::temp_dir().join(format!("mail-store-mig27-{}", std::process::id()));
+    let directory = std::env::temp_dir().join(format!("mail-store-mig27-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("mail.db");
     let _ = std::fs::remove_file(&path);
@@ -330,8 +329,7 @@ fn migration_0027_adds_stream_key_and_list_id_and_backfills_existing_emails() {
 
 #[test]
 fn migration_0031_body_cache_covering_index_uses_covering_plan() {
-    let directory =
-        std::env::temp_dir().join(format!("mail-store-mig31-{}", std::process::id()));
+    let directory = std::env::temp_dir().join(format!("mail-store-mig31-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("mail.db");
     let _ = std::fs::remove_file(&path);
@@ -421,8 +419,14 @@ fn migration_0031_body_cache_covering_index_uses_covering_plan() {
     };
 
     let queries = [
-        ("body_cache_stats", "SELECT COUNT(*), COALESCE(SUM(byte_size), 0) FROM email_body"),
-        ("evict_total_bytes", "SELECT COALESCE(SUM(byte_size), 0) FROM email_body"),
+        (
+            "body_cache_stats",
+            "SELECT COUNT(*), COALESCE(SUM(byte_size), 0) FROM email_body",
+        ),
+        (
+            "evict_total_bytes",
+            "SELECT COALESCE(SUM(byte_size), 0) FROM email_body",
+        ),
         (
             "evict_age_preserve",
             "SELECT b.email_id
@@ -462,7 +466,8 @@ fn migration_0031_body_cache_covering_index_uses_covering_plan() {
         let plan = explain(sql);
         let joined = plan.join("\n");
         assert!(
-            plan.iter().any(|line| line.contains("COVERING INDEX email_body_lru")),
+            plan.iter()
+                .any(|line| line.contains("COVERING INDEX email_body_lru")),
             "{name} should use COVERING INDEX email_body_lru, got:\n{joined}"
         );
         assert!(
@@ -473,7 +478,9 @@ fn migration_0031_body_cache_covering_index_uses_covering_plan() {
             "{name} should not table-scan email_body, got:\n{joined}"
         );
         assert!(
-            !plan.iter().any(|line| line == "SCAN e" || line.starts_with("SCAN e ")),
+            !plan
+                .iter()
+                .any(|line| line == "SCAN e" || line.starts_with("SCAN e ")),
             "{name} should not table-scan email, got:\n{joined}"
         );
     }

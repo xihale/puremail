@@ -85,7 +85,9 @@ fn png_from_tiff(bytes: &[u8]) -> Option<Vec<u8>> {
         16 => 2,
         _ => return None,
     };
-    let bytes_per_pixel = usize::try_from(channels).ok()?.checked_mul(bytes_per_sample)?;
+    let bytes_per_pixel = usize::try_from(channels)
+        .ok()?
+        .checked_mul(bytes_per_sample)?;
     checked_buffer_len(width, height, bytes_per_pixel)?;
     let (depth, pixels) = match (depth, decoder.read_image().ok()?) {
         (1, DecodingResult::U8(pixels)) => (png::BitDepth::One, pixels),

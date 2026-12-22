@@ -589,7 +589,8 @@ Content-Type: multipart/mixed; boundary=\"m\"\r\n\r\n\
 
 #[test]
 fn real_pdf_attachment_is_detected_in_summary_and_render() {
-    let header = b"From: alice@example.com\r\nContent-Type: multipart/mixed; boundary=\"m\"\r\n\r\n";
+    let header =
+        b"From: alice@example.com\r\nContent-Type: multipart/mixed; boundary=\"m\"\r\n\r\n";
     let text = b"--m\r\nContent-Type: text/plain\r\n\r\nSee attached\r\n\
 --m\r\nContent-Type: application/pdf; name=\"invoice.pdf\"\r\nContent-Disposition: attachment; filename=\"invoice.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQK\r\n\
 --m--\r\n";
@@ -662,11 +663,16 @@ Content-Type: multipart/mixed; boundary=\"m\"\r\n\r\n\
     let (_, expected_csv) = attachment(&msg, 1).unwrap();
     let (_, expected_txt) = attachment(&msg, 2).unwrap();
 
-    assert_eq!(decode_transfer_encoding(pdf_b64, "base64").unwrap(), expected_pdf);
+    assert_eq!(
+        decode_transfer_encoding(pdf_b64, "base64").unwrap(),
+        expected_pdf
+    );
     assert_eq!(
         decode_transfer_encoding(csv_qp, "quoted-printable").unwrap(),
         expected_csv
     );
-    assert_eq!(decode_transfer_encoding(raw_8bit, "8bit").unwrap(), expected_txt);
+    assert_eq!(
+        decode_transfer_encoding(raw_8bit, "8bit").unwrap(),
+        expected_txt
+    );
 }
-

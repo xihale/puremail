@@ -195,11 +195,17 @@ fn reconciled_inbox_unread_handles_duplicates_truncation_and_search_errors() {
 #[test]
 fn reconciled_sync_counts_separates_unread_from_unfetched_across_mailboxes() {
     // INBOX duplicate / deleted / cross-folder unseen UIDs resolved: zero banner, zero badge.
-    assert_eq!(reconciled_sync_counts(true, 7929, 2, 2012, 0, Some(0)), (0, 0));
+    assert_eq!(
+        reconciled_sync_counts(true, 7929, 2, 2012, 0, Some(0)),
+        (0, 0)
+    );
     // INBOX genuine unread fetched locally: badge=2, banner=0.
     assert_eq!(reconciled_sync_counts(true, 50, 2, 50, 2, Some(0)), (2, 0));
     // INBOX large backlog: 50 fetched, 70 still unfetched on server.
-    assert_eq!(reconciled_sync_counts(true, 500, 120, 100, 50, Some(70)), (120, 70));
+    assert_eq!(
+        reconciled_sync_counts(true, 500, 120, 100, 50, Some(70)),
+        (120, 70)
+    );
     // INBOX SEARCH UNSEEN error: surface remaining gap explicitly.
     assert_eq!(reconciled_sync_counts(true, 50, 2, 50, 0, None), (2, 2));
     // Non-INBOX (e.g. Gmail Spam) after zombie cleanup: exact match, banner always 0.
@@ -254,9 +260,9 @@ impl FakeImap {
 
     fn status_of(&self, name: &str) -> MailboxStatus {
         let mb = &self.mailboxes[name];
-        let unseen = mb.override_unseen.unwrap_or_else(|| {
-            mb.messages.values().filter(|m| !m.flags.seen).count() as u32
-        });
+        let unseen = mb
+            .override_unseen
+            .unwrap_or_else(|| mb.messages.values().filter(|m| !m.flags.seen).count() as u32);
         MailboxStatus {
             messages: mb.messages.len() as u32,
             unseen,
@@ -362,8 +368,11 @@ impl MailboxSyncClient for FakeImap {
                 flags: m.flags,
                 internal_date: Some(m.received_at),
                 size: 128,
-                header: format!("Message-ID: <{}>\r\nSubject: Test {}\r\n\r\n", m.message_id, m.uid)
-                    .into_bytes(),
+                header: format!(
+                    "Message-ID: <{}>\r\nSubject: Test {}\r\n\r\n",
+                    m.message_id, m.uid
+                )
+                .into_bytes(),
                 text: Vec::new(),
                 preview: Some("preview".into()),
                 has_attachment: Some(false),
@@ -426,8 +435,14 @@ fn setup_fake_sync() -> (Arc<Store>, Events, Mailbox, Mailbox) {
             ],
         )
         .unwrap();
-    let inbox = store.mailbox_by_role("alice", MailboxRole::Inbox).unwrap().unwrap();
-    let sent = store.mailbox_by_role("alice", MailboxRole::Sent).unwrap().unwrap();
+    let inbox = store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap();
+    let sent = store
+        .mailbox_by_role("alice", MailboxRole::Sent)
+        .unwrap()
+        .unwrap();
     (store, Events::default(), inbox, sent)
 }
 
@@ -466,7 +481,11 @@ async fn e2e_duplicate_message_id_in_inbox_is_ignored_and_restored_when_canonica
     imap.mailboxes.insert("INBOX".into(), mb);
 
     // Cycle 1: reconciles unread_count=0, remote_unfetched_unread=0, ignores older UID 100.
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     let state1 = store.mailbox(inbox.id).unwrap();
     assert_eq!(state1.unread_count, 0);
     assert_eq!(state1.remote_unfetched_unread, 0);
@@ -475,14 +494,22 @@ async fn e2e_duplicate_message_id_in_inbox_is_ignored_and_restored_when_canonica
 
     // Cycle 2 (forced refresh): MUST NOT re-fetch ignored older UID 100.
     imap.fetched_summary_uids.clear();
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     assert!(imap.fetched_summary_uids.is_empty());
     assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 0);
 
     // Cycle 3: delete canonical UID 200 -> ignored_uid clears -> UID 100 is restored as unseen.
     let mb = imap.mailboxes.get_mut("INBOX").unwrap();
     mb.messages.remove(&200);
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     let state3 = store.mailbox(inbox.id).unwrap();
     assert_eq!(store.local_uids(inbox.id).unwrap(), vec![100]);
     assert_eq!(state3.unread_count, 1);
@@ -515,7 +542,11 @@ async fn e2e_deleted_unseen_message_produces_zero_banner_and_zero_unread() {
     );
     imap.mailboxes.insert("INBOX".into(), mb);
 
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     let after = store.mailbox(inbox.id).unwrap();
     assert_eq!(after.unread_count, 0);
     assert_eq!(after.remote_unfetched_unread, 0);
@@ -524,7 +555,11 @@ async fn e2e_deleted_unseen_message_produces_zero_banner_and_zero_unread() {
 
     // Subsequent forced refresh MUST NOT re-fetch the ignored deleted UID.
     imap.fetched_summary_uids.clear();
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     assert!(imap.fetched_summary_uids.is_empty());
 }
 
@@ -568,9 +603,21 @@ async fn e2e_cross_folder_same_message_id_keeps_independent_flags() {
     imap.mailboxes.insert("Sent".into(), sent_mb);
 
     // Sync Sent first, then INBOX, then Sent again: each keeps its exact own flag.
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, true, None).await.unwrap());
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, true, None)
+            .await
+            .unwrap()
+    );
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, true, None)
+            .await
+            .unwrap()
+    );
 
     assert_eq!(store.local_unread_count(inbox.id).unwrap(), 1);
     assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 1);
@@ -613,7 +660,11 @@ async fn e2e_pre_window_zombie_deletion_self_heals_even_when_condstore_unchanged
     let mut st = store.mailbox_sync_state(sent.id).unwrap();
     st.sync_since = Some(now - 90 * ONE_DAY_MS);
     store.save_mailbox_sync_state(sent.id, &st).unwrap();
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, true, None)
+            .await
+            .unwrap()
+    );
     assert_eq!(store.local_uid_count(sent.id).unwrap(), 4);
 
     // Shrink window back to 30 days and purge oldest UID 1 without bumping modseq or uidnext.
@@ -623,7 +674,11 @@ async fn e2e_pre_window_zombie_deletion_self_heals_even_when_condstore_unchanged
     imap.mailboxes.get_mut("Sent").unwrap().messages.remove(&1);
 
     // Even with force=false and unchanged modseq, local_count (4) > status.messages (3) self-heals!
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, false, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, false, None)
+            .await
+            .unwrap()
+    );
     assert_eq!(store.local_uid_count(sent.id).unwrap(), 3);
     assert_eq!(store.local_uids(sent.id).unwrap(), vec![2, 3, 4]);
     let after = store.mailbox(sent.id).unwrap();
@@ -685,14 +740,22 @@ async fn e2e_search_unseen_failure_surfaces_gap_then_clears_on_recovery() {
     store.insert_messages("alice", inbox.id, &[seed]).unwrap();
 
     // Cycle 1: SEARCH UNSEEN fails -> banner surfaces 1 unfetched unread explicitly.
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     let failed = store.mailbox(inbox.id).unwrap();
     assert_eq!(failed.unread_count, 1);
     assert_eq!(failed.remote_unfetched_unread, 1);
 
     // Cycle 2: server recovers -> fetches UID 1 -> banner drops to 0.
     imap.fail_search_unseen = false;
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     let recovered = store.mailbox(inbox.id).unwrap();
     assert_eq!(recovered.unread_count, 1);
     assert_eq!(recovered.remote_unfetched_unread, 0);
@@ -719,12 +782,20 @@ async fn e2e_uidvalidity_reset_clears_ignored_uids_and_rebuilds() {
         },
     );
     imap.mailboxes.insert("INBOX".into(), mb);
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     store.ignore_uids(inbox.id, &[1, 99], "duplicate").unwrap();
 
     // UIDVALIDITY bumps -> clears ignored_uid and local state, then re-syncs cleanly.
     imap.mailboxes.get_mut("INBOX").unwrap().uid_validity = 20;
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     assert!(store.ignored_uids(inbox.id).unwrap().is_empty());
     assert_eq!(store.local_uids(inbox.id).unwrap(), vec![1]);
     assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 1);
@@ -764,7 +835,11 @@ async fn e2e_inbox_with_local_mail_defers_raw_unseen_when_synced_at_is_cleared()
     imap.mailboxes.insert("INBOX".into(), mb);
 
     // Initial sync resolves duplicate unseen UID 100 -> unread_count = 0.
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 0);
 
     // Simulate DrainOperations/LoadOlder clearing synced_at and having a pending op:
@@ -776,7 +851,11 @@ async fn e2e_inbox_with_local_mail_defers_raw_unseen_when_synced_at_is_cleared()
         .enqueue_operation("alice", "set_keywords", "{}", &[], 0)
         .unwrap();
 
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 0);
 }
 
@@ -825,14 +904,26 @@ async fn e2e_deleting_unrelated_email_does_not_refetch_other_duplicate_uids() {
     );
     imap.mailboxes.insert("INBOX".into(), mb);
 
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     assert_eq!(store.ignored_uids(inbox.id).unwrap(), vec![100]);
     assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 0);
 
     // Deleting unrelated UID 300 MUST NOT clear or re-fetch duplicate UID 100.
     imap.fetched_summary_uids.clear();
-    imap.mailboxes.get_mut("INBOX").unwrap().messages.remove(&300);
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    imap.mailboxes
+        .get_mut("INBOX")
+        .unwrap()
+        .messages
+        .remove(&300);
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     assert_eq!(store.ignored_uids(inbox.id).unwrap(), vec![100]);
     assert!(imap.fetched_summary_uids.is_empty());
     assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 0);
@@ -936,7 +1027,11 @@ fn two_thread_runtime_timer_lag_stays_bounded_under_concurrent_sync_mime_and_att
         out
     };
     let large_html_paragraphs: String = (0..120)
-        .map(|i| format!("<p>Paragraph {i}: <a href=\"https://example.com/{i}\">link</a> <b>bold</b></p>"))
+        .map(|i| {
+            format!(
+                "<p>Paragraph {i}: <a href=\"https://example.com/{i}\">link</a> <b>bold</b></p>"
+            )
+        })
         .collect();
     let heavy_raw_email: Arc<Vec<u8>> = Arc::new(
         format!(
@@ -1009,9 +1104,11 @@ fn two_thread_runtime_timer_lag_stays_bounded_under_concurrent_sync_mime_and_att
 
                 tasks.push(tokio::spawn(async move {
                     if offload {
-                        fetch_summary_batches_with(&mut imap, &store, &events, "alice", &inbox, &uids)
-                            .await
-                            .unwrap();
+                        fetch_summary_batches_with(
+                            &mut imap, &store, &events, "alice", &inbox, &uids,
+                        )
+                        .await
+                        .unwrap();
                     } else {
                         for batch in uids.chunks(FETCH_BATCH_SIZE) {
                             let summaries = imap.fetch_summaries("INBOX", batch).await.unwrap();
@@ -1135,7 +1232,7 @@ async fn remote_search_deduplicates_local_uids_caps_batch_and_upserts_into_sqlit
         &store,
         &events,
         "alice",
-        &[inbox.clone()],
+        std::slice::from_ref(&inbox),
         &parsed,
         3,
     )
@@ -1216,7 +1313,11 @@ impl AttachmentFetchClient for MockImapAttachmentClient {
             self.bodystructure_cache.push_back((key, parts));
             return Ok(Some(cloned));
         }
-        let fetched = self.ensure_session().await.fetch_body_structure(uid).await?;
+        let fetched = self
+            .ensure_session()
+            .await
+            .fetch_body_structure(uid)
+            .await?;
         if let Some(parts) = fetched {
             self.bodystructure_cache
                 .push_back(((remote_name.to_owned(), uid), parts.clone()));
@@ -1231,7 +1332,10 @@ impl AttachmentFetchClient for MockImapAttachmentClient {
         uid: u32,
         section: &str,
     ) -> Result<Vec<u8>> {
-        self.ensure_session().await.fetch_section(uid, section).await
+        self.ensure_session()
+            .await
+            .fetch_section(uid, section)
+            .await
     }
 
     async fn fetch_raw(&mut self, _remote_name: &str, uid: u32) -> Result<Vec<u8>> {
@@ -1291,10 +1395,8 @@ async fn spawn_mock_imap_connection(
                             send(&mut write_half, &stats, resp.as_bytes()).await;
                         } else if rest.contains("BODY.PEEK[]") {
                             stats.lock().await.raw_fetches += 1;
-                            let head = format!(
-                                "* 1 FETCH (UID {uid} BODY[]<0> {{{}}}\r\n",
-                                msg.raw.len()
-                            );
+                            let head =
+                                format!("* 1 FETCH (UID {uid} BODY[]<0> {{{}}}\r\n", msg.raw.len());
                             let tail = format!(")\r\n{tag} OK FETCH completed\r\n");
                             send(&mut write_half, &stats, head.as_bytes()).await;
                             send(&mut write_half, &stats, &msg.raw).await;
@@ -1410,7 +1512,8 @@ async fn save_attachment_fetches_individual_mime_sections_and_matches_mail_mime_
 
     let cid_png_b64 = b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ioAAAAASUVORK5CYII=";
     let sig_b64 = b"LS0tLS1CRUdJTiBQR1AgU0lHTkFUVVJFLS0tLS0K";
-    let pdf_b64 = b"JVBERi0xLjQKJcOkw7zDtsOf\r\nMSAwIG9iago8PD4+CmVuZG9iagp0cmFpbGVyCjw8Pj4KJSVFT0YK";
+    let pdf_b64 =
+        b"JVBERi0xLjQKJcOkw7zDtsOf\r\nMSAwIG9iago8PD4+CmVuZG9iagp0cmFpbGVyCjw8Pj4KJSVFT0YK";
     let csv_qp = b"item,note\r\n1,caf=C3=A9=\r\n=20=3D=20ok\r\n";
     let txt_8bit = "Plain 8-bit attachment with résumé\r\nSecond line\r\n".as_bytes();
     let nested_eml = b"From: bob@example.com\r\nTo: alice@example.com\r\nSubject: Fwd: Quarterly\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nAttached email body.\r\n";
@@ -1532,7 +1635,12 @@ Content-Type: multipart/mixed; boundary=\"mix\"\r\n\r\n\
     );
     assert_eq!(stats.bodystructure_fetches, 1);
     assert_eq!(stats.section_fetches, 4);
-    for expected_section in ["BODY.PEEK[3]", "BODY.PEEK[4]", "BODY.PEEK[5]", "BODY.PEEK[6]"] {
+    for expected_section in [
+        "BODY.PEEK[3]",
+        "BODY.PEEK[4]",
+        "BODY.PEEK[5]",
+        "BODY.PEEK[6]",
+    ] {
         assert!(
             stats.commands.iter().any(|c| c.contains(expected_section)),
             "expected {expected_section} in {:?}",
@@ -1737,7 +1845,10 @@ Content-Transfer-Encoding: base64\r\n\r\n"
         let path = save_attachment_with(&mut opt_client, &store, email_id, idx, &opt_dir)
             .await
             .unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), expected_payloads[idx as usize]);
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            expected_payloads[idx as usize]
+        );
     }
     let opt_elapsed = opt_start.elapsed();
     let opt_stats = opt_client.finish().await;
@@ -1843,7 +1954,11 @@ async fn initial_forced_and_expired_sync_without_condstore_skip_status_before_se
     imap.mailboxes.insert("INBOX".into(), mb);
 
     // 1. Initial sync (synced_at == None): skips STATUS, goes straight to SELECT.
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, false, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, false, None)
+            .await
+            .unwrap()
+    );
     assert_eq!(imap.status_calls, 0);
     assert_eq!(imap.select_calls, 1);
     let state = store.mailbox_sync_state(inbox.id).unwrap();
@@ -1854,13 +1969,21 @@ async fn initial_forced_and_expired_sync_without_condstore_skip_status_before_se
     assert_eq!(store.mailbox(inbox.id).unwrap().total_count, 2);
 
     // 2. Forced sync without CONDSTORE: skips STATUS, goes straight to SELECT.
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     assert_eq!(imap.status_calls, 0);
     assert_eq!(imap.select_calls, 2);
     assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 1);
 
     // 3. Non-forced sync within FLAG_RESYNC_INTERVAL_MS: runs STATUS and short-circuits without SELECT.
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, false, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, false, None)
+            .await
+            .unwrap()
+    );
     assert_eq!(imap.status_calls, 1);
     assert_eq!(imap.select_calls, 2);
 
@@ -1868,7 +1991,11 @@ async fn initial_forced_and_expired_sync_without_condstore_skip_status_before_se
     let mut stale = store.mailbox_sync_state(inbox.id).unwrap();
     stale.synced_at = Some(now_millis() - FLAG_RESYNC_INTERVAL_MS - 1_000);
     store.save_mailbox_sync_state(inbox.id, &stale).unwrap();
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, false, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, false, None)
+            .await
+            .unwrap()
+    );
     assert_eq!(imap.status_calls, 1);
     assert_eq!(imap.select_calls, 3);
 
@@ -1877,14 +2004,21 @@ async fn initial_forced_and_expired_sync_without_condstore_skip_status_before_se
     imap.mailboxes.get_mut("INBOX").unwrap().highest_modseq = Some(99);
     let mut with_modseq = store.mailbox_sync_state(inbox.id).unwrap();
     with_modseq.highest_modseq = Some(99);
-    store.save_mailbox_sync_state(inbox.id, &with_modseq).unwrap();
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    store
+        .save_mailbox_sync_state(inbox.id, &with_modseq)
+        .unwrap();
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     assert_eq!(imap.status_calls, 2);
     assert_eq!(imap.select_calls, 3);
 }
 
 #[tokio::test]
-async fn non_inbox_skipped_status_runs_search_unseen_only_when_local_total_less_than_server_total() {
+async fn non_inbox_skipped_status_runs_search_unseen_only_when_local_total_less_than_server_total()
+{
     // Case A: local_total >= server_total -> skips both STATUS and search_unseen.
     let (store, events, _, sent) = setup_fake_sync();
     let now = now_millis();
@@ -1917,7 +2051,11 @@ async fn non_inbox_skipped_status_runs_search_unseen_only_when_local_total_less_
     );
     imap.mailboxes.insert("Sent".into(), mb);
 
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, true, None)
+            .await
+            .unwrap()
+    );
     assert_eq!(imap.status_calls, 0);
     assert_eq!(imap.select_calls, 1);
     assert_eq!(imap.search_unseen_calls, 0);
@@ -1973,7 +2111,11 @@ async fn non_inbox_skipped_status_runs_search_unseen_only_when_local_total_less_
     });
     store.insert_messages("alice", sent.id, &[seed]).unwrap();
 
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, true, None)
+            .await
+            .unwrap()
+    );
     assert_eq!(imap.status_calls, 0);
     assert_eq!(imap.select_calls, 1);
     assert_eq!(imap.search_unseen_calls, 1);
@@ -2036,9 +2178,7 @@ async fn locate_on_server_groups_by_mailbox_batches_searches_and_preserves_dupli
     insert(inbox.id, 1002, "other@example.com");
     insert(sent.id, 2001, "sent@example.com");
 
-    let inbox_locs = store
-        .locations(&[1, 2, 3])
-        .unwrap();
+    let inbox_locs = store.locations(&[1, 2, 3]).unwrap();
     let id_for = |mid: &str| {
         inbox_locs
             .iter()

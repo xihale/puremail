@@ -673,7 +673,6 @@ impl Worker {
         .await
     }
 
-
     async fn fetch_raw(&mut self, email_id: i64) -> Result<Vec<u8>> {
         let store = self.store.clone();
         let (remote_name, uid) = run_blocking(move || store.fetch_location(email_id)).await?;
@@ -683,7 +682,11 @@ impl Worker {
         .await
     }
 
-    async fn fetch_raw_with_timeout(&mut self, email_id: i64, timeout: Duration) -> Result<Vec<u8>> {
+    async fn fetch_raw_with_timeout(
+        &mut self,
+        email_id: i64,
+        timeout: Duration,
+    ) -> Result<Vec<u8>> {
         let store = self.store.clone();
         let (remote_name, uid) = run_blocking(move || store.fetch_location(email_id)).await?;
         self.with_imap(Some(&remote_name), async |connection| {
@@ -1036,15 +1039,16 @@ impl Worker {
             } => {
                 let store = self.store.clone();
                 let target_id = *target_mailbox_id;
-                let (target, mut target_never_synced) = run_bg_blocking(&self.bg_blocking, move || {
-                    let target = store.mailbox(target_id)?.remote_name;
-                    let never_synced = store
-                        .mailbox_sync_state(target_id)
-                        .map(|state| state.uidvalidity.is_none() && state.synced_at.is_none())
-                        .unwrap_or(false);
-                    Ok((target, never_synced))
-                })
-                .await?;
+                let (target, mut target_never_synced) =
+                    run_bg_blocking(&self.bg_blocking, move || {
+                        let target = store.mailbox(target_id)?.remote_name;
+                        let never_synced = store
+                            .mailbox_sync_state(target_id)
+                            .map(|state| state.uidvalidity.is_none() && state.synced_at.is_none())
+                            .unwrap_or(false);
+                        Ok((target, never_synced))
+                    })
+                    .await?;
                 let sources = self.locate_on_server(sources).await?;
                 for (mailbox_id, mailbox_sources) in group_sources_by_mailbox(&sources) {
                     let store = self.store.clone();
@@ -1055,10 +1059,8 @@ impl Worker {
                     let (created, current_validity, had_stale) = self
                         .with_imap(None, async |connection| {
                             let selected = connection.select(&remote_name).await?;
-                            let (uids, had_stale) = valid_uids_for_generation(
-                                &mailbox_sources,
-                                selected.uid_validity,
-                            );
+                            let (uids, had_stale) =
+                                valid_uids_for_generation(&mailbox_sources, selected.uid_validity);
                             if uids.is_empty() {
                                 return Ok((false, selected.uid_validity, had_stale));
                             }
@@ -1114,10 +1116,8 @@ impl Worker {
                     let (current_validity, had_stale) = self
                         .with_imap(None, async |connection| {
                             let selected = connection.select(&remote_name).await?;
-                            let (uids, had_stale) = valid_uids_for_generation(
-                                &mailbox_sources,
-                                selected.uid_validity,
-                            );
+                            let (uids, had_stale) =
+                                valid_uids_for_generation(&mailbox_sources, selected.uid_validity);
                             if !uids.is_empty() {
                                 connection.delete_messages(&uids).await?;
                             }
@@ -1336,7 +1336,10 @@ fn group_sources_by_mailbox(sources: &[Source]) -> BTreeMap<i64, Vec<Source>> {
     groups
 }
 
-fn valid_uids_for_generation(sources: &[Source], current_uidvalidity: Option<u32>) -> (Vec<u32>, bool) {
+fn valid_uids_for_generation(
+    sources: &[Source],
+    current_uidvalidity: Option<u32>,
+) -> (Vec<u32>, bool) {
     let mut uids = Vec::with_capacity(sources.len());
     let mut had_stale = false;
     for source in sources {
@@ -1452,9 +1455,7 @@ fn reconciled_inbox_unread(
     unfetched_unseen: Option<u32>,
 ) -> u32 {
     match unfetched_unseen {
-        Some(extra) if server_unseen > 0 => {
-            local_unseen.saturating_add(extra).min(server_unseen)
-        }
+        Some(extra) if server_unseen > 0 => local_unseen.saturating_add(extra).min(server_unseen),
         Some(_) => 0,
         None => server_unseen,
     }
@@ -1585,8 +1586,7 @@ fn resolve_attachment_part<'a>(
     cached: Option<&Attachment>,
 ) -> Option<(&'a BodyPart, String)> {
     if parts.iter().any(|part| {
-        is_tnef_mime_type(&part.mime_type)
-            || part.filename.as_deref().is_some_and(is_tnef_filename)
+        is_tnef_mime_type(&part.mime_type) || part.filename.as_deref().is_some_and(is_tnef_filename)
     }) {
         return None;
     }
@@ -1666,10 +1666,9 @@ async fn save_attachment_with<C: AttachmentFetchClient>(
                             let section_dir = directory.to_path_buf();
                             let section_subdir = subdir.clone();
                             let saved = run_blocking(move || {
-                                let Ok(decoded) = mail_mime::decode_transfer_encoding(
-                                    &raw_section,
-                                    &encoding,
-                                ) else {
+                                let Ok(decoded) =
+                                    mail_mime::decode_transfer_encoding(&raw_section, &encoding)
+                                else {
                                     return Ok(None);
                                 };
                                 if cached_size.is_some_and(|size| decoded.len() as u64 != size) {
@@ -2121,13 +2120,9 @@ async fn search_remote_mailboxes_with<C: MailboxSyncClient>(
         matched_uids.sort_unstable_by(|a, b| b.cmp(a));
         let mailbox_id = mailbox.id;
         let store_for_uids = store.clone();
-        let local: HashSet<u32> = run_blocking(move || {
-            Ok(store_for_uids
-                .local_uids(mailbox_id)?
-                .into_iter()
-                .collect())
-        })
-        .await?;
+        let local: HashSet<u32> =
+            run_blocking(move || Ok(store_for_uids.local_uids(mailbox_id)?.into_iter().collect()))
+                .await?;
         let to_fetch: Vec<u32> = matched_uids
             .into_iter()
             .filter(|uid| !local.contains(uid))
@@ -2172,9 +2167,7 @@ async fn search_remote_mailboxes_with<C: MailboxSyncClient>(
         }
     }
 
-    if !any_succeeded
-        && let Some(error) = first_error
-    {
+    if !any_succeeded && let Some(error) = first_error {
         return Err(error);
     }
     Ok(total_inserted)
@@ -2190,9 +2183,11 @@ async fn sync_mailbox_with<C: MailboxSyncClient>(
     force: bool,
     page: Option<usize>,
 ) -> Result<bool> {
-    Ok(sync_mailbox_step_with(client, store, events, account_id, mailbox, force, page)
-        .await?
-        .is_none())
+    Ok(
+        sync_mailbox_step_with(client, store, events, account_id, mailbox, force, page)
+            .await?
+            .is_none(),
+    )
 }
 
 async fn sync_mailbox_step_with<C: MailboxSyncClient>(
@@ -2227,44 +2222,39 @@ async fn sync_mailbox_step_with<C: MailboxSyncClient>(
         let (status, condstore) = client.status(remote_name).await?;
         let store_for_check = store.clone();
         let state_for_check = state.clone();
-        let (unchanged, counts_changed) =
-            run_bg_blocking_opt(semaphore.clone(), move || {
-                let flags_unchanged = match (condstore, status.highest_modseq) {
-                    (true, Some(modseq)) => state_for_check.highest_modseq == Some(modseq),
-                    _ => {
-                        !force
-                            && state_for_check
-                                .synced_at
-                                .is_some_and(|at| now_millis() - at < FLAG_RESYNC_INTERVAL_MS)
-                    }
-                };
-                let local_count = store_for_check.local_uid_count(mailbox_id)?;
-                let unchanged = state_for_check.synced_at.is_some()
-                    && status.uid_next.is_some()
-                    && state_for_check.uidvalidity == status.uid_validity
-                    && state_for_check.uidnext == status.uid_next
-                    && flags_unchanged
-                    && local_count <= status.messages
-                    && (status.messages == 0 || local_count > 0);
-                if unchanged {
-                    let changed = store_for_check
-                        .set_mailbox_total_count(mailbox_id, status.messages)?;
-                    return Ok((true, changed));
+        let (unchanged, counts_changed) = run_bg_blocking_opt(semaphore.clone(), move || {
+            let flags_unchanged = match (condstore, status.highest_modseq) {
+                (true, Some(modseq)) => state_for_check.highest_modseq == Some(modseq),
+                _ => {
+                    !force
+                        && state_for_check
+                            .synced_at
+                            .is_some_and(|at| now_millis() - at < FLAG_RESYNC_INTERVAL_MS)
                 }
-                let defer_inbox_unread = mailbox_role == Some(MailboxRole::Inbox)
-                    && (state.synced_at.is_some() || local_count > 0);
-                let counts_changed = if defer_inbox_unread {
-                    store_for_check.set_mailbox_total_count(mailbox_id, status.messages)?
-                } else {
-                    store_for_check.set_mailbox_counts(
-                        mailbox_id,
-                        status.messages,
-                        status.unseen,
-                    )?
-                };
-                Ok((false, counts_changed))
-            })
-            .await?;
+            };
+            let local_count = store_for_check.local_uid_count(mailbox_id)?;
+            let unchanged = state_for_check.synced_at.is_some()
+                && status.uid_next.is_some()
+                && state_for_check.uidvalidity == status.uid_validity
+                && state_for_check.uidnext == status.uid_next
+                && flags_unchanged
+                && local_count <= status.messages
+                && (status.messages == 0 || local_count > 0);
+            if unchanged {
+                let changed =
+                    store_for_check.set_mailbox_total_count(mailbox_id, status.messages)?;
+                return Ok((true, changed));
+            }
+            let defer_inbox_unread = mailbox_role == Some(MailboxRole::Inbox)
+                && (state.synced_at.is_some() || local_count > 0);
+            let counts_changed = if defer_inbox_unread {
+                store_for_check.set_mailbox_total_count(mailbox_id, status.messages)?
+            } else {
+                store_for_check.set_mailbox_counts(mailbox_id, status.messages, status.unseen)?
+            };
+            Ok((false, counts_changed))
+        })
+        .await?;
         if counts_changed {
             events.mailboxes_changed([mailbox.id]);
         }
@@ -2288,8 +2278,7 @@ async fn sync_mailbox_step_with<C: MailboxSyncClient>(
     }
     let server_total = status.map_or(selected.messages, |s| s.messages);
     let mut server_unseen = status.map(|s| s.unseen);
-    let same_validity =
-        state.uidvalidity.is_some() && state.uidvalidity == selected.uid_validity;
+    let same_validity = state.uidvalidity.is_some() && state.uidvalidity == selected.uid_validity;
     let store_for_uids = store.clone();
     let account_id_owned = account_id.to_owned();
     let reset_needed = state.uidvalidity.is_some() && !same_validity;
@@ -2557,8 +2546,7 @@ async fn finish_mailbox_sync_with<C: MailboxSyncClient>(
     let account_id_pre = account_id.to_owned();
     let (local_changes_pending, local_unseen, local_total) =
         run_bg_blocking_opt(semaphore.clone(), move || {
-            let local_changes_pending =
-                store_for_pre.has_pending_operations(&account_id_pre)?;
+            let local_changes_pending = store_for_pre.has_pending_operations(&account_id_pre)?;
             let local_unseen = store_for_pre.local_unread_count(mailbox_id)?;
             let local_total = store_for_pre.local_uid_count(mailbox_id)?;
             Ok((local_changes_pending, local_unseen, local_total))

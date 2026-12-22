@@ -1,5 +1,5 @@
-use crate::category::{SendingSignals, is_automated_sender};
 use crate::ParsedHeaders;
+use crate::category::{SendingSignals, is_automated_sender};
 
 pub const DEFAULT_BURST_WINDOW_MINUTES: u32 = 20;
 pub const MIN_BURST_WINDOW_MINUTES: u32 = 15;
@@ -142,8 +142,8 @@ fn normalize_sender(raw: &str) -> Option<String> {
 
 fn strip_reply_prefixes(mut subject: &str) -> &str {
     const PREFIXES: &[&str] = &[
-        "re:", "re :", "fwd:", "fwd :", "fw:", "fw :", "tr:", "tr :", "aw:", "aw :", "wg:",
-        "wg :", "rv:", "rv :", "r:", "r :",
+        "re:", "re :", "fwd:", "fwd :", "fw:", "fw :", "tr:", "tr :", "aw:", "aw :", "wg:", "wg :",
+        "rv:", "rv :", "r:", "r :",
     ];
     loop {
         let trimmed = subject.trim_start();
@@ -214,7 +214,11 @@ fn extract_static_words(text: &str) -> (Vec<String>, bool) {
     let mut words = Vec::new();
     let mut saw_dynamic = false;
     for raw_part in text.split(|ch: char| {
-        ch.is_whitespace() || matches!(ch, '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | '"' | '\'')
+        ch.is_whitespace()
+            || matches!(
+                ch,
+                '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';' | '"' | '\''
+            )
     }) {
         let part = raw_part.trim_matches(|ch: char| !ch.is_alphanumeric() && ch != '#');
         if part.is_empty() {
