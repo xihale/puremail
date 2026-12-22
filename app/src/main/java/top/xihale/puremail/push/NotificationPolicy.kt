@@ -4,9 +4,33 @@ import top.xihale.puremail.core.Category
 import top.xihale.puremail.data.UserSettings
 
 /**
- * Pure-JVM notification filtering, quiet-hours, grouping, and lock-screen redaction helpers.
+ * Pure-JVM notification filtering, quiet-hours, grouping, ID band allocation,
+ * PendingIntent request-code generation, and lock-screen redaction helpers.
  */
 object NotificationPolicy {
+
+    /** Disjoint notification ID bands by category. */
+    val SYSTEM_SERVICE_ID_RANGE: IntRange = 1_000..1_999
+    val GLOBAL_SUMMARY_ID_RANGE: IntRange = 2_000..3_999
+    val LIVE_UPDATE_ID_RANGE: IntRange = 4_000..4_999
+    val ACCOUNT_SUMMARY_ID_RANGE: IntRange = 5_000..9_999
+    val EMAIL_ID_RANGE: IntRange = 100_000..199_999
+    val STREAM_DIGEST_ID_RANGE: IntRange = 200_000..299_999
+    val REMINDER_ID_RANGE: IntRange = 300_000..399_999
+
+    /** Named PendingIntent action slots (3-bit values 0..7). */
+    const val ACTION_SLOT_OPEN: Int = 0
+    const val ACTION_SLOT_MARK_READ: Int = 1
+    const val ACTION_SLOT_ARCHIVE: Int = 2
+    const val ACTION_SLOT_INLINE_REPLY: Int = 3
+    const val ACTION_SLOT_COPY_CODE: Int = 4
+
+    const val ACCOUNT_GROUP_PREFIX: String = "puremail_acc_"
+
+    private fun allocateInBand(key: String, range: IntRange): Int {
+        val bandSize = range.last - range.first + 1
+        return range.first + ((key.hashCode() and 0x7FFFFFFF) % bandSize)
+    }
 
     /**
      * Returns true if [hour] (0..23) falls inside the half-open interval [[startHour], [endHour]).
@@ -48,14 +72,30 @@ object NotificationPolicy {
     }
 
     fun groupKeyForAccount(accountId: String, groupByAccount: Boolean): String =
-        if (groupByAccount) "puremail_acc_$accountId" else NotificationHelper.GROUP_NEW_MAIL
+        if (groupByAccount) "$ACCOUNT_GROUP_PREFIX$accountId" else NotificationHelper.GROUP_NEW_MAIL
+
+    fun isMailNotificationGroup(groupKey: String?): Boolean =
+        groupKey != null &&
+            (groupKey.startsWith(NotificationHelper.GROUP_NEW_MAIL) || groupKey.startsWith(ACCOUNT_GROUP_PREFIX))
 
     fun summaryNotificationIdForAccount(accountId: String, groupByAccount: Boolean): Int =
         if (groupByAccount) {
-            30_000 + (accountId.hashCode() and 0x3FFF)
+            allocateInBand(accountId, ACCOUNT_SUMMARY_ID_RANGE)
         } else {
             NotificationHelper.SUMMARY_NOTIFICATION_ID
         }
+
+    fun notificationIdForEmail(emailId: String): Int =
+        allocateInBand(emailId, EMAIL_ID_RANGE)
+
+    fun notificationIdForStream(streamId: String): Int =
+        allocateInBand(streamId, STREAM_DIGEST_ID_RANGE)
+
+    fun notificationIdForReminder(threadId: String): Int =
+        allocateInBand(threadId, REMINDER_ID_RANGE)
+
+    fun pendingIntentRequestCode(notificationId: Int, actionSlot: Int): Int =
+        (notificationId shl 3) or (actionSlot and 0x7)
 
     fun formatHour(hour: Int): String {
         val normalized = hour.coerceIn(0, 23)

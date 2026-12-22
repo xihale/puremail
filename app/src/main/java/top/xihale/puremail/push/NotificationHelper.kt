@@ -269,7 +269,7 @@ class NotificationHelper(private val context: Context) {
         }
         val openPending = PendingIntent.getActivity(
             appContext,
-            notificationId,
+            NotificationPolicy.pendingIntentRequestCode(notificationId, NotificationPolicy.ACTION_SLOT_OPEN),
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -398,7 +398,7 @@ class NotificationHelper(private val context: Context) {
             }
             val copyOtpPending = PendingIntent.getBroadcast(
                 appContext,
-                notificationId + 4,
+                NotificationPolicy.pendingIntentRequestCode(notificationId, NotificationPolicy.ACTION_SLOT_COPY_CODE),
                 copyOtpIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -416,7 +416,7 @@ class NotificationHelper(private val context: Context) {
             }
             val copyPickupPending = PendingIntent.getBroadcast(
                 appContext,
-                notificationId + 4,
+                NotificationPolicy.pendingIntentRequestCode(notificationId, NotificationPolicy.ACTION_SLOT_COPY_CODE),
                 copyPickupIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -436,7 +436,7 @@ class NotificationHelper(private val context: Context) {
             }
             val markReadPending = PendingIntent.getBroadcast(
                 appContext,
-                notificationId + 1,
+                NotificationPolicy.pendingIntentRequestCode(notificationId, NotificationPolicy.ACTION_SLOT_MARK_READ),
                 markReadIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -449,7 +449,7 @@ class NotificationHelper(private val context: Context) {
             }
             val archivePending = PendingIntent.getBroadcast(
                 appContext,
-                notificationId + 2,
+                NotificationPolicy.pendingIntentRequestCode(notificationId, NotificationPolicy.ACTION_SLOT_ARCHIVE),
                 archiveIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -473,7 +473,10 @@ class NotificationHelper(private val context: Context) {
                 }
                 val inlineReplyPending = PendingIntent.getBroadcast(
                     appContext,
-                    notificationId + 3,
+                    NotificationPolicy.pendingIntentRequestCode(
+                        notificationId,
+                        NotificationPolicy.ACTION_SLOT_INLINE_REPLY,
+                    ),
                     inlineReplyIntent,
                     PendingIntent.FLAG_UPDATE_CURRENT or mutableFlag,
                 )
@@ -556,7 +559,7 @@ class NotificationHelper(private val context: Context) {
         }
         val openAppPending = PendingIntent.getActivity(
             appContext,
-            summaryId,
+            NotificationPolicy.pendingIntentRequestCode(summaryId, NotificationPolicy.ACTION_SLOT_OPEN),
             openAppIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -634,7 +637,7 @@ class NotificationHelper(private val context: Context) {
         }
         val openPending = PendingIntent.getActivity(
             appContext,
-            notificationId,
+            NotificationPolicy.pendingIntentRequestCode(notificationId, NotificationPolicy.ACTION_SLOT_OPEN),
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -708,7 +711,10 @@ class NotificationHelper(private val context: Context) {
         }
         val openPending = PendingIntent.getActivity(
             appContext,
-            PROGRESS_LIVE_UPDATE_NOTIFICATION_ID,
+            NotificationPolicy.pendingIntentRequestCode(
+                PROGRESS_LIVE_UPDATE_NOTIFICATION_ID,
+                NotificationPolicy.ACTION_SLOT_OPEN,
+            ),
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -757,21 +763,55 @@ class NotificationHelper(private val context: Context) {
             SCHEDULE_LIVE_UPDATE_NOTIFICATION_ID -> activeScheduleEmailId = null
         }
         notificationManager.cancel(notificationId)
+        reconcileGroupSummaries()
     }
 
     fun cancelEmailNotification(emailId: String) {
-        notificationManager.cancel(notificationIdForEmail(emailId))
-        if (activeOtpEmailId == emailId) {
-            activeOtpEmailId = null
-            notificationManager.cancel(OTP_LIVE_UPDATE_NOTIFICATION_ID)
+        cancelEmailNotifications(listOf(emailId))
+    }
+
+    fun cancelEmailNotifications(emailIds: Collection<String>) {
+        if (emailIds.isEmpty()) return
+        for (emailId in emailIds) {
+            notificationManager.cancel(notificationIdForEmail(emailId))
+            if (activeOtpEmailId == emailId) {
+                activeOtpEmailId = null
+                notificationManager.cancel(OTP_LIVE_UPDATE_NOTIFICATION_ID)
+            }
+            if (activePickupEmailId == emailId) {
+                activePickupEmailId = null
+                notificationManager.cancel(PICKUP_LIVE_UPDATE_NOTIFICATION_ID)
+            }
+            if (activeScheduleEmailId == emailId) {
+                activeScheduleEmailId = null
+                notificationManager.cancel(SCHEDULE_LIVE_UPDATE_NOTIFICATION_ID)
+            }
         }
-        if (activePickupEmailId == emailId) {
-            activePickupEmailId = null
-            notificationManager.cancel(PICKUP_LIVE_UPDATE_NOTIFICATION_ID)
-        }
-        if (activeScheduleEmailId == emailId) {
-            activeScheduleEmailId = null
-            notificationManager.cancel(SCHEDULE_LIVE_UPDATE_NOTIFICATION_ID)
+        reconcileGroupSummaries()
+    }
+
+    fun reconcileGroupSummaries() {
+        runCatching {
+            val active = notificationManager.activeNotifications ?: return
+            val summaries = mutableListOf<android.service.notification.StatusBarNotification>()
+            val childCountsByGroup = mutableMapOf<String, Int>()
+            for (sbn in active) {
+                val notification = sbn.notification ?: continue
+                val group = notification.group ?: continue
+                if (!NotificationPolicy.isMailNotificationGroup(group)) continue
+                val isSummary = (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0
+                if (isSummary) {
+                    summaries.add(sbn)
+                } else {
+                    childCountsByGroup[group] = (childCountsByGroup[group] ?: 0) + 1
+                }
+            }
+            for (summary in summaries) {
+                val group = summary.notification?.group ?: continue
+                if ((childCountsByGroup[group] ?: 0) == 0) {
+                    notificationManager.cancel(summary.tag, summary.id)
+                }
+            }
         }
     }
 
@@ -818,9 +858,9 @@ class NotificationHelper(private val context: Context) {
         const val EXTRA_VERIFICATION_CODE = "extra_verification_code"
 
         fun notificationIdForEmail(emailId: String): Int =
-            10_000 + (emailId.hashCode() and 0x7FFF)
+            NotificationPolicy.notificationIdForEmail(emailId)
 
         fun notificationIdForReminder(threadId: String): Int =
-            50_000 + (threadId.hashCode() and 0x7FFF)
+            NotificationPolicy.notificationIdForReminder(threadId)
     }
 }
