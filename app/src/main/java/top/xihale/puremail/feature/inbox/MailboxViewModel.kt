@@ -73,6 +73,14 @@ sealed interface MailboxSheet {
 }
 
 @Immutable
+sealed interface InboxSyncBannerState {
+    data object None : InboxSyncBannerState
+    data class AuthRequired(val accountId: String) : InboxSyncBannerState
+    data class SyncError(val accountId: String, val message: String) : InboxSyncBannerState
+    data object Offline : InboxSyncBannerState
+}
+
+@Immutable
 data class MailboxUiState(
     val scope: ThreadScope = ThreadScope.Unified,
     val selectedCategory: Category = Category.PRIMARY,
@@ -140,6 +148,56 @@ class MailboxViewModel(
         }
     }.distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    val inboxSyncBannerState: StateFlow<InboxSyncBannerState> = combine(
+        _uiState.map { it.scope }.distinctUntilChanged(),
+        mailRepository.mailboxes
+            .map { list -> list.associate { it.id to it.accountId } }
+            .distinctUntilChanged(),
+        mailRepository.accounts
+            .map { list -> list.map { it.id } }
+            .distinctUntilChanged(),
+        mailRepository.syncStates,
+        mailRepository.authRequiredAccountIds,
+    ) { scope, mailboxAccounts, accountIds, states, authRequiredIds ->
+        val scopedAccountIds = when (scope) {
+            is ThreadScope.Mailbox -> mailboxAccounts[scope.mailboxId]?.let { listOf(it) }.orEmpty()
+            is ThreadScope.Unified -> {
+                if (accountIds.isNotEmpty()) {
+                    accountIds
+                } else {
+                    (authRequiredIds + states.keys).toList()
+                }
+            }
+        }
+        val authAccountId = scopedAccountIds.firstOrNull { it in authRequiredIds }
+        if (authAccountId != null) {
+            return@combine InboxSyncBannerState.AuthRequired(authAccountId)
+        }
+        val failedEntry = scopedAccountIds.firstNotNullOfOrNull { id ->
+            val failed = states[id] as? SyncStatus.Failed ?: return@firstNotNullOfOrNull null
+            id to failed.message
+        }
+        if (failedEntry != null) {
+            return@combine InboxSyncBannerState.SyncError(
+                accountId = failedEntry.first,
+                message = failedEntry.second,
+            )
+        }
+        if (scopedAccountIds.isNotEmpty() && scopedAccountIds.all { states[it] is SyncStatus.Offline }) {
+            return@combine InboxSyncBannerState.Offline
+        }
+        InboxSyncBannerState.None
+    }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), InboxSyncBannerState.None)
+
+    val hasDrawerAttention: StateFlow<Boolean> = combine(
+        mailRepository.syncStates,
+        mailRepository.authRequiredAccountIds,
+    ) { states, authRequiredIds ->
+        authRequiredIds.isNotEmpty() || states.values.any { it is SyncStatus.Failed }
+    }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     private var loadJob: Job? = null
     private var unreadCategoriesJob: Job? = null
@@ -344,7 +402,19 @@ class MailboxViewModel(
                     accounts.value.map { it.id }
                 }
                 invalidateUnreadCategoriesCache()
-                runSuspendCatching { mailRepository.syncNow(accountId) }
+                val syncResult = runSuspendCatching { mailRepository.syncNowOrThrow(accountId) }
+                if (syncResult.isFailure) {
+                    if (scopeGeneration == expectedGeneration) {
+                        val errMsg = syncResult.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                        _uiState.update {
+                            it.copy(
+                                errorMessage = errMsg,
+                                errorMessageRes = if (errMsg == null) R.string.drawer_sync_error else null,
+                            )
+                        }
+                    }
+                    return@launch
+                }
                 awaitSyncCycle(
                     targetAccountIds = targetAccountIds,
                     startTimeoutMs = REFRESH_SYNC_START_TIMEOUT_MS,
@@ -353,6 +423,18 @@ class MailboxViewModel(
                 )
                 if (scopeGeneration == expectedGeneration) {
                     loadThreadsSuspend(showLoading = false, expectedGeneration = expectedGeneration)
+                    val failedStatus = targetAccountIds
+                        .mapNotNull { id -> syncStates.value[id] as? SyncStatus.Failed }
+                        .firstOrNull()
+                    if (failedStatus != null) {
+                        val errMsg = failedStatus.message.takeIf { it.isNotBlank() }
+                        _uiState.update {
+                            it.copy(
+                                errorMessage = errMsg,
+                                errorMessageRes = if (errMsg == null) R.string.drawer_sync_error else null,
+                            )
+                        }
+                    }
                 }
                 val remainingMs = MIN_REFRESH_INDICATOR_MS - (System.currentTimeMillis() - startMs)
                 if (remainingMs > 0L && scopeGeneration == expectedGeneration) {

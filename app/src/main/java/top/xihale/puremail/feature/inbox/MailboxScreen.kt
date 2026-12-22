@@ -17,6 +17,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -46,9 +47,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import top.xihale.puremail.ui.icons.Archive
 import androidx.compose.material.icons.outlined.Close
+import top.xihale.puremail.ui.icons.CloudOff
 import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.DriveFileMove
 import androidx.compose.material.icons.outlined.Edit
+import top.xihale.puremail.ui.icons.ErrorOutline
 import top.xihale.puremail.ui.icons.FilterList
 import top.xihale.puremail.ui.icons.Folder
 import top.xihale.puremail.ui.icons.Inbox
@@ -57,6 +60,7 @@ import top.xihale.puremail.ui.icons.MarkEmailUnread
 import androidx.compose.material.icons.outlined.Menu
 import top.xihale.puremail.ui.icons.SelectAll
 import top.xihale.puremail.ui.icons.StarOutline
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DrawerValue
@@ -156,6 +160,7 @@ import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
 import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
 import top.xihale.puremail.ui.motion.PureMailMotion
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 private sealed interface DetailPaneTarget {
@@ -410,6 +415,7 @@ fun MailboxScreen(
                         quickSwitcherState = quickSwitcherState,
                         quickSwitchGestureEnabled = uiState.activeSheet == null,
                         haptics = haptics,
+                        hasDrawerAttention = viewModel.hasDrawerAttention,
                         onOpenDrawer = { coroutineScope.launch { drawerState.open() } },
                         onOpenSearch = {
                             val mbId = (uiState.scope as? ThreadScope.Mailbox)?.mailboxId
@@ -550,6 +556,13 @@ fun MailboxScreen(
                             }
                         }
                     }
+
+                    InboxSyncStatusBanner(
+                        viewModel = viewModel,
+                        isRefreshing = uiState.isRefreshing,
+                        onRetry = { viewModel.refresh() },
+                        onReconnectAccount = onReconnectAccount,
+                    )
 
                     PullToRefreshBox(
                         isRefreshing = uiState.isRefreshing,
@@ -1206,6 +1219,150 @@ private fun UndoSnackbarEffect(
     }
 }
 
+/**
+ * Isolates [MailboxViewModel.inboxSyncBannerState] collection so background sync ticks
+ * never recompose [MailboxScreen] or the inbox thread list.
+ */
+@Composable
+private fun InboxSyncStatusBanner(
+    viewModel: MailboxViewModel,
+    isRefreshing: Boolean,
+    onRetry: () -> Unit,
+    onReconnectAccount: (String) -> Unit,
+) {
+    val bannerState by viewModel.inboxSyncBannerState.collectAsStateWithLifecycle()
+    var lastVisibleState by remember { mutableStateOf<InboxSyncBannerState?>(null) }
+    if (bannerState !is InboxSyncBannerState.None) {
+        lastVisibleState = bannerState
+    }
+
+    AnimatedVisibility(
+        visible = bannerState !is InboxSyncBannerState.None,
+        enter = PureMailMotion.expandEnter(),
+        exit = PureMailMotion.shrinkExit(),
+    ) {
+        val displayed = lastVisibleState ?: return@AnimatedVisibility
+        val isOffline = displayed is InboxSyncBannerState.Offline
+        val containerColor = if (isOffline) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            MaterialTheme.colorScheme.errorContainer
+        }
+        val contentColor = if (isOffline) {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        } else {
+            MaterialTheme.colorScheme.onErrorContainer
+        }
+        val actionColor = if (isOffline) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.error
+        }
+        val icon = if (isOffline) Icons.Outlined.CloudOff else Icons.Outlined.ErrorOutline
+        val message = when (displayed) {
+            is InboxSyncBannerState.AuthRequired -> stringResource(R.string.inbox_sync_banner_auth_required)
+            is InboxSyncBannerState.SyncError -> if (displayed.message.isNotBlank()) {
+                stringResource(R.string.inbox_sync_banner_error_detail, displayed.message)
+            } else {
+                stringResource(R.string.drawer_sync_error)
+            }
+            InboxSyncBannerState.Offline -> stringResource(R.string.inbox_sync_banner_offline)
+            InboxSyncBannerState.None -> ""
+        }
+        val actionLabel = when (displayed) {
+            is InboxSyncBannerState.AuthRequired -> stringResource(R.string.inbox_sync_banner_reconnect)
+            is InboxSyncBannerState.SyncError, InboxSyncBannerState.Offline -> stringResource(
+                if (isRefreshing) R.string.drawer_sync_syncing else R.string.thread_retry,
+            )
+            InboxSyncBannerState.None -> ""
+        }
+        val actionEnabled = displayed is InboxSyncBannerState.AuthRequired || !isRefreshing
+        val onAction: () -> Unit = when (displayed) {
+            is InboxSyncBannerState.AuthRequired -> ({ onReconnectAccount(displayed.accountId) })
+            is InboxSyncBannerState.SyncError, InboxSyncBannerState.Offline -> onRetry
+            InboxSyncBannerState.None -> ({})
+        }
+
+        Surface(
+            color = containerColor,
+            shape = StationeryIconBadgeShape,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = OpenMailboxSpacing.md, vertical = OpenMailboxSpacing.xs),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = OpenMailboxSpacing.md, end = OpenMailboxSpacing.xs, top = 4.dp, bottom = 4.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = contentColor,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = contentColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                TextButton(
+                    onClick = onAction,
+                    enabled = actionEnabled,
+                    colors = ButtonDefaults.textButtonColors(contentColor = actionColor),
+                ) {
+                    Text(
+                        text = actionLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Isolates [MailboxViewModel.hasDrawerAttention] collection inside the menu button so
+ * background sync ticks never recompose [DockedMailboxSearchBar].
+ */
+@Composable
+private fun DrawerMenuIconWithBadge(
+    hasAttentionFlow: StateFlow<Boolean>,
+) {
+    val hasAttention by hasAttentionFlow.collectAsStateWithLifecycle()
+    Box(contentAlignment = Alignment.Center) {
+        Icon(
+            imageVector = Icons.Outlined.Menu,
+            contentDescription = stringResource(R.string.inbox_cd_open_drawer),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (hasAttention) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.error)
+                    .border(
+                        width = 1.5.dp,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = CircleShape,
+                    ),
+            )
+        }
+    }
+}
+
 @Composable
 private fun DockedMailboxSearchBar(
     placeholder: String,
@@ -1218,6 +1375,7 @@ private fun DockedMailboxSearchBar(
     quickSwitcherState: QuickAccountSwitcherState,
     quickSwitchGestureEnabled: Boolean,
     haptics: top.xihale.puremail.ui.haptics.PureMailHaptics,
+    hasDrawerAttention: StateFlow<Boolean>,
     onOpenDrawer: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenFilters: () -> Unit,
@@ -1250,11 +1408,7 @@ private fun DockedMailboxSearchBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(onClick = onOpenDrawer) {
-                    Icon(
-                        imageVector = Icons.Outlined.Menu,
-                        contentDescription = stringResource(R.string.inbox_cd_open_drawer),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    DrawerMenuIconWithBadge(hasAttentionFlow = hasDrawerAttention)
                 }
 
                 Text(

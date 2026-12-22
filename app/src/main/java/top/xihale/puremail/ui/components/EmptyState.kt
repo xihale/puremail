@@ -14,6 +14,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +36,8 @@ fun EmptyState(
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    secondaryActionLabel: String? = null,
+    onSecondaryAction: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier
@@ -84,6 +87,13 @@ fun EmptyState(
                 shape = CircleShape,
             ) {
                 Text(text = actionLabel)
+            }
+        }
+
+        if (!secondaryActionLabel.isNullOrBlank() && onSecondaryAction != null) {
+            Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
+            TextButton(onClick = onSecondaryAction) {
+                Text(text = secondaryActionLabel)
             }
         }
     }

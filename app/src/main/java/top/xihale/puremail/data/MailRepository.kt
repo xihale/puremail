@@ -878,6 +878,12 @@ class MailRepository(
         }
     }
 
+    suspend fun syncNowOrThrow(accountId: String? = null) =
+        withContext(ioDispatcher) {
+            awaitSecretsUnlocked()
+            gateway.syncNow(accountId)
+        }
+
     suspend fun openMailbox(mailboxId: String) =
         withContext(ioDispatcher) {
             awaitSecretsUnlocked()

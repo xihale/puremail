@@ -74,6 +74,9 @@
     <string name="notif_burst_summary_text">%1$d updates · %2$s</string>
     <string name="notif_digest_title">Mail Digest · %1$s</string>
     <string name="notif_digest_summary_text">%1$d digest messages</string>
+    <string name="notif_inline_reply_failed_title">Reply couldn\'t be sent</string>
+    <string name="notif_inline_reply_failed_draft_saved">Your reply to %1$s was saved to Drafts.</string>
+    <string name="notif_inline_reply_failed_body">Your reply to %1$s couldn\'t be sent. Tap to open PureMail.</string>
 
     <!-- Self-Hosted Push Relay -->
     <string name="settings_push_relay_title">Push Relay (Self-Hosted)</string>
@@ -324,6 +327,10 @@
     <string name="inbox_empty_remote_unread_subtitle">%1$d older unread on server.</string>
     <string name="inbox_remote_unread_banner">%1$d unread on server</string>
     <string name="inbox_remote_unread_sync_action">Sync</string>
+    <string name="inbox_sync_banner_auth_required">Sign-in required · Reconnect to sync</string>
+    <string name="inbox_sync_banner_reconnect">Reconnect</string>
+    <string name="inbox_sync_banner_error_detail">Sync error · %1$s</string>
+    <string name="inbox_sync_banner_offline">Offline · Showing cached mail</string>
     <string name="inbox_select_conversation">Select a conversation to read</string>
     <string name="inbox_clear_filters">Clear filters</string>
     <string name="inbox_action_archive">Archive</string>

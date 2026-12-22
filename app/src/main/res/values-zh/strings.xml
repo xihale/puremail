@@ -74,6 +74,9 @@
     <string name="notif_burst_summary_text">%1$d 条更新 · %2$s</string>
     <string name="notif_digest_title">邮件摘要 · %1$s</string>
     <string name="notif_digest_summary_text">%1$d 封摘要邮件</string>
+    <string name="notif_inline_reply_failed_title">回复发送失败</string>
+    <string name="notif_inline_reply_failed_draft_saved">发给 %1$s 的回复已保存至草稿箱。</string>
+    <string name="notif_inline_reply_failed_body">发给 %1$s 的回复未能发送，点击打开 PureMail。</string>
 
     <!-- Self-Hosted Push Relay -->
     <string name="settings_push_relay_title">自建推送中转</string>
@@ -324,6 +327,10 @@
     <string name="inbox_empty_remote_unread_subtitle">服务端有 %1$d 封更早未读。</string>
     <string name="inbox_remote_unread_banner">服务端还有 %1$d 封未读</string>
     <string name="inbox_remote_unread_sync_action">同步</string>
+    <string name="inbox_sync_banner_auth_required">需要重新登录 · 请重连以继续同步</string>
+    <string name="inbox_sync_banner_reconnect">重连</string>
+    <string name="inbox_sync_banner_error_detail">同步出错 · %1$s</string>
+    <string name="inbox_sync_banner_offline">离线 · 正在显示已缓存邮件</string>
     <string name="inbox_select_conversation">选择一封邮件开始阅读</string>
     <string name="inbox_clear_filters">清除筛选</string>
     <string name="inbox_action_archive">归档</string>
