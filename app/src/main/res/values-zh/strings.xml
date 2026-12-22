@@ -29,6 +29,8 @@
     <string name="channel_schedule_live_updates_description">在状态栏胶囊显示航班、高铁、会议倒计时</string>
     <string name="channel_progress_live_updates_name">传输进度实况通知</string>
     <string name="channel_progress_live_updates_description">显示附件下载或后台发信进度</string>
+    <string name="channel_digest_name">定时摘要</string>
+    <string name="channel_digest_description">自动化邮件与订阅消息的安静定时汇总</string>
 
     <!-- Push Service -->
     <string name="push_service_title">PureMail</string>
@@ -56,6 +58,11 @@
     <string name="notif_redacted_single">新邮件</string>
     <string name="notif_redacted_multiple">%1$d 封新邮件</string>
     <string name="notif_reminder_title">提醒：%1$s</string>
+    <string name="notif_action_move_to_digest">改为摘要</string>
+    <string name="notif_action_silence_stream">静音</string>
+    <string name="notif_burst_summary_text">%1$d 条更新 · %2$s</string>
+    <string name="notif_digest_title">邮件摘要 · %1$s</string>
+    <string name="notif_digest_summary_text">%1$d 封摘要邮件</string>
 
     <!-- Self-Hosted Push Relay -->
     <string name="settings_push_relay_title">自建推送中转</string>

@@ -1,12 +1,15 @@
 package top.xihale.puremail.push
 
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.EmailSummary
+import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.NewMessage
+import top.xihale.puremail.core.StreamDeliveryMode
 import top.xihale.puremail.data.UserSettings
 
 class PushReceiversAndSyncTest {
@@ -146,11 +149,11 @@ class PushReceiversAndSyncTest {
     }
 
     @Test
-    fun syncWorkerPendingQueue_retainsUnackedMessagesUntilNotificationSucceeds() {
-        val queue = SyncWorker.PendingNewMailQueue(maxEntries = 10)
+    fun persistentNotificationQueue_retainsUnackedMessagesUntilAcknowledgedAndIsolatesStreams() = runBlocking {
+        val gateway = FakeMailCoreGateway(seedSampleData = false)
         val msg1 = NewMessage(
             mailboxId = "mb-1",
-            category = Category.PRIMARY,
+            category = Category.UPDATES,
             email = EmailSummary(
                 id = "email-1",
                 threadId = "th-1",
@@ -163,19 +166,38 @@ class PushReceiversAndSyncTest {
                 preview = "Body 1",
                 receivedAt = 1000.0,
             ),
+            listId = "<updates.example.org>",
         )
-        val msg2 = msg1.copy(email = msg1.email.copy(id = "email-2", subject = "Second"))
+        val msg2 = msg1.copy(email = msg1.email.copy(id = "email-2", subject = "Second", receivedAt = 2000.0))
 
-        queue.enqueue(listOf(msg1))
-        assertEquals(listOf("email-1"), queue.snapshot().map { it.email.id })
+        gateway.seedPendingNewMail("acc-1", listOf(msg1))
+        gateway.takeNewMail("acc-1")
+        assertEquals(listOf("email-1"), gateway.pendingNotifications("acc-1").map { it.email.id })
 
-        // Simulate failed notification (no acknowledge) followed by retry with a second message
-        queue.enqueue(listOf(msg2))
-        assertEquals(listOf("email-1", "email-2"), queue.snapshot().map { it.email.id })
+        // Simulate failed/unacknowledged notification followed by another sync arrival
+        gateway.seedPendingNewMail("acc-1", listOf(msg2))
+        gateway.takeNewMail("acc-1")
+        assertEquals(listOf("email-1", "email-2"), gateway.pendingNotifications("acc-1").map { it.email.id })
 
-        // Acknowledge after notification succeeds
-        queue.acknowledge(setOf("email-1", "email-2"))
-        assertTrue(queue.snapshot().isEmpty())
+        // Downgrade stream to digest and enqueue item, then verify digest scheduling activity and drain
+        gateway.setStreamDeliveryMode("acc-1", "list:updates.example.org", StreamDeliveryMode.SCHEDULED_DIGEST)
+        assertTrue(gateway.hasScheduledDigestActivity())
+        gateway.enqueueDigestItem(
+            accountId = "acc-1",
+            emailId = "email-2",
+            streamKey = "list:updates.example.org",
+            threadId = "th-1",
+            mailboxId = "mb-1",
+            category = Category.UPDATES,
+            scheduledFor = 5_000L,
+        )
+        assertTrue(gateway.drainDueDigestItems(4_999L).isEmpty())
+        val drained = gateway.drainDueDigestItems(5_000L)
+        assertEquals(listOf("email-2"), drained.map { it.message.email.id })
+
+        // Acknowledge after delivery succeeds
+        gateway.acknowledgeNotifications(listOf("email-1", "email-2"))
+        assertTrue(gateway.pendingNotifications("acc-1").isEmpty())
     }
 
     @Test

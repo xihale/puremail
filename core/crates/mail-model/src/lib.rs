@@ -327,6 +327,55 @@ pub struct NewMessage {
     pub mailbox_id: i64,
     pub email: EmailSummary,
     pub category: Category,
+    pub signals: SendingSignals,
+    pub list_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamDeliveryMode {
+    Instant,
+    BurstCoalesced,
+    ScheduledDigest,
+    Silent,
+}
+
+impl StreamDeliveryMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StreamDeliveryMode::Instant => "INSTANT",
+            StreamDeliveryMode::BurstCoalesced => "BURST_COALESCED",
+            StreamDeliveryMode::ScheduledDigest => "SCHEDULED_DIGEST",
+            StreamDeliveryMode::Silent => "SILENT",
+        }
+    }
+
+    pub fn parse(value: &str) -> StreamDeliveryMode {
+        match value {
+            "INSTANT" => StreamDeliveryMode::Instant,
+            "SCHEDULED_DIGEST" => StreamDeliveryMode::ScheduledDigest,
+            "SILENT" => StreamDeliveryMode::Silent,
+            _ => StreamDeliveryMode::BurstCoalesced,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamNotificationState {
+    pub account_id: String,
+    pub stream_key: String,
+    pub delivery_mode: StreamDeliveryMode,
+    pub window_started_at: i64,
+    pub last_alerted_at: i64,
+    pub burst_count: u32,
+    pub summary_notification_id: i32,
+}
+
+#[derive(Debug, Clone)]
+pub struct DigestItem {
+    pub stream_key: String,
+    pub enqueued_at: i64,
+    pub scheduled_for: i64,
+    pub message: NewMessage,
 }
 
 #[derive(Debug, Clone)]
@@ -426,6 +475,7 @@ pub struct ParsedHeaders {
     pub preview: Option<String>,
     pub signals: SendingSignals,
     pub original_sender: Option<String>,
+    pub list_id: Option<String>,
 }
 
 impl ParsedHeaders {

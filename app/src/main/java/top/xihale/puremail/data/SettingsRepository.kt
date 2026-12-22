@@ -129,6 +129,10 @@ data class UserSettings(
     val notificationGroupByAccount: Boolean = true,
     val notificationShowQuickActions: Boolean = true,
     val liveUpdatesEnabled: Boolean = true,
+    val notificationBurstWindowMinutes: Int = 15,
+    val notificationDigestEnabled: Boolean = false,
+    val notificationDigestHour: Int = 8,
+    val notificationDigestMinute: Int = 0,
     // Self-Hosted Push Relay
     val pushRelayEnabled: Boolean = false,
     val pushRelayUrl: String = "",
@@ -219,6 +223,21 @@ interface SettingsRepository {
 
     suspend fun setNotificationCategories(categories: Set<Category>) =
         update { it.copy(notificationCategories = categories) }
+
+    suspend fun setNotificationBurstWindowMinutes(minutes: Int) = update {
+        it.copy(notificationBurstWindowMinutes = minutes.coerceIn(1, 120))
+    }
+
+    suspend fun setNotificationDigestEnabled(enabled: Boolean) = update {
+        it.copy(notificationDigestEnabled = enabled)
+    }
+
+    suspend fun setNotificationDigestTime(hour: Int, minute: Int) = update {
+        it.copy(
+            notificationDigestHour = hour.coerceIn(0, 23),
+            notificationDigestMinute = minute.coerceIn(0, 59),
+        )
+    }
 
     suspend fun setCategoriesEnabled(enabled: Boolean) = update { it.copy(categoriesEnabled = enabled) }
 

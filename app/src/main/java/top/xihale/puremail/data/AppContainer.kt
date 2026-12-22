@@ -11,6 +11,7 @@ import top.xihale.puremail.core.Category
 import top.xihale.puremail.data.cache.CacheManager
 import top.xihale.puremail.core.CoreEvent
 import top.xihale.puremail.core.Destination
+import top.xihale.puremail.core.DigestItem
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
@@ -26,12 +27,15 @@ import top.xihale.puremail.core.SearchHit
 import top.xihale.puremail.core.ServerConfig
 import top.xihale.puremail.core.ServerEndpoint
 import top.xihale.puremail.core.SignInRequest
+import top.xihale.puremail.core.StreamDeliveryMode
+import top.xihale.puremail.core.StreamNotificationState
 import top.xihale.puremail.core.ThreadFilter
 import top.xihale.puremail.core.ThreadPage
 import top.xihale.puremail.core.ThreadReminder
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.core.UnsubscribeOutcome
 import top.xihale.puremail.push.NotificationHelper
+import top.xihale.puremail.push.NotificationRouter
 import top.xihale.puremail.push.SyncScheduler
 import top.xihale.puremail.security.AppLockManager
 import kotlinx.coroutines.CoroutineScope
@@ -62,6 +66,7 @@ interface AppContainer {
     val mailRepository: MailRepository
     val cacheManager: CacheManager
     val notificationHelper: NotificationHelper
+    val notificationRouter: NotificationRouter
     val syncScheduler: SyncScheduler
     val appLockManager: AppLockManager
 
@@ -146,6 +151,15 @@ class DefaultAppContainer(context: Context) : AppContainer {
 
     override val notificationHelper: NotificationHelper by lazy {
         NotificationHelper(appContext)
+    }
+
+    override val notificationRouter: NotificationRouter by lazy {
+        NotificationRouter(
+            context = appContext,
+            mailRepository = mailRepository,
+            settingsRepository = settingsRepository,
+            notificationHelper = notificationHelper,
+        )
     }
 
     override val syncScheduler: SyncScheduler by lazy {
@@ -309,6 +323,51 @@ internal class LazyMailCoreGateway(
 
     override suspend fun takeNewMail(accountId: String): List<NewMessage> =
         awaitGateway().takeNewMail(accountId)
+
+    override suspend fun pendingNotifications(accountId: String?): List<NewMessage> =
+        awaitGateway().pendingNotifications(accountId)
+
+    override suspend fun acknowledgeNotifications(emailIds: List<String>) =
+        awaitGateway().acknowledgeNotifications(emailIds)
+
+    override suspend fun streamNotificationState(
+        accountId: String,
+        streamKey: String,
+    ): StreamNotificationState? =
+        awaitGateway().streamNotificationState(accountId, streamKey)
+
+    override suspend fun upsertStreamNotificationState(state: StreamNotificationState) =
+        awaitGateway().upsertStreamNotificationState(state)
+
+    override suspend fun setStreamDeliveryMode(
+        accountId: String,
+        streamKey: String,
+        mode: StreamDeliveryMode,
+    ) = awaitGateway().setStreamDeliveryMode(accountId, streamKey, mode)
+
+    override suspend fun hasScheduledDigestActivity(): Boolean =
+        awaitGateway().hasScheduledDigestActivity()
+
+    override suspend fun enqueueDigestItem(
+        accountId: String,
+        emailId: String,
+        streamKey: String,
+        threadId: String,
+        mailboxId: String,
+        category: Category,
+        scheduledFor: Long,
+    ) = awaitGateway().enqueueDigestItem(
+        accountId = accountId,
+        emailId = emailId,
+        streamKey = streamKey,
+        threadId = threadId,
+        mailboxId = mailboxId,
+        category = category,
+        scheduledFor = scheduledFor,
+    )
+
+    override suspend fun drainDueDigestItems(nowMs: Long): List<DigestItem> =
+        awaitGateway().drainDueDigestItems(nowMs)
 
     override suspend fun body(emailId: String): RenderedBody =
         awaitGateway().body(emailId)

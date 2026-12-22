@@ -89,6 +89,37 @@ interface MailCoreGateway {
 
     suspend fun takeNewMail(accountId: String): List<NewMessage>
 
+    suspend fun pendingNotifications(accountId: String? = null): List<NewMessage> = emptyList()
+
+    suspend fun acknowledgeNotifications(emailIds: List<String>) = Unit
+
+    suspend fun streamNotificationState(
+        accountId: String,
+        streamKey: String,
+    ): StreamNotificationState? = null
+
+    suspend fun upsertStreamNotificationState(state: StreamNotificationState) = Unit
+
+    suspend fun setStreamDeliveryMode(
+        accountId: String,
+        streamKey: String,
+        mode: StreamDeliveryMode,
+    ) = Unit
+
+    suspend fun hasScheduledDigestActivity(): Boolean = false
+
+    suspend fun enqueueDigestItem(
+        accountId: String,
+        emailId: String,
+        streamKey: String,
+        threadId: String,
+        mailboxId: String,
+        category: Category,
+        scheduledFor: Long,
+    ) = Unit
+
+    suspend fun drainDueDigestItems(nowMs: Long): List<DigestItem> = emptyList()
+
     suspend fun body(emailId: String): RenderedBody
 
     suspend fun unsubscribe(emailId: String): UnsubscribeOutcome

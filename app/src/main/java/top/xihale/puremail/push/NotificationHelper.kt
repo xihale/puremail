@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat
 import top.xihale.puremail.MainActivity
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
+import top.xihale.puremail.core.DigestItem
 import top.xihale.puremail.core.NewMessage
 import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.util.PickupCodeExtractor
@@ -103,6 +104,16 @@ class NotificationHelper(private val context: Context) {
             setShowBadge(false)
         }
 
+        val digestChannel = NotificationChannel(
+            CHANNEL_DIGEST,
+            appContext.getString(R.string.channel_digest_name),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            description = appContext.getString(R.string.channel_digest_description)
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            setShowBadge(true)
+        }
+
         notificationManager.createNotificationChannels(
             listOf(
                 newMailChannel,
@@ -112,6 +123,7 @@ class NotificationHelper(private val context: Context) {
                 pickupLiveUpdatesChannel,
                 scheduleLiveUpdatesChannel,
                 progressLiveUpdatesChannel,
+                digestChannel,
             ),
         )
     }
@@ -376,7 +388,10 @@ class NotificationHelper(private val context: Context) {
                     .setTimeoutAfter(timeoutMs)
                     .setGroupSummary(false)
             }
-            else -> builder.setGroup(groupKey)
+            else -> builder
+                .setGroup(groupKey)
+                .setOnlyAlertOnce(true)
+                .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
         }
 
         if (account != null) {
@@ -569,6 +584,8 @@ class NotificationHelper(private val context: Context) {
             .setCategory(NotificationCompat.CATEGORY_EMAIL)
             .setGroup(groupKey)
             .setGroupSummary(true)
+            .setOnlyAlertOnce(true)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
             .setNumber(messages.size)
             .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
             .setSilent(silent)
@@ -590,14 +607,234 @@ class NotificationHelper(private val context: Context) {
         notificationManager.notify(summaryId, notification)
     }
 
-    private fun buildPublicRedactedNotification(count: Int): Notification {
+    /**
+     * Posts an immediate or Live-Update-promoted single message notification routed by [NotificationPolicy].
+     */
+    fun postRoutedMessageNotification(
+        message: NewMessage,
+        account: Account?,
+        settings: UserSettings,
+        silent: Boolean,
+        unreadCount: Int = 1,
+    ): Boolean {
+        if (!settings.notificationsEnabled || !hasNotificationPermission()) return false
+        ensureChannels()
+        val groupKey = NotificationPolicy.groupKeyForAccount(
+            accountId = message.email.accountId,
+            groupByAccount = settings.notificationGroupByAccount,
+        )
+        return postMessageNotification(
+            message = message,
+            account = account,
+            settings = settings,
+            groupKey = groupKey,
+            silent = silent,
+            unreadCount = unreadCount,
+        )
+    }
+
+    /**
+     * Posts or silently updates in place the single summary notification for a coalesced
+     * `(accountId, streamKey)` burst stream, with one-tap downgrade actions to Digest or Silent.
+     */
+    fun postCoalescedStreamSummaryNotification(
+        message: NewMessage,
+        account: Account?,
+        settings: UserSettings,
+        decision: NotificationDecision.CoalesceSummary,
+        recentLines: List<String>,
+    ) {
+        if (!settings.notificationsEnabled || !hasNotificationPermission()) return
+        ensureChannels()
+
+        val email = message.email
+        val sender = email.from.firstOrNull()?.let { addr ->
+            addr.name?.takeIf { it.isNotBlank() } ?: addr.email
+        } ?: appContext.getString(R.string.unknown_sender)
+        val latestSubject = email.subject?.takeIf { it.isNotBlank() }
+            ?: appContext.getString(R.string.no_subject)
+
+        val contentText = if (decision.burstCount <= 1) {
+            latestSubject
+        } else {
+            appContext.getString(R.string.notif_burst_summary_text, decision.burstCount, latestSubject)
+        }
+
+        val inboxStyle = NotificationCompat.InboxStyle()
+            .setBigContentTitle(sender)
+            .setSummaryText(account?.email ?: appContext.getString(R.string.notif_summary_new_messages, decision.burstCount))
+        val lines = recentLines.ifEmpty { listOf(latestSubject) }
+        for (line in lines.take(6)) {
+            inboxStyle.addLine(line)
+        }
+
+        val summaryId = decision.summaryNotificationId
+        val openIntent = Intent(appContext, MainActivity::class.java).apply {
+            action = ACTION_OPEN_THREAD
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_THREAD_ID, email.threadId)
+            putExtra(EXTRA_MAILBOX_ID, message.mailboxId)
+            putExtra(EXTRA_EMAIL_ID, email.id)
+        }
+        val openPending = PendingIntent.getActivity(
+            appContext,
+            summaryId,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val groupKey = NotificationPolicy.groupKeyForAccount(
+            accountId = email.accountId,
+            groupByAccount = settings.notificationGroupByAccount,
+        )
+        val effectiveSilent = decision.silent || !decision.isInitialAlert
+
+        val builder = NotificationCompat.Builder(appContext, CHANNEL_NEW_MAIL)
+            .setSmallIcon(R.drawable.ic_stat_puremail)
+            .setContentTitle(sender)
+            .setContentText(contentText)
+            .setStyle(inboxStyle)
+            .setCategory(NotificationCompat.CATEGORY_EMAIL)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setGroup(groupKey)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
+            .setOnlyAlertOnce(true)
+            .setSilent(effectiveSilent)
+            .setNumber(decision.burstCount)
+            .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
+            .setAutoCancel(true)
+            .setContentIntent(openPending)
+
+        if (account != null) {
+            builder.setSubText(account.email)
+        }
+
+        if (settings.notificationPrivacyHideContent) {
+            builder
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(buildPublicRedactedNotification(count = decision.burstCount))
+        }
+
+        val moveToDigestIntent = Intent(appContext, NotificationActionReceiver::class.java).apply {
+            action = NotificationActionReceiver.ACTION_STREAM_TO_DIGEST
+            putExtra(EXTRA_ACCOUNT_ID, email.accountId)
+            putExtra(EXTRA_STREAM_KEY, decision.streamKey)
+            putExtra(EXTRA_NOTIFICATION_ID, summaryId)
+        }
+        val moveToDigestPending = PendingIntent.getBroadcast(
+            appContext,
+            summaryId + 1,
+            moveToDigestIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val silenceStreamIntent = Intent(appContext, NotificationActionReceiver::class.java).apply {
+            action = NotificationActionReceiver.ACTION_STREAM_TO_SILENT
+            putExtra(EXTRA_ACCOUNT_ID, email.accountId)
+            putExtra(EXTRA_STREAM_KEY, decision.streamKey)
+            putExtra(EXTRA_NOTIFICATION_ID, summaryId)
+        }
+        val silenceStreamPending = PendingIntent.getBroadcast(
+            appContext,
+            summaryId + 2,
+            silenceStreamIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        builder
+            .addAction(0, appContext.getString(R.string.notif_action_move_to_digest), moveToDigestPending)
+            .addAction(0, appContext.getString(R.string.notif_action_silence_stream), silenceStreamPending)
+
+        val notification = builder.build()
+        applyLauncherBadgeCount(notification, decision.burstCount)
+        notificationManager.notify(summaryId, notification)
+    }
+
+    /**
+     * Posts one quiet grouped digest summary notification per account on [CHANNEL_DIGEST].
+     */
+    fun postDigestSummaryNotification(
+        accountId: String,
+        account: Account?,
+        items: List<DigestItem>,
+        settings: UserSettings,
+        currentHour: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+    ) {
+        if (items.isEmpty() || !settings.notificationsEnabled || !hasNotificationPermission()) return
+        ensureChannels()
+
+        val accountLabel = account?.displayName?.takeIf { it.isNotBlank() }
+            ?: account?.email
+            ?: appContext.getString(R.string.app_name)
+        val title = appContext.getString(R.string.notif_digest_title, accountLabel)
+        val summaryText = appContext.getString(R.string.notif_digest_summary_text, items.size)
+
+        val inboxStyle = NotificationCompat.InboxStyle()
+            .setBigContentTitle(title)
+            .setSummaryText(account?.email ?: summaryText)
+
+        for (item in items.take(6)) {
+            val sender = item.message.email.from.firstOrNull()?.let { addr ->
+                addr.name?.takeIf { it.isNotBlank() } ?: addr.email
+            } ?: appContext.getString(R.string.unknown_sender)
+            val subject = item.message.email.subject?.takeIf { it.isNotBlank() }
+                ?: appContext.getString(R.string.no_subject)
+            inboxStyle.addLine("$sender: $subject")
+        }
+
+        val digestId = NotificationPolicy.digestNotificationId(accountId)
+        val openAppIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openAppPending = PendingIntent.getActivity(
+            appContext,
+            digestId,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        // Digest channel is IMPORTANCE_LOW and always delivered quietly.
+        val builder = NotificationCompat.Builder(appContext, CHANNEL_DIGEST)
+            .setSmallIcon(R.drawable.ic_stat_puremail)
+            .setContentTitle(title)
+            .setContentText(summaryText)
+            .setStyle(inboxStyle)
+            .setCategory(NotificationCompat.CATEGORY_EMAIL)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setOnlyAlertOnce(true)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
+            .setSilent(true)
+            .setNumber(items.size)
+            .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
+            .setAutoCancel(true)
+            .setContentIntent(openAppPending)
+
+        if (account != null) {
+            builder.setSubText(account.email)
+        }
+
+        if (settings.notificationPrivacyHideContent) {
+            builder
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(buildPublicRedactedNotification(count = items.size, channelId = CHANNEL_DIGEST))
+        }
+
+        val notification = builder.build()
+        applyLauncherBadgeCount(notification, items.size)
+        notificationManager.notify(digestId, notification)
+    }
+
+    private fun buildPublicRedactedNotification(
+        count: Int,
+        channelId: String = CHANNEL_NEW_MAIL,
+    ): Notification {
         val appName = appContext.getString(R.string.app_name)
         val redactedText = if (count <= 1) {
             appContext.getString(R.string.notif_redacted_single)
         } else {
             appContext.getString(R.string.notif_redacted_multiple, count)
         }
-        return NotificationCompat.Builder(appContext, CHANNEL_NEW_MAIL)
+        return NotificationCompat.Builder(appContext, channelId)
             .setSmallIcon(R.drawable.ic_stat_puremail)
             .setContentTitle(NotificationPolicy.redactedTitle(appName))
             .setContentText(redactedText)
@@ -784,6 +1021,7 @@ class NotificationHelper(private val context: Context) {
         const val CHANNEL_PICKUP_LIVE_UPDATES = "pickup-live-updates"
         const val CHANNEL_SCHEDULE_LIVE_UPDATES = "schedule-live-updates"
         const val CHANNEL_PROGRESS_LIVE_UPDATES = "progress-live-updates"
+        const val CHANNEL_DIGEST = "digest"
 
         const val GROUP_NEW_MAIL = "top.xihale.puremail.NEW_MAIL"
         const val SUMMARY_NOTIFICATION_ID = 2000
@@ -816,6 +1054,7 @@ class NotificationHelper(private val context: Context) {
         const val EXTRA_SUBJECT = "extra_subject"
         const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
         const val EXTRA_VERIFICATION_CODE = "extra_verification_code"
+        const val EXTRA_STREAM_KEY = "extra_stream_key"
 
         fun notificationIdForEmail(emailId: String): Int =
             10_000 + (emailId.hashCode() and 0x7FFF)

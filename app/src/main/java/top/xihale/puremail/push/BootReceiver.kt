@@ -47,7 +47,21 @@ class BootReceiver : BroadcastReceiver() {
                     }
                 }
                 if (settings.setupGuideCompleted) {
-                    container.reconcileBackgroundSync()
+                    container.reconcileBackgroundSync(settings)
+                    if (settings.notificationsEnabled && !settings.notificationDigestEnabled) {
+                        val hasDigest = runCatching {
+                            if (!container.mailRepository.isBooted.value) {
+                                container.mailRepository.boot(prefetchUi = false)
+                            }
+                            container.mailRepository.hasScheduledDigestActivity()
+                        }.getOrDefault(false)
+                        if (hasDigest) {
+                            container.syncScheduler.reconcileDigestSchedule(
+                                settings = settings,
+                                hasDigestStreams = true,
+                            )
+                        }
+                    }
                 }
             } finally {
                 pending.finish()

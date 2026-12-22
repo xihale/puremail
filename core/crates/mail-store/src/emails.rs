@@ -3,7 +3,7 @@ use std::collections::HashSet;
 
 use mail_model::{
     Address, Category, Error, FetchedMessage, Flags, Keyword, NewMessage, RenderedBody, Result,
-    SearchHit, now_millis,
+    SearchHit, SendingSignals, now_millis,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
 
@@ -31,7 +31,7 @@ const NEW_MAIL: &str = "FROM email e
 fn new_mail(connection: &Connection, account_id: &str) -> Result<Vec<NewMessage>> {
     let mut statement = connection
         .prepare_cached(&format!(
-            "SELECT {EMAIL_COLUMNS}, m.id, COALESCE(e.category, 0) {NEW_MAIL} ORDER BY e.received_at, e.id"
+            "SELECT {EMAIL_COLUMNS}, m.id, COALESCE(e.category, 0), COALESCE(e.signals, 0), e.list_id {NEW_MAIL} ORDER BY e.received_at, e.id"
         ))
         .storage()?;
     statement
@@ -40,6 +40,8 @@ fn new_mail(connection: &Connection, account_id: &str) -> Result<Vec<NewMessage>
                 email: email_from_row(row, 0)?,
                 mailbox_id: row.get(15)?,
                 category: Category::from_code(row.get(16)?),
+                signals: SendingSignals::from_bits(row.get(17)?),
+                list_id: row.get(18)?,
             })
         })
         .storage()?
@@ -636,6 +638,27 @@ impl Store {
     pub fn take_new_mail(&self, account_id: &str) -> Result<Vec<NewMessage>> {
         self.write(|transaction| {
             let found = new_mail(transaction, account_id)?;
+            if !found.is_empty() {
+                let enqueued_at = now_millis();
+                let mut enqueue_stmt = transaction
+                    .prepare_cached(
+                        "INSERT OR IGNORE INTO notification_queue
+                           (account_id, email_id, mailbox_id, category, enqueued_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5)",
+                    )
+                    .storage()?;
+                for message in &found {
+                    enqueue_stmt
+                        .execute(params![
+                            message.email.account_id,
+                            message.email.id,
+                            message.mailbox_id,
+                            message.category.code(),
+                            enqueued_at,
+                        ])
+                        .storage()?;
+                }
+            }
             advance_notified(transaction, account_id)?;
             Ok(found)
         })
@@ -1082,8 +1105,8 @@ fn insert_email(
         .prepare_cached(
             "INSERT INTO email (account_id, thread_id, message_id, references_header, subject, from_json, to_json,
                cc_json, reply_to_json, received_at, size, preview, has_attachment, attachment_verified, is_seen, is_flagged,
-               is_answered, is_draft, category, sender, signals, original_sender)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
+               is_answered, is_draft, category, sender, signals, original_sender, list_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
              RETURNING id",
         )
         .storage()?
@@ -1110,6 +1133,7 @@ fn insert_email(
                 headers.from.first().map(|address| address.email.to_lowercase()),
                 headers.signals.bits(),
                 headers.original_sender,
+                headers.list_id,
             ],
             |row| row.get(0),
         )

@@ -59,7 +59,21 @@ pub fn parse_summary(header: &[u8], partial_text: &[u8]) -> ParsedHeaders {
         }),
         signals: sending_signals(&message),
         original_sender: original_sender(&message),
+        list_id: list_identifier(&message),
     }
+}
+
+fn list_identifier(message: &Message) -> Option<String> {
+    let headers = message.headers();
+    for name in ["List-Id", "Mailing-List"] {
+        if let Some(value) = headers.value(name).and_then(|v| v.as_text()) {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_owned());
+            }
+        }
+    }
+    None
 }
 
 const ORIGINAL_SENDER_HEADERS: &[&str] =

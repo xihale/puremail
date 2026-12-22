@@ -11,10 +11,10 @@ use std::time::Duration;
 
 use mail_mime::{AttachmentContent, OutgoingMessage};
 use mail_model::{
-    Account, AccountConfig, Address, Authentication, Category, CoreEvent, Credential, Draft,
-    EmailSummary, Error, Keyword, MAX_ATTACHMENTS_BYTES, Mailbox, MailboxRole, NewMessage,
-    OutgoingAttachment, RenderedBody, Result, SearchHit, ServerConfig, ThreadFilter, ThreadPage,
-    ThreadScope, UnsubscribeOutcome, now_millis,
+    Account, AccountConfig, Address, Authentication, Category, CoreEvent, Credential, DigestItem,
+    Draft, EmailSummary, Error, Keyword, MAX_ATTACHMENTS_BYTES, Mailbox, MailboxRole, NewMessage,
+    OutgoingAttachment, RenderedBody, Result, SearchHit, ServerConfig, StreamDeliveryMode,
+    StreamNotificationState, ThreadFilter, ThreadPage, ThreadScope, UnsubscribeOutcome, now_millis,
 };
 use mail_store::Store;
 use tokio::runtime::Handle;
@@ -1441,6 +1441,66 @@ impl Engine {
 
     pub fn take_new_mail(&self, account_id: &str) -> Result<Vec<NewMessage>> {
         self.store.take_new_mail(account_id)
+    }
+
+    pub fn pending_notifications(&self, account_id: Option<&str>) -> Result<Vec<NewMessage>> {
+        self.store.pending_notifications(account_id)
+    }
+
+    pub fn acknowledge_notifications(&self, email_ids: &[i64]) -> Result<()> {
+        self.store.acknowledge_notifications(email_ids)
+    }
+
+    pub fn stream_notification_state(
+        &self,
+        account_id: &str,
+        stream_key: &str,
+    ) -> Result<Option<StreamNotificationState>> {
+        self.store.stream_notification_state(account_id, stream_key)
+    }
+
+    pub fn upsert_stream_notification_state(&self, state: &StreamNotificationState) -> Result<()> {
+        self.store.upsert_stream_notification_state(state)
+    }
+
+    pub fn set_stream_delivery_mode(
+        &self,
+        account_id: &str,
+        stream_key: &str,
+        mode: StreamDeliveryMode,
+    ) -> Result<()> {
+        self.store
+            .set_stream_delivery_mode(account_id, stream_key, mode)
+    }
+
+    pub fn has_scheduled_digest_activity(&self) -> Result<bool> {
+        self.store.has_scheduled_digest_activity()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn enqueue_digest_item(
+        &self,
+        account_id: &str,
+        email_id: i64,
+        stream_key: &str,
+        thread_id: i64,
+        mailbox_id: i64,
+        category: Category,
+        scheduled_for: i64,
+    ) -> Result<()> {
+        self.store.enqueue_digest_item(
+            account_id,
+            email_id,
+            stream_key,
+            thread_id,
+            mailbox_id,
+            category,
+            scheduled_for,
+        )
+    }
+
+    pub fn drain_due_digest_items(&self, now_ms: i64) -> Result<Vec<DigestItem>> {
+        self.store.drain_due_digest_items(now_ms)
     }
 
     fn watching(&self) -> bool {

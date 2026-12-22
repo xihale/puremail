@@ -74,13 +74,9 @@ class PushService : Service() {
                 container.mailRepository.boot(prefetchUi = false)
             }
             container.mailRepository.setBackgroundWatch(true)
-            container.mailRepository.newMailEvents.collect { messages ->
-                val accountsById = container.mailRepository.accounts.value.associateBy { it.id }
-                container.notificationHelper.notifyNewMail(
-                    messages = messages,
-                    accounts = accountsById,
-                    settings = container.settingsRepository.settings.value,
-                )
+            container.notificationRouter.processPendingNotifications()
+            container.mailRepository.newMailEvents.collect {
+                container.notificationRouter.processPendingNotifications()
             }
         }
     }

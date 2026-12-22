@@ -19,6 +19,7 @@ import uniffi.mail_ffi.BodyCacheStats as FfiBodyCacheStats
 import uniffi.mail_ffi.Category as FfiCategory
 import uniffi.mail_ffi.CoreEvent as FfiCoreEvent
 import uniffi.mail_ffi.Destination as FfiDestination
+import uniffi.mail_ffi.DigestItem as FfiDigestItem
 import uniffi.mail_ffi.Draft as FfiDraft
 import uniffi.mail_ffi.EmailSummary as FfiEmailSummary
 import uniffi.mail_ffi.Keyword as FfiKeyword
@@ -31,9 +32,12 @@ import uniffi.mail_ffi.RenderedBody as FfiRenderedBody
 import uniffi.mail_ffi.SavedMessage as FfiSavedMessage
 import uniffi.mail_ffi.SearchHit as FfiSearchHit
 import uniffi.mail_ffi.Security as FfiSecurity
+import uniffi.mail_ffi.SendingSignals as FfiSendingSignals
 import uniffi.mail_ffi.ServerConfig as FfiServerConfig
 import uniffi.mail_ffi.ServerEndpoint as FfiServerEndpoint
 import uniffi.mail_ffi.SignInRequest as FfiSignInRequest
+import uniffi.mail_ffi.StreamDeliveryMode as FfiStreamDeliveryMode
+import uniffi.mail_ffi.StreamNotificationState as FfiStreamNotificationState
 import uniffi.mail_ffi.SyncErrorKind as FfiSyncErrorKind
 import uniffi.mail_ffi.SyncStatus as FfiSyncStatus
 import uniffi.mail_ffi.ThreadFilter as FfiThreadFilter
@@ -190,6 +194,53 @@ class NativeMailCoreGateway private constructor(
 
     override suspend fun takeNewMail(accountId: String): List<NewMessage> =
         withIo { core.takeNewMail(accountId).map { it.toDomain() } }
+
+    override suspend fun pendingNotifications(accountId: String?): List<NewMessage> =
+        withIo { core.pendingNotifications(accountId).map { it.toDomain() } }
+
+    override suspend fun acknowledgeNotifications(emailIds: List<String>) =
+        withIo { core.acknowledgeNotifications(emailIds) }
+
+    override suspend fun streamNotificationState(
+        accountId: String,
+        streamKey: String,
+    ): StreamNotificationState? =
+        withIo { core.streamNotificationState(accountId, streamKey)?.toDomain() }
+
+    override suspend fun upsertStreamNotificationState(state: StreamNotificationState) =
+        withIo { core.upsertStreamNotificationState(state.toFfi()) }
+
+    override suspend fun setStreamDeliveryMode(
+        accountId: String,
+        streamKey: String,
+        mode: StreamDeliveryMode,
+    ) = withIo { core.setStreamDeliveryMode(accountId, streamKey, mode.toFfi()) }
+
+    override suspend fun hasScheduledDigestActivity(): Boolean =
+        withIo { core.hasScheduledDigestActivity() }
+
+    override suspend fun enqueueDigestItem(
+        accountId: String,
+        emailId: String,
+        streamKey: String,
+        threadId: String,
+        mailboxId: String,
+        category: Category,
+        scheduledFor: Long,
+    ) = withIo {
+        core.enqueueDigestItem(
+            accountId = accountId,
+            emailId = emailId,
+            streamKey = streamKey,
+            threadId = threadId,
+            mailboxId = mailboxId,
+            category = category.toFfi(),
+            scheduledFor = scheduledFor,
+        )
+    }
+
+    override suspend fun drainDueDigestItems(nowMs: Long): List<DigestItem> =
+        withIo { core.drainDueDigestItems(nowMs).map { it.toDomain() } }
 
     override suspend fun body(emailId: String): RenderedBody =
         withIo { core.body(emailId).toDomain() }
@@ -526,10 +577,60 @@ private fun FfiThreadReminder.toDomain(): ThreadReminder = ThreadReminder(
     reminded = reminded,
 )
 
+private fun FfiSendingSignals.toDomain(): SendingSignals = SendingSignals(
+    bulk = bulk,
+    automated = automated,
+    marketing = marketing,
+    oneClick = oneClick,
+)
+
+private fun FfiStreamDeliveryMode.toDomain(): StreamDeliveryMode = when (this) {
+    FfiStreamDeliveryMode.INSTANT -> StreamDeliveryMode.INSTANT
+    FfiStreamDeliveryMode.BURST_COALESCED -> StreamDeliveryMode.BURST_COALESCED
+    FfiStreamDeliveryMode.SCHEDULED_DIGEST -> StreamDeliveryMode.SCHEDULED_DIGEST
+    FfiStreamDeliveryMode.SILENT -> StreamDeliveryMode.SILENT
+}
+
+private fun StreamDeliveryMode.toFfi(): FfiStreamDeliveryMode = when (this) {
+    StreamDeliveryMode.INSTANT -> FfiStreamDeliveryMode.INSTANT
+    StreamDeliveryMode.BURST_COALESCED -> FfiStreamDeliveryMode.BURST_COALESCED
+    StreamDeliveryMode.SCHEDULED_DIGEST -> FfiStreamDeliveryMode.SCHEDULED_DIGEST
+    StreamDeliveryMode.SILENT -> FfiStreamDeliveryMode.SILENT
+}
+
+private fun FfiStreamNotificationState.toDomain(): StreamNotificationState = StreamNotificationState(
+    accountId = accountId,
+    streamKey = streamKey,
+    deliveryMode = deliveryMode.toDomain(),
+    windowStartedAt = windowStartedAt,
+    lastAlertedAt = lastAlertedAt,
+    burstCount = burstCount.toInt(),
+    summaryNotificationId = summaryNotificationId,
+)
+
+private fun StreamNotificationState.toFfi(): FfiStreamNotificationState = FfiStreamNotificationState(
+    accountId = accountId,
+    streamKey = streamKey,
+    deliveryMode = deliveryMode.toFfi(),
+    windowStartedAt = windowStartedAt,
+    lastAlertedAt = lastAlertedAt,
+    burstCount = burstCount.coerceAtLeast(0).toUInt(),
+    summaryNotificationId = summaryNotificationId,
+)
+
 private fun FfiNewMessage.toDomain(): NewMessage = NewMessage(
     mailboxId = mailboxId,
     email = email.toDomain(),
     category = category.toDomain(),
+    signals = signals.toDomain(),
+    listId = listId,
+)
+
+private fun FfiDigestItem.toDomain(): DigestItem = DigestItem(
+    streamKey = streamKey,
+    enqueuedAt = enqueuedAt,
+    scheduledFor = scheduledFor,
+    message = message.toDomain(),
 )
 
 private fun FfiThreadPage.toDomain(): ThreadPage = ThreadPage(
