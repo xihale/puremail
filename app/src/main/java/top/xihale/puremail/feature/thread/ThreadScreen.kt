@@ -87,6 +87,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SplitButtonDefaults
@@ -1752,7 +1755,7 @@ private fun DeliveryCadenceSheet(
     }
 
     var selectedMode by remember(selectedScope, matchingRule) {
-        mutableStateOf(matchingRule?.deliveryMode ?: DeliveryMode.BURST_COALESCED)
+        mutableStateOf(matchingRule?.deliveryMode ?: DeliveryMode.INSTANT)
     }
 
     val modeOptions = remember {
@@ -1795,48 +1798,36 @@ private fun DeliveryCadenceSheet(
                 }
             }
 
-            // 3-segment scope selector in tonal tray
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            // Standard Material 3 3-segment scope selector
+            SingleChoiceSegmentedButtonRow(
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    scopeSegments.forEach { (kind, labelRes) ->
-                        val isSelected = selectedScope == kind
-                        Surface(
-                            onClick = { selectedScope = kind },
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (isSelected) thingsSheetItemContainerColor() else Color.Transparent,
-                            shadowElevation = if (isSelected) thingsPaperShadowElevation() else 0.dp,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 8.dp, horizontal = 6.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = stringResource(labelRes),
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                    ),
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.onSurface
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
+                scopeSegments.forEachIndexed { index, (kind, labelRes) ->
+                    val isSelected = selectedScope == kind
+                    SegmentedButton(
+                        selected = isSelected,
+                        onClick = { selectedScope = kind },
+                        shape = SegmentedButtonDefaults.itemShape(
+                            index = index,
+                            count = scopeSegments.size,
+                        ),
+                        colors = SegmentedButtonDefaults.colors(
+                            activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                            activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            inactiveContainerColor = thingsSheetItemContainerColor(),
+                            inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                            activeBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                            inactiveBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                        ),
+                    ) {
+                        Text(
+                            text = stringResource(labelRes),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
@@ -1879,7 +1870,7 @@ private fun DeliveryCadenceSheet(
                                         ),
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
-                                    if (mode == DeliveryMode.BURST_COALESCED) {
+                                    if (mode == DeliveryMode.INSTANT) {
                                         Surface(
                                             shape = CircleShape,
                                             color = MaterialTheme.colorScheme.primaryContainer,

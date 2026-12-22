@@ -170,7 +170,11 @@ object NotificationPolicy {
         }
 
         // 3. Per-stream delivery mode override.
-        val effectiveMode = streamState?.deliveryMode ?: StreamDeliveryMode.BURST_COALESCED
+        // Only default to BURST_COALESCED when the message is genuinely automated or a mailing list;
+        // normal/human emails default to INSTANT.
+        val isAutomatedStream = message.signals.hasAnyAutomatedSignal() || !message.listId.isNullOrBlank()
+        val effectiveMode = streamState?.deliveryMode
+            ?: if (isAutomatedStream) StreamDeliveryMode.BURST_COALESCED else StreamDeliveryMode.INSTANT
         when (effectiveMode) {
             StreamDeliveryMode.SILENT -> {
                 return NotificationDecision.SuppressSilent(
@@ -466,7 +470,7 @@ object NotificationPolicy {
      * 2. `sender` (exact sender email)
      * 3. `domain` (sender domain)
      * 4. `category` (email category)
-     * 5. default [DeliveryMode.BURST_COALESCED]
+     * 5. default [DeliveryMode.INSTANT]
      *
      * At each precedence tier, a rule scoped to [accountId] takes precedence over a global
      * all-accounts rule (`accountId == null`). Rules scoped to other accounts are ignored.
@@ -506,7 +510,7 @@ object NotificationPolicy {
             findMatch(StreamScopeKind.DOMAIN, normalizedDomain)?.let { return it }
         }
         findMatch(StreamScopeKind.CATEGORY, normalizedCategory)?.let { return it }
-        return DeliveryMode.BURST_COALESCED
+        return DeliveryMode.INSTANT
     }
 
     fun resolveDeliveryMode(

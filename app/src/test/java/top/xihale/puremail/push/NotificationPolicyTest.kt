@@ -757,9 +757,9 @@ class NotificationPolicyTest {
             ),
         )
 
-        // Default with no rules is BURST_COALESCED
+        // Default with no rules is INSTANT
         assertEquals(
-            DeliveryMode.BURST_COALESCED,
+            DeliveryMode.INSTANT,
             NotificationPolicy.resolveDeliveryMode(msg, emptyList()),
         )
 
@@ -813,9 +813,9 @@ class NotificationPolicyTest {
         val globalRule = StreamRule("r-global", null, StreamScopeKind.SENDER, "ops@example.com", DeliveryMode.SCHEDULED_DIGEST, 2.0)
         val localRule = StreamRule("r-local", "acc-1", StreamScopeKind.SENDER, "ops@example.com", DeliveryMode.INSTANT, 3.0)
 
-        // Other account rule is ignored -> falls back to default BURST_COALESCED
+        // Other account rule is ignored -> falls back to default INSTANT
         assertEquals(
-            DeliveryMode.BURST_COALESCED,
+            DeliveryMode.INSTANT,
             NotificationPolicy.resolveDeliveryMode(msg, listOf(otherAccountRule)),
         )
         // Global rule applies when no per-account rule exists
