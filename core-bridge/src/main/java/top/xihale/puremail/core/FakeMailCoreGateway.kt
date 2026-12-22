@@ -222,7 +222,22 @@ class FakeMailCoreGateway(
         bodies["105"] = RenderedBody(
             html = "<p>Let's finalize the native Android rollout checklist tomorrow at 10:00.</p>",
             text = "Let's finalize the native Android rollout checklist tomorrow at 10:00.",
-            calendar = "BEGIN:VCALENDAR\nVERSION:2.0\nBEGIN:VEVENT\nSUMMARY:Q4 Architecture Sync\nEND:VEVENT\nEND:VCALENDAR",
+            calendar = listOf(
+                "BEGIN:VCALENDAR",
+                "VERSION:2.0",
+                "METHOD:REQUEST",
+                "BEGIN:VEVENT",
+                "UID:q4-arch-sync-105@soluce.io",
+                "SEQUENCE:1",
+                "DTSTART:20261015T140000Z",
+                "DTEND:20261015T150000Z",
+                "SUMMARY:Q4 Architecture Sync",
+                "LOCATION:Studio B / Meet",
+                "DESCRIPTION:Finalize native Android rollout checklist",
+                "ORGANIZER;CN=\"Samir Patel\":mailto:samir@soluce.io",
+                "END:VEVENT",
+                "END:VCALENDAR",
+            ).joinToString("\r\n"),
         )
         recomputeMailboxCounts()
     }

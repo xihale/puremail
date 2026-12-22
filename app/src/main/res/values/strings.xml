@@ -415,6 +415,10 @@
     <string name="thread_invite_maybe">Maybe</string>
     <string name="thread_invite_decline">Decline</string>
     <string name="thread_calendar_invitation">Calendar Invitation</string>
+    <string name="thread_invite_organizer">Organizer: %1$s</string>
+    <string name="thread_invite_add_to_calendar">Add to Calendar</string>
+    <string name="thread_invite_sending">Sending…</string>
+    <string name="thread_invite_missing_organizer">Organizer details are missing, so RSVP cannot be sent.</string>
     <string name="thread_error_read_eml">Failed to read .eml file</string>
     <string name="thread_message_title">Message</string>
     <string name="thread_cd_back">Back</string>
@@ -481,9 +485,9 @@
     <string name="thread_error_update_flag">Failed to update flag</string>
     <string name="thread_unsubscribed">Unsubscribed</string>
     <string name="thread_error_unsubscribe">Unsubscribe failed</string>
-    <string name="thread_invite_marked_accepted">Marked as Accepted</string>
-    <string name="thread_invite_marked_maybe">Marked as Maybe</string>
-    <string name="thread_invite_marked_declined">Marked as Declined</string>
+    <string name="thread_invite_reply_sent">Reply sent to organizer</string>
+    <string name="thread_invite_reply_failed">Failed to send reply to organizer</string>
+    <string name="thread_invite_no_calendar_app">No calendar app found on this device</string>
     <string name="thread_error_move">Move failed</string>
     <string name="thread_sender_moved_to_category">Sender moved to %1$s</string>
     <string name="thread_error_update_category">Failed to update category</string>

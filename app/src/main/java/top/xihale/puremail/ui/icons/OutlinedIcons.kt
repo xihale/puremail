@@ -655,6 +655,54 @@ val Icons.Outlined.ErrorOutline: ImageVector
     }
 private var _outlined_ErrorOutline: ImageVector? = null
 
+val Icons.Outlined.EventAvailable: ImageVector
+    get() {
+        if (_outlined_EventAvailable != null) return _outlined_EventAvailable!!
+        _outlined_EventAvailable = materialIcon(name = "Outlined.EventAvailable") {
+            materialPath {
+            moveTo(19.0f, 3.0f)
+            horizontalLineToRelative(-1.0f)
+            lineTo(18.0f, 1.0f)
+            horizontalLineToRelative(-2.0f)
+            verticalLineToRelative(2.0f)
+            lineTo(8.0f, 3.0f)
+            lineTo(8.0f, 1.0f)
+            lineTo(6.0f, 1.0f)
+            verticalLineToRelative(2.0f)
+            lineTo(5.0f, 3.0f)
+            curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
+            verticalLineToRelative(14.0f)
+            curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
+            horizontalLineToRelative(14.0f)
+            curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
+            lineTo(21.0f, 5.0f)
+            curveToRelative(0.0f, -1.1f, -0.9f, -2.0f, -2.0f, -2.0f)
+            close()
+            moveTo(19.0f, 19.0f)
+            lineTo(5.0f, 19.0f)
+            lineTo(5.0f, 9.0f)
+            horizontalLineToRelative(14.0f)
+            verticalLineToRelative(10.0f)
+            close()
+            moveTo(19.0f, 7.0f)
+            lineTo(5.0f, 7.0f)
+            lineTo(5.0f, 5.0f)
+            horizontalLineToRelative(14.0f)
+            verticalLineToRelative(2.0f)
+            close()
+            moveTo(16.49f, 11.53f)
+            lineToRelative(-1.06f, -1.06f)
+            lineToRelative(-4.88f, 4.88f)
+            lineToRelative(-2.11f, -2.11f)
+            lineToRelative(-1.06f, 1.06f)
+            lineToRelative(3.17f, 3.17f)
+            close()
+            }
+        }
+        return _outlined_EventAvailable!!
+    }
+private var _outlined_EventAvailable: ImageVector? = null
+
 val Icons.Outlined.ExpandLess: ImageVector
     get() {
         if (_outlined_ExpandLess != null) return _outlined_ExpandLess!!

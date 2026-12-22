@@ -7,9 +7,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import top.xihale.puremail.R
+import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
+import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.Mailbox
@@ -80,6 +82,7 @@ data class ThreadUiState(
     val remoteImagesAllowedIds: Set<String> = emptySet(),
     val unsubscribedEmailIds: Set<String> = emptySet(),
     val unsubscribingEmailId: String? = null,
+    val sendingInviteAnswers: Map<String, String> = emptyMap(),
     val reminder: ThreadReminder = ThreadReminder(),
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
@@ -385,17 +388,75 @@ class ThreadViewModel(
     }
 
     fun answerCalendarInvite(emailId: String, answer: String) {
+        if (emailId in _uiState.value.sendingInviteAnswers) return
+        val email = _uiState.value.emails.firstOrNull { it.id == emailId } ?: return
+        val ics = _uiState.value.bodies[emailId]?.calendar
+        if (ics.isNullOrBlank()) {
+            _events.tryEmit(ThreadEvent.ShowMessageRes(R.string.thread_invite_missing_organizer))
+            return
+        }
+        val event = parseCalendarEvent(ics)
+        val organizerEmail = event.organizerEmail
+        if (!event.canReply || organizerEmail.isNullOrBlank()) {
+            _events.tryEmit(ThreadEvent.ShowMessageRes(R.string.thread_invite_missing_organizer))
+            return
+        }
+        val account = mailRepository.accounts.value.firstOrNull { it.id == email.accountId }
+            ?: mailRepository.accounts.value.firstOrNull()
+        if (account == null) {
+            _events.tryEmit(ThreadEvent.ShowMessageRes(R.string.thread_invite_reply_failed))
+            return
+        }
+        val attendeeName = settingsRepository.settings.value.accountNames[account.id]
+            ?.takeIf { it.isNotBlank() }
+            ?: account.displayName.takeIf { it.isNotBlank() }
+        val itipReply = buildItipReply(
+            event = event,
+            partstat = answer,
+            attendeeEmail = account.email,
+            attendeeName = attendeeName,
+        )
+        if (itipReply == null) {
+            _events.tryEmit(ThreadEvent.ShowMessageRes(R.string.thread_invite_missing_organizer))
+            return
+        }
+        val draft = Draft(
+            accountId = account.id,
+            to = listOf(Address(name = event.organizerName, email = organizerEmail)),
+            subject = buildItipReplySubject(event.summary, answer),
+            bodyText = buildItipReplyBodyText(
+                event = event,
+                partstat = answer,
+                attendeeLabel = attendeeName ?: account.email,
+            ),
+            inReplyToEmailId = emailId,
+            from = Address(name = attendeeName, email = account.email),
+            calendar = itipReply,
+        )
+
         viewModelScope.launch {
-            settingsRepository.setInviteAnswer(emailId, answer)
-            _events.tryEmit(
-                ThreadEvent.ShowMessageRes(
-                    when (answer) {
-                        "ACCEPTED" -> R.string.thread_invite_marked_accepted
-                        "TENTATIVE" -> R.string.thread_invite_marked_maybe
-                        else -> R.string.thread_invite_marked_declined
-                    },
-                ),
-            )
+            _uiState.update {
+                it.copy(sendingInviteAnswers = it.sendingInviteAnswers + (emailId to answer))
+            }
+            runSuspendCatching {
+                mailRepository.send(draft)
+            }.onSuccess {
+                settingsRepository.setInviteAnswer(emailId, answer)
+                _uiState.update {
+                    it.copy(sendingInviteAnswers = it.sendingInviteAnswers - emailId)
+                }
+                _events.tryEmit(ThreadEvent.ShowMessageRes(R.string.thread_invite_reply_sent))
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(sendingInviteAnswers = it.sendingInviteAnswers - emailId)
+                }
+                val message = err.message?.takeIf { it.isNotBlank() }
+                if (message != null) {
+                    _events.tryEmit(ThreadEvent.ShowMessage(message))
+                } else {
+                    _events.tryEmit(ThreadEvent.ShowMessageRes(R.string.thread_invite_reply_failed))
+                }
+            }
         }
     }
 
