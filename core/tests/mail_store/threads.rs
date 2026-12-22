@@ -1131,3 +1131,471 @@ fn refresh_threads_query_plan_does_not_scan_unread_index_or_use_correlated_subqu
     );
 }
 
+
+fn seed_large_inbox(store: &Store, inbox: i64, total: i64, sparse_count: i64) {
+    let sparse_every = (total / sparse_count).max(1);
+    store
+        .write(|tx| {
+            let mut ins_thread = tx
+                .prepare("INSERT INTO thread (id, account_id, root) VALUES (?1, 'alice', ?2)")
+                .storage()?;
+            let mut ins_email = tx
+                .prepare(
+                    "INSERT INTO email (id, account_id, thread_id, message_id, subject, from_json, to_json, cc_json, reply_to_json, received_at, is_seen, category)
+                     VALUES (?1, 'alice', ?1, ?2, ?3, '[{\"name\":\"Bob\",\"email\":\"bob@example.com\"}]', '[]', '[]', '[]', ?4, ?5, ?6)",
+                )
+                .storage()?;
+            let mut ins_em = tx
+                .prepare(
+                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen) VALUES (?1, ?2, ?2, ?3)",
+                )
+                .storage()?;
+            let mut ins_mt = tx
+                .prepare(
+                    "INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified, latest_email_id, last_received_at, message_count, unread_count, is_flagged, has_attachment, category)
+                     VALUES (?1, ?2, 'alice', 1, ?2, ?3, 1, ?4, 0, 0, ?5)",
+                )
+                .storage()?;
+            for i in 1..=total {
+                let is_sparse = i % sparse_every == 0;
+                let category = if is_sparse {
+                    Category::Promotions.code()
+                } else {
+                    Category::Primary.code()
+                };
+                // 50% unread overall and 50% unread within the sparse category
+                let is_seen = if is_sparse {
+                    i64::from((i / sparse_every) % 2 == 0)
+                } else {
+                    i64::from(i % 2 == 0)
+                };
+                let unread_count = 1 - is_seen;
+                let received_at = i * 1_000;
+                let msg_id = format!("m{i}@x");
+                let subject = format!("Subject {i}");
+                ins_thread.execute(params![i, msg_id]).storage()?;
+                ins_email
+                    .execute(params![i, msg_id, subject, received_at, is_seen, category])
+                    .storage()?;
+                ins_em.execute(params![inbox, i, is_seen]).storage()?;
+                ins_mt
+                    .execute(params![inbox, i, received_at, unread_count, category])
+                    .storage()?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    store
+        .write(|tx| {
+            tx.execute_batch("ANALYZE;").storage()?;
+            Ok(())
+        })
+        .unwrap();
+}
+
+fn explain_query_plan(
+    store: &Store,
+    scope: ThreadScope,
+    filter: &ThreadFilter,
+    category: Option<Category>,
+    cursor: Option<&str>,
+    limit: u32,
+) -> Vec<String> {
+    let (sql, values) = list_threads_query(scope, filter, category, cursor, limit);
+    let connection = store.read();
+    let mut stmt = connection
+        .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+        .unwrap();
+    stmt.query_map(params_from_iter(values.iter()), |row| {
+        row.get::<_, String>(3)
+    })
+    .unwrap()
+    .collect::<rusqlite::Result<Vec<_>>>()
+    .unwrap()
+}
+
+fn uses_exact_index(plan: &[String], index_name: &str) -> bool {
+    let token_with_paren = format!("USING INDEX {index_name} (");
+    let token_with_space = format!("USING INDEX {index_name} ");
+    plan.iter().any(|detail| {
+        detail.contains(&token_with_paren)
+            || detail.contains(&token_with_space)
+            || detail.ends_with(&format!("USING INDEX {index_name}"))
+    })
+}
+
+#[test]
+fn list_threads_uses_dedicated_category_and_unread_indexes() {
+    let (store, _directory, inbox, _) = setup();
+    seed_large_inbox(&store, inbox, 1_000, 50);
+
+    let all = ThreadFilter::default();
+    let unread = unread_only();
+    let cases = [
+        (
+            "unified category",
+            ThreadScope::Unified,
+            &all,
+            Some(Category::Promotions),
+            "mailbox_thread_unified_by_category",
+        ),
+        (
+            "mailbox category",
+            ThreadScope::Mailbox(inbox),
+            &all,
+            Some(Category::Promotions),
+            "mailbox_thread_by_category",
+        ),
+        (
+            "unified unread all categories",
+            ThreadScope::Unified,
+            &unread,
+            None,
+            "mailbox_thread_unified_unread_all",
+        ),
+        (
+            "mailbox unread all categories",
+            ThreadScope::Mailbox(inbox),
+            &unread,
+            None,
+            "mailbox_thread_mailbox_unread_all",
+        ),
+        (
+            "unified unread + category",
+            ThreadScope::Unified,
+            &unread,
+            Some(Category::Promotions),
+            "mailbox_thread_unified_unread",
+        ),
+        (
+            "mailbox unread + category",
+            ThreadScope::Mailbox(inbox),
+            &unread,
+            Some(Category::Promotions),
+            "mailbox_thread_mailbox_unread",
+        ),
+    ];
+
+    for cursor in [None, Some("500000:500")] {
+        for (label, scope, filter, category, expected_index) in cases {
+            let plan = explain_query_plan(&store, scope, filter, category, cursor, 50);
+            assert!(
+                !uses_exact_index(&plan, "mailbox_thread_unified"),
+                "{label} (cursor={cursor:?}) fell back to mailbox_thread_unified: {plan:?}"
+            );
+            assert!(
+                !uses_exact_index(&plan, "mailbox_thread_by_date"),
+                "{label} (cursor={cursor:?}) fell back to mailbox_thread_by_date: {plan:?}"
+            );
+            assert!(
+                uses_exact_index(&plan, expected_index),
+                "{label} (cursor={cursor:?}) expected {expected_index}, got: {plan:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn list_threads_handles_category_filters_pagination_and_dynamic_params() {
+    let (store, _directory, alice_inbox, _) = setup();
+    store.insert_account(&test_support::account("bob")).unwrap();
+    store
+        .replace_mailboxes(
+            "bob",
+            &[RemoteMailbox {
+                remote_name: "INBOX".into(),
+                name: "INBOX".into(),
+                depth: 0,
+                role: Some(MailboxRole::Inbox),
+                selectable: true,
+            }],
+        )
+        .unwrap();
+    let bob_inbox = store
+        .mailbox_by_role("bob", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+
+    let make = |uid: u32, mid: &str, received_at: i64, seen: bool, flagged: bool| {
+        let mut msg = message(uid, mid, &[], received_at, seen);
+        msg.flags.flagged = flagged;
+        msg
+    };
+
+    store
+        .insert_messages(
+            "alice",
+            alice_inbox,
+            &[
+                make(1, "a1@x", 1_000, false, false),
+                make(2, "a2@x", 2_000, true, true),
+                make(3, "a3@x", 3_000, false, false),
+                make(4, "a4@x", 4_000, true, false),
+                make(5, "a5@x", 5_000, false, true),
+            ],
+        )
+        .unwrap();
+    store
+        .insert_messages(
+            "bob",
+            bob_inbox,
+            &[
+                make(6, "b6@x", 2_500, false, false),
+                make(7, "b7@x", 4_500, true, true),
+            ],
+        )
+        .unwrap();
+
+    // Assign explicit categories on mailbox_thread for deterministic filtering:
+    // Subjects 1, 2, 6 -> Updates; Subjects 3, 4, 7 -> Promotions; Subject 5 -> Primary.
+    store
+        .write(|tx| {
+            let updates = Category::Updates.code();
+            let promotions = Category::Promotions.code();
+            tx.execute(
+                "UPDATE mailbox_thread SET category = ?1 WHERE latest_email_id IN (SELECT id FROM email WHERE subject IN ('Subject 1', 'Subject 2', 'Subject 6'))",
+                [updates],
+            )
+            .storage()?;
+            tx.execute(
+                "UPDATE mailbox_thread SET category = ?1 WHERE latest_email_id IN (SELECT id FROM email WHERE subject IN ('Subject 3', 'Subject 4', 'Subject 7'))",
+                [promotions],
+            )
+            .storage()?;
+            Ok(())
+        })
+        .unwrap();
+
+    let collect_all = |scope: ThreadScope,
+                       filter: &ThreadFilter,
+                       category: Option<Category>,
+                       page_size: u32|
+     -> Vec<String> {
+        let mut out = Vec::new();
+        let mut cursor = None;
+        loop {
+            let page = store
+                .list_threads(scope, filter, category, cursor.as_deref(), page_size)
+                .unwrap();
+            out.extend(
+                page.threads
+                    .into_iter()
+                    .map(|thread| thread.latest.subject.unwrap()),
+            );
+            match page.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        out
+    };
+
+    // 1. Cursor pagination with category=None vs category=Some, all vs unread
+    assert_eq!(
+        collect_all(ThreadScope::Unified, &ThreadFilter::default(), None, 2),
+        [
+            "Subject 5",
+            "Subject 7",
+            "Subject 4",
+            "Subject 3",
+            "Subject 6",
+            "Subject 2",
+            "Subject 1",
+        ]
+    );
+    assert_eq!(
+        collect_all(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            Some(Category::Updates),
+            1
+        ),
+        ["Subject 6", "Subject 2", "Subject 1"]
+    );
+    assert_eq!(
+        collect_all(ThreadScope::Unified, &unread_only(), None, 2),
+        ["Subject 5", "Subject 3", "Subject 6", "Subject 1"]
+    );
+    assert_eq!(
+        collect_all(
+            ThreadScope::Unified,
+            &unread_only(),
+            Some(Category::Updates),
+            1
+        ),
+        ["Subject 6", "Subject 1"]
+    );
+    assert_eq!(
+        collect_all(
+            ThreadScope::Mailbox(alice_inbox),
+            &unread_only(),
+            Some(Category::Promotions),
+            1
+        ),
+        ["Subject 3"]
+    );
+
+    // 2. unread + flagged (OR predicate fallback) with category=None and category=Some
+    let unread_or_flagged = ThreadFilter {
+        unread: true,
+        flagged: true,
+        ..ThreadFilter::default()
+    };
+    assert_eq!(
+        collect_all(ThreadScope::Unified, &unread_or_flagged, None, 3),
+        [
+            "Subject 5",
+            "Subject 7",
+            "Subject 3",
+            "Subject 6",
+            "Subject 2",
+            "Subject 1",
+        ]
+    );
+    assert_eq!(
+        collect_all(
+            ThreadScope::Unified,
+            &unread_or_flagged,
+            Some(Category::Promotions),
+            2
+        ),
+        ["Subject 7", "Subject 3"]
+    );
+
+    // 3. Dynamic parameters (since + account_ids + keep_thread_ids) with category=None AND category=Some
+    let all_unified = store
+        .list_threads(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            20,
+        )
+        .unwrap()
+        .threads;
+    let thread_id_of = |subject: &str| {
+        all_unified
+            .iter()
+            .find(|t| t.latest.subject.as_deref() == Some(subject))
+            .unwrap()
+            .thread_id
+    };
+    let read_promo_thread = thread_id_of("Subject 4");
+    let read_updates_thread = thread_id_of("Subject 2");
+
+    let combined = ThreadFilter {
+        unread: true,
+        since: Some(2_500),
+        account_ids: vec!["alice".into()],
+        keep_thread_ids: vec![read_promo_thread, read_updates_thread],
+        ..ThreadFilter::default()
+    };
+    // With category=None: alice unread since 2500 -> Subject 5 (5000), Subject 3 (3000),
+    // plus kept threads Subject 4 (4000) and Subject 2 (2000).
+    assert_eq!(
+        collect_all(ThreadScope::Unified, &combined, None, 2),
+        ["Subject 5", "Subject 4", "Subject 3", "Subject 2"]
+    );
+    // With category=Some(Promotions): Subject 3 (matches criteria & category) and Subject 4 (kept & matches category);
+    // Subject 2 is kept but in Updates so excluded by category predicate.
+    assert_eq!(
+        collect_all(
+            ThreadScope::Unified,
+            &combined,
+            Some(Category::Promotions),
+            1
+        ),
+        ["Subject 4", "Subject 3"]
+    );
+
+    // Also test since + account_ids without keep_thread_ids for both category=None and Some
+    let since_and_account = ThreadFilter {
+        since: Some(2_000),
+        account_ids: vec!["bob".into()],
+        ..ThreadFilter::default()
+    };
+    assert_eq!(
+        collect_all(ThreadScope::Unified, &since_and_account, None, 5),
+        ["Subject 7", "Subject 6"]
+    );
+    assert_eq!(
+        collect_all(
+            ThreadScope::Unified,
+            &since_and_account,
+            Some(Category::Updates),
+            5
+        ),
+        ["Subject 6"]
+    );
+}
+
+#[test]
+#[ignore = "benchmark"]
+fn benchmark_list_threads_category_and_unread_queries() {
+    let (store, _directory, inbox, _) = setup();
+    seed_large_inbox(&store, inbox, 10_000, 200);
+
+    let iterations = 20;
+    let measure =
+        |label: &str, scope: ThreadScope, filter: &ThreadFilter, category: Option<Category>| {
+            // Warmup
+            let first = store
+                .list_threads(scope, filter, category, None, 50)
+                .unwrap();
+            let started = std::time::Instant::now();
+            for _ in 0..iterations {
+                let page = store
+                    .list_threads(scope, filter, category, None, 50)
+                    .unwrap();
+                assert_eq!(page.threads.len(), first.threads.len());
+            }
+            let elapsed = started.elapsed();
+            eprintln!(
+                "{label}: {:.2} ms total ({:.3} ms/call, {} rows)",
+                elapsed.as_secs_f64() * 1000.0,
+                elapsed.as_secs_f64() * 1000.0 / iterations as f64,
+                first.threads.len()
+            );
+        };
+
+    let all = ThreadFilter::default();
+    let unread = unread_only();
+
+    measure(
+        "unified category=Promotions",
+        ThreadScope::Unified,
+        &all,
+        Some(Category::Promotions),
+    );
+    measure(
+        "mailbox category=Promotions",
+        ThreadScope::Mailbox(inbox),
+        &all,
+        Some(Category::Promotions),
+    );
+    measure(
+        "unified unread (all categories)",
+        ThreadScope::Unified,
+        &unread,
+        None,
+    );
+    measure(
+        "mailbox unread (all categories)",
+        ThreadScope::Mailbox(inbox),
+        &unread,
+        None,
+    );
+    measure(
+        "unified unread + category=Promotions",
+        ThreadScope::Unified,
+        &unread,
+        Some(Category::Promotions),
+    );
+    measure(
+        "mailbox unread + category=Promotions",
+        ThreadScope::Mailbox(inbox),
+        &unread,
+        Some(Category::Promotions),
+    );
+}
