@@ -73,6 +73,13 @@ interface MailCoreGateway {
         limit: Int = 50,
     ): ThreadPage
 
+    suspend fun listActiveBursts(
+        accountId: String,
+        mailboxId: String,
+        windowMinutes: Int? = null,
+        minThreads: Int? = null,
+    ): List<BurstStreamSummary> = emptyList()
+
     suspend fun threadEmails(
         threadId: String,
         contextMailboxId: String? = null,

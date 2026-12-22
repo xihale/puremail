@@ -1,6 +1,8 @@
 package top.xihale.puremail.push
 
+import top.xihale.puremail.core.BurstStreamSummary
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.NewMessage
 import top.xihale.puremail.data.UserSettings
 
 /**
@@ -60,5 +62,24 @@ object NotificationPolicy {
     fun formatHour(hour: Int): String {
         val normalized = hour.coerceIn(0, 23)
         return "%02d:00".format(normalized)
+    }
+
+    fun streamKeyFor(message: NewMessage): String? =
+        message.streamKey ?: message.email.streamKey
+
+    fun listIdFor(message: NewMessage): String? =
+        message.listId ?: message.email.listId
+
+    fun matchingActiveBurst(
+        message: NewMessage,
+        activeBursts: List<BurstStreamSummary>,
+    ): BurstStreamSummary? {
+        if (message.category == Category.PRIMARY) return null
+        val key = streamKeyFor(message) ?: return null
+        return activeBursts.firstOrNull { burst ->
+            burst.accountId == message.email.accountId &&
+                burst.mailboxId == message.mailboxId &&
+                burst.streamKey == key
+        }
     }
 }

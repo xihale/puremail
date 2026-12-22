@@ -11,10 +11,10 @@ use std::time::Duration;
 
 use mail_mime::{AttachmentContent, OutgoingMessage};
 use mail_model::{
-    Account, AccountConfig, Address, Authentication, Category, CoreEvent, Credential, Draft,
-    EmailSummary, Error, Keyword, MAX_ATTACHMENTS_BYTES, Mailbox, MailboxRole, NewMessage,
-    OutgoingAttachment, RenderedBody, Result, SearchHit, ServerConfig, ThreadFilter, ThreadPage,
-    ThreadScope, UnsubscribeOutcome, now_millis,
+    Account, AccountConfig, Address, Authentication, BurstStreamSummary, Category, CoreEvent,
+    Credential, Draft, EmailSummary, Error, Keyword, MAX_ATTACHMENTS_BYTES, Mailbox, MailboxRole,
+    NewMessage, OutgoingAttachment, RenderedBody, Result, SearchHit, ServerConfig, ThreadFilter,
+    ThreadPage, ThreadScope, UnsubscribeOutcome, now_millis,
 };
 use mail_store::Store;
 use tokio::runtime::Handle;
@@ -763,6 +763,17 @@ impl Engine {
     ) -> Result<ThreadPage> {
         self.store
             .list_threads(scope, filter, category, cursor, limit)
+    }
+
+    pub fn list_active_bursts(
+        &self,
+        account_id: &str,
+        mailbox_id: i64,
+        window_minutes: Option<u32>,
+        min_threads: Option<u32>,
+    ) -> Result<Vec<BurstStreamSummary>> {
+        self.store
+            .list_active_bursts(account_id, mailbox_id, window_minutes, min_threads, None)
     }
 
     pub fn set_sender_category(&self, sender: &str, category: Category) -> Result<()> {

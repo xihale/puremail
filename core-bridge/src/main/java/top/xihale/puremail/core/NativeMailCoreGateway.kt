@@ -16,6 +16,7 @@ import uniffi.mail_ffi.Address as FfiAddress
 import uniffi.mail_ffi.Attachment as FfiAttachment
 import uniffi.mail_ffi.Authentication as FfiAuthentication
 import uniffi.mail_ffi.BodyCacheStats as FfiBodyCacheStats
+import uniffi.mail_ffi.BurstStreamSummary as FfiBurstStreamSummary
 import uniffi.mail_ffi.Category as FfiCategory
 import uniffi.mail_ffi.CoreEvent as FfiCoreEvent
 import uniffi.mail_ffi.Destination as FfiDestination
@@ -166,6 +167,20 @@ class NativeMailCoreGateway private constructor(
             cursor = cursor,
             limit = limit.toUInt(),
         ).toDomain()
+    }
+
+    override suspend fun listActiveBursts(
+        accountId: String,
+        mailboxId: String,
+        windowMinutes: Int?,
+        minThreads: Int?,
+    ): List<BurstStreamSummary> = withIo {
+        core.listActiveBursts(
+            accountId = accountId,
+            mailboxId = mailboxId,
+            windowMinutes = windowMinutes?.coerceAtLeast(0)?.toUInt(),
+            minThreads = minThreads?.coerceAtLeast(0)?.toUInt(),
+        ).map { it.toDomain() }
     }
 
     override suspend fun threadEmails(
@@ -475,6 +490,20 @@ private fun FfiEmailSummary.toDomain(): EmailSummary = EmailSummary(
     isAnswered = isAnswered,
     hasAttachment = hasAttachment,
     originalSender = originalSender,
+    listId = listId,
+    streamKey = streamKey,
+)
+
+private fun FfiBurstStreamSummary.toDomain(): BurstStreamSummary = BurstStreamSummary(
+    accountId = accountId,
+    mailboxId = mailboxId,
+    streamKey = streamKey,
+    listId = listId,
+    threadIds = threadIds,
+    threadCount = threadCount.toInt(),
+    messageCount = messageCount.toInt(),
+    latestReceivedAt = latestReceivedAt,
+    windowStartAt = windowStartAt,
 )
 
 private fun FfiSearchHit.toDomain(): SearchHit = SearchHit(
@@ -530,6 +559,8 @@ private fun FfiNewMessage.toDomain(): NewMessage = NewMessage(
     mailboxId = mailboxId,
     email = email.toDomain(),
     category = category.toDomain(),
+    listId = listId,
+    streamKey = streamKey,
 )
 
 private fun FfiThreadPage.toDomain(): ThreadPage = ThreadPage(

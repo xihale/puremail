@@ -3,7 +3,7 @@ use std::collections::HashSet;
 
 use mail_model::{
     Address, Category, Error, FetchedMessage, Flags, Keyword, NewMessage, RenderedBody, Result,
-    SearchHit, now_millis,
+    SearchHit, StreamKey, now_millis,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
 
@@ -36,10 +36,15 @@ fn new_mail(connection: &Connection, account_id: &str) -> Result<Vec<NewMessage>
         .storage()?;
     statement
         .query_map([account_id], |row| {
+            let email = email_from_row(row, 0)?;
+            let list_id = email.list_id.clone();
+            let stream_key = email.stream_key.clone();
             Ok(NewMessage {
-                email: email_from_row(row, 0)?,
-                mailbox_id: row.get(15)?,
-                category: Category::from_code(row.get(16)?),
+                email,
+                mailbox_id: row.get(17)?,
+                category: Category::from_code(row.get(18)?),
+                list_id,
+                stream_key,
             })
         })
         .storage()?
@@ -914,7 +919,7 @@ impl Store {
         let map_row = |row: &rusqlite::Row<'_>| {
             Ok(SearchHit {
                 email: email_from_row(row, 0)?,
-                mailbox_id: row.get(16)?,
+                mailbox_id: row.get(18)?,
             })
         };
         if mailbox_ids.is_empty() {
@@ -1078,12 +1083,15 @@ fn insert_email(
         .or(headers.date)
         .unwrap_or_else(now_millis);
     let references = (!headers.references.is_empty()).then(|| headers.references.join(" "));
+    let effective_sender = headers.effective_sender().map(str::to_lowercase);
+    let list_id = headers.normalized_list_id();
+    let stream_key = StreamKey::derive_from_headers(headers).map(StreamKey::into_string);
     let email_id: i64 = transaction
         .prepare_cached(
             "INSERT INTO email (account_id, thread_id, message_id, references_header, subject, from_json, to_json,
                cc_json, reply_to_json, received_at, size, preview, has_attachment, attachment_verified, is_seen, is_flagged,
-               is_answered, is_draft, category, sender, signals, original_sender)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
+               is_answered, is_draft, category, sender, signals, original_sender, list_id, stream_key, has_calendar)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)
              RETURNING id",
         )
         .storage()?
@@ -1107,9 +1115,12 @@ fn insert_email(
                 message.flags.answered,
                 message.flags.draft,
                 category.code(),
-                headers.from.first().map(|address| address.email.to_lowercase()),
+                effective_sender,
                 headers.signals.bits(),
                 headers.original_sender,
+                list_id,
+                stream_key,
+                headers.has_calendar,
             ],
             |row| row.get(0),
         )

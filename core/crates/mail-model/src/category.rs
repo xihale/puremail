@@ -1,4 +1,4 @@
-pub const CLASSIFIER_VERSION: i64 = 5;
+pub const CLASSIFIER_VERSION: i64 = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Hash)]
 pub enum Category {
@@ -266,49 +266,6 @@ const GREETING_SENDERS: &[&str] = &[
     "club",
     "news",
     "newsletter",
-];
-
-const PLATFORMS: &[&str] = &[
-    "github.com",
-    "gitlab.com",
-    "bitbucket.org",
-    "atlassian.net",
-    "atlassian.com",
-    "sentry.io",
-    "vercel.com",
-    "netlify.com",
-    "slack.com",
-    "discord.com",
-    "discordapp.com",
-    "discoursemail.com",
-    "googlegroups.com",
-    "groups.io",
-    "meetup.com",
-    "linkedin.com",
-    "facebookmail.com",
-    "facebook.com",
-    "instagram.com",
-    "twitter.com",
-    "x.com",
-    "reddit.com",
-    "redditmail.com",
-    "pinterest.com",
-    "youtube.com",
-    "tiktok.com",
-    "quora.com",
-    "medium.com",
-    "substack.com",
-    "strava.com",
-    "nextdoor.com",
-    "tumblr.com",
-    "twitch.tv",
-    "goodreads.com",
-    "trello.com",
-    "asana.com",
-    "notion.so",
-    "figma.com",
-    "stackoverflow.email",
-    "producthunt.com",
 ];
 
 const SPAM_TAGS: &[&str] = &[
@@ -949,6 +906,41 @@ fn mentions_a_code(text: &str, words: &[&str]) -> bool {
         })
 }
 
+pub fn is_burst_bypass_subject(subject: Option<&str>) -> bool {
+    let text = fold(subject.unwrap_or_default());
+    if text.is_empty() {
+        return false;
+    }
+    let subject_words = words(&text);
+    mentions(&subject_words, TIME_SENSITIVE) || mentions_a_code(&text, &subject_words)
+}
+
+pub(crate) fn is_automated_sender(sender: Option<&str>, signals: SendingSignals) -> bool {
+    if signals.bulk || signals.automated || signals.marketing || signals.one_click {
+        return true;
+    }
+    let sender = fold(sender.unwrap_or_default());
+    let (local_part, domain) = sender.rsplit_once('@').unwrap_or((sender.as_str(), ""));
+    let local = words(local_part);
+    let joined = local.concat();
+    let labels: Vec<&str> = domain.split('.').collect();
+    let subdomain: Vec<&str> = labels[..labels.len().saturating_sub(2)]
+        .iter()
+        .flat_map(|label| words(label))
+        .collect();
+    let named = |names: &[&str]| local.iter().any(|word| names.contains(word));
+    let labelled = |names: &[&str]| subdomain.iter().any(|word| names.contains(word));
+
+    named(TRANSACTION_SENDERS)
+        || labelled(TRANSACTION_SENDERS)
+        || named(MARKETING_SENDERS)
+        || NO_REPLY.iter().any(|name| joined.contains(name))
+        || joined == "mailerdaemon"
+        || named(PROGRAM_SENDERS)
+        || labelled(SENDING_SUBDOMAINS)
+        || labelled(PROGRAM_SENDERS)
+}
+
 pub fn classify(sender: Option<&str>, subject: Option<&str>, signals: SendingSignals) -> Category {
     let sender = fold(sender.unwrap_or_default());
     let (local_part, domain) = sender.rsplit_once('@').unwrap_or((sender.as_str(), ""));
@@ -971,17 +963,12 @@ pub fn classify(sender: Option<&str>, subject: Option<&str>, signals: SendingSig
     {
         return Category::Promotions;
     }
-    let from_platform = PLATFORMS.iter().any(|platform| {
-        domain
-            .strip_suffix(platform)
-            .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
-    });
     let sends_transactions = named(TRANSACTION_SENDERS) || labelled(TRANSACTION_SENDERS);
     let sells = named(MARKETING_SENDERS);
     let program = signals.bulk
         || signals.automated
         || signals.marketing
-        || from_platform
+        || signals.one_click
         || sends_transactions
         || sells
         || NO_REPLY.iter().any(|name| joined.contains(name))
@@ -995,7 +982,8 @@ pub fn classify(sender: Option<&str>, subject: Option<&str>, signals: SendingSig
     if joined == "mailerdaemon" || named(&["postmaster"]) || mentions(&subject, BOUNCES) {
         return Category::Primary;
     }
-    if !quotes_content(&text)
+    let is_discussion_thread = quotes_content(&text);
+    if !is_discussion_thread
         && (mentions(&subject, TIME_SENSITIVE) || mentions_a_code(&text, &subject))
     {
         return Category::Primary;
@@ -1003,20 +991,26 @@ pub fn classify(sender: Option<&str>, subject: Option<&str>, signals: SendingSig
     if sends_transactions {
         return Category::Transactions;
     }
-    if from_platform {
+    if is_discussion_thread {
         return Category::Updates;
     }
 
     let mut promotion = 0;
-    if signals.marketing || sells {
-        promotion += 3;
-    }
-    promotion += MARKETING_SUBDOMAINS
+    let marketing_subdomain = *MARKETING_SUBDOMAINS
         .iter()
         .filter(|(label, _)| subdomain.contains(label))
         .map(|(_, weight)| weight)
         .max()
         .unwrap_or(&0);
+    let has_promo_signal = signals.marketing
+        || sells
+        || marketing_subdomain > 0
+        || mentions(&subject, PROMOTIONS)
+        || mentions_an_amount(&text);
+    if signals.marketing || sells {
+        promotion += 3;
+    }
+    promotion += marketing_subdomain;
     if mentions(&subject, PROMOTIONS) {
         promotion += 2;
     }
@@ -1054,7 +1048,7 @@ pub fn classify(sender: Option<&str>, subject: Option<&str>, signals: SendingSig
 
     if transaction >= 2 && transaction >= promotion {
         Category::Transactions
-    } else if promotion >= 3 {
+    } else if promotion >= 3 && (has_promo_signal || promotion >= 4) {
         Category::Promotions
     } else {
         Category::Updates

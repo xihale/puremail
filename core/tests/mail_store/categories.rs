@@ -504,3 +504,65 @@ fn mail_stored_before_categories_is_classified_from_its_sender() {
     assert_eq!(subjects(&store, Some(Category::Updates)), ["Weekly digest"]);
     assert!(subjects(&store, Some(Category::Primary)).is_empty());
 }
+
+#[test]
+fn relayed_alias_resolves_original_sender_for_category_rules_and_stream_key() {
+    let (store, _directory, inbox) = setup();
+    let mut relayed = message(
+        1,
+        "reply+alias123@simplelogin.co",
+        "[alerts] Build #99 failed",
+        SendingSignals {
+            automated: true,
+            ..SendingSignals::default()
+        },
+        &[],
+    );
+    relayed.headers.original_sender = Some("NoReply@CI.Example".into());
+
+    store.insert_messages("alice", inbox, &[relayed]).unwrap();
+
+    // Classified via original_sender (Updates) and stream_key derived from original_sender.
+    let threads = store
+        .list_threads(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            Some(Category::Updates),
+            None,
+            50,
+        )
+        .unwrap()
+        .threads;
+    assert_eq!(threads.len(), 1);
+    assert_eq!(
+        threads[0].latest.stream_key.as_deref(),
+        Some("sender:noreply@ci.example#alerts")
+    );
+
+    // set_sender_category keyed on original_sender moves both existing and future relayed mail.
+    let changed = store
+        .set_sender_category("noreply@ci.example", Category::Primary)
+        .unwrap();
+    assert_eq!(changed, [inbox]);
+    assert_eq!(
+        subjects(&store, Some(Category::Primary)),
+        ["[alerts] Build #99 failed"]
+    );
+
+    let mut second = message(
+        2,
+        "reply+other456@simplelogin.co",
+        "[alerts] Build #100 failed",
+        SendingSignals {
+            automated: true,
+            ..SendingSignals::default()
+        },
+        &[],
+    );
+    second.headers.original_sender = Some("noreply@ci.example".into());
+    store.insert_messages("alice", inbox, &[second]).unwrap();
+    assert_eq!(
+        subjects(&store, Some(Category::Primary)),
+        ["[alerts] Build #100 failed", "[alerts] Build #99 failed"]
+    );
+}

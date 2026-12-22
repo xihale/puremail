@@ -107,6 +107,8 @@ data class EmailSummary(
     val isAnswered: Boolean = false,
     val hasAttachment: Boolean = false,
     val originalSender: String? = null,
+    val listId: String? = null,
+    val streamKey: String? = null,
 )
 
 data class SearchHit(
@@ -155,6 +157,20 @@ data class NewMessage(
     val mailboxId: String,
     val email: EmailSummary,
     val category: Category,
+    val listId: String? = email.listId,
+    val streamKey: String? = email.streamKey,
+)
+
+data class BurstStreamSummary(
+    val accountId: String,
+    val mailboxId: String,
+    val streamKey: String,
+    val listId: String? = null,
+    val threadIds: List<String> = emptyList(),
+    val threadCount: Int = threadIds.size,
+    val messageCount: Int = threadCount,
+    val latestReceivedAt: Double = 0.0,
+    val windowStartAt: Double = 0.0,
 )
 
 data class ThreadPage(

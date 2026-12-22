@@ -1,6 +1,8 @@
 use std::collections::HashSet;
 
-use mail_model::{CLASSIFIER_VERSION, Category, ParsedHeaders, Result, SendingSignals, classify};
+use mail_model::{
+    CLASSIFIER_VERSION, Category, ParsedHeaders, Result, SendingSignals, StreamKey, classify,
+};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use crate::threads::refresh_threads;
@@ -26,36 +28,38 @@ fn decide(
     let Some(sender) = sender else {
         return Ok(classify(None, subject, signals));
     };
+    let normalized_sender = sender.trim().to_lowercase();
     let chosen: Option<i64> = connection
         .prepare_cached("SELECT category FROM sender_category WHERE email = ?1")
         .storage()?
-        .query_row([sender], |row| row.get(0))
+        .query_row([&normalized_sender], |row| row.get(0))
         .optional()
         .storage()?;
     if let Some(code) = chosen {
         return Ok(Category::from_code(code));
     }
-    let colleague = domain(sender).is_some_and(|theirs| {
+    let colleague = domain(&normalized_sender).is_some_and(|theirs| {
         domain(account_email).is_some_and(|ours| theirs.eq_ignore_ascii_case(ours))
     });
     if colleague
         && !signals.automated
-        && classify(Some(sender), subject, SendingSignals::default()) == Category::Primary
+        && classify(Some(&normalized_sender), subject, SendingSignals::default())
+            == Category::Primary
     {
         return Ok(Category::Primary);
     }
     let written_to: bool = connection
         .prepare_cached("SELECT sent > 0 FROM correspondent WHERE email = ?1")
         .storage()?
-        .query_row([sender], |row| row.get(0))
+        .query_row([&normalized_sender], |row| row.get(0))
         .optional()
         .storage()?
         .unwrap_or(false);
     Ok(
-        if written_to && !sender.eq_ignore_ascii_case(account_email) {
+        if written_to && !normalized_sender.eq_ignore_ascii_case(account_email) {
             Category::Primary
         } else {
-            classify(Some(sender), subject, signals)
+            classify(Some(&normalized_sender), subject, signals)
         },
     )
 }
@@ -65,7 +69,7 @@ pub(crate) fn category_of(
     account_email: &str,
     headers: &ParsedHeaders,
 ) -> Result<Category> {
-    let sender = headers.from.first().map(|address| address.email.as_str());
+    let sender = headers.effective_sender();
     decide(
         transaction,
         account_email,
@@ -92,15 +96,19 @@ pub(crate) fn classify_again(connection: &Connection) -> Result<()> {
         i64,
         Option<String>,
         Option<String>,
+        Option<String>,
         Option<i64>,
         Option<i64>,
+        Option<String>,
+        Option<String>,
         String,
     );
     let stored: Vec<Stored> = transaction
         .prepare(
-            "SELECT e.id, e.sender, e.subject, e.signals, e.category, a.email
+            "SELECT e.id, e.sender, e.original_sender, e.subject, e.signals, e.category,
+                    e.list_id, e.stream_key, a.email
                  FROM email e JOIN account a ON a.id = e.account_id
-                 WHERE e.signals IS NOT NULL OR e.category IS NULL",
+                 WHERE e.signals IS NOT NULL OR e.category IS NULL OR e.stream_key IS NULL",
         )
         .storage()?
         .query_map([], |row| {
@@ -111,6 +119,9 @@ pub(crate) fn classify_again(connection: &Connection) -> Result<()> {
                 row.get(3)?,
                 row.get(4)?,
                 row.get(5)?,
+                row.get(6)?,
+                row.get(7)?,
+                row.get(8)?,
             ))
         })
         .storage()?
@@ -118,19 +129,44 @@ pub(crate) fn classify_again(connection: &Connection) -> Result<()> {
         .storage()?;
     {
         let mut update = transaction
-            .prepare("UPDATE email SET category = ?2 WHERE id = ?1")
+            .prepare("UPDATE email SET category = ?2, stream_key = ?3 WHERE id = ?1")
             .storage()?;
-        for (email_id, sender, subject, signals, previous, account_email) in &stored {
+        for (
+            email_id,
+            sender,
+            original_sender,
+            subject,
+            signals,
+            previous_category,
+            list_id,
+            previous_stream_key,
+            account_email,
+        ) in &stored
+        {
+            let effective_sender = original_sender
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .or(sender.as_deref());
+            let decoded_signals = signals.map(SendingSignals::from_bits).unwrap_or_default();
             let category = decide(
                 &transaction,
                 account_email,
-                sender.as_deref(),
+                effective_sender,
                 subject.as_deref(),
-                signals.map(SendingSignals::from_bits).unwrap_or_default(),
+                decoded_signals,
             )?;
-            if *previous != Some(category.code()) {
+            let stream_key = StreamKey::derive(
+                list_id.as_deref(),
+                None,
+                effective_sender,
+                subject.as_deref(),
+                decoded_signals,
+            )
+            .map(StreamKey::into_string);
+            if *previous_category != Some(category.code()) || *previous_stream_key != stream_key {
                 update
-                    .execute(params![email_id, category.code()])
+                    .execute(params![email_id, category.code(), stream_key])
                     .storage()?;
             }
         }
@@ -184,7 +220,12 @@ impl Store {
             let mut update = transaction
                 .prepare_cached(
                     "UPDATE email SET category = ?2, signals = ?3,
-                       original_sender = COALESCE(?4, original_sender) WHERE id = ?1",
+                       original_sender = COALESCE(?4, original_sender),
+                       sender = COALESCE(?5, sender),
+                       list_id = COALESCE(?6, list_id),
+                       stream_key = ?7,
+                       has_calendar = MAX(has_calendar, ?8)
+                     WHERE id = ?1",
                 )
                 .storage()?;
             let mut touched = HashSet::new();
@@ -200,12 +241,23 @@ impl Store {
                     continue;
                 };
                 let category = category_of(transaction, &account_email, &message.headers)?;
+                let effective_sender = message
+                    .headers
+                    .effective_sender()
+                    .map(str::to_lowercase);
+                let list_id = message.headers.normalized_list_id();
+                let stream_key =
+                    StreamKey::derive_from_headers(&message.headers).map(StreamKey::into_string);
                 update
                     .execute(params![
                         email_id,
                         category.code(),
                         message.headers.signals.bits(),
-                        message.headers.original_sender
+                        message.headers.original_sender,
+                        effective_sender,
+                        list_id,
+                        stream_key,
+                        message.headers.has_calendar,
                     ])
                     .storage()?;
                 senders_found |= message.headers.original_sender.is_some();
@@ -239,12 +291,16 @@ impl Store {
                 .storage()?;
             transaction
                 .execute(
-                    "UPDATE email SET category = ?2 WHERE sender = ?1",
+                    "UPDATE email SET category = ?2
+                     WHERE lower(COALESCE(NULLIF(trim(original_sender), ''), sender)) = ?1",
                     params![sender, category.code()],
                 )
                 .storage()?;
             let thread_ids: HashSet<i64> = transaction
-                .prepare("SELECT DISTINCT thread_id FROM email WHERE sender = ?1")
+                .prepare(
+                    "SELECT DISTINCT thread_id FROM email
+                     WHERE lower(COALESCE(NULLIF(trim(original_sender), ''), sender)) = ?1",
+                )
                 .storage()?
                 .query_map([&sender], |row| row.get(0))
                 .storage()?
@@ -254,7 +310,8 @@ impl Store {
             transaction
                 .prepare(
                     "SELECT DISTINCT mt.mailbox_id FROM mailbox_thread mt
-                     JOIN email e ON e.thread_id = mt.thread_id WHERE e.sender = ?1",
+                     JOIN email e ON e.thread_id = mt.thread_id
+                     WHERE lower(COALESCE(NULLIF(trim(e.original_sender), ''), e.sender)) = ?1",
                 )
                 .storage()?
                 .query_map([&sender], |row| row.get(0))

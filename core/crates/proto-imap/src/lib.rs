@@ -24,7 +24,7 @@ const NOOP_TIMEOUT: Duration = Duration::from_secs(10);
 const SLOW_UPLINK_BYTES_PER_SECOND: u64 = 32 * 1024;
 const SUMMARY_HEADER_FIELDS: &str = "DATE FROM TO CC REPLY-TO SUBJECT MESSAGE-ID IN-REPLY-TO REFERENCES \
      CONTENT-TYPE CONTENT-TRANSFER-ENCODING MIME-VERSION \
-     LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST LIST-ID PRECEDENCE AUTO-SUBMITTED X-AUTO-RESPONSE-SUPPRESS \
+     LIST-UNSUBSCRIBE LIST-UNSUBSCRIBE-POST LIST-ID MAILING-LIST PRECEDENCE AUTO-SUBMITTED X-AUTO-RESPONSE-SUPPRESS \
      X-MAILER X-CSA-COMPLAINTS X-CAMPAIGN X-CAMPAIGNID X-MAILIN-CAMPAIGN X-MAILJET-CAMPAIGN \
      X-SIMPLELOGIN-ORIGINAL-FROM X-ANONADDY-ORIGINAL-SENDER";
 const PREVIEW_BYTES: u32 = 2048;
@@ -2144,5 +2144,12 @@ mod regression_tests {
             http_connect_tunnel(&mut client2, "imap.gmail.com\r\nX-Injected: 1", 993).await,
             Err(Error::InvalidInput(_))
         ));
+    }
+
+    #[test]
+    fn summary_header_fields_requests_list_id_and_mailing_list() {
+        let fields: Vec<&str> = SUMMARY_HEADER_FIELDS.split_whitespace().collect();
+        assert!(fields.contains(&"LIST-ID"));
+        assert!(fields.contains(&"MAILING-LIST"));
     }
 }

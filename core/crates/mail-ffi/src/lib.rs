@@ -162,6 +162,8 @@ pub struct EmailSummary {
     pub is_answered: bool,
     pub has_attachment: bool,
     pub original_sender: Option<String>,
+    pub list_id: Option<String>,
+    pub stream_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
@@ -257,6 +259,21 @@ pub struct NewMessage {
     pub mailbox_id: String,
     pub email: EmailSummary,
     pub category: Category,
+    pub list_id: Option<String>,
+    pub stream_key: Option<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct BurstStreamSummary {
+    pub account_id: String,
+    pub mailbox_id: String,
+    pub stream_key: String,
+    pub list_id: Option<String>,
+    pub thread_ids: Vec<String>,
+    pub thread_count: u32,
+    pub message_count: u32,
+    pub latest_received_at: f64,
+    pub window_start_at: f64,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -687,6 +704,24 @@ impl From<mail_model::EmailSummary> for EmailSummary {
             is_answered: email.is_answered,
             has_attachment: email.has_attachment,
             original_sender: email.original_sender,
+            list_id: email.list_id,
+            stream_key: email.stream_key,
+        }
+    }
+}
+
+impl From<mail_model::BurstStreamSummary> for BurstStreamSummary {
+    fn from(burst: mail_model::BurstStreamSummary) -> BurstStreamSummary {
+        BurstStreamSummary {
+            account_id: burst.account_id,
+            mailbox_id: burst.mailbox_id.to_string(),
+            stream_key: burst.stream_key,
+            list_id: burst.list_id,
+            thread_ids: burst.thread_ids.iter().map(i64::to_string).collect(),
+            thread_count: burst.thread_count,
+            message_count: burst.message_count,
+            latest_received_at: burst.latest_received_at as f64,
+            window_start_at: burst.window_start_at as f64,
         }
     }
 }
@@ -1180,6 +1215,22 @@ impl MailCore {
         })
     }
 
+    pub async fn list_active_bursts(
+        &self,
+        account_id: String,
+        mailbox_id: String,
+        window_minutes: Option<u32>,
+        min_threads: Option<u32>,
+    ) -> CoreResult<Vec<BurstStreamSummary>> {
+        let mailbox_id = parse_id(&mailbox_id)?;
+        Ok(convert_all(
+            self.blocking(move |engine| {
+                engine.list_active_bursts(&account_id, mailbox_id, window_minutes, min_threads)
+            })
+            .await?,
+        ))
+    }
+
     pub async fn thread_emails(
         &self,
         thread_id: String,
@@ -1524,6 +1575,8 @@ impl From<mail_model::NewMessage> for NewMessage {
             mailbox_id: message.mailbox_id.to_string(),
             email: message.email.into(),
             category: message.category.into(),
+            list_id: message.list_id,
+            stream_key: message.stream_key,
         }
     }
 }
