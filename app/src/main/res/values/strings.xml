@@ -627,6 +627,8 @@
     <string name="security_require_auth_unavailable">Set up a screen lock first</string>
     <string name="security_enable_lock_prompt_title">Enable App Lock</string>
     <string name="security_enable_lock_prompt_subtitle">Confirm your identity to turn on App Lock</string>
+    <string name="security_disable_lock_prompt_title">Disable App Lock</string>
+    <string name="security_disable_lock_prompt_subtitle">Confirm your identity to turn off App Lock</string>
     <string name="security_no_biometric_snackbar">No biometric or device screen lock configured</string>
     <string name="security_auto_lock_timeout_title">Auto-lock timeout</string>
     <string name="security_timeout_immediately">Immediately</string>

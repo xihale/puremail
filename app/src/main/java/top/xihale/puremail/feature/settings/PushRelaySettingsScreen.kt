@@ -84,6 +84,7 @@ import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
 import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.rememberOnResumeState
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import top.xihale.puremail.ui.icons.CloudSync
 import top.xihale.puremail.ui.icons.DeleteOutline
@@ -119,7 +120,9 @@ fun PushRelaySettingsScreen(
     val accounts by mailRepository.accounts.collectAsStateWithLifecycle()
     val relayClient = remember { PushRelayClient() }
 
-    val distributors = remember { UnifiedPushConnector.discoverDistributors(context) }
+    val distributors by rememberOnResumeState(context) {
+        UnifiedPushConnector.discoverDistributors(context)
+    }
     val passwordAccountIds = remember(accounts) {
         accounts.filter { it.authentication == Authentication.PASSWORD }.map { it.id }.toSet()
     }
