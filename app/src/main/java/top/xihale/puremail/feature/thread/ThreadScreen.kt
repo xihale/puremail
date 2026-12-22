@@ -104,6 +104,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import top.xihale.puremail.ui.components.AdaptiveCenteredBox
 import top.xihale.puremail.ui.components.AdaptiveReaderMaxWidth
@@ -166,6 +167,7 @@ import top.xihale.puremail.util.ExtractedVerificationCode
 import top.xihale.puremail.util.VerificationCodeExtractor
 import java.io.File
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Conversation detail screen aligned with PureMail's Things 3 Paper-on-Tray × M3 Expressive language:
