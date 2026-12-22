@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -119,8 +118,12 @@ fun SectionHeader(
 }
 
 /**
- * M3 Expressive segmented card group (20.dp outer / 4.dp inner radii, 2.dp vertical gap)
- * on `surfaceContainerLow` with crisp editorial hairline border per `DESIGN.md` §4 & §7.
+ * M3 Expressive segmented card group (`20.dp` outer / `4.dp` inner radii, `2.dp` tonal gap)
+ * on `surfaceContainerLow` with no border in Light mode and a whisper-quiet `0.5.dp` rim in
+ * Dark / Pure Dark mode via [thingsPaperBorder].
+ *
+ * Prefer this divider-free tonal grouping (or vertical spacing) over inner `HorizontalDivider`
+ * / [EditorialHairline] calls; reserve hairlines only for dense key-value rows.
  */
 @Composable
 fun SectionCard(
@@ -208,7 +211,7 @@ fun SectionItem(
                 Box(
                     modifier = Modifier
                         .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(StationeryIconBadgeShape)
                         .background(iconContainerColor),
                     contentAlignment = Alignment.Center,
                 ) {

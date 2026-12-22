@@ -54,6 +54,14 @@ enum class BodyPrefetchPolicy {
 }
 
 @Serializable
+enum class StreamDeliveryCadence {
+    INSTANT,
+    BURST_COALESCED,
+    SCHEDULED_DIGEST,
+    SILENT_IN_INBOX,
+}
+
+@Serializable
 data class AccountIdentity(
     val id: String,
     val name: String,
@@ -109,6 +117,7 @@ data class UserSettings(
     val setupGuideCompleted: Boolean = false,
     val silencedAccountIds: Set<String> = emptySet(),
     val notificationCategories: Set<Category> = setOf(Category.PRIMARY, Category.TRANSACTIONS),
+    val silentNotificationCategories: Set<Category> = setOf(Category.UPDATES, Category.PROMOTIONS),
     val categoriesEnabled: Boolean = true,
     val collapsedIds: Set<String> = emptySet(),
     val accountOrder: List<String> = emptyList(),
@@ -129,6 +138,10 @@ data class UserSettings(
     val notificationGroupByAccount: Boolean = true,
     val notificationShowQuickActions: Boolean = true,
     val liveUpdatesEnabled: Boolean = true,
+    val notificationBurstWindowMinutes: Int = 15,
+    val notificationDigestEnabled: Boolean = false,
+    val notificationDigestHour: Int = 8,
+    val notificationDigestMinute: Int = 0,
     // Self-Hosted Push Relay
     val pushRelayEnabled: Boolean = false,
     val pushRelayUrl: String = "",
@@ -142,6 +155,9 @@ data class UserSettings(
     val bodyCacheLimitMb: Int = 250,
     val bodyCacheRetentionDays: Int = 90,
     val bodyPrefetchPolicy: BodyPrefetchPolicy = BodyPrefetchPolicy.WIFI_ONLY,
+    // Virtual Burst Bundles & Per-Stream Delivery Cadence
+    val unbundledBundleIds: Set<String> = emptySet(),
+    val streamCadences: Map<String, StreamDeliveryCadence> = emptyMap(),
 ) {
     fun toPushRelayConfig(): PushRelayConfig = PushRelayConfig(
         enabled = pushRelayEnabled,
@@ -220,6 +236,27 @@ interface SettingsRepository {
     suspend fun setNotificationCategories(categories: Set<Category>) =
         update { it.copy(notificationCategories = categories) }
 
+    suspend fun setNotificationCategorySilent(category: Category, silent: Boolean) = update { current ->
+        val updated = current.silentNotificationCategories.toMutableSet()
+        if (silent) updated.add(category) else updated.remove(category)
+        current.copy(silentNotificationCategories = updated)
+    }
+
+    suspend fun setNotificationBurstWindowMinutes(minutes: Int) = update {
+        it.copy(notificationBurstWindowMinutes = minutes.coerceIn(1, 120))
+    }
+
+    suspend fun setNotificationDigestEnabled(enabled: Boolean) = update {
+        it.copy(notificationDigestEnabled = enabled)
+    }
+
+    suspend fun setNotificationDigestTime(hour: Int, minute: Int) = update {
+        it.copy(
+            notificationDigestHour = hour.coerceIn(0, 23),
+            notificationDigestMinute = minute.coerceIn(0, 59),
+        )
+    }
+
     suspend fun setCategoriesEnabled(enabled: Boolean) = update { it.copy(categoriesEnabled = enabled) }
 
     suspend fun toggleCollapsed(id: String) = update { current ->
@@ -242,6 +279,15 @@ interface SettingsRepository {
 
     suspend fun setSwipeLeft(action: SwipeAction) = update { it.copy(swipeLeft = action) }
     suspend fun setSwipeRight(action: SwipeAction) = update { it.copy(swipeRight = action) }
+
+    // Virtual Burst Bundles & Per-Stream Delivery Cadence
+    suspend fun unbundleBurst(bundleId: String) = update { current ->
+        current.copy(unbundledBundleIds = current.unbundledBundleIds + bundleId)
+    }
+
+    suspend fun setStreamCadence(streamKey: String, cadence: StreamDeliveryCadence) = update { current ->
+        current.copy(streamCadences = current.streamCadences + (streamKey to cadence))
+    }
 
     // Security & Privacy
     suspend fun setAppLockEnabled(enabled: Boolean) = update { it.copy(appLockEnabled = enabled) }

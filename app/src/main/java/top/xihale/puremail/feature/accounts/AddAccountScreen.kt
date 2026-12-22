@@ -6,7 +6,6 @@ import android.net.Uri
 import androidx.annotation.DrawableRes
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,7 +26,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -39,7 +37,6 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -63,7 +60,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
@@ -87,10 +83,15 @@ import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Security
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.theme.OpenMailboxSpacing
+import top.xihale.puremail.theme.segmentedItemShape
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
+import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationerySheetShape
+import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.iconRes
+import top.xihale.puremail.ui.components.thingsPaperBorder
+import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.components.thingsSheetContainerColor
 import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
 import top.xihale.puremail.ui.icons.AutoFixHigh
@@ -104,9 +105,7 @@ import top.xihale.puremail.ui.icons.Visibility
 import top.xihale.puremail.ui.icons.VisibilityOff
 import top.xihale.puremail.ui.motion.PureMailMotion
 
-private val GroupedCardShape = RoundedCornerShape(18.dp)
 private val PrimaryActionShape = CircleShape
-private val ProviderHeaderBadgeShape = RoundedCornerShape(12.dp)
 
 /**
  * Launches a URL in Android Chrome Custom Tabs, falling back to a standard VIEW intent
@@ -147,41 +146,6 @@ internal data class AddAccountFormCallbacks(
     val onStartOAuthSignIn: () -> Unit = {},
     val onSetShowManualServerFields: (Boolean) -> Unit = {},
 )
-
-@Composable
-private fun machinedPaperRim(): BorderStroke {
-    val isLight = MaterialTheme.colorScheme.surface.luminance() >= 0.5f
-    return BorderStroke(
-        width = 0.5.dp,
-        brush = Brush.verticalGradient(
-            colors = if (isLight) {
-                listOf(Color.Black.copy(alpha = 0.04f), Color.Black.copy(alpha = 0.08f))
-            } else {
-                listOf(Color.White.copy(alpha = 0.12f), Color.White.copy(alpha = 0.04f))
-            },
-        ),
-    )
-}
-
-@Composable
-private fun machinedPaperElevation() =
-    if (MaterialTheme.colorScheme.surface.luminance() >= 0.5f) 1.dp else 0.dp
-
-@Composable
-private fun insetHairlineColor(): Color {
-    val isLight = MaterialTheme.colorScheme.surface.luminance() >= 0.5f
-    return MaterialTheme.colorScheme.onSurface.copy(alpha = if (isLight) 0.07f else 0.06f)
-}
-
-@Composable
-private fun primaryCtaColors(): Pair<Color, Color> {
-    val isLight = MaterialTheme.colorScheme.surface.luminance() >= 0.5f
-    return if (isLight) {
-        Color(0xFF14171D) to Color.White
-    } else {
-        Color(0xFFF2F4F7) to Color(0xFF111419)
-    }
-}
 
 /**
  * Step 1 of the Add Account flow, hosted in its own `RouteActivity` so navigation uses
@@ -377,13 +341,11 @@ internal fun EditorialBentoProviderStep(
             ProviderRowSpec(EmailProvider.ICLOUD, R.string.account_provider_icloud_short, "icloud.com"),
         )
     }
-    val hairline = insetHairlineColor()
-
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 16.dp),
+            .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
     ) {
         Text(
             text = stringResource(R.string.account_step1_title),
@@ -395,46 +357,45 @@ internal fun EditorialBentoProviderStep(
             color = MaterialTheme.colorScheme.onSurface,
         )
 
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(OpenMailboxSpacing.lg))
 
-        // Unified grouped paper card — zero double-boxed inner icon squares
-        Surface(
-            shape = GroupedCardShape,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = machinedPaperRim(),
-            shadowElevation = machinedPaperElevation(),
+        // Unified segmented paper list — zero inner dividers
+        Column(
             modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.segmentedGap),
         ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                providers.forEachIndexed { index, spec ->
+            providers.forEachIndexed { index, spec ->
+                val itemShape = segmentedItemShape(index, providers.size)
+                Surface(
+                    shape = itemShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = thingsPaperBorder(),
+                    shadowElevation = thingsPaperShadowElevation(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(itemShape),
+                ) {
                     ProviderListRow(
                         iconRes = spec.provider.iconRes(),
                         label = stringResource(spec.labelRes),
                         domain = spec.domain,
                         onClick = { onChooseProvider(spec.provider) },
                     )
-                    if (index < providers.lastIndex) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(start = 56.dp),
-                            thickness = 0.5.dp,
-                            color = hairline,
-                        )
-                    }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(OpenMailboxSpacing.md))
 
         // Quiet secondary Custom IMAP / SMTP card
         Surface(
-            shape = GroupedCardShape,
+            shape = StationeryTileShape,
             color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = machinedPaperRim(),
-            shadowElevation = machinedPaperElevation(),
+            border = thingsPaperBorder(),
+            shadowElevation = thingsPaperShadowElevation(),
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(GroupedCardShape)
+                .clip(StationeryTileShape)
                 .clickable { onChooseProvider(EmailProvider.CUSTOM) },
         ) {
             Row(
@@ -572,8 +533,6 @@ internal fun EditorialCredentialsStep(
     val showPrimaryOAuth = (state.provider.supportsOAuth && !state.provider.defaultToAppPassword) ||
         state.discoveredOAuthIssuer != null
     val scrollState = rememberScrollState()
-    val hairline = insetHairlineColor()
-    val (ctaContainer, ctaContent) = primaryCtaColors()
     val dockTopHairline = MaterialTheme.colorScheme.onSurface.copy(
         alpha = if (scrollState.canScrollForward) 0.08f else 0f,
     )
@@ -600,10 +559,10 @@ internal fun EditorialCredentialsStep(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Surface(
-                    shape = ProviderHeaderBadgeShape,
+                    shape = StationeryIconBadgeShape,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = machinedPaperRim(),
-                    shadowElevation = machinedPaperElevation(),
+                    border = thingsPaperBorder(),
+                    shadowElevation = thingsPaperShadowElevation(),
                     modifier = Modifier.size(42.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -640,7 +599,7 @@ internal fun EditorialCredentialsStep(
                 }
                 TextButton(
                     onClick = onChangeProvider,
-                    shape = RoundedCornerShape(10.dp),
+                    shape = CircleShape,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                 ) {
                     Text(
@@ -716,16 +675,20 @@ internal fun EditorialCredentialsStep(
                 }
             }
 
-            // Primary borderless grouped credentials card
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Surface(
-                    shape = GroupedCardShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = machinedPaperRim(),
-                    shadowElevation = machinedPaperElevation(),
+            // Primary segmented credentials group — zero inner dividers
+            Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm)) {
+                Column(
                     modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.segmentedGap),
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                    val fieldCount = if (state.showManualServerFields) 2 else 1
+                    Surface(
+                        shape = segmentedItemShape(0, fieldCount),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = thingsPaperBorder(),
+                        shadowElevation = thingsPaperShadowElevation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
                         GroupedInputRow(
                             label = stringResource(R.string.account_email_address_label),
                             value = state.email,
@@ -736,13 +699,16 @@ internal fun EditorialCredentialsStep(
                                 imeAction = if (state.showManualServerFields) ImeAction.Next else ImeAction.Done,
                             ),
                         )
+                    }
 
-                        if (state.showManualServerFields) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 16.dp),
-                                thickness = 0.5.dp,
-                                color = hairline,
-                            )
+                    if (state.showManualServerFields) {
+                        Surface(
+                            shape = segmentedItemShape(1, fieldCount),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = thingsPaperBorder(),
+                            shadowElevation = thingsPaperShadowElevation(),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
                             GroupedInputRow(
                                 label = stringResource(R.string.account_auth_type_password),
                                 value = state.password,
@@ -793,7 +759,7 @@ internal fun EditorialCredentialsStep(
                 if (state.showManualServerFields && state.provider.credentialHintRes != null) {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(MaterialTheme.shapes.extraSmall)
                             .clickable(onClick = onOpenGuide)
                             .padding(horizontal = 4.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -850,13 +816,13 @@ internal fun EditorialCredentialsStep(
             // Auto-discover row for Custom IMAP / SMTP
             if (state.showManualServerFields && state.provider == EmailProvider.CUSTOM) {
                 Surface(
-                    shape = GroupedCardShape,
+                    shape = StationeryTileShape,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = machinedPaperRim(),
-                    shadowElevation = machinedPaperElevation(),
+                    border = thingsPaperBorder(),
+                    shadowElevation = thingsPaperShadowElevation(),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(GroupedCardShape)
+                        .clip(StationeryTileShape)
                         .clickable(enabled = !state.isBusy && state.email.isNotBlank()) {
                             callbacks.onDiscoverServers()
                         },
@@ -899,13 +865,14 @@ internal fun EditorialCredentialsStep(
                 }
             }
 
-            // Borderless grouped Advanced Settings card (zero triple-nested boxes!)
+            // Tonal grouped Advanced Settings card — zero inner dividers
             if (state.showManualServerFields) {
+                val fieldBg = MaterialTheme.colorScheme.surfaceContainer
                 Surface(
-                    shape = GroupedCardShape,
+                    shape = StationeryTileShape,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = machinedPaperRim(),
-                    shadowElevation = machinedPaperElevation(),
+                    border = thingsPaperBorder(),
+                    shadowElevation = thingsPaperShadowElevation(),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
@@ -913,9 +880,9 @@ internal fun EditorialCredentialsStep(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable(onClick = onToggleAdvanced)
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                .padding(horizontal = OpenMailboxSpacing.lg, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
                         ) {
                             Column(
                                 modifier = Modifier.weight(1f),
@@ -957,206 +924,225 @@ internal fun EditorialCredentialsStep(
                             enter = PureMailMotion.expandEnter(),
                             exit = PureMailMotion.shrinkExit(),
                         ) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                HorizontalDivider(thickness = 0.5.dp, color = hairline)
-                                GroupedInputRow(
-                                    label = stringResource(R.string.account_your_name_label),
-                                    value = state.displayName,
-                                    onValueChange = callbacks.onUpdateDisplayName,
-                                    placeholder = stringResource(R.string.account_your_name_placeholder),
-                                )
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(start = 16.dp),
-                                    thickness = 0.5.dp,
-                                    color = hairline,
-                                )
-                                GroupedInputRow(
-                                    label = stringResource(R.string.account_username_optional_label),
-                                    value = state.username,
-                                    onValueChange = callbacks.onUpdateUsername,
-                                    placeholder = state.email.ifBlank {
-                                        stringResource(R.string.account_username_default_placeholder)
-                                    },
-                                )
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        start = OpenMailboxSpacing.md,
+                                        end = OpenMailboxSpacing.md,
+                                        bottom = OpenMailboxSpacing.md,
+                                    ),
+                                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+                            ) {
+                                // Identity group
+                                Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.segmentedGap)) {
+                                    Surface(shape = segmentedItemShape(0, 2), color = fieldBg) {
+                                        GroupedInputRow(
+                                            label = stringResource(R.string.account_your_name_label),
+                                            value = state.displayName,
+                                            onValueChange = callbacks.onUpdateDisplayName,
+                                            placeholder = stringResource(R.string.account_your_name_placeholder),
+                                        )
+                                    }
+                                    Surface(shape = segmentedItemShape(1, 2), color = fieldBg) {
+                                        GroupedInputRow(
+                                            label = stringResource(R.string.account_username_optional_label),
+                                            value = state.username,
+                                            onValueChange = callbacks.onUpdateUsername,
+                                            placeholder = state.email.ifBlank {
+                                                stringResource(R.string.account_username_default_placeholder)
+                                            },
+                                        )
+                                    }
+                                }
 
                                 // IMAP section
-                                HorizontalDivider(thickness = 0.5.dp, color = hairline)
-                                SectionMiniHeader(stringResource(R.string.account_incoming_imap))
-                                Row(modifier = Modifier.fillMaxWidth()) {
-                                    Box(modifier = Modifier.weight(2.2f)) {
-                                        GroupedInputRow(
-                                            label = stringResource(R.string.account_imap_host_label),
-                                            value = state.imapHost,
-                                            onValueChange = callbacks.onUpdateImapHost,
-                                            placeholder = stringResource(R.string.account_imap_host_placeholder),
-                                        )
+                                Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.segmentedGap)) {
+                                    SectionMiniHeader(stringResource(R.string.account_incoming_imap))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.segmentedGap),
+                                    ) {
+                                        Surface(
+                                            shape = segmentedItemShape(0, 2),
+                                            color = fieldBg,
+                                            modifier = Modifier.weight(2.2f),
+                                        ) {
+                                            GroupedInputRow(
+                                                label = stringResource(R.string.account_imap_host_label),
+                                                value = state.imapHost,
+                                                onValueChange = callbacks.onUpdateImapHost,
+                                                placeholder = stringResource(R.string.account_imap_host_placeholder),
+                                            )
+                                        }
+                                        Surface(
+                                            shape = segmentedItemShape(0, 2),
+                                            color = fieldBg,
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            GroupedInputRow(
+                                                label = stringResource(R.string.account_port_label),
+                                                value = state.imapPort,
+                                                onValueChange = callbacks.onUpdateImapPort,
+                                                placeholder = "993",
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            )
+                                        }
                                     }
-                                    Box(
-                                        modifier = Modifier
-                                            .width(0.5.dp)
-                                            .height(58.dp)
-                                            .align(Alignment.CenterVertically)
-                                            .background(hairline),
-                                    )
-                                    Box(modifier = Modifier.weight(1f)) {
-                                        GroupedInputRow(
-                                            label = stringResource(R.string.account_port_label),
-                                            value = state.imapPort,
-                                            onValueChange = callbacks.onUpdateImapPort,
-                                            placeholder = "993",
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    Surface(shape = segmentedItemShape(1, 2), color = fieldBg) {
+                                        SecuritySelectorRow(
+                                            selected = state.imapSecurity,
+                                            onSelect = callbacks.onUpdateImapSecurity,
                                         )
                                     }
                                 }
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(start = 16.dp),
-                                    thickness = 0.5.dp,
-                                    color = hairline,
-                                )
-                                SecuritySelectorRow(
-                                    selected = state.imapSecurity,
-                                    onSelect = callbacks.onUpdateImapSecurity,
-                                )
 
                                 // SMTP section
-                                HorizontalDivider(thickness = 0.5.dp, color = hairline)
-                                SectionMiniHeader(stringResource(R.string.account_outgoing_smtp))
-                                Row(modifier = Modifier.fillMaxWidth()) {
-                                    Box(modifier = Modifier.weight(2.2f)) {
-                                        GroupedInputRow(
-                                            label = stringResource(R.string.account_smtp_host_label),
-                                            value = state.smtpHost,
-                                            onValueChange = callbacks.onUpdateSmtpHost,
-                                            placeholder = stringResource(R.string.account_smtp_host_placeholder),
-                                        )
+                                Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.segmentedGap)) {
+                                    SectionMiniHeader(stringResource(R.string.account_outgoing_smtp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.segmentedGap),
+                                    ) {
+                                        Surface(
+                                            shape = segmentedItemShape(0, 2),
+                                            color = fieldBg,
+                                            modifier = Modifier.weight(2.2f),
+                                        ) {
+                                            GroupedInputRow(
+                                                label = stringResource(R.string.account_smtp_host_label),
+                                                value = state.smtpHost,
+                                                onValueChange = callbacks.onUpdateSmtpHost,
+                                                placeholder = stringResource(R.string.account_smtp_host_placeholder),
+                                            )
+                                        }
+                                        Surface(
+                                            shape = segmentedItemShape(0, 2),
+                                            color = fieldBg,
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            GroupedInputRow(
+                                                label = stringResource(R.string.account_port_label),
+                                                value = state.smtpPort,
+                                                onValueChange = callbacks.onUpdateSmtpPort,
+                                                placeholder = "465",
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            )
+                                        }
                                     }
-                                    Box(
-                                        modifier = Modifier
-                                            .width(0.5.dp)
-                                            .height(58.dp)
-                                            .align(Alignment.CenterVertically)
-                                            .background(hairline),
-                                    )
-                                    Box(modifier = Modifier.weight(1f)) {
-                                        GroupedInputRow(
-                                            label = stringResource(R.string.account_port_label),
-                                            value = state.smtpPort,
-                                            onValueChange = callbacks.onUpdateSmtpPort,
-                                            placeholder = "465",
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    Surface(shape = segmentedItemShape(1, 2), color = fieldBg) {
+                                        SecuritySelectorRow(
+                                            selected = state.smtpSecurity,
+                                            onSelect = callbacks.onUpdateSmtpSecurity,
                                         )
                                     }
                                 }
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(start = 16.dp),
-                                    thickness = 0.5.dp,
-                                    color = hairline,
-                                )
-                                SecuritySelectorRow(
-                                    selected = state.smtpSecurity,
-                                    onSelect = callbacks.onUpdateSmtpSecurity,
-                                )
 
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(start = 16.dp),
-                                    thickness = 0.5.dp,
-                                    color = hairline,
-                                )
-                                Row(
+                                // Separate SMTP credentials group
+                                Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.segmentedGap)) {
+                                    val smtpCount = if (state.useSeparateSmtpCredentials) 3 else 1
+                                    Surface(shape = segmentedItemShape(0, smtpCount), color = fieldBg) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = OpenMailboxSpacing.lg, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.account_separate_smtp_credentials),
+                                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
+                                            Switch(
+                                                checked = state.useSeparateSmtpCredentials,
+                                                onCheckedChange = callbacks.onSetUseSeparateSmtpCredentials,
+                                            )
+                                        }
+                                    }
+
+                                    AnimatedVisibility(
+                                        visible = state.useSeparateSmtpCredentials,
+                                        enter = PureMailMotion.expandEnter(),
+                                        exit = PureMailMotion.shrinkExit(),
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.segmentedGap),
+                                        ) {
+                                            Surface(shape = segmentedItemShape(1, 3), color = fieldBg) {
+                                                GroupedInputRow(
+                                                    label = stringResource(R.string.account_smtp_username_label),
+                                                    value = state.smtpUsername,
+                                                    onValueChange = callbacks.onUpdateSmtpUsername,
+                                                    placeholder = state.email.ifBlank { "name@example.com" },
+                                                )
+                                            }
+                                            Surface(shape = segmentedItemShape(2, 3), color = fieldBg) {
+                                                GroupedInputRow(
+                                                    label = stringResource(R.string.account_smtp_password_label),
+                                                    value = state.smtpPassword,
+                                                    onValueChange = callbacks.onUpdateSmtpPassword,
+                                                    placeholder = "••••••••",
+                                                    visualTransformation = if (smtpPasswordVisible) {
+                                                        VisualTransformation.None
+                                                    } else {
+                                                        PasswordVisualTransformation()
+                                                    },
+                                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                                    trailing = {
+                                                        IconButton(
+                                                            onClick = onToggleSmtpPasswordVisible,
+                                                            modifier = Modifier.size(36.dp),
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = if (smtpPasswordVisible) {
+                                                                    Icons.Rounded.VisibilityOff
+                                                                } else {
+                                                                    Icons.Rounded.Visibility
+                                                                },
+                                                                contentDescription = null,
+                                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                                                modifier = Modifier.size(19.dp),
+                                                            )
+                                                        }
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Surface(
+                                    shape = StationeryInputShape,
+                                    color = fieldBg,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = stringResource(R.string.account_separate_smtp_credentials),
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Switch(
-                                        checked = state.useSeparateSmtpCredentials,
-                                        onCheckedChange = callbacks.onSetUseSeparateSmtpCredentials,
-                                    )
-                                }
-
-                                AnimatedVisibility(
-                                    visible = state.useSeparateSmtpCredentials,
-                                    enter = PureMailMotion.expandEnter(),
-                                    exit = PureMailMotion.shrinkExit(),
-                                ) {
-                                    Column(modifier = Modifier.fillMaxWidth()) {
-                                        HorizontalDivider(
-                                            modifier = Modifier.padding(start = 16.dp),
-                                            thickness = 0.5.dp,
-                                            color = hairline,
-                                        )
-                                        GroupedInputRow(
-                                            label = stringResource(R.string.account_smtp_username_label),
-                                            value = state.smtpUsername,
-                                            onValueChange = callbacks.onUpdateSmtpUsername,
-                                            placeholder = state.email.ifBlank { "name@example.com" },
-                                        )
-                                        HorizontalDivider(
-                                            modifier = Modifier.padding(start = 16.dp),
-                                            thickness = 0.5.dp,
-                                            color = hairline,
-                                        )
-                                        GroupedInputRow(
-                                            label = stringResource(R.string.account_smtp_password_label),
-                                            value = state.smtpPassword,
-                                            onValueChange = callbacks.onUpdateSmtpPassword,
-                                            placeholder = "••••••••",
-                                            visualTransformation = if (smtpPasswordVisible) {
-                                                VisualTransformation.None
-                                            } else {
-                                                PasswordVisualTransformation()
-                                            },
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                                            trailing = {
-                                                IconButton(
-                                                    onClick = onToggleSmtpPasswordVisible,
-                                                    modifier = Modifier.size(36.dp),
-                                                ) {
-                                                    Icon(
-                                                        imageVector = if (smtpPasswordVisible) {
-                                                            Icons.Rounded.VisibilityOff
-                                                        } else {
-                                                            Icons.Rounded.Visibility
-                                                        },
-                                                        contentDescription = null,
-                                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                                                        modifier = Modifier.size(19.dp),
-                                                    )
-                                                }
-                                            },
-                                        )
-                                    }
-                                }
-
-                                HorizontalDivider(thickness = 0.5.dp, color = hairline)
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
+                                        .clip(StationeryInputShape)
                                         .clickable(enabled = !state.isBusy) {
                                             callbacks.onTestConnection()
                                         },
-                                    contentAlignment = Alignment.Center,
                                 ) {
-                                    if (state.isTestingConnection) {
-                                        ExpressiveLoadingIndicator(size = 17.dp)
-                                    } else {
-                                        Text(
-                                            text = stringResource(R.string.account_test_button),
-                                            style = MaterialTheme.typography.labelLarge.copy(
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.Medium,
-                                            ),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        if (state.isTestingConnection) {
+                                            ExpressiveLoadingIndicator(size = 17.dp)
+                                        } else {
+                                            Text(
+                                                text = stringResource(R.string.account_test_button),
+                                                style = MaterialTheme.typography.labelLarge.copy(
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                ),
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1187,17 +1173,13 @@ internal fun EditorialCredentialsStep(
                     onClick = callbacks.onStartOAuthSignIn,
                     enabled = !state.isBusy,
                     shape = PrimaryActionShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ctaContainer,
-                        contentColor = ctaContent,
-                    ),
                     elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp),
                 ) {
                     if (state.isConnecting) {
-                        ExpressiveLoadingIndicator(size = 18.dp, color = ctaContent)
+                        ExpressiveLoadingIndicator(size = 18.dp, color = MaterialTheme.colorScheme.onPrimary)
                         Spacer(modifier = Modifier.width(8.dp))
                     } else {
                         Icon(
@@ -1238,17 +1220,13 @@ internal fun EditorialCredentialsStep(
                     onClick = callbacks.onConnectManual,
                     enabled = !state.isBusy,
                     shape = PrimaryActionShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ctaContainer,
-                        contentColor = ctaContent,
-                    ),
                     elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp),
                 ) {
                     if (state.isConnecting) {
-                        ExpressiveLoadingIndicator(size = 18.dp, color = ctaContent)
+                        ExpressiveLoadingIndicator(size = 18.dp, color = MaterialTheme.colorScheme.onPrimary)
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = stringResource(R.string.account_connecting),
@@ -1319,7 +1297,7 @@ private fun SectionMiniHeader(title: String) {
             letterSpacing = 0.4.sp,
         ),
         color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 2.dp),
+        modifier = Modifier.padding(start = OpenMailboxSpacing.xs, end = OpenMailboxSpacing.xs, bottom = 2.dp),
     )
 }
 
@@ -1402,7 +1380,6 @@ private fun ProviderHelpBottomSheet(
         EmailProvider.QQ_MAIL -> R.string.account_guide_open_qq to "https://mail.qq.com"
         else -> null
     }
-    val (ctaContainer, ctaContent) = primaryCtaColors()
 
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1437,9 +1414,9 @@ private fun ProviderHelpBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = StationeryIconBadgeShape,
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = machinedPaperRim(),
+                    border = thingsPaperBorder(),
                     modifier = Modifier.size(36.dp),
                 ) {
                     Box(contentAlignment = Alignment.Center) {
@@ -1469,10 +1446,10 @@ private fun ProviderHelpBottomSheet(
             }
 
             Surface(
-                shape = GroupedCardShape,
+                shape = StationeryTileShape,
                 color = thingsSheetItemContainerColor(),
-                border = machinedPaperRim(),
-                shadowElevation = machinedPaperElevation(),
+                border = thingsPaperBorder(),
+                shadowElevation = thingsPaperShadowElevation(),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
@@ -1511,10 +1488,6 @@ private fun ProviderHelpBottomSheet(
                 Button(
                     onClick = { onOpenUrl(directLink.second) },
                     shape = PrimaryActionShape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ctaContainer,
-                        contentColor = ctaContent,
-                    ),
                     elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1581,7 +1554,7 @@ private fun SecuritySelectorRow(
                 Surface(
                     shape = CircleShape,
                     color = if (isSelected) thumbColor else Color.Transparent,
-                    shadowElevation = if (isSelected && isLight) 1.dp else 0.dp,
+                    shadowElevation = if (isSelected) thingsPaperShadowElevation() else 0.dp,
                     modifier = Modifier
                         .clip(CircleShape)
                         .clickable { onSelect(security) },

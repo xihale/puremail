@@ -145,6 +145,39 @@ pub struct Address {
     pub email: String,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, uniffi::Record)]
+pub struct BypassSignals {
+    pub otp_code: bool,
+    pub security_alert: bool,
+    pub has_calendar: bool,
+    pub human_correspondent: bool,
+    pub user_replied_or_starred: bool,
+}
+
+impl From<mail_model::BypassSignals> for BypassSignals {
+    fn from(signals: mail_model::BypassSignals) -> BypassSignals {
+        BypassSignals {
+            otp_code: signals.otp_code,
+            security_alert: signals.security_alert,
+            has_calendar: signals.has_calendar,
+            human_correspondent: signals.human_correspondent,
+            user_replied_or_starred: signals.user_replied_or_starred,
+        }
+    }
+}
+
+impl From<BypassSignals> for mail_model::BypassSignals {
+    fn from(signals: BypassSignals) -> mail_model::BypassSignals {
+        mail_model::BypassSignals {
+            otp_code: signals.otp_code,
+            security_alert: signals.security_alert,
+            has_calendar: signals.has_calendar,
+            human_correspondent: signals.human_correspondent,
+            user_replied_or_starred: signals.user_replied_or_starred,
+        }
+    }
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct EmailSummary {
     pub id: String,
@@ -162,6 +195,9 @@ pub struct EmailSummary {
     pub is_answered: bool,
     pub has_attachment: bool,
     pub original_sender: Option<String>,
+    pub list_id: Option<String>,
+    pub stream_key: Option<String>,
+    pub bypass_signals: BypassSignals,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
@@ -244,6 +280,7 @@ pub struct ThreadSummary {
     pub category: Category,
     pub remind_at: Option<f64>,
     pub reminded: bool,
+    pub bypass_signals: BypassSignals,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -252,17 +289,222 @@ pub struct ThreadReminder {
     pub reminded: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
+pub struct SendingSignals {
+    pub bulk: bool,
+    pub automated: bool,
+    pub marketing: bool,
+    pub one_click: bool,
+}
+
+impl From<mail_model::SendingSignals> for SendingSignals {
+    fn from(signals: mail_model::SendingSignals) -> SendingSignals {
+        SendingSignals {
+            bulk: signals.bulk,
+            automated: signals.automated,
+            marketing: signals.marketing,
+            one_click: signals.one_click,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum StreamDeliveryMode {
+    Instant,
+    BurstCoalesced,
+    ScheduledDigest,
+    Silent,
+}
+
+impl From<mail_model::StreamDeliveryMode> for StreamDeliveryMode {
+    fn from(mode: mail_model::StreamDeliveryMode) -> StreamDeliveryMode {
+        match mode {
+            mail_model::StreamDeliveryMode::Instant => StreamDeliveryMode::Instant,
+            mail_model::StreamDeliveryMode::BurstCoalesced => StreamDeliveryMode::BurstCoalesced,
+            mail_model::StreamDeliveryMode::ScheduledDigest => StreamDeliveryMode::ScheduledDigest,
+            mail_model::StreamDeliveryMode::Silent => StreamDeliveryMode::Silent,
+        }
+    }
+}
+
+impl From<StreamDeliveryMode> for mail_model::StreamDeliveryMode {
+    fn from(mode: StreamDeliveryMode) -> mail_model::StreamDeliveryMode {
+        match mode {
+            StreamDeliveryMode::Instant => mail_model::StreamDeliveryMode::Instant,
+            StreamDeliveryMode::BurstCoalesced => mail_model::StreamDeliveryMode::BurstCoalesced,
+            StreamDeliveryMode::ScheduledDigest => mail_model::StreamDeliveryMode::ScheduledDigest,
+            StreamDeliveryMode::Silent => mail_model::StreamDeliveryMode::Silent,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct StreamNotificationState {
+    pub account_id: String,
+    pub stream_key: String,
+    pub delivery_mode: StreamDeliveryMode,
+    pub window_started_at: i64,
+    pub last_alerted_at: i64,
+    pub burst_count: u32,
+    pub summary_notification_id: i32,
+}
+
+impl From<mail_model::StreamNotificationState> for StreamNotificationState {
+    fn from(state: mail_model::StreamNotificationState) -> StreamNotificationState {
+        StreamNotificationState {
+            account_id: state.account_id,
+            stream_key: state.stream_key,
+            delivery_mode: state.delivery_mode.into(),
+            window_started_at: state.window_started_at,
+            last_alerted_at: state.last_alerted_at,
+            burst_count: state.burst_count,
+            summary_notification_id: state.summary_notification_id,
+        }
+    }
+}
+
+impl From<StreamNotificationState> for mail_model::StreamNotificationState {
+    fn from(state: StreamNotificationState) -> mail_model::StreamNotificationState {
+        mail_model::StreamNotificationState {
+            account_id: state.account_id,
+            stream_key: state.stream_key,
+            delivery_mode: state.delivery_mode.into(),
+            window_started_at: state.window_started_at,
+            last_alerted_at: state.last_alerted_at,
+            burst_count: state.burst_count,
+            summary_notification_id: state.summary_notification_id,
+        }
+    }
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct NewMessage {
     pub mailbox_id: String,
     pub email: EmailSummary,
     pub category: Category,
+    pub list_id: Option<String>,
+    pub stream_key: Option<String>,
+    pub bypass_signals: BypassSignals,
+    pub signals: SendingSignals,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct BurstStreamSummary {
+    pub account_id: String,
+    pub mailbox_id: String,
+    pub stream_key: String,
+    pub list_id: Option<String>,
+    pub thread_ids: Vec<String>,
+    pub thread_count: u32,
+    pub message_count: u32,
+    pub latest_received_at: f64,
+    pub window_start_at: f64,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct DigestItem {
+    pub stream_key: String,
+    pub enqueued_at: i64,
+    pub scheduled_for: i64,
+    pub message: NewMessage,
+}
+
+impl From<mail_model::DigestItem> for DigestItem {
+    fn from(item: mail_model::DigestItem) -> DigestItem {
+        DigestItem {
+            stream_key: item.stream_key,
+            enqueued_at: item.enqueued_at,
+            scheduled_for: item.scheduled_for,
+            message: item.message.into(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ThreadPage {
     pub threads: Vec<ThreadSummary>,
     pub next_cursor: Option<String>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct BurstBundleConfig {
+    pub window_ms: f64,
+    pub min_threads: u32,
+    pub unbundled_bundle_ids: Vec<String>,
+    pub instant_stream_keys: Vec<String>,
+}
+
+impl From<BurstBundleConfig> for mail_model::BurstBundleConfig {
+    fn from(config: BurstBundleConfig) -> Self {
+        Self {
+            window_ms: config.window_ms as i64,
+            min_threads: config.min_threads,
+            unbundled_bundle_ids: config.unbundled_bundle_ids,
+            instant_stream_keys: config.instant_stream_keys,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum InboxListItem {
+    SingleThread {
+        thread: ThreadSummary,
+    },
+    BurstBundle {
+        bundle_id: String,
+        stream_key: String,
+        stream_label: String,
+        account_id: String,
+        mailbox_id: String,
+        window_start: f64,
+        window_end: f64,
+        unread_count: u32,
+        total_count: u32,
+        summary_rollup: String,
+        threads: Vec<ThreadSummary>,
+    },
+}
+
+impl From<mail_model::InboxListItem> for InboxListItem {
+    fn from(item: mail_model::InboxListItem) -> Self {
+        match item {
+            mail_model::InboxListItem::SingleThread { thread } => InboxListItem::SingleThread {
+                thread: thread.into(),
+            },
+            mail_model::InboxListItem::BurstBundle {
+                bundle_id,
+                stream_key,
+                stream_label,
+                account_id,
+                mailbox_id,
+                window_start,
+                window_end,
+                unread_count,
+                total_count,
+                summary_rollup,
+                threads,
+            } => InboxListItem::BurstBundle {
+                bundle_id,
+                stream_key,
+                stream_label,
+                account_id,
+                mailbox_id: mailbox_id.to_string(),
+                window_start: window_start as f64,
+                window_end: window_end as f64,
+                unread_count,
+                total_count,
+                summary_rollup,
+                threads: convert_all(threads),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct InboxListPage {
+    pub items: Vec<InboxListItem>,
+    pub next_cursor: Option<String>,
+    pub raw_thread_count: u32,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -382,6 +624,123 @@ pub struct Relocation {
 impl From<mail_sync::Relocation> for Relocation {
     fn from(relocation: mail_sync::Relocation) -> Self {
         Self {
+            email_ids: relocation.email_ids.iter().map(i64::to_string).collect(),
+            target_mailbox_id: relocation.target_mailbox_id.map(|id| id.to_string()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, uniffi::Enum)]
+pub enum StreamScopeKind {
+    Stream,
+    Sender,
+    Domain,
+    Category,
+}
+
+impl From<StreamScopeKind> for mail_model::StreamScopeKind {
+    fn from(kind: StreamScopeKind) -> Self {
+        match kind {
+            StreamScopeKind::Stream => Self::Stream,
+            StreamScopeKind::Sender => Self::Sender,
+            StreamScopeKind::Domain => Self::Domain,
+            StreamScopeKind::Category => Self::Category,
+        }
+    }
+}
+
+impl From<mail_model::StreamScopeKind> for StreamScopeKind {
+    fn from(kind: mail_model::StreamScopeKind) -> Self {
+        match kind {
+            mail_model::StreamScopeKind::Stream => Self::Stream,
+            mail_model::StreamScopeKind::Sender => Self::Sender,
+            mail_model::StreamScopeKind::Domain => Self::Domain,
+            mail_model::StreamScopeKind::Category => Self::Category,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, uniffi::Enum)]
+pub enum DeliveryMode {
+    Instant,
+    BurstCoalesced,
+    ScheduledDigest,
+    SilentInInbox,
+}
+
+impl From<DeliveryMode> for mail_model::DeliveryMode {
+    fn from(mode: DeliveryMode) -> Self {
+        match mode {
+            DeliveryMode::Instant => Self::Instant,
+            DeliveryMode::BurstCoalesced => Self::BurstCoalesced,
+            DeliveryMode::ScheduledDigest => Self::ScheduledDigest,
+            DeliveryMode::SilentInInbox => Self::SilentInInbox,
+        }
+    }
+}
+
+impl From<mail_model::DeliveryMode> for DeliveryMode {
+    fn from(mode: mail_model::DeliveryMode) -> Self {
+        match mode {
+            mail_model::DeliveryMode::Instant => Self::Instant,
+            mail_model::DeliveryMode::BurstCoalesced => Self::BurstCoalesced,
+            mail_model::DeliveryMode::ScheduledDigest => Self::ScheduledDigest,
+            mail_model::DeliveryMode::SilentInInbox => Self::SilentInInbox,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct StreamRule {
+    pub id: String,
+    pub account_id: Option<String>,
+    pub scope_kind: StreamScopeKind,
+    pub scope_value: String,
+    pub delivery_mode: DeliveryMode,
+    pub updated_at: f64,
+}
+
+impl From<mail_model::StreamRule> for StreamRule {
+    fn from(rule: mail_model::StreamRule) -> Self {
+        Self {
+            id: rule.id.to_string(),
+            account_id: rule.account_id,
+            scope_kind: rule.scope_kind.into(),
+            scope_value: rule.scope_value,
+            delivery_mode: rule.delivery_mode.into(),
+            updated_at: rule.updated_at as f64,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ThreadKey {
+    pub mailbox_id: String,
+    pub thread_id: String,
+}
+
+impl TryFrom<ThreadKey> for mail_model::ThreadKey {
+    type Error = CoreError;
+
+    fn try_from(key: ThreadKey) -> CoreResult<Self> {
+        Ok(Self {
+            mailbox_id: parse_id(&key.mailbox_id)?,
+            thread_id: parse_id(&key.thread_id)?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ThreadRelocation {
+    pub mailbox_id: String,
+    pub email_ids: Vec<String>,
+    pub target_mailbox_id: Option<String>,
+}
+
+impl From<mail_model::ThreadRelocation> for ThreadRelocation {
+    fn from(relocation: mail_model::ThreadRelocation) -> Self {
+        Self {
+            mailbox_id: relocation.mailbox_id.to_string(),
             email_ids: relocation.email_ids.iter().map(i64::to_string).collect(),
             target_mailbox_id: relocation.target_mailbox_id.map(|id| id.to_string()),
         }
@@ -687,6 +1046,25 @@ impl From<mail_model::EmailSummary> for EmailSummary {
             is_answered: email.is_answered,
             has_attachment: email.has_attachment,
             original_sender: email.original_sender,
+            list_id: email.list_id,
+            stream_key: email.stream_key,
+            bypass_signals: email.bypass_signals.into(),
+        }
+    }
+}
+
+impl From<mail_model::BurstStreamSummary> for BurstStreamSummary {
+    fn from(burst: mail_model::BurstStreamSummary) -> BurstStreamSummary {
+        BurstStreamSummary {
+            account_id: burst.account_id,
+            mailbox_id: burst.mailbox_id.to_string(),
+            stream_key: burst.stream_key,
+            list_id: burst.list_id,
+            thread_ids: burst.thread_ids.iter().map(i64::to_string).collect(),
+            thread_count: burst.thread_count,
+            message_count: burst.message_count,
+            latest_received_at: burst.latest_received_at as f64,
+            window_start_at: burst.window_start_at as f64,
         }
     }
 }
@@ -718,6 +1096,7 @@ impl From<mail_model::ThreadSummary> for ThreadSummary {
             category: thread.category.into(),
             remind_at: thread.remind_at.map(|at| at as f64),
             reminded: thread.reminded,
+            bypass_signals: thread.bypass_signals.into(),
         }
     }
 }
@@ -1180,6 +1559,58 @@ impl MailCore {
         })
     }
 
+    pub async fn list_active_bursts(
+        &self,
+        account_id: String,
+        mailbox_id: String,
+        window_minutes: Option<u32>,
+        min_threads: Option<u32>,
+    ) -> CoreResult<Vec<BurstStreamSummary>> {
+        let mailbox_id = parse_id(&mailbox_id)?;
+        Ok(convert_all(
+            self.blocking(move |engine| {
+                engine.list_active_bursts(&account_id, mailbox_id, window_minutes, min_threads)
+            })
+            .await?,
+        ))
+    }
+
+    pub async fn list_inbox_items(
+        &self,
+        scope: ThreadScope,
+        filter: ThreadFilter,
+        category: Option<Category>,
+        cursor: Option<String>,
+        limit: u32,
+        config: BurstBundleConfig,
+    ) -> CoreResult<InboxListPage> {
+        let filter = mail_model::ThreadFilter::try_from(filter)?;
+        let scope = match scope {
+            ThreadScope::Unified => mail_model::ThreadScope::Unified,
+            ThreadScope::Mailbox { mailbox_id } => {
+                mail_model::ThreadScope::Mailbox(parse_id(&mailbox_id)?)
+            }
+        };
+        let config = mail_model::BurstBundleConfig::from(config);
+        let page = self
+            .blocking(move |engine| {
+                engine.list_inbox_items(
+                    scope,
+                    &filter,
+                    category.map(Into::into),
+                    cursor.as_deref(),
+                    limit,
+                    &config,
+                )
+            })
+            .await?;
+        Ok(InboxListPage {
+            items: convert_all(page.items),
+            next_cursor: page.next_cursor,
+            raw_thread_count: page.raw_thread_count,
+        })
+    }
+
     pub async fn thread_emails(
         &self,
         thread_id: String,
@@ -1228,6 +1659,96 @@ impl MailCore {
             .blocking(move |engine| engine.take_new_mail(&account_id))
             .await?;
         Ok(found.into_iter().map(NewMessage::from).collect())
+    }
+
+    pub async fn pending_notifications(
+        &self,
+        account_id: Option<String>,
+    ) -> CoreResult<Vec<NewMessage>> {
+        let found = self
+            .blocking(move |engine| engine.pending_notifications(account_id.as_deref()))
+            .await?;
+        Ok(found.into_iter().map(NewMessage::from).collect())
+    }
+
+    pub async fn acknowledge_notifications(&self, email_ids: Vec<String>) -> CoreResult<()> {
+        let ids = parse_ids(&email_ids)?;
+        self.blocking(move |engine| engine.acknowledge_notifications(&ids))
+            .await
+    }
+
+    pub async fn stream_notification_state(
+        &self,
+        account_id: String,
+        stream_key: String,
+    ) -> CoreResult<Option<StreamNotificationState>> {
+        let state = self
+            .blocking(move |engine| engine.stream_notification_state(&account_id, &stream_key))
+            .await?;
+        Ok(state.map(StreamNotificationState::from))
+    }
+
+    pub async fn upsert_stream_notification_state(
+        &self,
+        state: StreamNotificationState,
+    ) -> CoreResult<()> {
+        let model_state: mail_model::StreamNotificationState = state.into();
+        self.blocking(move |engine| engine.upsert_stream_notification_state(&model_state))
+            .await
+    }
+
+    pub async fn set_stream_delivery_mode(
+        &self,
+        account_id: String,
+        stream_key: String,
+        mode: StreamDeliveryMode,
+    ) -> CoreResult<()> {
+        let model_mode: mail_model::StreamDeliveryMode = mode.into();
+        self.blocking(move |engine| {
+            engine.set_stream_delivery_mode(&account_id, &stream_key, model_mode)
+        })
+        .await
+    }
+
+    pub async fn has_scheduled_digest_activity(&self) -> CoreResult<bool> {
+        self.blocking(|engine| engine.has_scheduled_digest_activity())
+            .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn enqueue_digest_item(
+        &self,
+        account_id: String,
+        email_id: String,
+        stream_key: String,
+        thread_id: String,
+        mailbox_id: String,
+        category: Category,
+        scheduled_for: i64,
+    ) -> CoreResult<()> {
+        let email_id = parse_id(&email_id)?;
+        let thread_id = parse_id(&thread_id)?;
+        let mailbox_id = parse_id(&mailbox_id)?;
+        let model_category: mail_model::Category = category.into();
+        self.blocking(move |engine| {
+            engine.enqueue_digest_item(
+                &account_id,
+                email_id,
+                &stream_key,
+                thread_id,
+                mailbox_id,
+                model_category,
+                scheduled_for,
+            )
+        })
+        .await
+    }
+
+    pub async fn drain_due_digest_items(&self, now_ms: i64) -> CoreResult<Vec<DigestItem>> {
+        let items = self
+            .blocking(move |engine| engine.drain_due_digest_items(now_ms))
+            .await?;
+        Ok(items.into_iter().map(DigestItem::from).collect())
     }
 
     pub async fn body(&self, email_id: String) -> CoreResult<RenderedBody> {
@@ -1350,6 +1871,42 @@ impl MailCore {
             .await
     }
 
+    pub async fn list_stream_rules(
+        &self,
+        account_id: Option<String>,
+    ) -> CoreResult<Vec<StreamRule>> {
+        let rules = self
+            .blocking(move |engine| engine.list_stream_rules(account_id.as_deref()))
+            .await?;
+        Ok(rules.into_iter().map(StreamRule::from).collect())
+    }
+
+    pub async fn set_stream_rule(
+        &self,
+        account_id: Option<String>,
+        scope_kind: StreamScopeKind,
+        scope_value: String,
+        delivery_mode: DeliveryMode,
+    ) -> CoreResult<StreamRule> {
+        let rule = self
+            .blocking(move |engine| {
+                engine.set_stream_rule(
+                    account_id.as_deref(),
+                    scope_kind.into(),
+                    &scope_value,
+                    delivery_mode.into(),
+                )
+            })
+            .await?;
+        Ok(rule.into())
+    }
+
+    pub async fn delete_stream_rule(&self, rule_id: String) -> CoreResult<bool> {
+        let rule_id = parse_id(&rule_id)?;
+        self.blocking(move |engine| engine.delete_stream_rule(rule_id))
+            .await
+    }
+
     pub async fn set_keywords(
         &self,
         email_ids: Vec<String>,
@@ -1418,6 +1975,24 @@ impl MailCore {
         .await
     }
 
+    pub async fn set_threads_keywords(
+        &self,
+        threads: Vec<ThreadKey>,
+        add: Vec<Keyword>,
+        remove: Vec<Keyword>,
+    ) -> CoreResult<Vec<String>> {
+        let threads: Vec<mail_model::ThreadKey> = threads
+            .into_iter()
+            .map(mail_model::ThreadKey::try_from)
+            .collect::<CoreResult<_>>()?;
+        let changed = self
+            .blocking(move |engine| {
+                engine.set_threads_keywords(&threads, &keywords(add), &keywords(remove))
+            })
+            .await?;
+        Ok(changed.iter().map(i64::to_string).collect())
+    }
+
     pub async fn move_thread(
         &self,
         mailbox_id: String,
@@ -1434,6 +2009,24 @@ impl MailCore {
                 .map(Relocation::from)
         })
         .await
+    }
+
+    pub async fn move_threads(
+        &self,
+        threads: Vec<ThreadKey>,
+        destination: Destination,
+        hold_ms: u32,
+    ) -> CoreResult<Vec<ThreadRelocation>> {
+        let threads: Vec<mail_model::ThreadKey> = threads
+            .into_iter()
+            .map(mail_model::ThreadKey::try_from)
+            .collect::<CoreResult<_>>()?;
+        let destination = destination.into_engine()?;
+        let hold = Duration::from_millis(hold_ms.into());
+        let relocations = self
+            .blocking(move |engine| engine.move_threads(&threads, destination, hold))
+            .await?;
+        Ok(relocations.into_iter().map(ThreadRelocation::from).collect())
     }
 
     pub async fn move_emails(
@@ -1524,6 +2117,10 @@ impl From<mail_model::NewMessage> for NewMessage {
             mailbox_id: message.mailbox_id.to_string(),
             email: message.email.into(),
             category: message.category.into(),
+            list_id: message.list_id,
+            stream_key: message.stream_key,
+            bypass_signals: message.bypass_signals.into(),
+            signals: message.signals.into(),
         }
     }
 }

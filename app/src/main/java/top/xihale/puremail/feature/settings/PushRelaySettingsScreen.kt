@@ -1,7 +1,6 @@
 package top.xihale.puremail.feature.settings
 
 import android.util.Log
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -28,11 +27,9 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -85,6 +82,7 @@ import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
+import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import top.xihale.puremail.ui.icons.CloudSync
 import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.ErrorOutline
@@ -353,6 +351,8 @@ fun PushRelaySettingsScreen(
     if (showEnableConsentDialog) {
         AlertDialog(
             onDismissRequest = { showEnableConsentDialog = false },
+            shape = MaterialTheme.shapes.extraLarge,
+            containerColor = thingsDialogContainerColor(),
             icon = {
                 Icon(
                     imageVector = Icons.Rounded.WarningAmber,
@@ -360,10 +360,16 @@ fun PushRelaySettingsScreen(
                     tint = MaterialTheme.colorScheme.error,
                 )
             },
-            title = { Text(stringResource(R.string.settings_push_relay_consent_title)) },
+            title = {
+                Text(
+                    text = stringResource(R.string.settings_push_relay_consent_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+            },
             text = { Text(stringResource(R.string.settings_push_relay_consent_body)) },
             confirmButton = {
                 Button(
+                    shape = CircleShape,
                     onClick = {
                         enabled = true
                         if (!settings.pushRelayEnabled && optedInAccountIds.isEmpty() && passwordAccountIds.isNotEmpty()) {
@@ -376,7 +382,10 @@ fun PushRelaySettingsScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showEnableConsentDialog = false }) {
+                TextButton(
+                    shape = CircleShape,
+                    onClick = { showEnableConsentDialog = false },
+                ) {
                     Text(stringResource(R.string.settings_push_relay_consent_cancel))
                 }
             },
@@ -386,6 +395,8 @@ fun PushRelaySettingsScreen(
     pendingCleanupFailure?.let { (failedOldUrl, errorDetail) ->
         AlertDialog(
             onDismissRequest = { pendingCleanupFailure = null },
+            shape = MaterialTheme.shapes.extraLarge,
+            containerColor = thingsDialogContainerColor(),
             icon = {
                 Icon(
                     imageVector = Icons.Rounded.ErrorOutline,
@@ -393,7 +404,12 @@ fun PushRelaySettingsScreen(
                     tint = MaterialTheme.colorScheme.error,
                 )
             },
-            title = { Text(stringResource(R.string.settings_push_relay_cleanup_failed_title)) },
+            title = {
+                Text(
+                    text = stringResource(R.string.settings_push_relay_cleanup_failed_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+            },
             text = {
                 Text(
                     stringResource(
@@ -405,6 +421,7 @@ fun PushRelaySettingsScreen(
             },
             confirmButton = {
                 Button(
+                    shape = CircleShape,
                     onClick = {
                         pendingCleanupFailure = null
                         scope.launch { attemptCleanupAndSave() }
@@ -415,10 +432,14 @@ fun PushRelaySettingsScreen(
             },
             dismissButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs)) {
-                    TextButton(onClick = { pendingCleanupFailure = null }) {
+                    TextButton(
+                        shape = CircleShape,
+                        onClick = { pendingCleanupFailure = null },
+                    ) {
                         Text(stringResource(R.string.settings_push_relay_consent_cancel))
                     }
                     TextButton(
+                        shape = CircleShape,
                         onClick = {
                             pendingCleanupFailure = null
                             scope.launch { commitSaveLocallyAndSync() }
@@ -437,6 +458,8 @@ fun PushRelaySettingsScreen(
     testStatus?.let { (ok, message) ->
         AlertDialog(
             onDismissRequest = { testStatus = null },
+            shape = MaterialTheme.shapes.extraLarge,
+            containerColor = thingsDialogContainerColor(),
             icon = {
                 Icon(
                     imageVector = if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
@@ -450,13 +473,14 @@ fun PushRelaySettingsScreen(
             },
             title = {
                 Text(
-                    stringResource(
+                    text = stringResource(
                         if (ok) {
                             R.string.settings_push_relay_result_ok_title
                         } else {
                             R.string.settings_push_relay_result_error_title
                         },
                     ),
+                    style = MaterialTheme.typography.headlineSmall,
                 )
             },
             text = {
@@ -477,7 +501,10 @@ fun PushRelaySettingsScreen(
                 }
             },
             confirmButton = {
-                Button(onClick = { testStatus = null }) {
+                Button(
+                    shape = CircleShape,
+                    onClick = { testStatus = null },
+                ) {
                     Text(stringResource(android.R.string.ok))
                 }
             },
@@ -737,35 +764,28 @@ fun PushRelaySettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
-                        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.settings_push_relay_distributor_label),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                                Text(
-                                    text = if (distributors.isNotEmpty()) {
-                                        stringResource(
-                                            R.string.settings_push_relay_distributor_found,
-                                            distributors.joinToString(", ") { "${it.label} (${it.packageName})" },
-                                        )
-                                    } else {
-                                        stringResource(R.string.settings_push_relay_distributor_missing)
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                        Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.segmentedGap)) {
+                            Text(
+                                text = stringResource(R.string.settings_push_relay_distributor_label),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = if (distributors.isNotEmpty()) {
+                                    stringResource(
+                                        R.string.settings_push_relay_distributor_found,
+                                        distributors.joinToString(", ") { "${it.label} (${it.packageName})" },
+                                    )
+                                } else {
+                                    stringResource(R.string.settings_push_relay_distributor_missing)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.segmentedGap)) {
                             Text(
                                 text = stringResource(R.string.settings_push_relay_endpoint_label),
                                 style = MaterialTheme.typography.bodyMedium,
@@ -929,19 +949,12 @@ fun PushRelaySettingsScreen(
                 }
 
                 if (isSavedUrlValid) {
-                    OutlinedButton(
+                    FilledTonalButton(
                         enabled = canClearSavedServer,
                         shape = CircleShape,
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (canClearSavedServer) {
-                                MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant
-                            },
-                        ),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = MaterialTheme.colorScheme.error,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer,
                         ),
                         onClick = {
                             isClearing = true

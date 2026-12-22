@@ -167,6 +167,17 @@ impl Worker {
             }
             Command::LoadOlder { mailbox_id } => {
                 if let Ok(previous) = self.store.mailbox_sync_state(mailbox_id) {
+                    let already_exhausted = previous.synced_at.is_some()
+                        && match (
+                            self.store.mailbox(mailbox_id),
+                            self.store.local_uid_count(mailbox_id),
+                        ) {
+                            (Ok(mailbox), Ok(local_count)) => local_count >= mailbox.total_count,
+                            _ => false,
+                        };
+                    if already_exhausted {
+                        return;
+                    }
                     let mut next = previous.clone();
                     let start = next
                         .sync_since
@@ -1005,6 +1016,9 @@ fn fetched_message(summary: proto_imap::FetchedSummary) -> FetchedMessage {
     let mut headers = mail_mime::parse_summary(&summary.header, &summary.text);
     if let Some(has_attachment) = summary.has_attachment {
         headers.has_attachment = has_attachment;
+    }
+    if let Some(has_calendar) = summary.has_calendar {
+        headers.has_calendar = has_calendar;
     }
     if let Some(preview) = &summary.preview {
         headers.preview = mail_mime::server_preview(preview);
