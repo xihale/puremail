@@ -93,6 +93,20 @@ fn coalesce(batch: Vec<CoreEvent>) -> Vec<CoreEvent> {
                 others.retain(|existing| !matches!(existing, CoreEvent::SecretChanged { account_id: other, .. } if other == account_id));
                 others.push(event);
             }
+            CoreEvent::OutboxChanged {
+                failed_op_id: None, ..
+            } => {
+                others.retain(|existing| {
+                    !matches!(
+                        existing,
+                        CoreEvent::OutboxChanged {
+                            failed_op_id: None,
+                            ..
+                        }
+                    )
+                });
+                others.push(event);
+            }
             event if others.contains(&event) => {}
             event => others.push(event),
         }

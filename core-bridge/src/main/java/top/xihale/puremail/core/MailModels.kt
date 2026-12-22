@@ -437,12 +437,38 @@ data class BodyCacheStats(
     val databaseBytes: Long = 0L,
 )
 
+enum class OutboxStatus {
+    QUEUED,
+    SENDING,
+    FAILED,
+}
+
+data class OutboxMessage(
+    val id: String,
+    val accountId: String,
+    val recipients: List<String>,
+    val subject: String,
+    val createdAt: Long,
+    val status: OutboxStatus,
+    val attempts: Int = 0,
+    val lastError: String? = null,
+    val inFlight: Boolean = false,
+)
+
 sealed class CoreEvent {
     data class MailboxesChanged(val mailboxIds: List<String>) : CoreEvent()
     data object AccountsChanged : CoreEvent()
     data class SyncState(val accountId: String, val status: SyncStatus) : CoreEvent()
     data class AuthRequired(val accountId: String) : CoreEvent()
     data class OpFailed(val accountId: String, val message: String) : CoreEvent()
+    data class OutboxChanged(
+        val accountId: String? = null,
+        val failedCount: Int = 0,
+        val failedOpId: String? = null,
+        val failedSubject: String? = null,
+        val failedRecipient: String? = null,
+        val errorMessage: String? = null,
+    ) : CoreEvent()
     data class SecretChanged(val accountId: String, val secret: String) : CoreEvent()
     data class NewMail(val accountId: String) : CoreEvent()
 }

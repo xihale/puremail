@@ -177,7 +177,11 @@ fun ComposeScreen(
     }
 
     LaunchedEffect(state.status) {
-        if (state.status is ComposeStatus.Sent || state.status is ComposeStatus.DraftSaved) {
+        if (
+            state.status is ComposeStatus.Queued ||
+            state.status is ComposeStatus.Sent ||
+            state.status is ComposeStatus.DraftSaved
+        ) {
             onNavigateBack()
         }
     }

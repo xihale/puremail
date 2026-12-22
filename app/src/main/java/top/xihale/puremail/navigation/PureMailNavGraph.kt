@@ -32,6 +32,7 @@ import top.xihale.puremail.feature.inbox.BurstDigestScreen
 import top.xihale.puremail.feature.inbox.MailboxScreen
 import top.xihale.puremail.feature.onboarding.OnboardingScreen
 import top.xihale.puremail.feature.onboarding.PermissionSetupScreen
+import top.xihale.puremail.feature.outbox.OutboxScreen
 import top.xihale.puremail.feature.settings.BackupImportDialogs
 import top.xihale.puremail.feature.settings.rememberBackupImportController
 import top.xihale.puremail.feature.search.SearchScreen
@@ -78,6 +79,9 @@ sealed interface Route {
 
     @Serializable
     data object Mailbox : Route
+
+    @Serializable
+    data object Outbox : Route
 
     @Serializable
     data class Search(
@@ -181,6 +185,7 @@ sealed interface AppLaunchAction {
     data class OpenMessageFile(val filePath: String) : AppLaunchAction
     data class OpenSearch(val mailboxId: String? = null) : AppLaunchAction
     data object OpenInbox : AppLaunchAction
+    data object OpenOutbox : AppLaunchAction
 }
 
 /**
@@ -312,6 +317,11 @@ fun PureMailNavHost(
             AppLaunchAction.OpenInbox -> {
                 if (mailRepository.accounts.value.isNotEmpty()) {
                     resetToRoot()
+                }
+            }
+            AppLaunchAction.OpenOutbox -> {
+                if (mailRepository.accounts.value.isNotEmpty()) {
+                    navigateTo(Route.Outbox)
                 }
             }
         }
@@ -466,6 +476,9 @@ fun PureMailRouteContent(
                     onOpenSettings = {
                         onNavigate(Route.Settings)
                     },
+                    onOpenOutbox = {
+                        onNavigate(Route.Outbox)
+                    },
                     onReply = { threadId, mailboxId, emailId, replyAll ->
                         RouteLaunchState.pendingComposePrefill = null
                         onNavigate(
@@ -496,6 +509,39 @@ fun PureMailRouteContent(
                                 filename = attachment.filename,
                                 mimeType = attachment.mimeType,
                                 sizeBytes = attachment.size,
+                            ),
+                        )
+                    },
+                )
+            }
+
+            Route.Outbox -> {
+                OutboxScreen(
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    onBack = onNavigateBack,
+                    onOpenCompose = { accountId ->
+                        RouteLaunchState.pendingComposePrefill = null
+                        onNavigate(Route.Compose(accountId = accountId))
+                    },
+                    onEditDraft = { draft ->
+                        val params = ComposeInitialParams(
+                            mode = ComposeMode.NEW,
+                            accountId = draft.accountId,
+                            prefillTo = draft.to.map { it.email },
+                            prefillCc = draft.cc.map { it.email },
+                            prefillBcc = draft.bcc.map { it.email },
+                            prefillSubject = draft.subject,
+                            prefillBody = draft.bodyText,
+                            sharedAttachments = draft.attachments,
+                        )
+                        RouteLaunchState.pendingComposePrefill = params
+                        onNavigate(
+                            Route.Compose(
+                                mode = ComposeMode.NEW.name,
+                                accountId = draft.accountId,
+                                prefillSubject = draft.subject,
+                                prefillBody = draft.bodyText,
                             ),
                         )
                     },

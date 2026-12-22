@@ -2330,3 +2330,312 @@ fn benchmark_sequential_vs_batch_mutations_50_and_500_threads() {
         assert_eq!(batch_undo_events, 1);
     }
 }
+
+#[test]
+fn outbox_lists_queued_sending_and_failed_messages() {
+    let fixture = Fixture::new(&[("INBOX", MailboxRole::Inbox)]);
+    let events: Arc<Mutex<Vec<CoreEvent>>> = Arc::default();
+    let sink_events = events.clone();
+    fixture.engine.set_event_sink(Arc::new(move |event| {
+        sink_events.lock().unwrap().push(event);
+    }));
+
+    fixture
+        .engine
+        .send(Draft {
+            account_id: "alice".into(),
+            to: vec![Address {
+                name: Some("Alex".into()),
+                email: "alex@acme.io".into(),
+            }],
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            subject: "Q4 Launch Schedule".into(),
+            body_text: "Hello Alex".into(),
+            body_html: None,
+            in_reply_to_email_id: None,
+            draft_email_id: None,
+            attachments: Vec::new(),
+            from: None,
+            calendar: None,
+        })
+        .unwrap();
+
+    let outbox = fixture.engine.list_outbox(None).unwrap();
+    assert_eq!(outbox.len(), 1);
+    assert_eq!(outbox[0].subject, "Q4 Launch Schedule");
+    assert_eq!(outbox[0].recipients, vec!["alex@acme.io"]);
+    assert_eq!(outbox[0].status, OutboxStatus::Queued);
+    assert!(!outbox[0].in_flight);
+    assert_eq!(outbox[0].last_error, None);
+
+    // Simulate permanent failure
+    fixture
+        .engine
+        .store
+        .fail_operation(outbox[0].id, "550 Recipient address rejected")
+        .unwrap();
+    let failed_outbox = fixture.engine.list_outbox(Some("alice")).unwrap();
+    assert_eq!(failed_outbox.len(), 1);
+    assert_eq!(failed_outbox[0].status, OutboxStatus::Failed);
+    assert_eq!(
+        failed_outbox[0].last_error.as_deref(),
+        Some("550 Recipient address rejected")
+    );
+    assert_eq!(fixture.engine.store.failed_send_count(None).unwrap(), 1);
+}
+
+#[test]
+fn outbox_retry_resets_failed_attempts_and_error() {
+    let fixture = Fixture::new(&[("INBOX", MailboxRole::Inbox)]);
+    fixture
+        .engine
+        .send(Draft {
+            account_id: "alice".into(),
+            to: vec![Address {
+                name: None,
+                email: "bob@example.org".into(),
+            }],
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            subject: "Retry me".into(),
+            body_text: "Body".into(),
+            body_html: None,
+            in_reply_to_email_id: None,
+            draft_email_id: None,
+            attachments: Vec::new(),
+            from: None,
+            calendar: None,
+        })
+        .unwrap();
+    let op_id = fixture.engine.list_outbox(None).unwrap()[0].id;
+    fixture
+        .engine
+        .store
+        .postpone_operation(op_id, 5, now_millis() + 60_000, "temp")
+        .unwrap();
+    fixture
+        .engine
+        .store
+        .fail_operation(op_id, "550 rejected")
+        .unwrap();
+
+    fixture.engine.retry_outbox_message(op_id).unwrap();
+
+    let outbox = fixture.engine.list_outbox(None).unwrap();
+    assert_eq!(outbox.len(), 1);
+    assert_eq!(outbox[0].status, OutboxStatus::Queued);
+    assert_eq!(outbox[0].attempts, 0);
+    assert_eq!(outbox[0].last_error, None);
+    assert_eq!(fixture.engine.store.failed_send_count(None).unwrap(), 0);
+}
+
+#[test]
+fn outbox_blocks_cancel_and_edit_while_in_flight() {
+    let fixture = Fixture::new(&[("INBOX", MailboxRole::Inbox)]);
+    fixture
+        .engine
+        .send(Draft {
+            account_id: "alice".into(),
+            to: vec![Address {
+                name: None,
+                email: "bob@example.org".into(),
+            }],
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            subject: "In flight".into(),
+            body_text: "Body".into(),
+            body_html: None,
+            in_reply_to_email_id: None,
+            draft_email_id: None,
+            attachments: Vec::new(),
+            from: None,
+            calendar: None,
+        })
+        .unwrap();
+    let op_id = fixture.engine.list_outbox(None).unwrap()[0].id;
+    fixture.engine.store.begin_operation(op_id).unwrap();
+
+    let outbox = fixture.engine.list_outbox(None).unwrap();
+    assert_eq!(outbox[0].status, OutboxStatus::Sending);
+    assert!(outbox[0].in_flight);
+
+    assert!(matches!(
+        fixture.engine.cancel_outbox_message(op_id),
+        Err(Error::InvalidInput(_))
+    ));
+    let attach_dir = std::env::temp_dir().join(format!("outbox-edit-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&attach_dir).unwrap();
+    assert!(matches!(
+        fixture.engine.edit_outbox_message(op_id, &attach_dir),
+        Err(Error::InvalidInput(_))
+    ));
+    std::fs::remove_dir_all(&attach_dir).ok();
+}
+
+#[test]
+fn outbox_edit_reconstructs_draft_with_attachments_and_removes_stale_row() {
+    let fixture = Fixture::new(&[("INBOX", MailboxRole::Inbox)]);
+    let src_dir = std::env::temp_dir().join(format!("outbox-src-{}", uuid::Uuid::new_v4()));
+    let dst_dir = std::env::temp_dir().join(format!("outbox-dst-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&src_dir).unwrap();
+    std::fs::create_dir_all(&dst_dir).unwrap();
+    let src_file = src_dir.join("notes.txt");
+    std::fs::write(&src_file, b"attachment content").unwrap();
+
+    fixture
+        .engine
+        .send(Draft {
+            account_id: "alice".into(),
+            to: vec![Address {
+                name: Some("Alex".into()),
+                email: "alex@acme.io".into(),
+            }],
+            cc: vec![Address {
+                name: None,
+                email: "cc@acme.io".into(),
+            }],
+            bcc: vec![Address {
+                name: None,
+                email: "secret@acme.io".into(),
+            }],
+            subject: "Budget review".into(),
+            body_text: "Please see attached.".into(),
+            body_html: None,
+            in_reply_to_email_id: None,
+            draft_email_id: None,
+            attachments: vec![OutgoingAttachment {
+                path: src_file.to_string_lossy().into_owned(),
+                filename: "notes.txt".into(),
+                mime_type: "text/plain".into(),
+            }],
+            from: None,
+            calendar: None,
+        })
+        .unwrap();
+
+    let op_id = fixture.engine.list_outbox(None).unwrap()[0].id;
+    fixture
+        .engine
+        .store
+        .fail_operation(op_id, "550 Rejected")
+        .unwrap();
+
+    let draft = fixture
+        .engine
+        .edit_outbox_message(op_id, &dst_dir)
+        .unwrap();
+
+    assert_eq!(draft.account_id, "alice");
+    assert_eq!(draft.subject, "Budget review");
+    assert_eq!(draft.to.len(), 1);
+    assert_eq!(draft.to[0].email, "alex@acme.io");
+    assert_eq!(draft.cc.len(), 1);
+    assert_eq!(draft.cc[0].email, "cc@acme.io");
+    assert_eq!(draft.bcc.len(), 1);
+    assert_eq!(draft.bcc[0].email, "secret@acme.io");
+    assert!(draft.body_text.contains("Please see attached."));
+    assert_eq!(draft.attachments.len(), 1);
+    assert_eq!(draft.attachments[0].filename, "notes.txt");
+    assert_eq!(
+        std::fs::read(&draft.attachments[0].path).unwrap(),
+        b"attachment content"
+    );
+    assert!(fixture.engine.list_outbox(None).unwrap().is_empty());
+
+    std::fs::remove_dir_all(&src_dir).ok();
+    std::fs::remove_dir_all(&dst_dir).ok();
+}
+
+#[test]
+fn outbox_cancel_removes_row() {
+    let fixture = Fixture::new(&[("INBOX", MailboxRole::Inbox)]);
+    fixture
+        .engine
+        .send(Draft {
+            account_id: "alice".into(),
+            to: vec![Address {
+                name: None,
+                email: "bob@example.org".into(),
+            }],
+            cc: Vec::new(),
+            bcc: Vec::new(),
+            subject: "Cancel me".into(),
+            body_text: "Body".into(),
+            body_html: None,
+            in_reply_to_email_id: None,
+            draft_email_id: None,
+            attachments: Vec::new(),
+            from: None,
+            calendar: None,
+        })
+        .unwrap();
+    let op_id = fixture.engine.list_outbox(None).unwrap()[0].id;
+
+    fixture.engine.cancel_outbox_message(op_id).unwrap();
+    assert!(fixture.engine.list_outbox(None).unwrap().is_empty());
+}
+
+#[test]
+fn startup_reset_marks_interrupted_send_failed_and_emits_outbox_changed() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let directory =
+        std::env::temp_dir().join(format!("mail-sync-restart-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&directory).unwrap();
+    {
+        let store = Store::open(&directory.join("mail.db")).unwrap();
+        store.insert_account(&account("alice")).unwrap();
+        let op = Operation::Send {
+            raw: "From: alice@example.com\r\nTo: bob@example.org\r\nSubject: Interrupted\r\n\r\nHi\r\n"
+                .into(),
+            envelope_from: "alice@example.com".into(),
+            recipients: vec!["bob@example.org".into()],
+            state: operations::SendState::Sending,
+        };
+        let payload = serde_json::to_string(&op).unwrap();
+        let op_id = store
+            .enqueue_operation("alice", "send", &payload, &[], 0)
+            .unwrap();
+        store.begin_operation(op_id).unwrap();
+    }
+
+    let engine = Engine::open(&directory, runtime.handle().clone()).unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    engine.set_event_sink(Arc::new(move |event| {
+        let _ = tx.send(event);
+    }));
+
+    let outbox = engine.list_outbox(None).unwrap();
+    assert_eq!(outbox.len(), 1);
+    assert_eq!(outbox[0].status, OutboxStatus::Failed);
+    assert_eq!(outbox[0].subject, "Interrupted");
+    assert_eq!(
+        outbox[0].last_error.as_deref(),
+        Some("send interrupted while in progress")
+    );
+
+    let event = rx.recv_timeout(Duration::from_secs(2)).unwrap();
+    match event {
+        CoreEvent::OutboxChanged {
+            account_id,
+            failed_count,
+            failed_op_id,
+            failed_subject,
+            failed_recipient,
+            error_message,
+        } => {
+            assert_eq!(account_id.as_deref(), Some("alice"));
+            assert_eq!(failed_count, 1);
+            assert!(failed_op_id.is_some());
+            assert_eq!(failed_subject.as_deref(), Some("Interrupted"));
+            assert_eq!(failed_recipient.as_deref(), Some("bob@example.org"));
+            assert_eq!(
+                error_message.as_deref(),
+                Some("send interrupted while in progress")
+            );
+        }
+        other => panic!("expected OutboxChanged, got {other:?}"),
+    }
+
+    std::fs::remove_dir_all(&directory).ok();
+}

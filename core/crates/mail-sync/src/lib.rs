@@ -13,12 +13,13 @@ use mail_mime::{AttachmentContent, OutgoingMessage};
 use mail_model::{
     Account, AccountConfig, Address, Authentication, BurstStreamSummary, Category, CoreEvent,
     Credential, DeliveryMode, DigestItem, Draft, EmailSummary, Error, Keyword,
-    MAX_ATTACHMENTS_BYTES, Mailbox, MailboxRole, NewMessage, OutgoingAttachment,
-    ParsedSearchQuery, RemoteSearchResult, RenderedBody, Result, SearchHit, ServerConfig,
-    StreamDeliveryMode, StreamNotificationState, StreamRule, StreamScopeKind, ThreadFilter,
-    ThreadKey, ThreadPage, ThreadRelocation, ThreadScope, UnsubscribeOutcome, now_millis,
+    MAX_ATTACHMENTS_BYTES, Mailbox, MailboxRole, NewMessage, OutboxMessage, OutboxStatus,
+    OutgoingAttachment, ParsedSearchQuery, RemoteSearchResult, RenderedBody, Result, SearchHit,
+    ServerConfig, StreamDeliveryMode, StreamNotificationState, StreamRule, StreamScopeKind,
+    ThreadFilter, ThreadKey, ThreadPage, ThreadRelocation, ThreadScope, UnsubscribeOutcome,
+    now_millis,
 };
-use mail_store::{Store, WriteTx};
+use mail_store::{OutboxOperation, Store, WriteTx};
 use tokio::runtime::Handle;
 use tokio::sync::{Notify, Semaphore, mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -182,6 +183,7 @@ pub struct Engine {
     backgrounded_at: AtomicI64,
     ticker: Mutex<Option<JoinHandle<()>>>,
     pending_sign_in: Mutex<Option<PendingAccount>>,
+    startup_failed_sends: Mutex<Vec<OutboxOperation>>,
 }
 
 struct PendingAccount {
@@ -223,7 +225,7 @@ impl Engine {
         std::fs::create_dir_all(data_directory)
             .map_err(|error| Error::Storage(error.to_string()))?;
         let store = Arc::new(Store::open(&data_directory.join("mail.db"))?);
-        store.reset_in_flight_operations(None)?;
+        let startup_failed_sends = store.reset_in_flight_operations(None)?;
         let indexer = store.clone();
         runtime.spawn_blocking(move || {
             while indexer.index_text_without_spaces().unwrap_or(false) {
@@ -271,6 +273,7 @@ impl Engine {
             backgrounded_at: AtomicI64::new(0),
             ticker: Mutex::default(),
             pending_sign_in: Mutex::default(),
+            startup_failed_sends: Mutex::new(startup_failed_sends),
         });
         for account in engine.store.list_accounts()? {
             engine.start_worker(account, None, None);
@@ -311,6 +314,15 @@ impl Engine {
 
     pub fn set_event_sink(&self, sink: EventSink) {
         self.events.set_sink(sink);
+        let startup_failed: Vec<OutboxOperation> = self
+            .startup_failed_sends
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .drain(..)
+            .collect();
+        for op in startup_failed {
+            emit_outbox_failed_op(&self.store, &self.events, &op);
+        }
     }
 
     fn accounts(&self) -> MutexGuard<'_, HashMap<String, AccountHandle>> {
@@ -392,9 +404,14 @@ impl Engine {
                 handle.secret_version.clone(),
             );
             let store = self.store.clone();
+            let events = self.events.clone();
             let commands = handle.commands.clone();
             self.runtime.spawn_blocking(move || {
-                let _ = store.reset_in_flight_operations(Some(&account_id));
+                if let Ok(failed_sends) = store.reset_in_flight_operations(Some(&account_id)) {
+                    for op in failed_sends {
+                        emit_outbox_failed_op(&store, &events, &op);
+                    }
+                }
                 let _ = commands.send(Command::Sync {
                     mailbox_ids: None,
                     force: false,
@@ -860,8 +877,13 @@ impl Engine {
         if has_handle {
             let store = self.store.clone();
             let account_id_owned = account_id.to_owned();
-            let _ = run_blocking(move || store.reset_in_flight_operations(Some(&account_id_owned)))
-                .await;
+            let failed_sends =
+                run_blocking(move || store.reset_in_flight_operations(Some(&account_id_owned)))
+                    .await
+                    .unwrap_or_default();
+            for op in failed_sends {
+                emit_outbox_failed_op(&self.store, &self.events, &op);
+            }
             if let Some(handle) = self.accounts().get_mut(account_id) {
                 *handle = self.spawn_worker(
                     account,
@@ -1632,8 +1654,78 @@ impl Engine {
         if remember_recipients {
             self.store.record_sent(&recipients, now_millis())?;
         }
+        emit_outbox_changed(&self.store, &self.events, Some(draft.account_id.clone()));
         self.dispatch(&draft.account_id, Command::DrainOperations);
         Ok(())
+    }
+
+    pub fn list_outbox(&self, account_id: Option<&str>) -> Result<Vec<OutboxMessage>> {
+        let rows = self.store.list_outbox_operations(account_id)?;
+        Ok(rows.into_iter().map(parse_outbox_message).collect())
+    }
+
+    pub fn retry_outbox_message(&self, op_id: i64) -> Result<()> {
+        let Some(existing) = self.store.outbox_operation(op_id)? else {
+            return Err(Error::NotFound);
+        };
+        if existing.in_flight {
+            return Err(Error::InvalidInput("send is currently in progress".into()));
+        }
+        let updated_payload = match serde_json::from_str::<Operation>(&existing.payload) {
+            Ok(Operation::Send {
+                raw,
+                envelope_from,
+                recipients,
+                state,
+            }) if state == operations::SendState::Sending => {
+                serde_json::to_string(&Operation::Send {
+                    raw,
+                    envelope_from,
+                    recipients,
+                    state: operations::SendState::Queued,
+                })
+                .ok()
+            }
+            _ => None,
+        };
+        let Some(account_id) = self
+            .store
+            .retry_outbox_operation(op_id, updated_payload.as_deref())?
+        else {
+            return Err(Error::InvalidInput("send is currently in progress".into()));
+        };
+        emit_outbox_changed(&self.store, &self.events, Some(account_id.clone()));
+        self.dispatch(&account_id, Command::DrainOperations);
+        Ok(())
+    }
+
+    pub fn cancel_outbox_message(&self, op_id: i64) -> Result<()> {
+        let Some(existing) = self.store.outbox_operation(op_id)? else {
+            return Err(Error::NotFound);
+        };
+        if existing.in_flight {
+            return Err(Error::InvalidInput("send is currently in progress".into()));
+        }
+        let Some(deleted) = self.store.delete_outbox_operation(op_id)? else {
+            return Err(Error::InvalidInput("send is currently in progress".into()));
+        };
+        emit_outbox_changed(&self.store, &self.events, Some(deleted.account_id));
+        Ok(())
+    }
+
+    pub fn edit_outbox_message(&self, op_id: i64, attachment_directory: &Path) -> Result<Draft> {
+        let Some(existing) = self.store.outbox_operation(op_id)? else {
+            return Err(Error::NotFound);
+        };
+        if existing.in_flight {
+            return Err(Error::InvalidInput("send is currently in progress".into()));
+        }
+        let Some(deleted) = self.store.delete_outbox_operation(op_id)? else {
+            return Err(Error::InvalidInput("send is currently in progress".into()));
+        };
+        let draft = reconstruct_draft_from_outbox(&deleted, attachment_directory)?;
+        emit_outbox_changed(&self.store, &self.events, Some(deleted.account_id));
+        Ok(draft)
     }
 
     pub fn save_draft(&self, draft: Draft) -> Result<()> {
@@ -2436,6 +2528,165 @@ pub fn readable_image(path: &Path) -> Result<Option<String>> {
     let target = path.with_extension("png");
     std::fs::write(&target, png).map_err(|error| Error::Storage(error.to_string()))?;
     Ok(Some(target.to_string_lossy().into_owned()))
+}
+
+fn parse_outbox_message(op: OutboxOperation) -> OutboxMessage {
+    let (recipients, subject, send_state) = match serde_json::from_str::<Operation>(&op.payload) {
+        Ok(Operation::Send {
+            raw,
+            recipients,
+            state,
+            ..
+        }) => {
+            let subject = mail_mime::parse_summary(raw.as_bytes(), &[])
+                .subject
+                .unwrap_or_default();
+            (recipients, subject, state)
+        }
+        _ => (Vec::new(), String::new(), operations::SendState::Queued),
+    };
+    let status = if op.failed {
+        OutboxStatus::Failed
+    } else if op.in_flight || send_state == operations::SendState::Sending {
+        OutboxStatus::Sending
+    } else {
+        OutboxStatus::Queued
+    };
+    OutboxMessage {
+        id: op.id,
+        account_id: op.account_id,
+        recipients,
+        subject,
+        created_at: op.created_at,
+        status,
+        attempts: op.attempts,
+        last_error: op.last_error,
+        in_flight: op.in_flight,
+    }
+}
+
+fn reconstruct_draft_from_outbox(
+    op: &OutboxOperation,
+    attachment_directory: &Path,
+) -> Result<Draft> {
+    let Operation::Send {
+        raw, recipients, ..
+    } = serde_json::from_str::<Operation>(&op.payload)
+        .map_err(|_| Error::InvalidInput("unreadable outbox operation".into()))?
+    else {
+        return Err(Error::InvalidInput("operation is not a send".into()));
+    };
+
+    let raw_bytes = raw.as_bytes();
+    let saved = mail_mime::read_message(raw_bytes)?;
+
+    let mut known_visible: std::collections::HashSet<String> = saved
+        .to
+        .iter()
+        .chain(&saved.cc)
+        .chain(&saved.body.bcc)
+        .map(|addr| addr.email.trim().to_ascii_lowercase())
+        .collect();
+    let mut bcc = saved.body.bcc;
+    for recipient in recipients {
+        let normalized = recipient.trim().to_ascii_lowercase();
+        if !normalized.is_empty() && known_visible.insert(normalized) {
+            bcc.push(Address {
+                name: None,
+                email: recipient,
+            });
+        }
+    }
+
+    let mut attachments = Vec::with_capacity(saved.body.attachments.len());
+    for attachment in &saved.body.attachments {
+        if let Some((filename, bytes)) = mail_mime::attachment(raw_bytes, attachment.index) {
+            let path = write_contained_file(
+                attachment_directory,
+                &format!("outbox-{}-{}", op.id, attachment.index),
+                &filename,
+                &bytes,
+            )?;
+            attachments.push(OutgoingAttachment {
+                path,
+                filename,
+                mime_type: attachment.mime_type.clone(),
+            });
+        }
+    }
+
+    Ok(Draft {
+        account_id: op.account_id.clone(),
+        to: saved.to,
+        cc: saved.cc,
+        bcc,
+        subject: saved.subject,
+        body_text: saved.body.text,
+        body_html: saved.body.html,
+        in_reply_to_email_id: None,
+        draft_email_id: None,
+        attachments,
+        from: saved.from.into_iter().next(),
+        calendar: saved.body.calendar,
+    })
+}
+
+pub(crate) fn emit_outbox_changed(store: &Store, events: &Events, account_id: Option<String>) {
+    let failed_count = store.failed_send_count(None).unwrap_or(0);
+    events.emit(CoreEvent::OutboxChanged {
+        account_id,
+        failed_count,
+        failed_op_id: None,
+        failed_subject: None,
+        failed_recipient: None,
+        error_message: None,
+    });
+}
+
+pub(crate) fn emit_outbox_failed_raw(
+    store: &Store,
+    events: &Events,
+    op_id: i64,
+    account_id: String,
+    raw: &str,
+    recipients: &[String],
+    error_message: String,
+) {
+    let failed_count = store.failed_send_count(None).unwrap_or(1);
+    let subject = if raw.is_empty() {
+        None
+    } else {
+        mail_mime::parse_summary(raw.as_bytes(), &[]).subject
+    };
+    let recipient = recipients.first().cloned();
+    events.emit(CoreEvent::OutboxChanged {
+        account_id: Some(account_id),
+        failed_count,
+        failed_op_id: Some(op_id),
+        failed_subject: subject,
+        failed_recipient: recipient,
+        error_message: Some(error_message),
+    });
+}
+
+pub(crate) fn emit_outbox_failed_op(store: &Store, events: &Events, op: &OutboxOperation) {
+    let (raw, recipients) = match serde_json::from_str::<Operation>(&op.payload) {
+        Ok(Operation::Send {
+            raw, recipients, ..
+        }) => (raw, recipients),
+        _ => (String::new(), Vec::new()),
+    };
+    emit_outbox_failed_raw(
+        store,
+        events,
+        op.id,
+        op.account_id.clone(),
+        &raw,
+        &recipients,
+        op.last_error
+            .clone()
+            .unwrap_or_else(|| "send interrupted while in progress".into()),
+    );
 }
 
 #[cfg(test)]

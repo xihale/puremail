@@ -618,6 +618,26 @@ pub enum SyncStatus {
     Offline,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutboxStatus {
+    Queued,
+    Sending,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboxMessage {
+    pub id: i64,
+    pub account_id: String,
+    pub recipients: Vec<String>,
+    pub subject: String,
+    pub created_at: i64,
+    pub status: OutboxStatus,
+    pub attempts: u32,
+    pub last_error: Option<String>,
+    pub in_flight: bool,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub enum CoreEvent {
     MailboxesChanged {
@@ -634,6 +654,14 @@ pub enum CoreEvent {
     OpFailed {
         account_id: String,
         message: String,
+    },
+    OutboxChanged {
+        account_id: Option<String>,
+        failed_count: u32,
+        failed_op_id: Option<i64>,
+        failed_subject: Option<String>,
+        failed_recipient: Option<String>,
+        error_message: Option<String>,
     },
     SecretChanged {
         account_id: String,
@@ -668,6 +696,22 @@ impl std::fmt::Debug for CoreEvent {
                 .debug_struct("OpFailed")
                 .field("account_id", account_id)
                 .field("message", message)
+                .finish(),
+            Self::OutboxChanged {
+                account_id,
+                failed_count,
+                failed_op_id,
+                failed_subject,
+                failed_recipient,
+                error_message,
+            } => f
+                .debug_struct("OutboxChanged")
+                .field("account_id", account_id)
+                .field("failed_count", failed_count)
+                .field("failed_op_id", failed_op_id)
+                .field("failed_subject", failed_subject)
+                .field("failed_recipient", failed_recipient)
+                .field("error_message", error_message)
                 .finish(),
             Self::SecretChanged { account_id, .. } => f
                 .debug_struct("SecretChanged")

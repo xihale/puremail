@@ -193,6 +193,9 @@ class MainActivity : FragmentActivity() {
                 PureMailShortcuts.reportShortcutUsed(this, PureMailShortcuts.STATIC_SHORTCUT_INBOX_ID)
                 pendingAction.value = AppLaunchAction.OpenInbox
             }
+            NotificationHelper.ACTION_OPEN_OUTBOX -> {
+                pendingAction.value = AppLaunchAction.OpenOutbox
+            }
             NotificationHelper.ACTION_OPEN_THREAD -> {
                 val threadId = intent.getStringExtra(NotificationHelper.EXTRA_THREAD_ID) ?: return
                 val mailboxId = intent.getStringExtra(NotificationHelper.EXTRA_MAILBOX_ID) ?: return

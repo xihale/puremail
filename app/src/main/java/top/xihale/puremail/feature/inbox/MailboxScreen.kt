@@ -197,6 +197,7 @@ fun MailboxScreen(
     onAddAccount: () -> Unit,
     onReconnectAccount: (accountId: String) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenOutbox: () -> Unit = {},
     onReply: ((threadId: String, mailboxId: String, emailId: String, replyAll: Boolean) -> Unit)? = null,
     onForward: ((threadId: String, mailboxId: String, emailId: String) -> Unit)? = null,
     onOpenAttachment: ((emailId: String, attachment: Attachment) -> Unit)? = null,
@@ -218,6 +219,8 @@ fun MailboxScreen(
     val mailboxes by viewModel.mailboxes.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val showCategories by viewModel.showCategories.collectAsStateWithLifecycle()
+    val outboxMessages by mailRepository.outboxMessages.collectAsStateWithLifecycle()
+    val failedSendCount by mailRepository.failedSendCount.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -293,6 +296,16 @@ fun MailboxScreen(
     val resolvedError = uiState.errorMessage?.takeIf { it.isNotBlank() }
         ?: uiState.errorMessageRes?.let { stringResource(it) }
 
+    // Outgoing message queued snackbar (from Compose)
+    LaunchedEffect(mailRepository) {
+        mailRepository.sendQueuedEvents.collect {
+            snackbarHostState.showSnackbar(
+                message = resources.getString(R.string.compose_queued_snackbar),
+                duration = SnackbarDuration.Short,
+            )
+        }
+    }
+
     val accountById = remember(accounts) { accounts.associateBy { it.id } }
     val accountColorById = remember(accounts) {
         accounts.associate { it.id to accountColorFromArgb(it.color) }
@@ -355,6 +368,12 @@ fun MailboxScreen(
                 onOpenSettings = {
                     coroutineScope.launch { drawerState.close() }
                     onOpenSettings()
+                },
+                outboxCount = outboxMessages.size,
+                failedSendCount = failedSendCount,
+                onOpenOutbox = {
+                    coroutineScope.launch { drawerState.close() }
+                    onOpenOutbox()
                 },
             )
         },
@@ -500,6 +519,61 @@ fun MailboxScreen(
                             onEditFilters = viewModel::openFiltersSheet,
                             onClearFilters = viewModel::clearFilter,
                         )
+                    }
+
+                    AnimatedVisibility(
+                        visible = failedSendCount > 0,
+                        enter = PureMailMotion.expandEnter(),
+                        exit = PureMailMotion.shrinkExit(),
+                    ) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = StationeryIconBadgeShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = OpenMailboxSpacing.md, vertical = OpenMailboxSpacing.xs),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = OpenMailboxSpacing.md, end = OpenMailboxSpacing.xs, top = 4.dp, bottom = 4.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.ErrorOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = if (failedSendCount == 1) {
+                                            stringResource(R.string.inbox_send_failed_banner_single)
+                                        } else {
+                                            stringResource(R.string.inbox_send_failed_banner_multiple, failedSendCount)
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                TextButton(
+                                    onClick = onOpenOutbox,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.inbox_send_failed_view_outbox),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     val scopedUnfetchedUnread = when (val scope = uiState.scope) {
@@ -1230,6 +1304,9 @@ private fun MailboxDrawerHost(
     onReconnectAccount: (String) -> Unit,
     onAddAccount: () -> Unit,
     onOpenSettings: () -> Unit,
+    outboxCount: Int = 0,
+    failedSendCount: Int = 0,
+    onOpenOutbox: (() -> Unit)? = null,
 ) {
     val syncStates by viewModel.syncStates.collectAsStateWithLifecycle()
     val authRequiredIds by viewModel.authRequiredAccountIds.collectAsStateWithLifecycle()
@@ -1249,6 +1326,9 @@ private fun MailboxDrawerHost(
         onAddAccount = onAddAccount,
         onOpenSettings = onOpenSettings,
         onSyncAll = viewModel::syncAll,
+        outboxCount = outboxCount,
+        failedSendCount = failedSendCount,
+        onOpenOutbox = onOpenOutbox,
     )
 }
 

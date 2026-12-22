@@ -1079,4 +1079,37 @@
     <string name="thread_suspicious_link_actual">实际地址：%1$s</string>
     <string name="thread_suspicious_link_open">仍然打开</string>
     <string name="thread_suspicious_link_cancel">取消</string>
+
+    <!-- Outbox & send failure recovery -->
+    <string name="channel_send_failures_name">发送失败提醒</string>
+    <string name="channel_send_failures_description">当外发邮件未能送达时发出通知</string>
+    <string name="notification_send_failed_title">邮件发送失败</string>
+    <string name="notification_send_failed_title_multiple">%1$d 封邮件发送失败</string>
+    <string name="drawer_outbox">发件箱</string>
+    <string name="inbox_send_failed_banner_single">1 封邮件发送失败</string>
+    <string name="inbox_send_failed_banner_multiple">%1$d 封邮件发送失败</string>
+    <string name="inbox_send_failed_view_outbox">查看发件箱</string>
+    <string name="compose_queued_snackbar">正在发送…</string>
+    <string name="outbox_title">发件箱</string>
+    <string name="outbox_back">返回</string>
+    <string name="outbox_retry_all">全部重试</string>
+    <string name="outbox_empty_title">发件箱已清空</string>
+    <string name="outbox_empty_subtitle">等待发送和发送失败的邮件将显示在此处</string>
+    <string name="outbox_status_failed">发送失败</string>
+    <string name="outbox_status_sending">正在发送…</string>
+    <string name="outbox_status_queued">等待发送</string>
+    <string name="outbox_to_prefix">收件人：%1$s</string>
+    <string name="outbox_unknown_recipient">未知收件人</string>
+    <string name="outbox_no_subject">（无主题）</string>
+    <string name="outbox_action_retry">重试</string>
+    <string name="outbox_action_edit">编辑</string>
+    <string name="outbox_action_cancel">取消</string>
+    <string name="outbox_cancel_dialog_title">取消发送此邮件？</string>
+    <string name="outbox_cancel_dialog_message">该邮件将从发件箱中永久移除，且不会被发送。</string>
+    <string name="outbox_cancel_dialog_confirm">取消发送</string>
+    <string name="outbox_cancel_dialog_keep">保留</string>
+    <string name="outbox_snackbar_retrying">正在重试发送…</string>
+    <string name="outbox_snackbar_retrying_all">正在重试所有失败邮件…</string>
+    <string name="outbox_snackbar_cancelled">已取消发送</string>
+    <string name="outbox_snackbar_action_failed">操作失败</string>
 </resources>

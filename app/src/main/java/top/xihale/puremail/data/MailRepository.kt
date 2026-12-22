@@ -24,6 +24,8 @@ import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.NewMessage
+import top.xihale.puremail.core.OutboxMessage
+import top.xihale.puremail.core.OutboxStatus
 import top.xihale.puremail.core.Relocation
 import top.xihale.puremail.core.RemoteSearchResult
 import top.xihale.puremail.core.RenderedBody
@@ -82,6 +84,16 @@ sealed interface BootState {
 }
 
 /**
+ * Payload emitted when an outgoing send permanently fails or is interrupted on restart.
+ */
+data class SendFailureAlert(
+    val subject: String? = null,
+    val recipient: String? = null,
+    val errorMessage: String? = null,
+    val failedCount: Int = 1,
+)
+
+/**
  * Reactive single source of truth over [MailCoreGateway], [SecretStore],
  * [SettingsRepository], and [UndoManager].
  */
@@ -97,6 +109,8 @@ class MailRepository(
     private val onBeforeUnlock: (() -> Unit)? = null,
     private val pushRelayClient: PushRelayClient = PushRelayClient(),
     private val onEmailsHandled: ((Collection<String>) -> Unit)? = null,
+    private val onSendFailureAlert: ((SendFailureAlert) -> Unit)? = null,
+    private val onSendFailuresCleared: (() -> Unit)? = null,
 ) {
     internal val applicationScope: CoroutineScope
         get() = scope
@@ -143,6 +157,15 @@ class MailRepository(
         data object All : PendingMailboxRefresh
         data class Specific(val mailboxIds: Set<String>) : PendingMailboxRefresh
     }
+
+    private val _outboxMessages = MutableStateFlow<List<OutboxMessage>>(emptyList())
+    val outboxMessages: StateFlow<List<OutboxMessage>> = _outboxMessages.asStateFlow()
+
+    private val _failedSendCount = MutableStateFlow(0)
+    val failedSendCount: StateFlow<Int> = _failedSendCount.asStateFlow()
+
+    private val _sendQueuedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+    val sendQueuedEvents: SharedFlow<Unit> = _sendQueuedEvents.asSharedFlow()
 
     private val bootMutex = Mutex()
     private var eventJob: Job? = null
@@ -191,6 +214,9 @@ class MailRepository(
                         val accountsDeferred = async { gateway.listAccounts() }
                         val bootGeneration = synchronized(mailboxStateLock) { ++mailboxGeneration }
                         val mailboxesDeferred = async { gateway.listMailboxes(null) }
+                        val outboxDeferred = async {
+                            runSuspendCatching { gateway.listOutbox(null) }.getOrDefault(emptyList())
+                        }
 
                         val currentSettings = settingsDeferred.await()
                         val loadedAccounts = accountsDeferred.await()
@@ -229,6 +255,7 @@ class MailRepository(
 
                         val loadedMailboxes = mailboxesDeferred.await()
                         updateMailboxesIfCurrent(bootGeneration, loadedMailboxes)
+                        updateOutboxSnapshot(outboxDeferred.await())
                         val prefetched = initialPageDeferred?.await()
                         if (prefetched != null) {
                             val (filter, category, page) = prefetched
@@ -307,6 +334,7 @@ class MailRepository(
             is CoreEvent.AccountsChanged -> {
                 memoryCache.clearAll()
                 refreshAccountsAndMailboxes(unlockSecrets = false)
+                refreshOutbox()
                 _mailboxChanges.tryEmit(emptySet())
             }
             is CoreEvent.MailboxesChanged -> {
@@ -342,6 +370,25 @@ class MailRepository(
             is CoreEvent.OpFailed -> {
                 Log.w(TAG, "OpFailed: ${event.message}")
                 _lastError.tryEmit(event.message)
+            }
+            is CoreEvent.OutboxChanged -> {
+                val updatedOutbox = withContext(ioDispatcher) {
+                    runSuspendCatching { gateway.listOutbox(null) }.getOrDefault(_outboxMessages.value)
+                }
+                updateOutboxSnapshot(updatedOutbox)
+                if (event.failedOpId != null) {
+                    val count = maxOf(event.failedCount, _failedSendCount.value, 1)
+                    onSendFailureAlert?.invoke(
+                        SendFailureAlert(
+                            subject = event.failedSubject,
+                            recipient = event.failedRecipient,
+                            errorMessage = event.errorMessage,
+                            failedCount = count,
+                        ),
+                    )
+                } else if (_failedSendCount.value == 0) {
+                    onSendFailuresCleared?.invoke()
+                }
             }
             is CoreEvent.NewMail -> {
                 val messages = withContext(ioDispatcher) {
@@ -955,6 +1002,8 @@ class MailRepository(
         withContext(ioDispatcher) {
             awaitSecretsUnlocked()
             gateway.send(draft)
+            refreshOutboxInternal()
+            _sendQueuedEvents.tryEmit(Unit)
         }
 
     suspend fun sendWithUndo(
@@ -967,13 +1016,52 @@ class MailRepository(
         holdMs = holdMs,
         showProgress = true,
         onCommit = {
-            withContext(ioDispatcher) {
-                awaitSecretsUnlocked()
-                gateway.send(draft)
-            }
+            send(draft)
         },
         onUndo = onUndo,
     )
+
+    suspend fun refreshOutbox(): List<OutboxMessage> =
+        withContext(ioDispatcher) { refreshOutboxInternal() }
+
+    suspend fun retryOutboxMessage(opId: String) =
+        withContext(ioDispatcher) {
+            awaitSecretsUnlocked()
+            gateway.retryOutboxMessage(opId)
+            refreshOutboxInternal()
+        }
+
+    suspend fun cancelOutboxMessage(opId: String) =
+        withContext(ioDispatcher) {
+            gateway.cancelOutboxMessage(opId)
+            refreshOutboxInternal()
+        }
+
+    suspend fun editOutboxMessage(opId: String, attachmentDirectory: String): Draft =
+        withContext(ioDispatcher) {
+            val draft = gateway.editOutboxMessage(opId, attachmentDirectory)
+            refreshOutboxInternal()
+            draft
+        }
+
+    private suspend fun refreshOutboxInternal(): List<OutboxMessage> {
+        val loaded = runSuspendCatching { gateway.listOutbox(null) }.getOrDefault(_outboxMessages.value)
+        updateOutboxSnapshot(loaded)
+        if (_failedSendCount.value == 0) {
+            onSendFailuresCleared?.invoke()
+        }
+        return loaded
+    }
+
+    private fun updateOutboxSnapshot(items: List<OutboxMessage>) {
+        if (items != _outboxMessages.value) {
+            _outboxMessages.value = items
+        }
+        val failed = items.count { it.status == OutboxStatus.FAILED }
+        if (failed != _failedSendCount.value) {
+            _failedSendCount.value = failed
+        }
+    }
 
     suspend fun saveDraft(draft: Draft) =
         withContext(ioDispatcher) { gateway.saveDraft(draft) }

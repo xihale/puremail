@@ -34,6 +34,8 @@ import uniffi.mail_ffi.Keyword as FfiKeyword
 import uniffi.mail_ffi.Mailbox as FfiMailbox
 import uniffi.mail_ffi.MailboxRole as FfiMailboxRole
 import uniffi.mail_ffi.NewMessage as FfiNewMessage
+import uniffi.mail_ffi.OutboxMessage as FfiOutboxMessage
+import uniffi.mail_ffi.OutboxStatus as FfiOutboxStatus
 import uniffi.mail_ffi.OutgoingAttachment as FfiOutgoingAttachment
 import uniffi.mail_ffi.Relocation as FfiRelocation
 import uniffi.mail_ffi.RemoteSearchResult as FfiRemoteSearchResult
@@ -456,6 +458,18 @@ class NativeMailCoreGateway private constructor(
     }
 
     override suspend fun send(draft: Draft) = withIo { core.send(draft.toFfi()) }
+
+    override suspend fun listOutbox(accountId: String?): List<OutboxMessage> =
+        withIo { core.listOutbox(accountId).map { it.toDomain() } }
+
+    override suspend fun retryOutboxMessage(opId: String) =
+        withIo { core.retryOutboxMessage(opId) }
+
+    override suspend fun cancelOutboxMessage(opId: String) =
+        withIo { core.cancelOutboxMessage(opId) }
+
+    override suspend fun editOutboxMessage(opId: String, attachmentDirectory: String): Draft =
+        withIo { core.editOutboxMessage(opId, attachmentDirectory).toDomain() }
 
     override suspend fun saveDraft(draft: Draft) = withIo { core.saveDraft(draft.toFfi()) }
 
@@ -964,12 +978,59 @@ private fun FfiSyncStatus.toDomain(): SyncStatus = when (this) {
     is FfiSyncStatus.Offline -> SyncStatus.Offline
 }
 
+private fun FfiOutboxStatus.toDomain(): OutboxStatus = when (this) {
+    FfiOutboxStatus.QUEUED -> OutboxStatus.QUEUED
+    FfiOutboxStatus.SENDING -> OutboxStatus.SENDING
+    FfiOutboxStatus.FAILED -> OutboxStatus.FAILED
+}
+
+private fun FfiOutboxMessage.toDomain(): OutboxMessage = OutboxMessage(
+    id = id,
+    accountId = accountId,
+    recipients = recipients,
+    subject = subject,
+    createdAt = createdAt,
+    status = status.toDomain(),
+    attempts = attempts.toInt(),
+    lastError = lastError,
+    inFlight = inFlight,
+)
+
+private fun FfiOutgoingAttachment.toDomain(): OutgoingAttachment = OutgoingAttachment(
+    path = path,
+    filename = filename,
+    mimeType = mimeType,
+)
+
+private fun FfiDraft.toDomain(): Draft = Draft(
+    accountId = accountId,
+    to = to.map { it.toDomain() },
+    cc = cc.map { it.toDomain() },
+    bcc = bcc.map { it.toDomain() },
+    subject = subject,
+    bodyText = bodyText,
+    bodyHtml = bodyHtml,
+    inReplyToEmailId = inReplyToEmailId,
+    draftEmailId = draftEmailId,
+    attachments = attachments.map { it.toDomain() },
+    from = from?.toDomain(),
+    calendar = calendar,
+)
+
 private fun FfiCoreEvent.toDomain(): CoreEvent = when (this) {
     is FfiCoreEvent.MailboxesChanged -> CoreEvent.MailboxesChanged(mailboxIds)
     is FfiCoreEvent.AccountsChanged -> CoreEvent.AccountsChanged
     is FfiCoreEvent.SyncState -> CoreEvent.SyncState(accountId, status.toDomain())
     is FfiCoreEvent.AuthRequired -> CoreEvent.AuthRequired(accountId)
     is FfiCoreEvent.OpFailed -> CoreEvent.OpFailed(accountId, message)
+    is FfiCoreEvent.OutboxChanged -> CoreEvent.OutboxChanged(
+        accountId = accountId,
+        failedCount = failedCount.toInt(),
+        failedOpId = failedOpId,
+        failedSubject = failedSubject,
+        failedRecipient = failedRecipient,
+        errorMessage = errorMessage,
+    )
     is FfiCoreEvent.SecretChanged -> CoreEvent.SecretChanged(accountId, secret)
     is FfiCoreEvent.NewMail -> CoreEvent.NewMail(accountId)
 }
