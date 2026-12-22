@@ -601,3 +601,72 @@ fn real_pdf_attachment_is_detected_in_summary_and_render() {
     assert_eq!(body.attachments.len(), 1);
     assert_eq!(body.attachments[0].filename, "invoice.pdf");
 }
+
+#[test]
+fn decode_transfer_encoding_handles_base64_qp_passthrough_and_unknown() {
+    let original = b"%PDF-1.7\n\x00\x01\x02hello world = caf\xc3\xa9\r\n";
+    let b64 = format!(
+        "{}\r\n{}",
+        &base64::engine::general_purpose::STANDARD.encode(original)[..12],
+        &base64::engine::general_purpose::STANDARD.encode(original)[12..]
+    );
+    assert_eq!(
+        decode_transfer_encoding(b64.as_bytes(), "BASE64").unwrap(),
+        original
+    );
+
+    let qp = b"hello=20world=\r\n=20=3D=20caf=C3=A9\r\n";
+    assert_eq!(
+        decode_transfer_encoding(qp, "quoted-printable").unwrap(),
+        "hello world = café\r\n".as_bytes()
+    );
+
+    for passthrough in ["7bit", "8BIT", "binary", ""] {
+        assert_eq!(
+            decode_transfer_encoding(original, passthrough).unwrap(),
+            original
+        );
+    }
+
+    assert!(matches!(
+        decode_transfer_encoding(b"abc", "x-uuencode"),
+        Err(Error::InvalidInput(_))
+    ));
+}
+
+#[test]
+fn decode_transfer_encoding_matches_mail_mime_attachment_byte_for_byte() {
+    let pdf_b64 = b"JVBERi0xLjQKJcOkw7zDtsOf\r\nCg==";
+    let csv_qp = b"name,note\r\nAlice,caf=C3=A9=\r\n=20order\r\n";
+    let raw_8bit = "plain 8bit résumé line\r\n".as_bytes();
+
+    let mut msg = Vec::new();
+    msg.extend_from_slice(
+        b"From: alice@example.com\r\nSubject: Multi\r\nMIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"m\"\r\n\r\n\
+--m\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello\r\n\
+--m\r\nContent-Type: application/pdf; name=\"doc.pdf\"\r\nContent-Disposition: attachment; filename=\"doc.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\n",
+    );
+    msg.extend_from_slice(pdf_b64);
+    msg.extend_from_slice(
+        b"\r\n--m\r\nContent-Type: text/csv; name=\"table.csv\"\r\nContent-Disposition: attachment; filename=\"table.csv\"\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n",
+    );
+    msg.extend_from_slice(csv_qp);
+    msg.extend_from_slice(
+        b"\r\n--m\r\nContent-Type: text/plain; name=\"note.txt\"\r\nContent-Disposition: attachment; filename=\"note.txt\"\r\nContent-Transfer-Encoding: 8bit\r\n\r\n",
+    );
+    msg.extend_from_slice(raw_8bit);
+    msg.extend_from_slice(b"\r\n--m--\r\n");
+
+    let (_, expected_pdf) = attachment(&msg, 0).unwrap();
+    let (_, expected_csv) = attachment(&msg, 1).unwrap();
+    let (_, expected_txt) = attachment(&msg, 2).unwrap();
+
+    assert_eq!(decode_transfer_encoding(pdf_b64, "base64").unwrap(), expected_pdf);
+    assert_eq!(
+        decode_transfer_encoding(csv_qp, "quoted-printable").unwrap(),
+        expected_csv
+    );
+    assert_eq!(decode_transfer_encoding(raw_8bit, "8bit").unwrap(), expected_txt);
+}
+

@@ -575,3 +575,157 @@ async fn summary_fetch_with_preview_detects_calendar_from_bodystructure() {
     assert_eq!(summaries[0].has_calendar, Some(true));
     assert_eq!(summaries[0].has_attachment, Some(false));
 }
+
+#[test]
+fn validate_section_accepts_rfc3501_sections_and_rejects_injection() {
+    assert_eq!(validate_section("1").unwrap(), vec![1]);
+    assert_eq!(validate_section("2.1.3").unwrap(), vec![2, 1, 3]);
+    assert!(validate_section("").is_err());
+    assert!(validate_section("0").is_err());
+    assert!(validate_section("1.0").is_err());
+    assert!(validate_section("01").is_err());
+    assert!(validate_section("1.").is_err());
+    assert!(validate_section(".1").is_err());
+    assert!(validate_section("1] (BODY[]").is_err());
+    assert!(validate_section("1\r\nA2 LOGOUT").is_err());
+    let deep = vec!["1"; MAX_BODYSTRUCTURE_DEPTH + 1].join(".");
+    assert!(validate_section(&deep).is_err());
+}
+
+#[tokio::test]
+async fn fetch_body_structure_parses_nested_multipart_and_message_rfc822() {
+    // multipart/mixed:
+    //   1: multipart/alternative
+    //      1.1: text/plain
+    //      1.2: multipart/related
+    //           1.2.1: text/html
+    //           1.2.2: image/png (inline cid)
+    //   2: application/pdf (base64, report.pdf)
+    //   3: text/csv (quoted-printable, data.csv)
+    //   4: message/rfc822 (7bit, forwarded message)
+    let bs = concat!(
+        "(",
+        "(",
+        "(\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 12 1 NIL NIL NIL NIL)",
+        "(",
+        "(\"TEXT\" \"HTML\" (\"CHARSET\" \"UTF-8\") NIL NIL \"QUOTED-PRINTABLE\" 40 2 NIL NIL NIL NIL)",
+        "(\"IMAGE\" \"PNG\" (\"NAME\" \"logo.png\") \"<logo@cid>\" NIL \"BASE64\" 120 NIL (\"INLINE\" (\"FILENAME\" \"logo.png\")) NIL NIL)",
+        " \"RELATED\" (\"BOUNDARY\" \"rel\") NIL NIL NIL",
+        ")",
+        " \"ALTERNATIVE\" (\"BOUNDARY\" \"alt\") NIL NIL NIL",
+        ")",
+        "(\"APPLICATION\" \"PDF\" (\"NAME\" \"report.pdf\") NIL NIL \"BASE64\" 4096 NIL (\"ATTACHMENT\" (\"FILENAME\" \"report.pdf\")) NIL NIL)",
+        "(\"TEXT\" \"CSV\" (\"CHARSET\" \"UTF-8\" \"NAME\" \"data.csv\") NIL NIL \"QUOTED-PRINTABLE\" 512 10 NIL (\"ATTACHMENT\" (\"FILENAME\" \"data.csv\")) NIL NIL)",
+        "(\"MESSAGE\" \"RFC822\" NIL NIL NIL \"7BIT\" 2048 (\"Mon, 1 Jan 2026 00:00:00 +0000\" \"Fwd: Hi\" NIL NIL NIL NIL NIL NIL NIL NIL) (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 5 1 NIL NIL NIL NIL) 20 NIL (\"ATTACHMENT\" NIL) NIL NIL)",
+        " \"MIXED\" (\"BOUNDARY\" \"mix\") NIL NIL NIL",
+        ")"
+    );
+    let reply = format!("* 1 FETCH (UID 42 BODYSTRUCTURE {bs})\r\n{{tag}} OK FETCH completed\r\n");
+    let reply_static: &'static str = Box::leak(reply.into_boxed_str());
+    let mut session = scripted_session(reply_static, false).await;
+    let mut poisoned = false;
+    let parts = fetch_body_structure_on_session(&mut session, &mut poisoned, 42, NETWORK_TIMEOUT)
+        .await
+        .unwrap()
+        .expect("expected parsed BODYSTRUCTURE parts");
+    assert!(!poisoned);
+
+    let summary: Vec<(&str, &str, &str, Option<&str>, bool)> = parts
+        .iter()
+        .map(|p| {
+            (
+                p.section.as_str(),
+                p.mime_type.as_str(),
+                p.transfer_encoding.as_str(),
+                p.filename.as_deref(),
+                p.is_attachment,
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("1.1", "text/plain", "7bit", None, false),
+            ("1.2.1", "text/html", "quoted-printable", None, false),
+            ("1.2.2", "image/png", "base64", Some("logo.png"), true),
+            ("2", "application/pdf", "base64", Some("report.pdf"), true),
+            ("3", "text/csv", "quoted-printable", Some("data.csv"), true),
+            ("4", "message/rfc822", "7bit", None, true),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn fetch_section_uses_body_peek_section_and_enforces_max_bytes() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let (client_stream, server_stream) = tokio::io::duplex(4096);
+    let server = tokio::spawn(async move {
+        let (read_half, mut write_half) = tokio::io::split(server_stream);
+        let mut reader = BufReader::new(read_half);
+        write_half.write_all(b"* OK ready\r\n").await.unwrap();
+        let mut commands = Vec::new();
+        let mut line = String::new();
+        while reader.read_line(&mut line).await.unwrap() > 0 {
+            let trimmed = line.trim().to_owned();
+            let tag = trimmed.split_whitespace().next().unwrap_or("A0").to_owned();
+            commands.push(trimmed.clone());
+            if trimmed.contains("BODY.PEEK[2.1]<0.11>") {
+                write_half
+                    .write_all(
+                        format!("* 1 FETCH (UID 42 BODY[2.1]<0> {{5}}\r\nhello)\r\n{tag} OK done\r\n")
+                            .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+            } else if trimmed.contains("BODY.PEEK[3]<0.11>") {
+                write_half
+                    .write_all(
+                        format!(
+                            "* 1 FETCH (UID 42 BODY[3]<0> {{11}}\r\n0123456789X)\r\n{tag} OK done\r\n"
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+            } else {
+                write_half
+                    .write_all(format!("{tag} OK done\r\n").as_bytes())
+                    .await
+                    .unwrap();
+            }
+            line.clear();
+        }
+        commands
+    });
+
+    let client = async_imap::Client::new(client_stream);
+    let mut session = client.login("user", "pass").await.unwrap();
+    let mut poisoned = false;
+
+    let bytes = fetch_section_on_session(&mut session, &mut poisoned, 42, "2.1", 10, NETWORK_TIMEOUT)
+        .await
+        .unwrap();
+    assert_eq!(bytes, b"hello");
+    assert!(!poisoned);
+
+    let err = fetch_section_on_session(&mut session, &mut poisoned, 42, "3", 10, NETWORK_TIMEOUT)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, Error::Server(ref m) if m.contains("maximum size")), "{err:?}");
+    assert!(!poisoned);
+
+    drop(session);
+    let commands = server.await.unwrap();
+    assert!(
+        commands
+            .iter()
+            .any(|c| c.contains("UID FETCH 42 (UID BODY.PEEK[2.1]<0.11>)")),
+        "expected section peek fetch command, got {commands:?}"
+    );
+    assert!(
+        !commands.iter().any(|c| c.contains("BODY.PEEK[]")),
+        "must not issue full-message BODY.PEEK[], got {commands:?}"
+    );
+}
+
