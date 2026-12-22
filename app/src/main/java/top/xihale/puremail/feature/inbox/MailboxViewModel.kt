@@ -1247,16 +1247,42 @@ class MailboxViewModel(
         _uiState.update { it.copy(activeSheet = null) }
     }
 
-    fun moveTargetsTo(destination: Destination) {
+    fun moveTargetsTo(
+        destination: Destination,
+        undoMessage: ((Int) -> String)? = null,
+    ) {
         val targets = (_uiState.value.activeSheet as? MailboxSheet.Move)?.threads.orEmpty()
         _uiState.update { it.copy(activeSheet = null, selectedThreadKeys = emptySet()) }
         if (targets.isEmpty()) return
+        if (destination is Destination.Mailbox) {
+            val destinationMailbox = mailboxes.value.firstOrNull { it.id == destination.mailboxId }
+            val hasMismatchedAccount = destinationMailbox == null ||
+                targets.any { it.accountId != destinationMailbox.accountId }
+            if (hasMismatchedAccount) {
+                _uiState.update {
+                    it.copy(
+                        errorMessage = null,
+                        errorMessageRes = R.string.inbox_error_cross_account_move,
+                    )
+                }
+                return
+            }
+        }
+        val resolvedUndoMessage = undoMessage?.invoke(targets.size)
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.moveThreadsWithUndo(
-                    threads = targets,
-                    destination = destination,
-                )
+                if (resolvedUndoMessage != null) {
+                    mailRepository.moveThreadsWithUndo(
+                        threads = targets,
+                        destination = destination,
+                        undoMessage = resolvedUndoMessage,
+                    )
+                } else {
+                    mailRepository.moveThreadsWithUndo(
+                        threads = targets,
+                        destination = destination,
+                    )
+                }
             }.onSuccess { requestSoftReload() }
                 .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
         }

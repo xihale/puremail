@@ -334,6 +334,12 @@
     <string name="inbox_undo_archived_count">%1$d archived</string>
     <string name="inbox_undo_moved_to_trash">Moved to Trash</string>
     <string name="inbox_undo_moved_to_trash_count">%1$d moved to Trash</string>
+    <string name="inbox_undo_moved">Conversation moved</string>
+    <string name="inbox_undo_moved_count">%1$d moved</string>
+    <string name="inbox_undo_moved_to_inbox">Moved to Inbox</string>
+    <string name="inbox_undo_moved_to_inbox_count">%1$d moved to Inbox</string>
+    <string name="inbox_undo_moved_to_junk">Moved to Spam</string>
+    <string name="inbox_undo_moved_to_junk_count">%1$d moved to Spam</string>
     <string name="inbox_search_mail">Search mail</string>
     <string name="inbox_search_mailbox">Search %1$s</string>
     <string name="inbox_mailbox_fallback">mailbox</string>
@@ -369,6 +375,9 @@
     <string name="inbox_cd_cancel_selection">Cancel selection</string>
     <string name="inbox_cd_select_all">Select all</string>
     <string name="inbox_move_to_folder">Move to folder</string>
+    <string name="inbox_move_empty">No folders available</string>
+    <string name="inbox_move_multi_account_note">Selected conversations belong to multiple accounts. Only common folders are available.</string>
+    <string name="inbox_error_cross_account_move">Cannot move conversations from different accounts into one account\'s folder.</string>
     <string name="inbox_filter_recent">Recent</string>
     <string name="inbox_no_subject">(No subject)</string>
     <string name="inbox_cd_selected">Selected</string>

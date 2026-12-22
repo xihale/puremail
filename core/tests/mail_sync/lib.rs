@@ -269,6 +269,167 @@ fn moving_to_junk_without_a_junk_folder_is_refused() {
 }
 
 #[test]
+fn moving_to_mailbox_in_another_account_is_refused() {
+    let fixture = Fixture::with_accounts(&["alice", "bob"]);
+    fixture
+        .engine
+        .store
+        .replace_mailboxes(
+            "bob",
+            &[
+                RemoteMailbox {
+                    remote_name: "INBOX".into(),
+                    name: "INBOX".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Inbox),
+                    selectable: true,
+                },
+                RemoteMailbox {
+                    remote_name: "Projects".into(),
+                    name: "Projects".into(),
+                    depth: 0,
+                    role: None,
+                    selectable: true,
+                },
+            ],
+        )
+        .unwrap();
+    let alice_inbox = fixture
+        .engine
+        .store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let bob_projects = fixture
+        .engine
+        .store
+        .list_mailboxes(Some("bob"))
+        .unwrap()
+        .into_iter()
+        .find(|mailbox| mailbox.name == "Projects")
+        .unwrap()
+        .id;
+    let (thread_id, email_ids) = fixture.deliver(alice_inbox, 11);
+
+    let thread_result = fixture.engine.move_thread(
+        alice_inbox,
+        thread_id,
+        Destination::Mailbox(bob_projects),
+        Duration::ZERO,
+    );
+    assert!(matches!(thread_result, Err(Error::InvalidInput(_))));
+
+    let emails_result = fixture.engine.move_emails(
+        &email_ids,
+        alice_inbox,
+        Destination::Mailbox(bob_projects),
+        Duration::ZERO,
+    );
+    assert!(matches!(emails_result, Err(Error::InvalidInput(_))));
+
+    assert_eq!(fixture.threads(alice_inbox), vec![thread_id]);
+    assert!(fixture.threads(bob_projects).is_empty());
+    let future = now_millis() + 10_000;
+    assert!(
+        fixture
+            .engine
+            .store
+            .due_operations("alice", future)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        fixture
+            .engine
+            .store
+            .due_operations("bob", future)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn role_destinations_resolve_per_account_across_multiple_accounts() {
+    let fixture = Fixture::with_accounts(&["alice", "bob"]);
+    let standard = |archive_name: &str| {
+        vec![
+            RemoteMailbox {
+                remote_name: "INBOX".into(),
+                name: "INBOX".into(),
+                depth: 0,
+                role: Some(MailboxRole::Inbox),
+                selectable: true,
+            },
+            RemoteMailbox {
+                remote_name: archive_name.into(),
+                name: archive_name.into(),
+                depth: 0,
+                role: Some(MailboxRole::Archive),
+                selectable: true,
+            },
+        ]
+    };
+    fixture
+        .engine
+        .store
+        .replace_mailboxes("alice", &standard("Archive"))
+        .unwrap();
+    fixture
+        .engine
+        .store
+        .replace_mailboxes("bob", &standard("Archive"))
+        .unwrap();
+
+    let alice_inbox = fixture
+        .engine
+        .store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let alice_archive = fixture
+        .engine
+        .store
+        .mailbox_by_role("alice", MailboxRole::Archive)
+        .unwrap()
+        .unwrap()
+        .id;
+    let bob_inbox = fixture
+        .engine
+        .store
+        .mailbox_by_role("bob", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let bob_archive = fixture
+        .engine
+        .store
+        .mailbox_by_role("bob", MailboxRole::Archive)
+        .unwrap()
+        .unwrap()
+        .id;
+
+    let (alice_thread, _) = fixture.deliver(alice_inbox, 21);
+    deliver_to(&fixture.engine.store, "bob", 22, 1, false);
+    let bob_thread = fixture.threads(bob_inbox)[0];
+
+    let alice_relocation = fixture
+        .engine
+        .move_thread(alice_inbox, alice_thread, Destination::Archive, Duration::ZERO)
+        .unwrap();
+    let bob_relocation = fixture
+        .engine
+        .move_thread(bob_inbox, bob_thread, Destination::Archive, Duration::ZERO)
+        .unwrap();
+
+    assert_eq!(alice_relocation.target_mailbox_id, Some(alice_archive));
+    assert_eq!(bob_relocation.target_mailbox_id, Some(bob_archive));
+    assert_eq!(fixture.threads(alice_archive), vec![alice_thread]);
+    assert_eq!(fixture.threads(bob_archive), vec![bob_thread]);
+}
+
+#[test]
 fn held_move_waits_until_the_hold_ends() {
     let fixture = Fixture::new(STANDARD);
     let inbox = fixture.id(MailboxRole::Inbox);
