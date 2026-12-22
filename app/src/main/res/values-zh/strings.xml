@@ -726,6 +726,7 @@
     <string name="account_provider_google">Google</string>
     <string name="account_provider_google_subtitle">Gmail 与 Google Workspace</string>
     <string name="account_provider_google_hint">请使用 16 位应用专用密码（自动去除空格）。</string>
+    <string name="account_provider_google_oauth_hint">通过 Chrome Custom Tabs 使用 Google 账号登录。</string>
     <string name="account_provider_google_badge">应用密码</string>
     <string name="account_google_app_password_label">16 位应用密码</string>
     <string name="account_google_app_password_helper">自动去除空格</string>
@@ -734,6 +735,9 @@
     <string name="account_google_guide_step2">2. 开启“两步验证”</string>
     <string name="account_google_guide_step3">3. 应用专用密码 → 生成 16 位密码</string>
     <string name="account_use_google_oauth_instead">改用 OAuth</string>
+    <string name="account_use_app_password">使用应用专用密码</string>
+    <string name="account_back_to_google_oauth">返回 Google OAuth 登录</string>
+    <string name="account_switch_to_app_password">改用应用专用密码</string>
     <string name="account_provider_qq">QQ 邮箱</string>
     <string name="account_provider_qq_subtitle">@qq.com · 授权码登录</string>
     <string name="account_provider_qq_hint">请在网页版开启 IMAP/SMTP，填写 16 位授权码。</string>
