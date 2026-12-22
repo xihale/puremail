@@ -388,6 +388,123 @@ impl From<mail_sync::Relocation> for Relocation {
     }
 }
 
+#[derive(Debug, Clone, Copy, uniffi::Enum)]
+pub enum StreamScopeKind {
+    Stream,
+    Sender,
+    Domain,
+    Category,
+}
+
+impl From<StreamScopeKind> for mail_model::StreamScopeKind {
+    fn from(kind: StreamScopeKind) -> Self {
+        match kind {
+            StreamScopeKind::Stream => Self::Stream,
+            StreamScopeKind::Sender => Self::Sender,
+            StreamScopeKind::Domain => Self::Domain,
+            StreamScopeKind::Category => Self::Category,
+        }
+    }
+}
+
+impl From<mail_model::StreamScopeKind> for StreamScopeKind {
+    fn from(kind: mail_model::StreamScopeKind) -> Self {
+        match kind {
+            mail_model::StreamScopeKind::Stream => Self::Stream,
+            mail_model::StreamScopeKind::Sender => Self::Sender,
+            mail_model::StreamScopeKind::Domain => Self::Domain,
+            mail_model::StreamScopeKind::Category => Self::Category,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, uniffi::Enum)]
+pub enum DeliveryMode {
+    Instant,
+    BurstCoalesced,
+    ScheduledDigest,
+    SilentInInbox,
+}
+
+impl From<DeliveryMode> for mail_model::DeliveryMode {
+    fn from(mode: DeliveryMode) -> Self {
+        match mode {
+            DeliveryMode::Instant => Self::Instant,
+            DeliveryMode::BurstCoalesced => Self::BurstCoalesced,
+            DeliveryMode::ScheduledDigest => Self::ScheduledDigest,
+            DeliveryMode::SilentInInbox => Self::SilentInInbox,
+        }
+    }
+}
+
+impl From<mail_model::DeliveryMode> for DeliveryMode {
+    fn from(mode: mail_model::DeliveryMode) -> Self {
+        match mode {
+            mail_model::DeliveryMode::Instant => Self::Instant,
+            mail_model::DeliveryMode::BurstCoalesced => Self::BurstCoalesced,
+            mail_model::DeliveryMode::ScheduledDigest => Self::ScheduledDigest,
+            mail_model::DeliveryMode::SilentInInbox => Self::SilentInInbox,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct StreamRule {
+    pub id: String,
+    pub account_id: Option<String>,
+    pub scope_kind: StreamScopeKind,
+    pub scope_value: String,
+    pub delivery_mode: DeliveryMode,
+    pub updated_at: f64,
+}
+
+impl From<mail_model::StreamRule> for StreamRule {
+    fn from(rule: mail_model::StreamRule) -> Self {
+        Self {
+            id: rule.id.to_string(),
+            account_id: rule.account_id,
+            scope_kind: rule.scope_kind.into(),
+            scope_value: rule.scope_value,
+            delivery_mode: rule.delivery_mode.into(),
+            updated_at: rule.updated_at as f64,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ThreadKey {
+    pub mailbox_id: String,
+    pub thread_id: String,
+}
+
+impl TryFrom<ThreadKey> for mail_model::ThreadKey {
+    type Error = CoreError;
+
+    fn try_from(key: ThreadKey) -> CoreResult<Self> {
+        Ok(Self {
+            mailbox_id: parse_id(&key.mailbox_id)?,
+            thread_id: parse_id(&key.thread_id)?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ThreadRelocation {
+    pub mailbox_id: String,
+    pub email_ids: Vec<String>,
+    pub target_mailbox_id: Option<String>,
+}
+
+impl From<mail_model::ThreadRelocation> for ThreadRelocation {
+    fn from(relocation: mail_model::ThreadRelocation) -> Self {
+        Self {
+            mailbox_id: relocation.mailbox_id.to_string(),
+            email_ids: relocation.email_ids.iter().map(i64::to_string).collect(),
+            target_mailbox_id: relocation.target_mailbox_id.map(|id| id.to_string()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum ThreadScope {
     Unified,
@@ -1350,6 +1467,42 @@ impl MailCore {
             .await
     }
 
+    pub async fn list_stream_rules(
+        &self,
+        account_id: Option<String>,
+    ) -> CoreResult<Vec<StreamRule>> {
+        let rules = self
+            .blocking(move |engine| engine.list_stream_rules(account_id.as_deref()))
+            .await?;
+        Ok(rules.into_iter().map(StreamRule::from).collect())
+    }
+
+    pub async fn set_stream_rule(
+        &self,
+        account_id: Option<String>,
+        scope_kind: StreamScopeKind,
+        scope_value: String,
+        delivery_mode: DeliveryMode,
+    ) -> CoreResult<StreamRule> {
+        let rule = self
+            .blocking(move |engine| {
+                engine.set_stream_rule(
+                    account_id.as_deref(),
+                    scope_kind.into(),
+                    &scope_value,
+                    delivery_mode.into(),
+                )
+            })
+            .await?;
+        Ok(rule.into())
+    }
+
+    pub async fn delete_stream_rule(&self, rule_id: String) -> CoreResult<bool> {
+        let rule_id = parse_id(&rule_id)?;
+        self.blocking(move |engine| engine.delete_stream_rule(rule_id))
+            .await
+    }
+
     pub async fn set_keywords(
         &self,
         email_ids: Vec<String>,
@@ -1418,6 +1571,24 @@ impl MailCore {
         .await
     }
 
+    pub async fn set_threads_keywords(
+        &self,
+        threads: Vec<ThreadKey>,
+        add: Vec<Keyword>,
+        remove: Vec<Keyword>,
+    ) -> CoreResult<Vec<String>> {
+        let threads: Vec<mail_model::ThreadKey> = threads
+            .into_iter()
+            .map(mail_model::ThreadKey::try_from)
+            .collect::<CoreResult<_>>()?;
+        let changed = self
+            .blocking(move |engine| {
+                engine.set_threads_keywords(&threads, &keywords(add), &keywords(remove))
+            })
+            .await?;
+        Ok(changed.iter().map(i64::to_string).collect())
+    }
+
     pub async fn move_thread(
         &self,
         mailbox_id: String,
@@ -1434,6 +1605,24 @@ impl MailCore {
                 .map(Relocation::from)
         })
         .await
+    }
+
+    pub async fn move_threads(
+        &self,
+        threads: Vec<ThreadKey>,
+        destination: Destination,
+        hold_ms: u32,
+    ) -> CoreResult<Vec<ThreadRelocation>> {
+        let threads: Vec<mail_model::ThreadKey> = threads
+            .into_iter()
+            .map(mail_model::ThreadKey::try_from)
+            .collect::<CoreResult<_>>()?;
+        let destination = destination.into_engine()?;
+        let hold = Duration::from_millis(hold_ms.into());
+        let relocations = self
+            .blocking(move |engine| engine.move_threads(&threads, destination, hold))
+            .await?;
+        Ok(relocations.into_iter().map(ThreadRelocation::from).collect())
     }
 
     pub async fn move_emails(

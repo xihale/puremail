@@ -223,4 +223,41 @@ class PushReceiversAndSyncTest {
             ),
         )
     }
+
+    @Test
+    fun notificationActionReceiver_buildsStreamWorkDataForDigestAndMarkRead() {
+        val digestData = NotificationActionReceiver.buildStreamWorkData(
+            action = NotificationActionReceiver.ACTION_DIGEST_STREAM,
+            accountId = "acc-1",
+            streamKey = "stream:alerts@ci.example.com",
+            emailIds = arrayOf("e-1", "e-2"),
+            notificationId = 9001,
+        )
+        assertEquals(
+            NotificationActionReceiver.ACTION_DIGEST_STREAM,
+            digestData.getString(NotificationActionReceiver.KEY_ACTION),
+        )
+        assertEquals("acc-1", digestData.getString(NotificationActionReceiver.KEY_ACCOUNT_ID))
+        assertEquals(
+            "stream:alerts@ci.example.com",
+            digestData.getString(NotificationActionReceiver.KEY_STREAM_KEY),
+        )
+        assertEquals(
+            listOf("e-1", "e-2"),
+            digestData.getStringArray(NotificationActionReceiver.KEY_EMAIL_IDS)?.toList(),
+        )
+        assertEquals(9001, digestData.getInt(NotificationActionReceiver.KEY_NOTIFICATION_ID, -1))
+
+        val markReadData = NotificationActionReceiver.buildStreamWorkData(
+            action = NotificationActionReceiver.ACTION_MARK_STREAM_READ,
+            accountId = "acc-1",
+            streamKey = "stream:alerts@ci.example.com",
+            emailIds = arrayOf("e-1", "e-2"),
+            notificationId = 9001,
+        )
+        assertEquals(
+            NotificationActionReceiver.ACTION_MARK_STREAM_READ,
+            markReadData.getString(NotificationActionReceiver.KEY_ACTION),
+        )
+    }
 }

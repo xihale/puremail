@@ -847,7 +847,21 @@ fun MailboxScreen(
                         IconButton(
                             onClick = {
                                 haptics.segmentTick()
-                                viewModel.batchMarkRead(markRead = anyUnread)
+                                viewModel.batchMarkRead(markRead = anyUnread) { count ->
+                                    if (anyUnread) {
+                                        if (count == 1) {
+                                            resources.getString(R.string.inbox_undo_marked_read)
+                                        } else {
+                                            resources.getString(R.string.inbox_undo_marked_read_count, count)
+                                        }
+                                    } else {
+                                        if (count == 1) {
+                                            resources.getString(R.string.inbox_undo_marked_unread)
+                                        } else {
+                                            resources.getString(R.string.inbox_undo_marked_unread_count, count)
+                                        }
+                                    }
+                                }
                             },
                         ) {
                             Icon(

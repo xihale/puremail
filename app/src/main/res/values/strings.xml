@@ -904,4 +904,40 @@
     <string name="storage_toast_cleared_temp">WebView &amp; temp files cleared</string>
     <string name="storage_toast_compacted_db">Database compacted</string>
     <string name="storage_toast_action_failed">Cache operation failed</string>
+
+    <!-- Delivery Cadence & Stream Rules -->
+    <string name="notif_action_digest_stream">Digest stream</string>
+    <string name="notif_action_mark_stream_read">Mark all read</string>
+    <string name="inbox_undo_marked_read">Marked as read</string>
+    <string name="inbox_undo_marked_read_count">Marked %1$d as read</string>
+    <string name="inbox_undo_marked_unread">Marked as unread</string>
+    <string name="inbox_undo_marked_unread_count">Marked %1$d as unread</string>
+    <string name="thread_menu_delivery_cadence">Delivery cadence</string>
+    <string name="cadence_sheet_title">Delivery cadence</string>
+    <string name="cadence_scope_stream">This stream</string>
+    <string name="cadence_scope_sender">Sender</string>
+    <string name="cadence_scope_category">Category</string>
+    <string name="cadence_scope_domain">Domain</string>
+    <string name="cadence_mode_instant_title">Instant</string>
+    <string name="cadence_mode_instant_desc">Notify immediately when a message arrives</string>
+    <string name="cadence_mode_burst_title">Burst coalesced</string>
+    <string name="cadence_mode_burst_desc">Collapse rapid alerts from this stream</string>
+    <string name="cadence_mode_default_badge">Default</string>
+    <string name="cadence_mode_digest_title">Scheduled digest</string>
+    <string name="cadence_mode_digest_desc">Bundle quietly into your digest</string>
+    <string name="cadence_mode_silent_title">Silent in inbox</string>
+    <string name="cadence_mode_silent_desc">Deliver to inbox without alerts</string>
+    <string name="cadence_action_save">Save rule</string>
+    <string name="cadence_action_reset">Reset to default</string>
+    <string name="thread_cadence_saved">Delivery cadence saved</string>
+    <string name="thread_cadence_reset">Delivery cadence reset to default</string>
+    <string name="thread_error_update_cadence">Failed to update delivery cadence</string>
+    <string name="settings_notifications_section_cadence_rules">Delivery Cadence Rules</string>
+    <string name="settings_notifications_cadence_empty_title">No custom cadence rules</string>
+    <string name="settings_notifications_cadence_empty_subtitle">All streams default to Burst coalesced. Adjust cadence from any thread’s menu or sender details.</string>
+    <string name="settings_notifications_cadence_all_accounts">All accounts</string>
+    <string name="settings_notifications_cadence_reset">Reset rule</string>
+    <string name="settings_notifications_cadence_edit_title">Edit delivery cadence</string>
+    <string name="settings_notifications_cadence_updated">Delivery cadence rule updated</string>
+    <string name="settings_notifications_cadence_deleted">Rule reset to default</string>
 </resources>

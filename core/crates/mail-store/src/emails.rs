@@ -446,14 +446,52 @@ impl Store {
             .storage()
     }
 
+    pub fn threads_email_ids(&self, threads: &[(i64, i64)]) -> Result<Vec<i64>> {
+        if threads.is_empty() {
+            return Ok(Vec::new());
+        }
+        let connection = self.read();
+        let mut statement = connection
+            .prepare_cached(
+                "SELECT e.id FROM email e
+                 WHERE e.thread_id = ?2
+                   AND EXISTS (SELECT 1 FROM email_mailbox em WHERE em.mailbox_id = ?1 AND em.email_id = e.id)",
+            )
+            .storage()?;
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for &(mailbox_id, thread_id) in threads {
+            let ids = statement
+                .query_map([mailbox_id, thread_id], |row| row.get::<_, i64>(0))
+                .storage()?;
+            for id in ids {
+                let id = id.storage()?;
+                if seen.insert(id) {
+                    out.push(id);
+                }
+            }
+        }
+        Ok(out)
+    }
+
     pub fn set_keywords(
         &self,
         email_ids: &[i64],
         add: &[Keyword],
         remove: &[Keyword],
     ) -> Result<Vec<i64>> {
+        let (mailboxes, _) = self.set_keywords_returning_changed(email_ids, add, remove)?;
+        Ok(mailboxes)
+    }
+
+    pub fn set_keywords_returning_changed(
+        &self,
+        email_ids: &[i64],
+        add: &[Keyword],
+        remove: &[Keyword],
+    ) -> Result<(Vec<i64>, Vec<i64>)> {
         if email_ids.is_empty() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Vec::new()));
         }
         self.write(|transaction| {
             let mut touched_threads = HashSet::new();
@@ -506,16 +544,25 @@ impl Store {
             let mut find_thread = transaction
                 .prepare_cached("SELECT thread_id FROM email WHERE id = ?1")
                 .storage()?;
-            for email_id in touched_emails {
-                sync_email_flag_projection(transaction, email_id)?;
-                let thread_id: i64 = find_thread
-                    .query_row([email_id], |row| row.get(0))
-                    .storage()?;
-                touched_threads.insert(thread_id);
+            let mut changed_email_ids: Vec<i64> = Vec::with_capacity(touched_emails.len());
+            for email_id in email_ids {
+                if touched_emails.remove(email_id) {
+                    changed_email_ids.push(*email_id);
+                    sync_email_flag_projection(transaction, *email_id)?;
+                    let thread_id: i64 = find_thread
+                        .query_row([*email_id], |row| row.get(0))
+                        .storage()?;
+                    touched_threads.insert(thread_id);
+                }
             }
             drop(find_thread);
             refresh_threads(transaction, &touched_threads)?;
-            mailboxes_of(transaction, email_ids)
+            let changed_mailboxes = if changed_email_ids.is_empty() {
+                Vec::new()
+            } else {
+                mailboxes_of(transaction, &changed_email_ids)?
+            };
+            Ok((changed_mailboxes, changed_email_ids))
         })
     }
 

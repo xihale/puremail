@@ -4,11 +4,14 @@ import app.cash.turbine.test
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.AccountConfig
 import top.xihale.puremail.core.CoreEvent
+import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.FakeMailCoreGateway
+import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.Security
 import top.xihale.puremail.core.ServerEndpoint
+import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.core.ThreadScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -276,5 +279,97 @@ class MailRepositoryTest {
         repo.autoSyncNewAccountToPushRelay(added)
 
         assertFalse(added.id in settings.settings.value.pushRelayAccountIds)
+    }
+
+    @Test
+    fun `setThreadsKeywordsWithUndo only rolls back exact changed emails`() = runTest {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val secrets = InMemorySecretStore(mapOf("acc-1" to "s1", "acc-2" to "s2"))
+        val settings = InMemorySettingsRepository()
+        val undo = UndoManager(backgroundScope)
+        val repo = MailRepository(gateway, secrets, settings, undo, backgroundScope)
+
+        repo.boot()
+        runCurrent()
+
+        val inboxThreads = repo.listThreads(ThreadScope.Mailbox("1")).threads
+        assertTrue(inboxThreads.size >= 2)
+        val firstThread = inboxThreads[0]
+        val secondThread = inboxThreads[1]
+
+        // Ensure first thread is unread and second thread is already read
+        repo.setThreadKeywords("1", firstThread.threadId, remove = listOf(Keyword.SEEN))
+        repo.setThreadKeywords("1", secondThread.threadId, add = listOf(Keyword.SEEN))
+
+        val changedIds = repo.setThreadsKeywordsWithUndo(
+            threads = listOf(firstThread, secondThread),
+            add = listOf(Keyword.SEEN),
+            undoMessage = "Marked 2 as read",
+        )
+
+        // Only emails from the originally unread thread should have changed
+        val firstEmailIds = repo.threadEmails(firstThread.threadId, "1").map { it.id }.toSet()
+        assertEquals(firstEmailIds, changedIds.toSet())
+        assertTrue(repo.threadEmails(firstThread.threadId, "1").all { it.isSeen })
+        assertTrue(repo.threadEmails(secondThread.threadId, "1").all { it.isSeen })
+
+        // Undo restores ONLY the originally unread thread; the already-read thread stays read
+        assertTrue(undo.undo())
+        assertTrue(repo.threadEmails(firstThread.threadId, "1").all { !it.isSeen })
+        assertTrue(repo.threadEmails(secondThread.threadId, "1").all { it.isSeen })
+    }
+
+    @Test
+    fun `moveThreadsWithUndo moves multiple threads atomically and restores them on undo`() = runTest {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val secrets = InMemorySecretStore(mapOf("acc-1" to "s1", "acc-2" to "s2"))
+        val settings = InMemorySettingsRepository()
+        val undo = UndoManager(backgroundScope)
+        val repo = MailRepository(gateway, secrets, settings, undo, backgroundScope)
+
+        repo.boot()
+        runCurrent()
+
+        val inboxThreads = repo.listThreads(ThreadScope.Mailbox("1")).threads
+        assertTrue(inboxThreads.size >= 2)
+        val targets = inboxThreads.take(2)
+        val targetIds = targets.map { it.threadId }.toSet()
+
+        repo.moveThreadsWithUndo(
+            threads = targets,
+            destination = Destination.Archive,
+            undoMessage = "Archived 2 conversations",
+        )
+
+        val afterMove = repo.listThreads(ThreadScope.Mailbox("1")).threads.map { it.threadId }.toSet()
+        assertTrue(targetIds.none { it in afterMove })
+
+        assertTrue(undo.undo())
+        val afterUndo = repo.listThreads(ThreadScope.Mailbox("1")).threads.map { it.threadId }.toSet()
+        assertTrue(targetIds.all { it in afterUndo })
+    }
+
+    @Test
+    fun `stream rule CRUD updates repository stateFlow`() = runTest {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val secrets = InMemorySecretStore()
+        val settings = InMemorySettingsRepository()
+        val undo = UndoManager(backgroundScope)
+        val repo = MailRepository(gateway, secrets, settings, undo, backgroundScope)
+
+        repo.boot()
+        runCurrent()
+
+        val saved = repo.setStreamRule(
+            accountId = "acc-1",
+            scopeKind = StreamScopeKind.STREAM,
+            scopeValue = "stream:alerts@ci.example.com",
+            deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
+        )
+        assertEquals(1, repo.streamRules.value.size)
+        assertEquals(DeliveryMode.SCHEDULED_DIGEST, repo.streamRules.value.first().deliveryMode)
+
+        repo.deleteStreamRule(saved.id)
+        assertTrue(repo.streamRules.value.isEmpty())
     }
 }

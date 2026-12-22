@@ -530,6 +530,160 @@ pub struct BodyCacheStats {
     pub database_bytes: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum StreamScopeKind {
+    Stream,
+    Sender,
+    Domain,
+    Category,
+}
+
+impl StreamScopeKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StreamScopeKind::Stream => "stream",
+            StreamScopeKind::Sender => "sender",
+            StreamScopeKind::Domain => "domain",
+            StreamScopeKind::Category => "category",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<StreamScopeKind> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "stream" => Some(StreamScopeKind::Stream),
+            "sender" => Some(StreamScopeKind::Sender),
+            "domain" => Some(StreamScopeKind::Domain),
+            "category" => Some(StreamScopeKind::Category),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DeliveryMode {
+    Instant,
+    BurstCoalesced,
+    ScheduledDigest,
+    SilentInInbox,
+}
+
+impl DeliveryMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DeliveryMode::Instant => "Instant",
+            DeliveryMode::BurstCoalesced => "BurstCoalesced",
+            DeliveryMode::ScheduledDigest => "ScheduledDigest",
+            DeliveryMode::SilentInInbox => "SilentInInbox",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<DeliveryMode> {
+        match value.trim() {
+            "Instant" | "instant" => Some(DeliveryMode::Instant),
+            "BurstCoalesced" | "burst_coalesced" => Some(DeliveryMode::BurstCoalesced),
+            "ScheduledDigest" | "scheduled_digest" => Some(DeliveryMode::ScheduledDigest),
+            "SilentInInbox" | "silent_in_inbox" => Some(DeliveryMode::SilentInInbox),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StreamRule {
+    pub id: i64,
+    pub account_id: Option<String>,
+    pub scope_kind: StreamScopeKind,
+    pub scope_value: String,
+    pub delivery_mode: DeliveryMode,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ThreadKey {
+    pub mailbox_id: i64,
+    pub thread_id: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadRelocation {
+    pub mailbox_id: i64,
+    pub email_ids: Vec<i64>,
+    pub target_mailbox_id: Option<i64>,
+}
+
+pub fn normalize_stream_scope_value(value: &str) -> String {
+    value.trim().to_lowercase()
+}
+
+/// Resolves the effective [DeliveryMode] in strict precedence order:
+/// 1. `stream` (exact normalized stream key)
+/// 2. `sender` (exact normalized sender email)
+/// 3. `domain` (sender domain)
+/// 4. `category` (lowercase category name)
+/// 5. default `DeliveryMode::BurstCoalesced`
+///
+/// At each precedence tier, a rule scoped to `account_id` takes precedence over a
+/// global rule (`account_id: None`), while rules for other accounts are ignored.
+pub fn resolve_delivery_mode(
+    account_id: &str,
+    stream_key: Option<&str>,
+    sender_email: Option<&str>,
+    category: Category,
+    rules: &[StreamRule],
+) -> DeliveryMode {
+    let normalized_stream = stream_key
+        .map(normalize_stream_scope_value)
+        .filter(|value| !value.is_empty());
+    let normalized_sender = sender_email
+        .map(normalize_stream_scope_value)
+        .filter(|value| !value.is_empty());
+    let normalized_domain = normalized_sender
+        .as_deref()
+        .and_then(|email| email.rsplit_once('@').map(|(_, domain)| domain.to_string()))
+        .filter(|domain| !domain.is_empty());
+    let category_value = match category {
+        Category::Primary => "primary",
+        Category::Transactions => "transactions",
+        Category::Updates => "updates",
+        Category::Promotions => "promotions",
+    };
+
+    let find_match = |kind: StreamScopeKind, target: &str| -> Option<DeliveryMode> {
+        let mut global_match = None;
+        for rule in rules {
+            if rule.scope_kind != kind || rule.scope_value != target {
+                continue;
+            }
+            match rule.account_id.as_deref() {
+                Some(rule_account) if rule_account == account_id => return Some(rule.delivery_mode),
+                None => global_match = Some(rule.delivery_mode),
+                Some(_) => {}
+            }
+        }
+        global_match
+    };
+
+    if let Some(stream) = normalized_stream.as_deref()
+        && let Some(mode) = find_match(StreamScopeKind::Stream, stream)
+    {
+        return mode;
+    }
+    if let Some(sender) = normalized_sender.as_deref()
+        && let Some(mode) = find_match(StreamScopeKind::Sender, sender)
+    {
+        return mode;
+    }
+    if let Some(domain) = normalized_domain.as_deref()
+        && let Some(mode) = find_match(StreamScopeKind::Domain, domain)
+    {
+        return mode;
+    }
+    if let Some(mode) = find_match(StreamScopeKind::Category, category_value) {
+        return mode;
+    }
+    DeliveryMode::BurstCoalesced
+}
+
 pub fn now_millis() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)

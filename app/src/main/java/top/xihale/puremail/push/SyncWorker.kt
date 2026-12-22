@@ -76,10 +76,13 @@ class SyncWorker(
                             container.mailRepository.gateway.listAccounts()
                         }
                         val accountsById = accounts.associateBy { it.id }
+                        val streamRules = runCatching { container.mailRepository.listStreamRules() }
+                            .getOrDefault(emptyList())
                         container.notificationHelper.notifyNewMail(
                             messages = toNotify,
                             accounts = accountsById,
                             settings = settings,
+                            streamRules = streamRules,
                         )
                         pendingNewMailQueue.acknowledge(toNotify.map { it.email.id }.toSet())
                     }

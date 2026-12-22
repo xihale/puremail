@@ -22,9 +22,11 @@ import androidx.work.workDataOf
 import top.xihale.puremail.PureMailApp
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Address
+import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.Keyword
+import top.xihale.puremail.core.StreamScopeKind
 import java.util.concurrent.TimeUnit
 
 /**
@@ -40,6 +42,30 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val action = intent.action ?: return
         if (action == ACTION_COPY_OTP) {
             handleCopyOtp(context, intent)
+            return
+        }
+
+        if (action == ACTION_DIGEST_STREAM || action == ACTION_MARK_STREAM_READ) {
+            val streamKey = intent.getStringExtra(NotificationHelper.EXTRA_STREAM_KEY)
+            val streamEmailIds = intent.getStringArrayExtra(NotificationHelper.EXTRA_STREAM_EMAIL_IDS)
+                ?.filter { it.isNotBlank() }
+                ?.toTypedArray()
+                ?: emptyArray()
+            val notificationId = intent.getIntExtra(
+                NotificationHelper.EXTRA_NOTIFICATION_ID,
+                NotificationHelper.SUMMARY_NOTIFICATION_ID,
+            )
+            if (action == ACTION_DIGEST_STREAM && streamKey.isNullOrBlank()) return
+            if (action == ACTION_MARK_STREAM_READ && streamEmailIds.isEmpty()) return
+
+            val inputData = buildStreamWorkData(
+                action = action,
+                accountId = intent.getStringExtra(NotificationHelper.EXTRA_ACCOUNT_ID),
+                streamKey = streamKey,
+                emailIds = streamEmailIds,
+                notificationId = notificationId,
+            )
+            enqueueWork(context, action, inputData)
             return
         }
 
@@ -74,6 +100,10 @@ class NotificationActionReceiver : BroadcastReceiver() {
             replyText = replyText,
         )
 
+        enqueueWork(context, action, inputData)
+    }
+
+    private fun enqueueWork(context: Context, action: String, inputData: Data) {
         runCatching {
             val request = OneTimeWorkRequestBuilder<NotificationActionWorker>()
                 .setInputData(inputData)
@@ -130,6 +160,8 @@ class NotificationActionReceiver : BroadcastReceiver() {
         const val ACTION_ARCHIVE = "top.xihale.puremail.NOTIFICATION_ARCHIVE"
         const val ACTION_INLINE_REPLY = "top.xihale.puremail.NOTIFICATION_INLINE_REPLY"
         const val ACTION_COPY_OTP = "top.xihale.puremail.NOTIFICATION_COPY_OTP"
+        const val ACTION_DIGEST_STREAM = "top.xihale.puremail.NOTIFICATION_DIGEST_STREAM"
+        const val ACTION_MARK_STREAM_READ = "top.xihale.puremail.NOTIFICATION_MARK_STREAM_READ"
 
         internal const val KEY_ACTION = "action"
         internal const val KEY_EMAIL_ID = "email_id"
@@ -141,6 +173,22 @@ class NotificationActionReceiver : BroadcastReceiver() {
         internal const val KEY_SENDER_NAME = "sender_name"
         internal const val KEY_SUBJECT = "subject"
         internal const val KEY_REPLY_TEXT = "reply_text"
+        internal const val KEY_STREAM_KEY = "stream_key"
+        internal const val KEY_EMAIL_IDS = "email_ids"
+
+        internal fun buildStreamWorkData(
+            action: String,
+            accountId: String?,
+            streamKey: String?,
+            emailIds: Array<String>,
+            notificationId: Int,
+        ): Data = workDataOf(
+            KEY_ACTION to action,
+            KEY_ACCOUNT_ID to accountId,
+            KEY_STREAM_KEY to streamKey,
+            KEY_EMAIL_IDS to emailIds,
+            KEY_NOTIFICATION_ID to notificationId,
+        )
 
         internal fun buildWorkData(
             action: String,
@@ -181,6 +229,55 @@ class NotificationActionWorker(
         val app = applicationContext as? PureMailApp ?: return Result.failure()
         val container = app.container
         val action = inputData.getString(NotificationActionReceiver.KEY_ACTION) ?: return Result.failure()
+
+        if (action == NotificationActionReceiver.ACTION_DIGEST_STREAM ||
+            action == NotificationActionReceiver.ACTION_MARK_STREAM_READ
+        ) {
+            val streamKey = inputData.getString(NotificationActionReceiver.KEY_STREAM_KEY)
+            val accountId = inputData.getString(NotificationActionReceiver.KEY_ACCOUNT_ID)
+            val emailIds = inputData.getStringArray(NotificationActionReceiver.KEY_EMAIL_IDS)
+                ?.filter { it.isNotBlank() }
+                .orEmpty()
+            val notificationId = inputData.getInt(
+                NotificationActionReceiver.KEY_NOTIFICATION_ID,
+                NotificationHelper.SUMMARY_NOTIFICATION_ID,
+            )
+
+            return runCatching {
+                if (!container.mailRepository.isBooted.value) {
+                    container.mailRepository.boot()
+                }
+                when (action) {
+                    NotificationActionReceiver.ACTION_DIGEST_STREAM -> {
+                        if (!streamKey.isNullOrBlank()) {
+                            container.mailRepository.setStreamRule(
+                                accountId = accountId,
+                                scopeKind = StreamScopeKind.STREAM,
+                                scopeValue = streamKey,
+                                deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
+                            )
+                        }
+                    }
+                    NotificationActionReceiver.ACTION_MARK_STREAM_READ -> {
+                        if (emailIds.isNotEmpty()) {
+                            container.mailRepository.setKeywords(
+                                emailIds = emailIds,
+                                add = listOf(Keyword.SEEN),
+                            )
+                        }
+                    }
+                }
+                container.notificationHelper.cancelNotification(notificationId)
+                emailIds.forEach { id ->
+                    container.notificationHelper.cancelEmailNotification(id)
+                }
+                Result.success()
+            }.getOrElse { err ->
+                Log.w(TAG, "NotificationActionWorker failed for action=$action (attempt=$runAttemptCount)", err)
+                if (runAttemptCount < MAX_RETRIES) Result.retry() else Result.failure()
+            }
+        }
+
         val emailId = inputData.getString(NotificationActionReceiver.KEY_EMAIL_ID) ?: return Result.failure()
         val mailboxId = inputData.getString(NotificationActionReceiver.KEY_MAILBOX_ID)
         val notificationId = inputData.getInt(

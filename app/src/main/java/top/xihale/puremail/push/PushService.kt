@@ -76,10 +76,13 @@ class PushService : Service() {
             container.mailRepository.setBackgroundWatch(true)
             container.mailRepository.newMailEvents.collect { messages ->
                 val accountsById = container.mailRepository.accounts.value.associateBy { it.id }
+                val streamRules = runCatching { container.mailRepository.listStreamRules() }
+                    .getOrDefault(emptyList())
                 container.notificationHelper.notifyNewMail(
                     messages = messages,
                     accounts = accountsById,
                     settings = container.settingsRepository.settings.value,
+                    streamRules = streamRules,
                 )
             }
         }

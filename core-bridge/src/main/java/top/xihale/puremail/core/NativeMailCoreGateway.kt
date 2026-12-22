@@ -18,6 +18,7 @@ import uniffi.mail_ffi.Authentication as FfiAuthentication
 import uniffi.mail_ffi.BodyCacheStats as FfiBodyCacheStats
 import uniffi.mail_ffi.Category as FfiCategory
 import uniffi.mail_ffi.CoreEvent as FfiCoreEvent
+import uniffi.mail_ffi.DeliveryMode as FfiDeliveryMode
 import uniffi.mail_ffi.Destination as FfiDestination
 import uniffi.mail_ffi.Draft as FfiDraft
 import uniffi.mail_ffi.EmailSummary as FfiEmailSummary
@@ -34,10 +35,14 @@ import uniffi.mail_ffi.Security as FfiSecurity
 import uniffi.mail_ffi.ServerConfig as FfiServerConfig
 import uniffi.mail_ffi.ServerEndpoint as FfiServerEndpoint
 import uniffi.mail_ffi.SignInRequest as FfiSignInRequest
+import uniffi.mail_ffi.StreamRule as FfiStreamRule
+import uniffi.mail_ffi.StreamScopeKind as FfiStreamScopeKind
 import uniffi.mail_ffi.SyncErrorKind as FfiSyncErrorKind
 import uniffi.mail_ffi.SyncStatus as FfiSyncStatus
 import uniffi.mail_ffi.ThreadFilter as FfiThreadFilter
+import uniffi.mail_ffi.ThreadKey as FfiThreadKey
 import uniffi.mail_ffi.ThreadPage as FfiThreadPage
+import uniffi.mail_ffi.ThreadRelocation as FfiThreadRelocation
 import uniffi.mail_ffi.ThreadReminder as FfiThreadReminder
 import uniffi.mail_ffi.ThreadScope as FfiThreadScope
 import uniffi.mail_ffi.ThreadSummary as FfiThreadSummary
@@ -253,6 +258,21 @@ class NativeMailCoreGateway private constructor(
     override suspend fun setSenderCategory(sender: String, category: Category) =
         withIo { core.setSenderCategory(sender, category.toFfi()) }
 
+    override suspend fun listStreamRules(accountId: String?): List<StreamRule> =
+        withIo { core.listStreamRules(accountId).map { it.toDomain() } }
+
+    override suspend fun setStreamRule(
+        accountId: String?,
+        scopeKind: StreamScopeKind,
+        scopeValue: String,
+        deliveryMode: DeliveryMode,
+    ): StreamRule = withIo {
+        core.setStreamRule(accountId, scopeKind.toFfi(), scopeValue, deliveryMode.toFfi()).toDomain()
+    }
+
+    override suspend fun deleteStreamRule(ruleId: String): Boolean =
+        withIo { core.deleteStreamRule(ruleId) }
+
     override suspend fun setKeywords(
         emailIds: List<String>,
         add: List<Keyword>,
@@ -285,6 +305,18 @@ class NativeMailCoreGateway private constructor(
         core.setThreadKeywords(mailboxId, threadId, add.map { it.toFfi() }, remove.map { it.toFfi() })
     }
 
+    override suspend fun setThreadsKeywords(
+        threads: List<ThreadKey>,
+        add: List<Keyword>,
+        remove: List<Keyword>,
+    ): List<String> = withIo {
+        core.setThreadsKeywords(
+            threads.map { it.toFfi() },
+            add.map { it.toFfi() },
+            remove.map { it.toFfi() },
+        )
+    }
+
     override suspend fun moveThread(
         mailboxId: String,
         threadId: String,
@@ -292,6 +324,15 @@ class NativeMailCoreGateway private constructor(
         holdMs: Int,
     ): Relocation = withIo {
         core.moveThread(mailboxId, threadId, destination.toFfi(), holdMs.toUInt()).toDomain()
+    }
+
+    override suspend fun moveThreads(
+        threads: List<ThreadKey>,
+        destination: Destination,
+        holdMs: Int,
+    ): List<ThreadRelocation> = withIo {
+        core.moveThreads(threads.map { it.toFfi() }, destination.toFfi(), holdMs.toUInt())
+            .map { it.toDomain() }
     }
 
     override suspend fun moveEmails(
@@ -617,6 +658,54 @@ private fun Destination.toFfi(): FfiDestination = when (this) {
 }
 
 private fun FfiRelocation.toDomain(): Relocation = Relocation(
+    emailIds = emailIds,
+    targetMailboxId = targetMailboxId,
+)
+
+private fun StreamScopeKind.toFfi(): FfiStreamScopeKind = when (this) {
+    StreamScopeKind.STREAM -> FfiStreamScopeKind.STREAM
+    StreamScopeKind.SENDER -> FfiStreamScopeKind.SENDER
+    StreamScopeKind.DOMAIN -> FfiStreamScopeKind.DOMAIN
+    StreamScopeKind.CATEGORY -> FfiStreamScopeKind.CATEGORY
+}
+
+private fun FfiStreamScopeKind.toDomain(): StreamScopeKind = when (this) {
+    FfiStreamScopeKind.STREAM -> StreamScopeKind.STREAM
+    FfiStreamScopeKind.SENDER -> StreamScopeKind.SENDER
+    FfiStreamScopeKind.DOMAIN -> StreamScopeKind.DOMAIN
+    FfiStreamScopeKind.CATEGORY -> StreamScopeKind.CATEGORY
+}
+
+private fun DeliveryMode.toFfi(): FfiDeliveryMode = when (this) {
+    DeliveryMode.INSTANT -> FfiDeliveryMode.INSTANT
+    DeliveryMode.BURST_COALESCED -> FfiDeliveryMode.BURST_COALESCED
+    DeliveryMode.SCHEDULED_DIGEST -> FfiDeliveryMode.SCHEDULED_DIGEST
+    DeliveryMode.SILENT_IN_INBOX -> FfiDeliveryMode.SILENT_IN_INBOX
+}
+
+private fun FfiDeliveryMode.toDomain(): DeliveryMode = when (this) {
+    FfiDeliveryMode.INSTANT -> DeliveryMode.INSTANT
+    FfiDeliveryMode.BURST_COALESCED -> DeliveryMode.BURST_COALESCED
+    FfiDeliveryMode.SCHEDULED_DIGEST -> DeliveryMode.SCHEDULED_DIGEST
+    FfiDeliveryMode.SILENT_IN_INBOX -> DeliveryMode.SILENT_IN_INBOX
+}
+
+private fun FfiStreamRule.toDomain(): StreamRule = StreamRule(
+    id = id,
+    accountId = accountId,
+    scopeKind = scopeKind.toDomain(),
+    scopeValue = scopeValue,
+    deliveryMode = deliveryMode.toDomain(),
+    updatedAt = updatedAt,
+)
+
+private fun ThreadKey.toFfi(): FfiThreadKey = FfiThreadKey(
+    mailboxId = mailboxId,
+    threadId = threadId,
+)
+
+private fun FfiThreadRelocation.toDomain(): ThreadRelocation = ThreadRelocation(
+    mailboxId = mailboxId,
     emailIds = emailIds,
     targetMailboxId = targetMailboxId,
 )

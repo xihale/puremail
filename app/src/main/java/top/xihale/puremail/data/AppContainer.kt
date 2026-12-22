@@ -10,6 +10,7 @@ import top.xihale.puremail.core.BodyCacheStats
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.data.cache.CacheManager
 import top.xihale.puremail.core.CoreEvent
+import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailSummary
@@ -26,8 +27,12 @@ import top.xihale.puremail.core.SearchHit
 import top.xihale.puremail.core.ServerConfig
 import top.xihale.puremail.core.ServerEndpoint
 import top.xihale.puremail.core.SignInRequest
+import top.xihale.puremail.core.StreamRule
+import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.ThreadFilter
+import top.xihale.puremail.core.ThreadKey
 import top.xihale.puremail.core.ThreadPage
+import top.xihale.puremail.core.ThreadRelocation
 import top.xihale.puremail.core.ThreadReminder
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.core.UnsubscribeOutcome
@@ -370,6 +375,19 @@ internal class LazyMailCoreGateway(
         category: Category,
     ) = awaitGateway().setSenderCategory(sender, category)
 
+    override suspend fun listStreamRules(accountId: String?): List<StreamRule> =
+        awaitGateway().listStreamRules(accountId)
+
+    override suspend fun setStreamRule(
+        accountId: String?,
+        scopeKind: StreamScopeKind,
+        scopeValue: String,
+        deliveryMode: DeliveryMode,
+    ): StreamRule = awaitGateway().setStreamRule(accountId, scopeKind, scopeValue, deliveryMode)
+
+    override suspend fun deleteStreamRule(ruleId: String): Boolean =
+        awaitGateway().deleteStreamRule(ruleId)
+
     override suspend fun setKeywords(
         emailIds: List<String>,
         add: List<Keyword>,
@@ -400,12 +418,24 @@ internal class LazyMailCoreGateway(
         remove: List<Keyword>,
     ) = awaitGateway().setThreadKeywords(mailboxId, threadId, add, remove)
 
+    override suspend fun setThreadsKeywords(
+        threads: List<ThreadKey>,
+        add: List<Keyword>,
+        remove: List<Keyword>,
+    ): List<String> = awaitGateway().setThreadsKeywords(threads, add, remove)
+
     override suspend fun moveThread(
         mailboxId: String,
         threadId: String,
         destination: Destination,
         holdMs: Int,
     ): Relocation = awaitGateway().moveThread(mailboxId, threadId, destination, holdMs)
+
+    override suspend fun moveThreads(
+        threads: List<ThreadKey>,
+        destination: Destination,
+        holdMs: Int,
+    ): List<ThreadRelocation> = awaitGateway().moveThreads(threads, destination, holdMs)
 
     override suspend fun moveEmails(
         emailIds: List<String>,
