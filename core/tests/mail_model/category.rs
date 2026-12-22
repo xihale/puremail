@@ -436,3 +436,66 @@ fn codes_round_trip() {
         assert_eq!(Category::from_code(category.code()), category);
     }
 }
+
+#[test]
+fn derive_stream_identity_follows_vendor_agnostic_priority_order() {
+    // Priority 1: RFC List-Id overrides sender address
+    let list_stream = derive_stream_identity(
+        Some("Build Pipeline <ci-builds.lists.example.org>"),
+        Some("notifications@builds.example.org"),
+        Some("CI Bot"),
+        Some("Release check passed"),
+        SendingSignals::default(),
+    )
+    .expect("List-Id should derive a stream");
+    assert_eq!(list_stream.key, "list:ci-builds.lists.example.org");
+    assert_eq!(list_stream.label, "Build Pipeline");
+
+    // Priority 2: Sender + SendingSignals / automated local-part + optional subject prefix stem
+    let automated_stream = derive_stream_identity(
+        None,
+        Some("notifications+run123@ci.example.org"),
+        Some("Pipeline Runner"),
+        Some("[staging] Deployment succeeded"),
+        SendingSignals {
+            automated: true,
+            ..SendingSignals::default()
+        },
+    )
+    .expect("Automated sender should derive a stream");
+    assert_eq!(
+        automated_stream.key,
+        "stream:notifications@ci.example.org:staging"
+    );
+    assert_eq!(automated_stream.label, "Pipeline Runner · Staging");
+
+    // Human sender with no signals returns None
+    let human_stream = derive_stream_identity(
+        None,
+        Some("alice@studio.example.org"),
+        Some("Alice"),
+        Some("Lunch tomorrow?"),
+        SendingSignals::default(),
+    );
+    assert!(human_stream.is_none());
+}
+
+#[test]
+fn burst_bypass_detects_otp_verification_and_security_alerts() {
+    assert!(is_burst_bypass_subject_or_preview(
+        Some("Your verification code is 482910"),
+        None,
+    ));
+    assert!(is_burst_bypass_subject_or_preview(
+        Some("Security alert: new login detected"),
+        None,
+    ));
+    assert!(is_burst_bypass_subject_or_preview(
+        Some("One-time passcode"),
+        Some("Use code 991204 to sign in"),
+    ));
+    assert!(!is_burst_bypass_subject_or_preview(
+        Some("Release check passed on main"),
+        Some("All 42 workflow checks succeeded in 3m 18s"),
+    ));
+}

@@ -1,7 +1,10 @@
 mod category;
 mod proxy;
 
-pub use category::{CLASSIFIER_VERSION, Category, SendingSignals, classify};
+pub use category::{
+    CLASSIFIER_VERSION, Category, SendingSignals, StreamIdentity, classify, derive_stream_identity,
+    is_burst_bypass_subject_or_preview,
+};
 pub use proxy::{HttpProxy, http_proxy_for, http_proxy_url_for, set_http_proxy};
 
 use serde::{Deserialize, Serialize};
@@ -335,6 +338,55 @@ pub struct ThreadPage {
     pub next_cursor: Option<String>,
 }
 
+pub const DEFAULT_BURST_WINDOW_MS: i64 = 30 * 60 * 1000;
+pub const DEFAULT_BURST_MIN_THREADS: u32 = 3;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BurstBundleConfig {
+    pub window_ms: i64,
+    pub min_threads: u32,
+    pub unbundled_bundle_ids: Vec<String>,
+    pub instant_stream_keys: Vec<String>,
+}
+
+impl Default for BurstBundleConfig {
+    fn default() -> Self {
+        Self {
+            window_ms: DEFAULT_BURST_WINDOW_MS,
+            min_threads: DEFAULT_BURST_MIN_THREADS,
+            unbundled_bundle_ids: Vec::new(),
+            instant_stream_keys: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum InboxListItem {
+    SingleThread {
+        thread: ThreadSummary,
+    },
+    BurstBundle {
+        bundle_id: String,
+        stream_key: String,
+        stream_label: String,
+        account_id: String,
+        mailbox_id: i64,
+        window_start: i64,
+        window_end: i64,
+        unread_count: u32,
+        total_count: u32,
+        summary_rollup: String,
+        threads: Vec<ThreadSummary>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct InboxListPage {
+    pub items: Vec<InboxListItem>,
+    pub next_cursor: Option<String>,
+    pub raw_thread_count: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Attachment {
     pub index: u32,
@@ -426,6 +478,7 @@ pub struct ParsedHeaders {
     pub preview: Option<String>,
     pub signals: SendingSignals,
     pub original_sender: Option<String>,
+    pub list_id: Option<String>,
 }
 
 impl ParsedHeaders {

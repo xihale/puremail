@@ -576,7 +576,7 @@ private fun ThreadRowContent(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SwipeBackground(
+internal fun SwipeBackground(
     dismissState: SwipeToDismissBoxState,
     direction: SwipeToDismissBoxValue,
     startToEndAction: SwipeAction,

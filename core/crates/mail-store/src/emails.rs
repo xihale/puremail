@@ -1082,8 +1082,8 @@ fn insert_email(
         .prepare_cached(
             "INSERT INTO email (account_id, thread_id, message_id, references_header, subject, from_json, to_json,
                cc_json, reply_to_json, received_at, size, preview, has_attachment, attachment_verified, is_seen, is_flagged,
-               is_answered, is_draft, category, sender, signals, original_sender)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
+               is_answered, is_draft, category, sender, signals, original_sender, list_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, 1, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
              RETURNING id",
         )
         .storage()?
@@ -1110,6 +1110,7 @@ fn insert_email(
                 headers.from.first().map(|address| address.email.to_lowercase()),
                 headers.signals.bits(),
                 headers.original_sender,
+                headers.list_id,
             ],
             |row| row.get(0),
         )

@@ -162,6 +162,56 @@ data class ThreadPage(
     val nextCursor: String? = null,
 )
 
+data class BurstBundleConfig(
+    val windowMs: Double = DEFAULT_WINDOW_MS,
+    val minThreads: Int = DEFAULT_MIN_THREADS,
+    val unbundledBundleIds: List<String> = emptyList(),
+    val instantStreamKeys: List<String> = emptyList(),
+) {
+    companion object {
+        const val DEFAULT_WINDOW_MS: Double = 30.0 * 60.0 * 1000.0
+        const val DEFAULT_MIN_THREADS: Int = 3
+    }
+}
+
+sealed interface InboxListItem {
+    val itemKey: String
+    val memberThreads: List<ThreadSummary>
+
+    data class SingleThread(
+        val thread: ThreadSummary,
+    ) : InboxListItem {
+        override val itemKey: String get() = thread.key
+        override val memberThreads: List<ThreadSummary> get() = listOf(thread)
+    }
+
+    data class BurstBundle(
+        val bundleId: String,
+        val streamKey: String,
+        val streamLabel: String,
+        val accountId: String,
+        val mailboxId: String,
+        val windowStart: Double,
+        val windowEnd: Double,
+        val unreadCount: Int,
+        val totalCount: Int,
+        val summaryRollup: String,
+        val threads: List<ThreadSummary>,
+    ) : InboxListItem {
+        override val itemKey: String get() = bundleId
+        override val memberThreads: List<ThreadSummary> get() = threads
+    }
+}
+
+data class InboxListPage(
+    val items: List<InboxListItem>,
+    val nextCursor: String? = null,
+    val rawThreadCount: Int = items.sumOf { it.memberThreads.size },
+) {
+    val threads: List<ThreadSummary>
+        get() = items.flatMap { it.memberThreads }
+}
+
 data class Attachment(
     val index: Int,
     val filename: String,

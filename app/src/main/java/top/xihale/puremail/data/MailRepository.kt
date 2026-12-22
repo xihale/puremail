@@ -6,6 +6,7 @@ import top.xihale.puremail.core.AccountConfig
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.core.BodyCacheStats
+import top.xihale.puremail.core.BurstBundleConfig
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.data.cache.MemoryMailCache
 import top.xihale.puremail.data.cache.ThreadPageCacheKey
@@ -13,6 +14,7 @@ import top.xihale.puremail.core.CoreEvent
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailSummary
+import top.xihale.puremail.core.InboxListPage
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.Mailbox
@@ -442,6 +444,12 @@ class MailRepository(
         category: Category? = null,
     ): ThreadPage? = memoryCache.getThreadPage(ThreadPageCacheKey(scope, filter, category))
 
+    fun getCachedInboxListPage(
+        scope: ThreadScope,
+        filter: ThreadFilter = ThreadFilter(),
+        category: Category? = null,
+    ): InboxListPage? = memoryCache.getInboxListPage(ThreadPageCacheKey(scope, filter, category))
+
     suspend fun listThreads(
         scope: ThreadScope,
         filter: ThreadFilter = ThreadFilter(),
@@ -454,6 +462,33 @@ class MailRepository(
             memoryCache.putThreadPage(ThreadPageCacheKey(scope, filter, category), page)
         }
         page
+    }
+
+    suspend fun listInboxItems(
+        scope: ThreadScope,
+        filter: ThreadFilter = ThreadFilter(),
+        category: Category? = null,
+        cursor: String? = null,
+        limit: Int = 50,
+        config: BurstBundleConfig = defaultBurstBundleConfig(),
+    ): InboxListPage = withContext(ioDispatcher) {
+        val page = gateway.listInboxItems(scope, filter, category, cursor, limit, config)
+        if (cursor == null && limit >= 20) {
+            memoryCache.putInboxListPage(ThreadPageCacheKey(scope, filter, category), page)
+        }
+        page
+    }
+
+    fun defaultBurstBundleConfig(): BurstBundleConfig {
+        val current = settingsRepository.settings.value
+        val instantStreams = current.streamCadences
+            .filterValues { it == StreamDeliveryCadence.INSTANT }
+            .keys
+            .toList()
+        return BurstBundleConfig(
+            unbundledBundleIds = current.unbundledBundleIds.toList(),
+            instantStreamKeys = instantStreams,
+        )
     }
 
     suspend fun threadEmails(threadId: String, contextMailboxId: String? = null): List<EmailSummary> =

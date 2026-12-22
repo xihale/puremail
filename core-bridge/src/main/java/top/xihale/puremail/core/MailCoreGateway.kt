@@ -73,6 +73,22 @@ interface MailCoreGateway {
         limit: Int = 50,
     ): ThreadPage
 
+    suspend fun listInboxItems(
+        scope: ThreadScope,
+        filter: ThreadFilter = ThreadFilter(),
+        category: Category? = null,
+        cursor: String? = null,
+        limit: Int = 50,
+        config: BurstBundleConfig = BurstBundleConfig(),
+    ): InboxListPage {
+        val page = listThreads(scope, filter, category, cursor, limit)
+        return InboxListPage(
+            items = page.threads.map { InboxListItem.SingleThread(it) },
+            nextCursor = page.nextCursor,
+            rawThreadCount = page.threads.size,
+        )
+    }
+
     suspend fun threadEmails(
         threadId: String,
         contextMailboxId: String? = null,

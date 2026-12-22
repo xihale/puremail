@@ -91,4 +91,76 @@ class FakeMailCoreGatewayTest {
         assertEquals(1, sentThreads.threads.size)
         assertFalse(gateway.sentDrafts.isEmpty())
     }
+
+    @Test
+    fun listInboxItemsCoalescesBurstsRespectsBypassAndTracksRawThreadCount() = runTest {
+        val gateway = FakeMailCoreGateway(seedSampleData = false)
+        gateway.addAccount(
+            config = AccountConfig(
+                email = "dev@example.com",
+                displayName = "Dev",
+                username = "dev@example.com",
+                imap = ServerEndpoint("imap.example.com", 993, Security.TLS),
+                smtp = ServerEndpoint("smtp.example.com", 465, Security.TLS),
+            ),
+            secret = "s",
+            smtpSecret = "s",
+        )
+        val inbox = gateway.listMailboxes().first { it.role == MailboxRole.INBOX }
+        val baseTime = 1_700_000_000_000.0
+        for (i in 0 until 7) {
+            gateway.seedEmail(
+                mailboxId = inbox.id,
+                email = Email(
+                    id = "burst-$i",
+                    accountId = inbox.accountId,
+                    threadId = "t-burst-$i",
+                    subject = "[build] Pipeline #$i finished",
+                    from = listOf(Address("Build Bot", "noreply@ci.example.org")),
+                    receivedAt = baseTime + i * 60_000.0,
+                    preview = "Job #$i completed in 42s",
+                    category = Category.UPDATES,
+                ),
+            )
+        }
+        // Starred thread in the same stream must bypass bundling.
+        gateway.seedEmail(
+            mailboxId = inbox.id,
+            email = Email(
+                id = "burst-starred",
+                accountId = inbox.accountId,
+                threadId = "t-burst-starred",
+                subject = "[build] Pipeline #99 starred",
+                from = listOf(Address("Build Bot", "noreply@ci.example.org")),
+                receivedAt = baseTime + 7 * 60_000.0,
+                preview = "Important release build",
+                category = Category.UPDATES,
+                isFlagged = true,
+            ),
+        )
+
+        val page = gateway.listInboxItems(
+            scope = ThreadScope.Mailbox(inbox.id),
+            category = Category.UPDATES,
+            burstConfig = BurstBundleConfig(enabled = true),
+        )
+        assertEquals(8, page.rawThreadCount)
+        assertEquals(2, page.items.size)
+        assertTrue(page.items[0] is InboxListItem.SingleThread)
+        val bundle = page.items[1] as InboxListItem.BurstBundle
+        assertEquals(7, bundle.threadCount)
+        assertEquals(7, bundle.unreadCount)
+
+        val unbundled = gateway.listInboxItems(
+            scope = ThreadScope.Mailbox(inbox.id),
+            category = Category.UPDATES,
+            burstConfig = BurstBundleConfig(
+                enabled = true,
+                unbundledBundleIds = listOf(bundle.bundleId),
+            ),
+        )
+        assertEquals(8, unbundled.rawThreadCount)
+        assertEquals(8, unbundled.items.size)
+        assertTrue(unbundled.items.all { it is InboxListItem.SingleThread })
+    }
 }

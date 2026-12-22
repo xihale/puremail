@@ -103,6 +103,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import top.xihale.puremail.core.Attachment
+import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.ThreadAttachmentPreview
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.feature.thread.ThreadScreen
@@ -157,6 +158,11 @@ import top.xihale.puremail.ui.motion.PureMailMotion
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.launch
 
+private sealed interface DetailPaneTarget {
+    data class Thread(val threadId: String, val mailboxId: String) : DetailPaneTarget
+    data class Burst(val bundle: InboxListItem.BurstBundle) : DetailPaneTarget
+}
+
 /**
  * Primary Mailbox / Unified Inbox screen with ModalNavigationDrawer,
  * docked M3 pill search bar, expressive connected CategoryButtonGroup,
@@ -170,6 +176,7 @@ fun MailboxScreen(
     settingsRepository: SettingsRepository,
     initialScope: ThreadScope = ThreadScope.Unified,
     onOpenThread: (threadId: String, mailboxId: String) -> Unit,
+    onOpenBurstDigest: (InboxListItem.BurstBundle) -> Unit = {},
     onOpenSearch: (mailboxId: String?) -> Unit,
     onOpenCompose: (accountId: String?) -> Unit,
     onAddAccount: () -> Unit,
@@ -220,8 +227,7 @@ fun MailboxScreen(
     val selectionBackProgress = remember { Animatable(0f) }
     val selectionCancelSpec = PureMailMotion.noBounceSpatialSpec<Float>()
     val isTwoPane = isTwoPaneLayout() && onReply != null && onForward != null && onOpenAttachment != null
-    var selectedDetailThreadId by rememberSaveable { mutableStateOf<String?>(null) }
-    var selectedDetailMailboxId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedDetailTarget by remember { mutableStateOf<DetailPaneTarget?>(null) }
     var attachmentSheetThread by remember { mutableStateOf<ThreadSummary?>(null) }
 
     PredictiveBackHandler(enabled = uiState.isSelectionMode) { progress ->
@@ -599,82 +605,162 @@ fun MailboxScreen(
                                 modifier = Modifier.fillMaxSize(),
                             ) {
                                 items(
-                                    items = uiState.threads,
-                                    key = { it.key },
-                                    contentType = { "thread" },
-                                ) { thread ->
-                                    val isSelected = thread.key in uiState.selectedThreadKeys
-                                    val isActiveDetail = isTwoPane && !isSelectionMode &&
-                                        thread.threadId == selectedDetailThreadId &&
-                                        thread.mailboxId == selectedDetailMailboxId
-                                    val dotColor = if (showAccountDot) {
-                                        accountColorById[thread.accountId]
-                                    } else {
-                                        null
-                                    }
-                                    val onRowClick = remember(thread.key, thread.threadId, thread.mailboxId, isSelectionMode, isTwoPane) {
-                                        {
-                                            if (isSelectionMode) {
-                                                viewModel.toggleSelection(thread.key)
-                                            } else if (isTwoPane) {
-                                                selectedDetailThreadId = thread.threadId
-                                                selectedDetailMailboxId = thread.mailboxId
+                                    items = uiState.displayItems,
+                                    key = { it.listKey },
+                                    contentType = { item ->
+                                        when (item) {
+                                            is InboxListItem.SingleThread -> "thread"
+                                            is InboxListItem.BurstBundle -> "burst_bundle"
+                                        }
+                                    },
+                                ) { item ->
+                                    when (item) {
+                                        is InboxListItem.SingleThread -> {
+                                            val thread = item.thread
+                                            val isSelected = thread.key in uiState.selectedThreadKeys
+                                            val activeThread = selectedDetailTarget as? DetailPaneTarget.Thread
+                                            val isActiveDetail = isTwoPane && !isSelectionMode &&
+                                                activeThread != null &&
+                                                thread.threadId == activeThread.threadId &&
+                                                thread.mailboxId == activeThread.mailboxId
+                                            val dotColor = if (showAccountDot) {
+                                                accountColorById[thread.accountId]
                                             } else {
-                                                onOpenThread(thread.threadId, thread.mailboxId)
+                                                null
                                             }
-                                        }
-                                    }
-                                    val onRowLongClick = remember(thread.key) {
-                                        { viewModel.toggleSelection(thread.key) }
-                                    }
-                                    val onRowToggleFlag = remember(thread) {
-                                        { viewModel.toggleFlag(thread) }
-                                    }
-                                    val onRowSwipeAction = remember(thread, archiveUndoMsg, deleteUndoMsg) {
-                                        { action: top.xihale.puremail.data.SwipeAction ->
-                                            viewModel.performSwipeAction(
+                                            val onRowClick = remember(thread.key, thread.threadId, thread.mailboxId, isSelectionMode, isTwoPane) {
+                                                {
+                                                    if (isSelectionMode) {
+                                                        viewModel.toggleSelection(thread.key)
+                                                    } else if (isTwoPane) {
+                                                        selectedDetailTarget = DetailPaneTarget.Thread(
+                                                            threadId = thread.threadId,
+                                                            mailboxId = thread.mailboxId,
+                                                        )
+                                                    } else {
+                                                        onOpenThread(thread.threadId, thread.mailboxId)
+                                                    }
+                                                }
+                                            }
+                                            val onRowLongClick = remember(thread.key) {
+                                                { viewModel.toggleSelection(thread.key) }
+                                            }
+                                            val onRowToggleFlag = remember(thread) {
+                                                { viewModel.toggleFlag(thread) }
+                                            }
+                                            val onRowSwipeAction = remember(thread, archiveUndoMsg, deleteUndoMsg) {
+                                                { action: top.xihale.puremail.data.SwipeAction ->
+                                                    viewModel.performSwipeAction(
+                                                        thread = thread,
+                                                        action = action,
+                                                        archiveUndoMessage = archiveUndoMsg,
+                                                        deleteUndoMessage = deleteUndoMsg,
+                                                    )
+                                                }
+                                            }
+                                            val onRowShowAttachments = remember(thread, onOpenAttachment) {
+                                                if (onOpenAttachment != null && thread.attachments.size > 2) {
+                                                    { attachmentSheetThread = thread }
+                                                } else {
+                                                    null
+                                                }
+                                            }
+                                            ThreadRow(
                                                 thread = thread,
-                                                action = action,
-                                                archiveUndoMessage = archiveUndoMsg,
-                                                deleteUndoMessage = deleteUndoMsg,
+                                                isSelected = isSelected,
+                                                isActiveDetail = isActiveDetail,
+                                                isSelectionMode = isSelectionMode,
+                                                accountDotColor = dotColor,
+                                                showContactPicture = settings.contactPictures,
+                                                timeFormat = settings.timeFormat,
+                                                swipeLeftAction = settings.swipeLeft,
+                                                swipeRightAction = settings.swipeRight,
+                                                hapticsEnabled = settings.hapticsEnabled,
+                                                onClick = onRowClick,
+                                                onLongClick = onRowLongClick,
+                                                onToggleFlag = onRowToggleFlag,
+                                                onSwipeAction = onRowSwipeAction,
+                                                onOpenAttachment = onOpenAttachment,
+                                                onShowAttachments = onRowShowAttachments,
+                                                onCopyVerificationCode = onCopyVerificationCode,
+                                                modifier = if (reduceMotion) {
+                                                    Modifier
+                                                } else {
+                                                    Modifier.animateItem(
+                                                        fadeInSpec = null,
+                                                        placementSpec = rowPlacementSpec,
+                                                        fadeOutSpec = null,
+                                                    )
+                                                },
+                                            )
+                                        }
+
+                                        is InboxListItem.BurstBundle -> {
+                                            val isSelected = item.threads.isNotEmpty() &&
+                                                item.threads.all { it.key in uiState.selectedThreadKeys }
+                                            val activeBurst = selectedDetailTarget as? DetailPaneTarget.Burst
+                                            val isActiveDetail = isTwoPane && !isSelectionMode &&
+                                                activeBurst?.bundle?.bundleId == item.bundleId
+                                            val dotColor = if (showAccountDot) {
+                                                accountColorById[item.accountId]
+                                            } else {
+                                                null
+                                            }
+                                            val onBundleClick = remember(item, isSelectionMode, isTwoPane) {
+                                                {
+                                                    if (isSelectionMode) {
+                                                        viewModel.toggleBundleSelection(item)
+                                                    } else if (isTwoPane) {
+                                                        selectedDetailTarget = DetailPaneTarget.Burst(item)
+                                                    } else {
+                                                        onOpenBurstDigest(item)
+                                                    }
+                                                }
+                                            }
+                                            val onBundleLongClick = remember(item) {
+                                                { viewModel.toggleBundleSelection(item) }
+                                            }
+                                            val onBundleSwipe = remember(item, resources) {
+                                                { action: top.xihale.puremail.data.SwipeAction ->
+                                                    viewModel.performBundleSwipeAction(
+                                                        bundle = item,
+                                                        action = action,
+                                                        archiveUndoMessage = resources.getString(
+                                                            R.string.inbox_undo_archived_count,
+                                                            item.threadCount,
+                                                        ),
+                                                        deleteUndoMessage = resources.getString(
+                                                            R.string.inbox_undo_moved_to_trash_count,
+                                                            item.threadCount,
+                                                        ),
+                                                    )
+                                                }
+                                            }
+                                            BurstBundleRow(
+                                                bundle = item,
+                                                isSelected = isSelected,
+                                                isActiveDetail = isActiveDetail,
+                                                isSelectionMode = isSelectionMode,
+                                                accountDotColor = dotColor,
+                                                timeFormat = settings.timeFormat,
+                                                swipeLeftAction = settings.swipeLeft,
+                                                swipeRightAction = settings.swipeRight,
+                                                hapticsEnabled = settings.hapticsEnabled,
+                                                onClick = onBundleClick,
+                                                onLongClick = onBundleLongClick,
+                                                onSwipeAction = onBundleSwipe,
+                                                modifier = if (reduceMotion) {
+                                                    Modifier
+                                                } else {
+                                                    Modifier.animateItem(
+                                                        fadeInSpec = null,
+                                                        placementSpec = rowPlacementSpec,
+                                                        fadeOutSpec = null,
+                                                    )
+                                                },
                                             )
                                         }
                                     }
-                                    val onRowShowAttachments = remember(thread, onOpenAttachment) {
-                                        if (onOpenAttachment != null && thread.attachments.size > 2) {
-                                            { attachmentSheetThread = thread }
-                                        } else {
-                                            null
-                                        }
-                                    }
-                                    ThreadRow(
-                                        thread = thread,
-                                        isSelected = isSelected,
-                                        isActiveDetail = isActiveDetail,
-                                        isSelectionMode = isSelectionMode,
-                                        accountDotColor = dotColor,
-                                        showContactPicture = settings.contactPictures,
-                                        timeFormat = settings.timeFormat,
-                                        swipeLeftAction = settings.swipeLeft,
-                                        swipeRightAction = settings.swipeRight,
-                                        hapticsEnabled = settings.hapticsEnabled,
-                                        onClick = onRowClick,
-                                        onLongClick = onRowLongClick,
-                                        onToggleFlag = onRowToggleFlag,
-                                        onSwipeAction = onRowSwipeAction,
-                                        onOpenAttachment = onOpenAttachment,
-                                        onShowAttachments = onRowShowAttachments,
-                                        onCopyVerificationCode = onCopyVerificationCode,
-                                        modifier = if (reduceMotion) {
-                                            Modifier
-                                        } else {
-                                            Modifier.animateItem(
-                                                fadeInSpec = null,
-                                                placementSpec = rowPlacementSpec,
-                                                fadeOutSpec = null,
-                                            )
-                                        },
-                                    )
                                 }
 
                                 if (uiState.isLoadingMore || uiState.isLoadingOlderFromServer) {
@@ -893,45 +979,62 @@ fun MailboxScreen(
                     .weight(0.58f)
                     .fillMaxHeight(),
             ) {
-                val activeThreadId = selectedDetailThreadId
-                val activeMailboxId = selectedDetailMailboxId
-                if (activeThreadId != null && activeMailboxId != null) {
-                    key(activeThreadId, activeMailboxId) {
-                        ThreadScreen(
-                            mailRepository = mailRepository,
-                            settingsRepository = settingsRepository,
-                            threadId = activeThreadId,
-                            mailboxId = activeMailboxId,
-                            showBackButton = false,
-                            onBack = {
-                                selectedDetailThreadId = null
-                                selectedDetailMailboxId = null
-                            },
-                            onReply = { emailId, replyAll ->
-                                onReply!!(activeThreadId, activeMailboxId, emailId, replyAll)
-                            },
-                            onForward = { emailId ->
-                                onForward!!(activeThreadId, activeMailboxId, emailId)
-                            },
-                            onOpenAttachment = { emailId, attachment ->
-                                onOpenAttachment!!(emailId, attachment)
-                            },
-                        )
+                when (val detail = selectedDetailTarget) {
+                    is DetailPaneTarget.Thread -> {
+                        key(detail.threadId, detail.mailboxId) {
+                            ThreadScreen(
+                                mailRepository = mailRepository,
+                                settingsRepository = settingsRepository,
+                                threadId = detail.threadId,
+                                mailboxId = detail.mailboxId,
+                                showBackButton = false,
+                                onBack = { selectedDetailTarget = null },
+                                onReply = { emailId, replyAll ->
+                                    onReply!!(detail.threadId, detail.mailboxId, emailId, replyAll)
+                                },
+                                onForward = { emailId ->
+                                    onForward!!(detail.threadId, detail.mailboxId, emailId)
+                                },
+                                onOpenAttachment = { emailId, attachment ->
+                                    onOpenAttachment!!(emailId, attachment)
+                                },
+                            )
+                        }
                     }
-                } else {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(OpenMailboxSpacing.xl),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md, Alignment.CenterVertically),
-                    ) {
-                        PureMailLogo(size = 44.dp)
-                        Text(
-                            text = stringResource(R.string.inbox_select_conversation),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+
+                    is DetailPaneTarget.Burst -> {
+                        key(detail.bundle.bundleId) {
+                            BurstDigestScreen(
+                                bundle = detail.bundle,
+                                mailRepository = mailRepository,
+                                settingsRepository = settingsRepository,
+                                showBackButton = false,
+                                onOpenThread = { threadId, mailboxId ->
+                                    selectedDetailTarget = DetailPaneTarget.Thread(
+                                        threadId = threadId,
+                                        mailboxId = mailboxId,
+                                    )
+                                },
+                                onBack = { selectedDetailTarget = null },
+                            )
+                        }
+                    }
+
+                    null -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(OpenMailboxSpacing.xl),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md, Alignment.CenterVertically),
+                        ) {
+                            PureMailLogo(size = 44.dp)
+                            Text(
+                                text = stringResource(R.string.inbox_select_conversation),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
                 }
             }

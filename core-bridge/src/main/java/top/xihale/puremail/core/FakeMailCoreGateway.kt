@@ -26,6 +26,26 @@ class FakeMailCoreGateway(
     private val reminders = mutableMapOf<String, Double>()
     private val remindedEmailIds = mutableSetOf<String>()
     private val pendingNewMail = mutableMapOf<String, MutableList<NewMessage>>()
+    private val emailListIds = mutableMapOf<String, String>()
+
+    fun seedEmail(
+        email: EmailSummary,
+        mailboxId: String,
+        category: Category = Category.PRIMARY,
+        listId: String? = null,
+        body: RenderedBody? = null,
+    ) {
+        emails[email.id] = email
+        emailMailbox[email.id] = mailboxId
+        email.from.firstOrNull()?.email?.lowercase()?.let { senderCategories[it] = category }
+        if (listId != null) {
+            emailListIds[email.id] = listId
+        }
+        if (body != null) {
+            bodies[email.id] = body
+        }
+        recomputeMailboxCounts()
+    }
 
     val unlockedAccounts = mutableMapOf<String, String>()
     val unlockedSmtp = mutableMapOf<String, String>()
@@ -414,6 +434,160 @@ class FakeMailCoreGateway(
         val pageSlice = allThreads.drop(offset).take(limit)
         val nextCursor = if (offset + pageSlice.size < allThreads.size) (offset + pageSlice.size).toString() else null
         return ThreadPage(threads = pageSlice, nextCursor = nextCursor)
+    }
+
+    override suspend fun listInboxItems(
+        scope: ThreadScope,
+        filter: ThreadFilter,
+        category: Category?,
+        cursor: String?,
+        limit: Int,
+        config: BurstBundleConfig,
+    ): InboxListPage {
+        val page = listThreads(scope, filter, category, cursor, limit)
+        val rawThreads = page.threads
+        val windowMs = config.windowMs.coerceAtLeast(60_000.0)
+        val minThreads = config.minThreads.coerceAtLeast(2)
+        val unbundled = config.unbundledBundleIds.toSet()
+        val instantStreams = config.instantStreamKeys.toSet()
+
+        data class Cluster(
+            val streamKey: String,
+            val streamLabel: String,
+            val accountId: String,
+            val mailboxId: String,
+            val windowEnd: Double,
+            var windowStart: Double,
+            val indices: MutableList<Int>,
+        )
+
+        val activeClusters = HashMap<Triple<String, String, String>, Int>()
+        val clusters = mutableListOf<Cluster>()
+
+        rawThreads.forEachIndexed { index, thread ->
+            val threadEmails = emails.values.filter { it.threadId == thread.threadId }
+            val hasAnswered = thread.latest.isAnswered || threadEmails.any { it.isAnswered }
+            val hasCalendar = threadEmails.any { bodies[it.id]?.calendar != null } ||
+                thread.attachments.any { att ->
+                    att.mimeType.equals("text/calendar", ignoreCase = true) ||
+                        att.mimeType.equals("application/ics", ignoreCase = true) ||
+                        att.filename.endsWith(".ics", ignoreCase = true)
+                }
+            val subjLower = (thread.latest.subject.orEmpty() + " " + thread.latest.preview.orEmpty()).lowercase()
+            val isOtpOrAlert = subjLower.contains("verification code") ||
+                subjLower.contains("security alert") ||
+                subjLower.contains("one-time") ||
+                subjLower.contains("otp") ||
+                subjLower.contains("2fa")
+
+            if (thread.category == Category.PRIMARY ||
+                thread.isFlagged ||
+                thread.remindAt != null ||
+                thread.reminded ||
+                hasAnswered ||
+                hasCalendar ||
+                isOtpOrAlert
+            ) {
+                return@forEachIndexed
+            }
+
+            val listHeader = emailListIds[thread.latest.id]
+            val primaryFrom = thread.latest.from.firstOrNull()
+            val senderEmail = (thread.latest.originalSender ?: primaryFrom?.email)?.lowercase().orEmpty()
+            val (streamKey, streamLabel) = when {
+                !listHeader.isNullOrBlank() -> {
+                    val start = listHeader.indexOf('<')
+                    val id = if (start >= 0) {
+                        listHeader.substring(start + 1).substringBefore('>').trim().lowercase()
+                    } else {
+                        listHeader.trim().lowercase()
+                    }
+                    val display = if (start > 0) listHeader.substring(0, start).trim().trim('"') else ""
+                    val label = display.ifBlank { primaryFrom?.name?.takeIf { it.isNotBlank() } ?: id }
+                    "list:$id" to label
+                }
+                senderEmail.contains('@') -> {
+                    val local = senderEmail.substringBefore('@').substringBefore('+')
+                    val domain = senderEmail.substringAfter('@')
+                    val label = primaryFrom?.name?.takeIf { it.isNotBlank() } ?: domain.substringBefore('.')
+                    "stream:$local@$domain" to label
+                }
+                else -> return@forEachIndexed
+            }
+
+            if (streamKey in instantStreams) return@forEachIndexed
+
+            val groupKey = Triple(thread.accountId, thread.mailboxId, streamKey)
+            val ts = thread.lastReceivedAt
+            val existingIdx = activeClusters[groupKey]
+            if (existingIdx != null) {
+                val cluster = clusters[existingIdx]
+                if (cluster.windowEnd - ts <= windowMs) {
+                    if (ts < cluster.windowStart) cluster.windowStart = ts
+                    cluster.indices.add(index)
+                    return@forEachIndexed
+                }
+            }
+            val newIdx = clusters.size
+            clusters.add(
+                Cluster(
+                    streamKey = streamKey,
+                    streamLabel = streamLabel,
+                    accountId = thread.accountId,
+                    mailboxId = thread.mailboxId,
+                    windowEnd = ts,
+                    windowStart = ts,
+                    indices = mutableListOf(index),
+                ),
+            )
+            activeClusters[groupKey] = newIdx
+        }
+
+        val bundleByAnchor = HashMap<Int, InboxListItem.BurstBundle>()
+        val absorbed = HashSet<Int>()
+        for (cluster in clusters) {
+            if (cluster.indices.size < minThreads) continue
+            val bundleId = "burst:${cluster.accountId}:${cluster.mailboxId}:${cluster.streamKey}:${cluster.windowStart.toLong()}"
+            if (bundleId in unbundled) continue
+            val anchor = cluster.indices.first()
+            cluster.indices.drop(1).forEach { absorbed.add(it) }
+            val memberThreads = cluster.indices.map { rawThreads[it] }
+            val rollup = memberThreads
+                .mapNotNull { it.latest.subject?.trim()?.takeIf(String::isNotEmpty) }
+                .distinctBy { it.lowercase() }
+                .take(3)
+                .joinToString(" · ")
+            bundleByAnchor[anchor] = InboxListItem.BurstBundle(
+                bundleId = bundleId,
+                streamKey = cluster.streamKey,
+                streamLabel = cluster.streamLabel,
+                accountId = cluster.accountId,
+                mailboxId = cluster.mailboxId,
+                windowStart = cluster.windowStart,
+                windowEnd = cluster.windowEnd,
+                unreadCount = memberThreads.count { it.unreadCount > 0 },
+                totalCount = memberThreads.size,
+                summaryRollup = rollup,
+                threads = memberThreads,
+            )
+        }
+
+        val items = buildList {
+            rawThreads.forEachIndexed { index, thread ->
+                if (index in absorbed) return@forEachIndexed
+                val bundle = bundleByAnchor[index]
+                if (bundle != null) {
+                    add(bundle)
+                } else {
+                    add(InboxListItem.SingleThread(thread))
+                }
+            }
+        }
+        return InboxListPage(
+            items = items,
+            nextCursor = page.nextCursor,
+            rawThreadCount = rawThreads.size,
+        )
     }
 
     override suspend fun threadEmails(threadId: String, contextMailboxId: String?): List<EmailSummary> =

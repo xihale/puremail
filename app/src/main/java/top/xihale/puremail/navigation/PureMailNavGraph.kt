@@ -16,6 +16,7 @@ import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.serialization.Serializable
 import top.xihale.puremail.theme.LocalReduceMotion
+import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SecretStore
@@ -27,6 +28,7 @@ import top.xihale.puremail.feature.attachment.AttachmentPreviewScreen
 import top.xihale.puremail.feature.compose.ComposeInitialParams
 import top.xihale.puremail.feature.compose.ComposeMode
 import top.xihale.puremail.feature.compose.ComposeScreen
+import top.xihale.puremail.feature.inbox.BurstDigestScreen
 import top.xihale.puremail.feature.inbox.MailboxScreen
 import top.xihale.puremail.feature.onboarding.OnboardingScreen
 import top.xihale.puremail.feature.onboarding.PermissionSetupScreen
@@ -86,6 +88,17 @@ sealed interface Route {
     data class Thread(
         val threadId: String,
         val mailboxId: String,
+    ) : Route
+
+    @Serializable
+    data class BurstDigest(
+        val bundleId: String,
+        val streamKey: String,
+        val streamLabel: String,
+        val accountId: String,
+        val mailboxId: String,
+        val windowStart: Double,
+        val windowEnd: Double,
     ) : Route
 
     @Serializable
@@ -388,6 +401,20 @@ fun PureMailRouteContent(
                     onOpenThread = { threadId, mailboxId ->
                         onNavigate(Route.Thread(threadId = threadId, mailboxId = mailboxId))
                     },
+                    onOpenBurstDigest = { bundle ->
+                        RouteLaunchState.pendingBurstBundle = bundle
+                        onNavigate(
+                            Route.BurstDigest(
+                                bundleId = bundle.bundleId,
+                                streamKey = bundle.streamKey,
+                                streamLabel = bundle.streamLabel,
+                                accountId = bundle.accountId,
+                                mailboxId = bundle.mailboxId,
+                                windowStart = bundle.windowStart,
+                                windowEnd = bundle.windowEnd,
+                            ),
+                        )
+                    },
                     onOpenSearch = { mailboxId ->
                         onNavigate(Route.Search(mailboxId = mailboxId))
                     },
@@ -492,6 +519,34 @@ fun PureMailRouteContent(
                             ),
                         )
                     },
+                )
+            }
+
+            is Route.BurstDigest -> {
+                val bundle = remember(route.bundleId) {
+                    RouteLaunchState.pendingBurstBundle?.takeIf { it.bundleId == route.bundleId }
+                        ?: InboxListItem.BurstBundle(
+                            bundleId = route.bundleId,
+                            streamKey = route.streamKey,
+                            streamLabel = route.streamLabel,
+                            accountId = route.accountId,
+                            mailboxId = route.mailboxId,
+                            windowStart = route.windowStart,
+                            windowEnd = route.windowEnd,
+                            threadCount = 0,
+                            unreadCount = 0,
+                            summaryRollup = "",
+                            threads = emptyList(),
+                        )
+                }
+                BurstDigestScreen(
+                    bundle = bundle,
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    onOpenThread = { threadId, mailboxId ->
+                        onNavigate(Route.Thread(threadId = threadId, mailboxId = mailboxId))
+                    },
+                    onBack = onNavigateBack,
                 )
             }
 
