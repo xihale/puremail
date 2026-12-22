@@ -1525,17 +1525,51 @@ impl Store {
     /// Updates `last_accessed_at` for a cached body at most once per hour to keep
     /// LRU ordering fresh without causing write amplification on repeated reads.
     pub fn touch_body_access(&self, email_id: i64, now_ms: i64) -> Result<()> {
+        self.touch_body_access_batch(&[(email_id, now_ms)])
+    }
+
+    /// Batch-updates `last_accessed_at` for cached bodies in a single transaction,
+    /// preserving the 1-hour cooldown per email to avoid write amplification.
+    pub fn touch_body_access_batch(&self, touches: &[(i64, i64)]) -> Result<()> {
+        if touches.is_empty() {
+            return Ok(());
+        }
         const TOUCH_COOLDOWN_MS: i64 = 60 * 60 * 1000;
-        let stale_before = now_ms.saturating_sub(TOUCH_COOLDOWN_MS);
         self.write(|transaction| {
-            transaction
+            let mut statement = transaction
                 .prepare_cached(
                     "UPDATE email_body
                      SET last_accessed_at = ?2
                      WHERE email_id = ?1 AND last_accessed_at < ?3",
                 )
+                .storage()?;
+            for &(email_id, now_ms) in touches {
+                let stale_before = now_ms.saturating_sub(TOUCH_COOLDOWN_MS);
+                statement
+                    .execute(params![email_id, now_ms, stale_before])
+                    .storage()?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn body_last_accessed_at(&self, email_id: i64) -> Result<Option<i64>> {
+        let connection = self.read();
+        connection
+            .prepare_cached("SELECT last_accessed_at FROM email_body WHERE email_id = ?1")
+            .storage()?
+            .query_row([email_id], |row| row.get(0))
+            .optional()
+            .storage()
+    }
+
+    #[doc(hidden)]
+    pub fn set_body_last_accessed_at(&self, email_id: i64, accessed_at: i64) -> Result<()> {
+        self.write(|transaction| {
+            transaction
+                .prepare_cached("UPDATE email_body SET last_accessed_at = ?2 WHERE email_id = ?1")
                 .storage()?
-                .execute(params![email_id, now_ms, stale_before])
+                .execute(params![email_id, accessed_at])
                 .storage()?;
             Ok(())
         })
