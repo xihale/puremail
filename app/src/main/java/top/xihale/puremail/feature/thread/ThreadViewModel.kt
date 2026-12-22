@@ -8,16 +8,20 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.RenderedBody
+import top.xihale.puremail.core.StreamRule
+import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.ThreadReminder
 import top.xihale.puremail.core.UnsubscribeOutcome
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.push.NotificationPolicy
 import top.xihale.puremail.util.ExtractedVerificationCode
 import top.xihale.puremail.util.VerificationCodeExtractor
 import top.xihale.puremail.util.runSuspendCatching
@@ -54,6 +58,7 @@ enum class ThreadSheet {
     REMIND,
     MOVE,
     CATEGORY,
+    DELIVERY_CADENCE,
 }
 
 @Immutable
@@ -104,6 +109,7 @@ class ThreadViewModel(
 
     val mailboxes: StateFlow<List<Mailbox>> = mailRepository.mailboxes
     val settings: StateFlow<UserSettings> = settingsRepository.settings
+    val streamRules: StateFlow<List<StreamRule>> = mailRepository.streamRules
 
     private var loadJob: Job? = null
 
@@ -396,7 +402,70 @@ class ThreadViewModel(
     fun openMoveSheet() = _uiState.update { it.copy(activeSheet = ThreadSheet.MOVE) }
     fun openCategorySheet() = _uiState.update { it.copy(activeSheet = ThreadSheet.CATEGORY) }
     fun openRemindSheet() = _uiState.update { it.copy(activeSheet = ThreadSheet.REMIND) }
+    fun openDeliveryCadenceSheet() {
+        _uiState.update { it.copy(activeSheet = ThreadSheet.DELIVERY_CADENCE) }
+        viewModelScope.launch {
+            runSuspendCatching { mailRepository.refreshStreamRules() }
+        }
+    }
     fun dismissSheet() = _uiState.update { it.copy(activeSheet = null) }
+
+    fun scopeValueFor(scopeKind: StreamScopeKind): String? {
+        val email = _uiState.value.latestEmail ?: return null
+        return when (scopeKind) {
+            StreamScopeKind.STREAM -> NotificationPolicy.streamKeyFor(email)
+            StreamScopeKind.SENDER -> NotificationPolicy.senderEmailFor(email)
+            StreamScopeKind.DOMAIN -> NotificationPolicy.senderDomainFor(NotificationPolicy.senderEmailFor(email))
+            StreamScopeKind.CATEGORY -> NotificationPolicy.categoryScopeValue(Category.PRIMARY)
+        }
+    }
+
+    fun saveDeliveryCadence(scopeKind: StreamScopeKind, deliveryMode: DeliveryMode) {
+        _uiState.update { it.copy(activeSheet = null) }
+        val email = _uiState.value.latestEmail ?: return
+        val scopeValue = scopeValueFor(scopeKind)?.takeIf { it.isNotBlank() } ?: return
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.setStreamRule(
+                    accountId = email.accountId,
+                    scopeKind = scopeKind,
+                    scopeValue = scopeValue,
+                    deliveryMode = deliveryMode,
+                )
+            }.onSuccess {
+                _events.tryEmit(ThreadEvent.ShowMessageRes(R.string.thread_cadence_saved))
+            }.onFailure { err ->
+                emitError(err, R.string.thread_error_update_cadence)
+            }
+        }
+    }
+
+    fun resetDeliveryCadence(scopeKind: StreamScopeKind) {
+        _uiState.update { it.copy(activeSheet = null) }
+        val email = _uiState.value.latestEmail ?: return
+        val scopeValue = scopeValueFor(scopeKind)?.takeIf { it.isNotBlank() } ?: return
+        val rules = mailRepository.streamRules.value
+        val matchingRule = rules.firstOrNull {
+            it.accountId == email.accountId &&
+                it.scopeKind == scopeKind &&
+                it.scopeValue.equals(scopeValue, ignoreCase = true)
+        } ?: rules.firstOrNull {
+            it.accountId == null &&
+                it.scopeKind == scopeKind &&
+                it.scopeValue.equals(scopeValue, ignoreCase = true)
+        }
+        viewModelScope.launch {
+            runSuspendCatching {
+                if (matchingRule != null) {
+                    mailRepository.deleteStreamRule(matchingRule.id)
+                }
+            }.onSuccess {
+                _events.tryEmit(ThreadEvent.ShowMessageRes(R.string.thread_cadence_reset))
+            }.onFailure { err ->
+                emitError(err, R.string.thread_error_update_cadence)
+            }
+        }
+    }
 
     fun moveThread(destination: Destination) {
         _uiState.update { it.copy(activeSheet = null) }

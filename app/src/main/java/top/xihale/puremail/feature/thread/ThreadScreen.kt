@@ -13,6 +13,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
@@ -30,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
@@ -39,6 +41,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
@@ -60,11 +63,13 @@ import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import top.xihale.puremail.ui.icons.MarkEmailUnread
 import androidx.compose.material.icons.outlined.MoreVert
 import top.xihale.puremail.ui.icons.StarOutline
+import top.xihale.puremail.ui.icons.Tune
 import top.xihale.puremail.ui.icons.Unsubscribe
 import top.xihale.puremail.ui.icons.Web
 import androidx.compose.material.icons.rounded.Check
 import top.xihale.puremail.ui.icons.ContentCopy
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -80,6 +85,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -124,9 +130,12 @@ import top.xihale.puremail.R
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Attachment
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.feature.inbox.cleanPreviewSnippet
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.RenderedBody
+import top.xihale.puremail.core.StreamRule
+import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.TimeFormatPreference
@@ -186,6 +195,7 @@ fun ThreadScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val mailboxes by viewModel.mailboxes.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val streamRules by viewModel.streamRules.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -311,6 +321,14 @@ fun ThreadScreen(
                                 },
                             )
                             DropdownMenuItem(
+                                text = { Text(stringResource(R.string.thread_menu_delivery_cadence)) },
+                                leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
+                                onClick = {
+                                    overflowExpanded = false
+                                    viewModel.openDeliveryCadenceSheet()
+                                },
+                            )
+                            DropdownMenuItem(
                                 text = { Text(stringResource(R.string.thread_menu_remind_me)) },
                                 leadingIcon = { Icon(Icons.Outlined.Alarm, contentDescription = null) },
                                 onClick = {
@@ -428,6 +446,7 @@ fun ThreadScreen(
                                     isParentScrollingProvider = { listState.isScrollInProgress },
                                     onToggleExpand = { viewModel.toggleExpand(email.id) },
                                     onOpenCategory = viewModel::openCategorySheet,
+                                    onOpenDeliveryCadence = viewModel::openDeliveryCadenceSheet,
                                     onAllowRemoteImages = { viewModel.allowRemoteImages(email.id) },
                                     onUnsubscribe = { viewModel.unsubscribe(email.id) },
                                     onAnswerInvite = { answer -> viewModel.answerCalendarInvite(email.id, answer) },
@@ -498,6 +517,16 @@ fun ThreadScreen(
         ThreadSheet.CATEGORY -> {
             CategoryPickerSheet(
                 onSelect = viewModel::setSenderCategory,
+                onDismiss = viewModel::dismissSheet,
+            )
+        }
+        ThreadSheet.DELIVERY_CADENCE -> {
+            DeliveryCadenceSheet(
+                accountId = uiState.latestEmail?.accountId,
+                streamRules = streamRules,
+                scopeValueProvider = viewModel::scopeValueFor,
+                onSave = viewModel::saveDeliveryCadence,
+                onReset = viewModel::resetDeliveryCadence,
                 onDismiss = viewModel::dismissSheet,
             )
         }
@@ -617,6 +646,7 @@ private fun MessageCard(
     isParentScrollingProvider: () -> Boolean,
     onToggleExpand: () -> Unit,
     onOpenCategory: () -> Unit,
+    onOpenDeliveryCadence: () -> Unit,
     onAllowRemoteImages: () -> Unit,
     onUnsubscribe: () -> Unit,
     onAnswerInvite: (String) -> Unit,
@@ -951,6 +981,29 @@ private fun MessageCard(
                             )
                             Text(
                                 text = stringResource(R.string.thread_categorize_sender),
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(onClick = onOpenDeliveryCadence)
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = stringResource(R.string.thread_menu_delivery_cadence),
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontWeight = FontWeight.Medium,
                                 ),
@@ -1638,6 +1691,250 @@ private fun CategoryPickerSheet(
                         colors = ListItemDefaults.colors(
                             containerColor = Color.Transparent,
                         ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DeliveryCadenceSheet(
+    accountId: String?,
+    streamRules: List<StreamRule>,
+    scopeValueProvider: (StreamScopeKind) -> String?,
+    onSave: (StreamScopeKind, DeliveryMode) -> Unit,
+    onReset: (StreamScopeKind) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var isDismissing by remember { mutableStateOf(false) }
+    val hideSheet: (() -> Unit) -> Unit = { onHidden ->
+        if (!isDismissing) {
+            isDismissing = true
+            scope.launch { sheetState.hide() }.invokeOnCompletion {
+                if (!sheetState.isVisible) {
+                    onHidden()
+                } else {
+                    isDismissing = false
+                }
+            }
+        }
+    }
+
+    val scopeSegments = remember {
+        listOf(
+            StreamScopeKind.STREAM to R.string.cadence_scope_stream,
+            StreamScopeKind.SENDER to R.string.cadence_scope_sender,
+            StreamScopeKind.CATEGORY to R.string.cadence_scope_category,
+        )
+    }
+
+    var selectedScope by remember { mutableStateOf(StreamScopeKind.STREAM) }
+    val currentScopeValue = remember(selectedScope) { scopeValueProvider(selectedScope) }
+
+    val matchingRule = remember(streamRules, accountId, selectedScope, currentScopeValue) {
+        if (currentScopeValue.isNullOrBlank()) {
+            null
+        } else {
+            streamRules.firstOrNull {
+                it.accountId == accountId &&
+                    it.scopeKind == selectedScope &&
+                    it.scopeValue.equals(currentScopeValue, ignoreCase = true)
+            } ?: streamRules.firstOrNull {
+                it.accountId == null &&
+                    it.scopeKind == selectedScope &&
+                    it.scopeValue.equals(currentScopeValue, ignoreCase = true)
+            }
+        }
+    }
+
+    var selectedMode by remember(selectedScope, matchingRule) {
+        mutableStateOf(matchingRule?.deliveryMode ?: DeliveryMode.BURST_COALESCED)
+    }
+
+    val modeOptions = remember {
+        listOf(
+            Triple(DeliveryMode.INSTANT, R.string.cadence_mode_instant_title, R.string.cadence_mode_instant_desc),
+            Triple(DeliveryMode.BURST_COALESCED, R.string.cadence_mode_burst_title, R.string.cadence_mode_burst_desc),
+            Triple(DeliveryMode.SCHEDULED_DIGEST, R.string.cadence_mode_digest_title, R.string.cadence_mode_digest_desc),
+            Triple(DeliveryMode.SILENT_IN_INBOX, R.string.cadence_mode_silent_title, R.string.cadence_mode_silent_desc),
+        )
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = { if (!isDismissing) hideSheet(onDismiss) },
+        sheetState = sheetState,
+        shape = StationerySheetShape,
+        containerColor = thingsSheetContainerColor(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = OpenMailboxSpacing.xl)
+                .padding(bottom = OpenMailboxSpacing.xl),
+            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.cadence_sheet_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (!currentScopeValue.isNullOrBlank()) {
+                    Text(
+                        text = currentScopeValue,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            // 3-segment scope selector in tonal tray
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    scopeSegments.forEach { (kind, labelRes) ->
+                        val isSelected = selectedScope == kind
+                        Surface(
+                            onClick = { selectedScope = kind },
+                            shape = RoundedCornerShape(8.dp),
+                            color = if (isSelected) thingsSheetItemContainerColor() else Color.Transparent,
+                            shadowElevation = if (isSelected) thingsPaperShadowElevation() else 0.dp,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 8.dp, horizontal = 6.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = stringResource(labelRes),
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    ),
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4 elevated paper option cards
+            Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm)) {
+                modeOptions.forEach { (mode, titleRes, descRes) ->
+                    val isSelected = selectedMode == mode
+                    Surface(
+                        onClick = { selectedMode = mode },
+                        shape = StationeryInputShape,
+                        color = thingsSheetItemContainerColor(),
+                        border = if (isSelected) {
+                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                        } else {
+                            thingsPaperBorder()
+                        },
+                        shadowElevation = thingsPaperShadowElevation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = stringResource(titleRes),
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    if (mode == DeliveryMode.BURST_COALESCED) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.cadence_mode_default_badge),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = stringResource(descRes),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            RadioButton(
+                                selected = isSelected,
+                                onClick = { selectedMode = mode },
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Actions
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Button(
+                    onClick = { hideSheet { onSave(selectedScope, selectedMode) } },
+                    enabled = !currentScopeValue.isNullOrBlank(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.cadence_action_save),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    )
+                }
+                TextButton(
+                    onClick = { hideSheet { onReset(selectedScope) } },
+                    enabled = matchingRule != null,
+                    shape = CircleShape,
+                ) {
+                    Text(
+                        text = stringResource(R.string.cadence_action_reset),
+                        style = MaterialTheme.typography.labelLarge,
                     )
                 }
             }

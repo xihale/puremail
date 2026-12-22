@@ -1017,6 +1017,9 @@ fn fetched_message(summary: proto_imap::FetchedSummary) -> FetchedMessage {
     if let Some(has_attachment) = summary.has_attachment {
         headers.has_attachment = has_attachment;
     }
+    if let Some(has_calendar) = summary.has_calendar {
+        headers.has_calendar = has_calendar;
+    }
     if let Some(preview) = &summary.preview {
         headers.preview = mail_mime::server_preview(preview);
     }

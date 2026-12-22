@@ -24,6 +24,7 @@ import top.xihale.puremail.ui.icons.BrightnessAuto
 import top.xihale.puremail.ui.icons.CloudSync
 import top.xihale.puremail.ui.icons.Contrast
 import top.xihale.puremail.ui.icons.DarkMode
+import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.Forum
 import top.xihale.puremail.ui.icons.Image
 import top.xihale.puremail.ui.icons.Inbox
@@ -73,11 +74,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.DeliveryMode
+import top.xihale.puremail.core.StreamRule
+import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.SwipeAction
@@ -452,6 +457,7 @@ fun NotificationsSettingsScreen(
     val settings = state.settings
     var pickingQuietStart by remember { mutableStateOf(false) }
     var pickingQuietEnd by remember { mutableStateOf(false) }
+    var editingStreamRule by remember { mutableStateOf<StreamRule?>(null) }
     var batteryIgnored by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
     val relayActive = settings.pushRelayEnabled && settings.unifiedPushEndpoint.isNotBlank()
     val showIntervalSlider = settings.notificationsEnabled && settings.backgroundSyncEnabled && !settings.pushEnabled && !relayActive
@@ -463,10 +469,22 @@ fun NotificationsSettingsScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 batteryIgnored = isIgnoringBatteryOptimizations(context)
+                viewModel.refreshStreamRules()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    editingStreamRule?.let { rule ->
+        DeliveryModePickerDialog(
+            rule = rule,
+            onSelectMode = { mode ->
+                viewModel.updateStreamRuleMode(rule, mode)
+                editingStreamRule = null
+            },
+            onDismiss = { editingStreamRule = null },
+        )
     }
 
     if (pickingQuietStart) {
@@ -730,9 +748,149 @@ fun NotificationsSettingsScreen(
                 }
             }
 
+            SectionHeader(stringResource(R.string.settings_notifications_section_cadence_rules))
+            if (state.streamRules.isEmpty()) {
+                SectionCard(
+                    itemCount = 1,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    SectionItem(
+                        title = stringResource(R.string.settings_notifications_cadence_empty_title),
+                        subtitle = stringResource(R.string.settings_notifications_cadence_empty_subtitle),
+                        icon = Icons.Rounded.Tune,
+                    )
+                }
+            } else {
+                val accountsById = remember(state.accounts) { state.accounts.associateBy { it.id } }
+                SectionCard(
+                    itemCount = state.streamRules.size,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) { index ->
+                    val rule = state.streamRules[index]
+                    val accountLabel = rule.accountId?.let { id ->
+                        accountsById[id]?.let { it.displayName.ifBlank { it.email } }
+                    } ?: stringResource(R.string.settings_notifications_cadence_all_accounts)
+                    val scopeLabel = rule.scopeKind.displayLabel()
+                    val modeLabel = rule.deliveryMode.displayLabel()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { editingStreamRule = rule }
+                            .padding(
+                                start = OpenMailboxSpacing.lg,
+                                end = OpenMailboxSpacing.sm,
+                                top = OpenMailboxSpacing.md,
+                                bottom = OpenMailboxSpacing.md,
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "$scopeLabel · ${rule.scopeValue}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "$modeLabel · $accountLabel",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(onClick = { viewModel.deleteStreamRule(rule.id) }) {
+                            Icon(
+                                imageVector = Icons.Outlined.DeleteOutline,
+                                contentDescription = stringResource(R.string.settings_notifications_cadence_reset),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xxl))
         }
     }
+}
+
+@Composable
+private fun StreamScopeKind.displayLabel(): String = when (this) {
+    StreamScopeKind.STREAM -> stringResource(R.string.cadence_scope_stream)
+    StreamScopeKind.SENDER -> stringResource(R.string.cadence_scope_sender)
+    StreamScopeKind.DOMAIN -> stringResource(R.string.cadence_scope_domain)
+    StreamScopeKind.CATEGORY -> stringResource(R.string.cadence_scope_category)
+}
+
+@Composable
+private fun DeliveryMode.displayLabel(): String = when (this) {
+    DeliveryMode.INSTANT -> stringResource(R.string.cadence_mode_instant_title)
+    DeliveryMode.BURST_COALESCED -> stringResource(R.string.cadence_mode_burst_title)
+    DeliveryMode.SCHEDULED_DIGEST -> stringResource(R.string.cadence_mode_digest_title)
+    DeliveryMode.SILENT_IN_INBOX -> stringResource(R.string.cadence_mode_silent_title)
+}
+
+@Composable
+private fun DeliveryModePickerDialog(
+    rule: StreamRule,
+    onSelectMode: (DeliveryMode) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = thingsDialogContainerColor(),
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.settings_notifications_cadence_edit_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+                Text(
+                    text = rule.scopeValue,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                DeliveryMode.entries.forEach { mode ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelectMode(mode) }
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = mode == rule.deliveryMode,
+                            onClick = { onSelectMode(mode) },
+                        )
+                        Text(
+                            text = mode.displayLabel(),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(start = OpenMailboxSpacing.sm),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss, shape = CircleShape) {
+                Text(stringResource(R.string.settings_close))
+            }
+        },
+    )
 }
 
 @Composable

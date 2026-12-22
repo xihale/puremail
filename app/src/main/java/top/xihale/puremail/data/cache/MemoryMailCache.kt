@@ -1,6 +1,7 @@
 package top.xihale.puremail.data.cache
 
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.InboxListPage
 import top.xihale.puremail.core.RenderedBody
 import top.xihale.puremail.core.ThreadFilter
 import top.xihale.puremail.core.ThreadPage
@@ -40,6 +41,15 @@ class MemoryMailCache(
             size > maxThreadPages
     }
 
+    private val inboxPages = object : LinkedHashMap<ThreadPageCacheKey, InboxListPage>(
+        maxThreadPages + 1,
+        0.75f,
+        true,
+    ) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ThreadPageCacheKey, InboxListPage>?): Boolean =
+            size > maxThreadPages
+    }
+
     private data class BodyEntry(
         val body: RenderedBody,
         val estimatedBytes: Long,
@@ -56,6 +66,14 @@ class MemoryMailCache(
         threadPages[key] = page
     }
 
+    fun getInboxListPage(key: ThreadPageCacheKey): InboxListPage? = synchronized(lock) {
+        inboxPages[key]
+    }
+
+    fun putInboxListPage(key: ThreadPageCacheKey, page: InboxListPage) = synchronized(lock) {
+        inboxPages[key] = page
+    }
+
     /**
      * Invalidates cached thread pages affected by [changedMailboxIds].
      * An empty [changedMailboxIds] set invalidates every cached page.
@@ -66,6 +84,7 @@ class MemoryMailCache(
     ) = synchronized(lock) {
         if (changedMailboxIds.isEmpty()) {
             threadPages.clear()
+            inboxPages.clear()
             return@synchronized
         }
         val affectsUnified = unifiedMailboxIds.isEmpty() ||
@@ -79,6 +98,17 @@ class MemoryMailCache(
             }
             if (shouldEvict) {
                 iterator.remove()
+            }
+        }
+        val inboxIterator = inboxPages.entries.iterator()
+        while (inboxIterator.hasNext()) {
+            val key = inboxIterator.next().key
+            val shouldEvict = when (val scope = key.scope) {
+                is ThreadScope.Unified -> affectsUnified
+                is ThreadScope.Mailbox -> scope.mailboxId in changedMailboxIds
+            }
+            if (shouldEvict) {
+                inboxIterator.remove()
             }
         }
     }
@@ -117,10 +147,12 @@ class MemoryMailCache(
 
     fun clearThreadPages() = synchronized(lock) {
         threadPages.clear()
+        inboxPages.clear()
     }
 
     fun clearAll() = synchronized(lock) {
         threadPages.clear()
+        inboxPages.clear()
         bodies.clear()
         currentBodyBytes = 0L
     }
