@@ -39,6 +39,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -72,6 +74,7 @@ import top.xihale.puremail.theme.accountColorFromArgb
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.ConfirmDialog
 import top.xihale.puremail.ui.components.EmptyState
+import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
@@ -273,12 +276,20 @@ fun AccountDetailSettingsScreen(
     }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    SettingsFeedbackHost(
+        state = state,
+        snackbarHostState = snackbarHostState,
+        onClearFeedback = viewModel::clearStatusAndError,
+    )
 
     Scaffold(
         modifier = modifier
             .fillMaxSize()
             .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             SettingsSubpageTopBar(
                 title = account?.displayName?.ifBlank { account.email }
@@ -345,11 +356,19 @@ fun AccountDetailSettingsScreen(
                         }
                         FilledTonalButton(
                             onClick = { viewModel.beginReauthorize(account.id) },
+                            enabled = !state.isBusy,
                             shape = CircleShape,
                         ) {
-                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(stringResource(R.string.account_badge_reconnect))
+                            if (state.isBusy) {
+                                ExpressiveLoadingIndicator(
+                                    size = 16.dp,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                            } else {
+                                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(stringResource(R.string.account_badge_reconnect))
+                            }
                         }
                     }
                 }
@@ -404,10 +423,17 @@ fun AccountDetailSettingsScreen(
                         )
                         FilledTonalButton(
                             onClick = { viewModel.renameAccount(account.id, displayName) },
-                            enabled = displayName.isNotBlank() && displayName != account.displayName,
+                            enabled = !state.isBusy && displayName.isNotBlank() && displayName != account.displayName,
                             shape = CircleShape,
                         ) {
-                            Text(stringResource(R.string.settings_save))
+                            if (state.isBusy) {
+                                ExpressiveLoadingIndicator(
+                                    size = 18.dp,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                            } else {
+                                Text(stringResource(R.string.settings_save))
+                            }
                         }
                     }
 
@@ -496,6 +522,7 @@ fun AccountDetailSettingsScreen(
 
             Button(
                 onClick = { showRemoveDialog = true },
+                enabled = !state.isBusy,
                 shape = CircleShape,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.errorContainer,
@@ -506,9 +533,16 @@ fun AccountDetailSettingsScreen(
                     .padding(horizontal = OpenMailboxSpacing.lg)
                     .height(50.dp),
             ) {
-                Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                Text(stringResource(R.string.account_remove_button))
+                if (state.isBusy) {
+                    ExpressiveLoadingIndicator(
+                        size = 20.dp,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                } else {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
+                    Text(stringResource(R.string.account_remove_button))
+                }
             }
 
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xxl))
