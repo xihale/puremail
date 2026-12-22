@@ -838,4 +838,52 @@ class MailRepositoryTest {
         assertTrue("Expected at most 2 listMailboxes calls, got ${listMailboxesCalls.get()}", listMailboxesCalls.get() <= 2)
         assertEquals(SyncStatus.Idle(49.0), repo.syncStates.value["acc-1"])
     }
+
+    @Test
+    fun `boot transitions Loading to Failed on error and recovers to Ready on retry`() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        var shouldFail = true
+        val attempts = AtomicInteger(0)
+        val flakyGateway = object : MailCoreGateway by delegate {
+            override suspend fun listAccounts(): List<Account> {
+                attempts.incrementAndGet()
+                if (shouldFail) {
+                    throw IllegalStateException("SQLite storage unavailable")
+                }
+                return delegate.listAccounts()
+            }
+        }
+        val repo = MailRepository(
+            gateway = flakyGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = InMemorySettingsRepository(),
+            undoManager = UndoManager(backgroundScope),
+            scope = backgroundScope,
+        )
+
+        assertEquals(BootState.Loading, repo.bootState.value)
+        assertFalse(repo.isBooted.value)
+
+        // First boot fails
+        val firstResult = runCatching { repo.boot() }
+        assertTrue(firstResult.isFailure)
+        val failed = repo.bootState.value as? BootState.Failed
+        assertNotNull(failed)
+        assertEquals("SQLite storage unavailable", failed?.message)
+        assertFalse(repo.isBooted.value)
+
+        // Fault clears; concurrent retries are serialized by bootMutex and only one succeeds
+        shouldFail = false
+        listOf(
+            async { runCatching { repo.boot() } },
+            async { runCatching { repo.boot() } },
+            async { runCatching { repo.boot() } },
+        ).awaitAll()
+        runCurrent()
+
+        assertEquals(BootState.Ready, repo.bootState.value)
+        assertTrue(repo.isBooted.value)
+        assertEquals(2, attempts.get())
+        assertEquals(2, repo.accounts.value.size)
+    }
 }

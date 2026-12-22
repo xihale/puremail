@@ -199,19 +199,35 @@ fun PureMailNavHost(
     modifier: Modifier = Modifier,
 ) {
     val reduceMotion = LocalReduceMotion.current
-    val accounts by mailRepository.accounts.collectAsStateWithLifecycle()
-    val settings by settingsRepository.settings.collectAsStateWithLifecycle()
     val settingsViewModelOwner = LocalViewModelStoreOwner.current
 
-    val initialStartDestination = remember {
-        when {
-            accounts.isEmpty() -> Route.Onboarding
-            !settings.setupGuideCompleted -> Route.PermissionSetup(fromSettings = false)
-            else -> Route.Mailbox
-        }
+    val navViewModel: PureMailNavViewModel = if (settingsViewModelOwner != null) {
+        viewModel(
+            viewModelStoreOwner = settingsViewModelOwner,
+            factory = PureMailNavViewModel.factory {
+                when {
+                    mailRepository.accounts.value.isEmpty() -> Route.Onboarding
+                    !settingsRepository.settings.value.setupGuideCompleted -> {
+                        Route.PermissionSetup(fromSettings = false)
+                    }
+                    else -> Route.Mailbox
+                }
+            },
+        )
+    } else {
+        viewModel(
+            factory = PureMailNavViewModel.factory {
+                when {
+                    mailRepository.accounts.value.isEmpty() -> Route.Onboarding
+                    !settingsRepository.settings.value.setupGuideCompleted -> {
+                        Route.PermissionSetup(fromSettings = false)
+                    }
+                    else -> Route.Mailbox
+                }
+            },
+        )
     }
-
-    val controller = remember { PureMailBackStackController(initialRoute = initialStartDestination) }
+    val controller = navViewModel.controller
 
     val navigateTo: (Route) -> Unit = remember(controller) {
         { route -> controller.push(route) }

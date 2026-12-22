@@ -209,4 +209,36 @@ class AppLockManagerTest {
             ),
         )
     }
+
+    @Test
+    fun hasUnlockedOnceGatesInitialContentMountAndPersistsAcrossSubsequentLocks() {
+        var nowMs = 1_000L
+        val manager = AppLockManager(clockMs = { nowMs })
+
+        // Cold start: fail-closed and not yet unlocked once
+        assertTrue(manager.isLocked.value)
+        assertFalse(manager.hasUnlockedOnce.value)
+
+        // Foregrounding with lock disabled does not mark hasUnlockedOnce
+        manager.onAppForegrounded(enabled = false, timeoutSeconds = 0)
+        assertFalse(manager.isLocked.value)
+        assertFalse(manager.hasUnlockedOnce.value)
+
+        // Enabling lock without explicit unlock locks immediately and still hasUnlockedOnce == false
+        manager.onAppForegrounded(enabled = true, timeoutSeconds = 60)
+        assertTrue(manager.isLocked.value)
+        assertFalse(manager.hasUnlockedOnce.value)
+
+        // Explicit biometric unlock flips hasUnlockedOnce to true
+        manager.unlock()
+        assertFalse(manager.isLocked.value)
+        assertTrue(manager.hasUnlockedOnce.value)
+
+        // Subsequent timeout lock re-locks while preserving hasUnlockedOnce == true
+        manager.onAppBackgrounded()
+        nowMs += 60_000L
+        manager.onAppForegrounded(enabled = true, timeoutSeconds = 60)
+        assertTrue(manager.isLocked.value)
+        assertTrue(manager.hasUnlockedOnce.value)
+    }
 }

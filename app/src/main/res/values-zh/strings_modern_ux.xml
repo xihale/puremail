@@ -7,4 +7,7 @@
     <string name="settings_language_chinese">简体中文</string>
     <string name="inbox_loading_older">正在加载更早邮件…</string>
     <string name="inbox_load_older_action">加载更早邮件</string>
+    <string name="startup_boot_error_title">无法启动 PureMail</string>
+    <string name="startup_boot_error_fallback">本地邮件存储初始化失败，请重试。</string>
+    <string name="startup_boot_retry_action">重试</string>
 </resources>
