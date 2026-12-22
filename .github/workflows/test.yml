@@ -11,43 +11,6 @@ permissions:
   contents: read
 
 jobs:
-  app:
-    name: Typecheck & Unit Tests
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: "lts/*"
-
-      - name: Enable Corepack
-        run: corepack enable
-
-      - name: Locate Yarn cache
-        id: yarn-cache
-        run: echo "dir=$(yarn config get cacheFolder)" >> "$GITHUB_OUTPUT"
-
-      - name: Cache Yarn downloads
-        uses: actions/cache@v4
-        with:
-          path: ${{ steps.yarn-cache.outputs.dir }}
-          key: yarn-${{ runner.os }}-${{ hashFiles('yarn.lock') }}
-          restore-keys: |
-            yarn-${{ runner.os }}-
-
-      - name: Install dependencies
-        run: yarn install --immutable
-
-      - name: Typecheck
-        run: yarn typecheck
-
-      - name: Run tests
-        run: yarn test --ci
-
   core:
     name: Rust Core Tests
     runs-on: ubuntu-latest

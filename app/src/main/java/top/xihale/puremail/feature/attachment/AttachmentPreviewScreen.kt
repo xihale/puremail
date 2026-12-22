@@ -131,6 +131,7 @@ fun AttachmentPreviewScreen(
     var pdfFallback by remember(emailId, emlFilePath, attachmentIndex) { mutableStateOf<PdfOpenFailure?>(null) }
     var isLoading by remember(emailId, emlFilePath, attachmentIndex) { mutableStateOf(true) }
     var errorMessage by remember(emailId, emlFilePath, attachmentIndex) { mutableStateOf<String?>(null) }
+    var retryCount by remember(emailId, emlFilePath, attachmentIndex) { mutableStateOf(0) }
 
     val isPdf = remember(filename, mimeType) { isPdfAttachment(filename, mimeType) }
     val effectiveMimeType = remember(isPdf, mimeType) {
@@ -142,7 +143,7 @@ fun AttachmentPreviewScreen(
         }
     }
 
-    LaunchedEffect(emailId, emlFilePath, attachmentIndex) {
+    LaunchedEffect(emailId, emlFilePath, attachmentIndex, retryCount) {
         isLoading = true
         errorMessage = null
         pdfFallback = null
@@ -309,8 +310,10 @@ fun AttachmentPreviewScreen(
                             icon = Icons.Outlined.ErrorOutline,
                             title = stringResource(R.string.attach_error_open_title),
                             subtitle = screenState.message,
-                            actionLabel = stringResource(R.string.attach_go_back),
-                            onAction = onBack,
+                            actionLabel = stringResource(R.string.thread_retry),
+                            onAction = { retryCount += 1 },
+                            secondaryActionLabel = stringResource(R.string.attach_go_back),
+                            onSecondaryAction = onBack,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }

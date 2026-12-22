@@ -110,6 +110,7 @@ data class ComposeUiState(
      */
     val shouldConfirmDiscard: Boolean
         get() = hasUnsavedChanges ||
+            attachments.isNotEmpty() ||
             toInput.isNotBlank() ||
             ccInput.isNotBlank() ||
             bccInput.isNotBlank()

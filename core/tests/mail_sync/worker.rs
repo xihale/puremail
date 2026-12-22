@@ -329,6 +329,20 @@ impl MailboxSyncClient for FakeImap {
             .collect())
     }
 
+    async fn search_messages(
+        &mut self,
+        remote_name: &str,
+        _query: &ParsedSearchQuery,
+    ) -> Result<Vec<u32>> {
+        let mb = &self.mailboxes[remote_name];
+        Ok(mb
+            .messages
+            .values()
+            .filter(|m| !m.flags.deleted)
+            .map(|m| m.uid)
+            .collect())
+    }
+
     async fn fetch_summaries(
         &mut self,
         remote_name: &str,
@@ -1076,4 +1090,57 @@ fn two_thread_runtime_timer_lag_stays_bounded_under_concurrent_sync_mime_and_att
         offloaded_max < baseline_max,
         "expected offloaded max timer lag ({offloaded_max:?}) to be lower than baseline ({baseline_max:?})"
     );
+}
+
+#[tokio::test]
+async fn remote_search_deduplicates_local_uids_caps_batch_and_upserts_into_sqlite() {
+    let (store, events, inbox, _) = setup_fake_sync();
+    let now = now_millis();
+
+    let mut imap = FakeImap::new();
+    let mut mb = FakeMailbox {
+        uid_validity: 1,
+        uid_next: 20,
+        ..Default::default()
+    };
+    // UIDs 1..=10 exist on server; pre-sync UID 10 locally so remote search skips it
+    // and fetches the next newest 3 (UIDs 9, 8, 7) when max_per_mailbox = 3.
+    for uid in 1..=10u32 {
+        let mid: &'static str = Box::leak(format!("remote-{uid}@example.com").into_boxed_str());
+        mb.messages.insert(
+            uid,
+            FakeMsg {
+                uid,
+                message_id: mid,
+                received_at: now - 90 * ONE_DAY_MS + uid as i64 * 1000,
+                flags: mail_model::Flags::default(),
+            },
+        );
+    }
+    imap.mailboxes.insert("INBOX".into(), mb);
+
+    // Pre-insert UID 10 locally
+    fetch_summary_batches_with(&mut imap, &store, &events, "alice", &inbox, &[10])
+        .await
+        .unwrap();
+    imap.fetched_summary_uids.clear();
+
+    let parsed = ParsedSearchQuery::parse("Test");
+    let inserted = search_remote_mailboxes_with(
+        &mut imap,
+        &store,
+        &events,
+        "alice",
+        &[inbox.clone()],
+        &parsed,
+        3,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(inserted, 3);
+    assert_eq!(imap.fetched_summary_uids, vec![9, 8, 7]);
+    assert_eq!(store.local_uid_count(inbox.id).unwrap(), 4);
+    let hits = store.search("Test", 20, &[inbox.id]).unwrap();
+    assert_eq!(hits.len(), 4);
 }

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use mail_model::{
     Account, Authentication, CoreEvent, Credential, Error, FetchedMessage, Mailbox, MailboxRole,
-    RenderedBody, Result, SyncErrorKind, SyncStatus, now_millis,
+    ParsedSearchQuery, RenderedBody, Result, SyncErrorKind, SyncStatus, now_millis,
 };
 use mail_store::{MailboxSyncState, Store};
 use proto_imap::{FetchedSummary, FlagUpdate, ImapConnection, MailboxStatus, uid_set};
@@ -57,6 +57,12 @@ pub enum Command {
     Disconnect,
     SyncInboxes {
         reply: oneshot::Sender<()>,
+    },
+    SearchRemote {
+        query: String,
+        mailbox_ids: Vec<i64>,
+        max_per_mailbox: usize,
+        reply: oneshot::Sender<Result<u32>>,
     },
 }
 
@@ -289,6 +295,30 @@ impl Worker {
                 }
                 let _ = reply.send(result);
             }
+            Command::SearchRemote {
+                query,
+                mailbox_ids,
+                max_per_mailbox,
+                reply,
+            } => {
+                if reply.is_closed() {
+                    return;
+                }
+                let reused = self.connection.is_some();
+                let mut result = self
+                    .search_remote(&query, &mailbox_ids, max_per_mailbox)
+                    .await;
+                if reused && !reply.is_closed() && retry_on_new_connection(&result) {
+                    self.connection = None;
+                    result = self
+                        .search_remote(&query, &mailbox_ids, max_per_mailbox)
+                        .await;
+                }
+                if let Err(error) = &result {
+                    self.forget_connection_on(error);
+                }
+                let _ = reply.send(result);
+            }
             other => self.deferred.push_back(other),
         }
     }
@@ -308,7 +338,8 @@ impl Worker {
                 },
                 command @ (Command::FetchBody { .. }
                 | Command::SaveAttachment { .. }
-                | Command::SaveSource { .. }) => self.handle_urgent(command).await,
+                | Command::SaveSource { .. }
+                | Command::SearchRemote { .. }) => self.handle_urgent(command).await,
                 other => self.deferred.push_back(other),
             }
         }
@@ -593,6 +624,40 @@ impl Worker {
         let events = self.events.clone();
         let account_id = self.account.id.clone();
         finish_mailbox_sync_with(self, &store, &events, &account_id, mailbox, pending).await
+    }
+
+    async fn search_remote(
+        &mut self,
+        query: &str,
+        mailbox_ids: &[i64],
+        max_per_mailbox: usize,
+    ) -> Result<u32> {
+        let parsed = ParsedSearchQuery::parse(query);
+        if parsed.is_empty() {
+            return Ok(0);
+        }
+        let store = Arc::clone(&self.store);
+        let account_id = self.account.id.clone();
+        let account_mailboxes = {
+            let store = Arc::clone(&store);
+            let account_id = account_id.clone();
+            run_blocking(move || store.list_mailboxes(Some(&account_id))).await?
+        };
+        let targets = select_remote_search_mailboxes(&account_mailboxes, mailbox_ids);
+        if targets.is_empty() {
+            return Ok(0);
+        }
+        let events = self.events.clone();
+        search_remote_mailboxes_with(
+            self,
+            &store,
+            &events,
+            &account_id,
+            &targets,
+            &parsed,
+            max_per_mailbox,
+        )
+        .await
     }
 
 
@@ -1370,6 +1435,11 @@ trait MailboxSyncClient {
     async fn internal_date(&mut self, remote_name: &str, sequence: u32) -> Result<Option<i64>>;
     async fn search_since(&mut self, remote_name: &str, since_millis: i64) -> Result<Vec<u32>>;
     async fn search_unseen(&mut self, remote_name: &str) -> Result<Vec<u32>>;
+    async fn search_messages(
+        &mut self,
+        remote_name: &str,
+        query: &ParsedSearchQuery,
+    ) -> Result<Vec<u32>>;
     async fn fetch_summaries(
         &mut self,
         remote_name: &str,
@@ -1427,6 +1497,17 @@ impl MailboxSyncClient for Worker {
     async fn search_unseen(&mut self, remote_name: &str) -> Result<Vec<u32>> {
         self.with_imap(Some(remote_name), async |connection| {
             connection.search_unseen().await
+        })
+        .await
+    }
+
+    async fn search_messages(
+        &mut self,
+        remote_name: &str,
+        query: &ParsedSearchQuery,
+    ) -> Result<Vec<u32>> {
+        self.with_imap(Some(remote_name), async |connection| {
+            connection.search_messages(query).await
         })
         .await
     }
@@ -1534,6 +1615,136 @@ async fn fetch_summary_batches_with<C: MailboxSyncClient>(
         client.yield_urgent().await;
     }
     Ok(())
+}
+
+fn select_remote_search_mailboxes(
+    account_mailboxes: &[Mailbox],
+    scoped_mailbox_ids: &[i64],
+) -> Vec<Mailbox> {
+    if !scoped_mailbox_ids.is_empty() {
+        let scope: HashSet<i64> = scoped_mailbox_ids.iter().copied().collect();
+        return account_mailboxes
+            .iter()
+            .filter(|mailbox| scope.contains(&mailbox.id))
+            .cloned()
+            .collect();
+    }
+    if let Some(all_mail) = account_mailboxes
+        .iter()
+        .find(|mailbox| mailbox.role == Some(MailboxRole::All))
+    {
+        return vec![all_mail.clone()];
+    }
+    let mut targets: Vec<Mailbox> = account_mailboxes
+        .iter()
+        .filter(|mailbox| {
+            !matches!(
+                mailbox.role,
+                Some(MailboxRole::Trash | MailboxRole::Junk | MailboxRole::Flagged)
+            )
+        })
+        .cloned()
+        .collect();
+    targets.sort_by_key(|mailbox| match mailbox.role {
+        Some(MailboxRole::Inbox) => 0,
+        Some(MailboxRole::Sent) => 1,
+        Some(MailboxRole::Archive) => 2,
+        Some(MailboxRole::Drafts) => 3,
+        _ => 4,
+    });
+    targets
+}
+
+async fn search_remote_mailboxes_with<C: MailboxSyncClient>(
+    client: &mut C,
+    store: &Arc<Store>,
+    events: &Events,
+    account_id: &str,
+    mailboxes: &[Mailbox],
+    query: &ParsedSearchQuery,
+    max_per_mailbox: usize,
+) -> Result<u32> {
+    let cap = max_per_mailbox.max(1);
+    let mut total_inserted: u32 = 0;
+    let mut first_error: Option<Error> = None;
+    let mut any_succeeded = false;
+
+    for mailbox in mailboxes {
+        let mut matched_uids = match client.search_messages(&mailbox.remote_name, query).await {
+            Ok(uids) => {
+                any_succeeded = true;
+                uids
+            }
+            Err(error) => {
+                if first_error.is_none() {
+                    first_error = Some(error);
+                }
+                continue;
+            }
+        };
+        if matched_uids.is_empty() {
+            continue;
+        }
+        matched_uids.sort_unstable_by(|a, b| b.cmp(a));
+        let mailbox_id = mailbox.id;
+        let store_for_uids = store.clone();
+        let local: HashSet<u32> = run_blocking(move || {
+            Ok(store_for_uids
+                .local_uids(mailbox_id)?
+                .into_iter()
+                .collect())
+        })
+        .await?;
+        let to_fetch: Vec<u32> = matched_uids
+            .into_iter()
+            .filter(|uid| !local.contains(uid))
+            .take(cap)
+            .collect();
+        if to_fetch.is_empty() {
+            continue;
+        }
+        let remote_name = mailbox.remote_name.as_str();
+        for batch in to_fetch.chunks(FETCH_BATCH_SIZE) {
+            let summaries = client.fetch_summaries(remote_name, batch).await?;
+            let store_for_batch = store.clone();
+            let account_id_owned = account_id.to_owned();
+            let inserted = run_blocking(move || {
+                let mut deleted_uids = Vec::new();
+                let messages: Vec<FetchedMessage> = summaries
+                    .into_iter()
+                    .filter_map(|summary| {
+                        if summary.flags.deleted {
+                            deleted_uids.push(summary.uid);
+                            None
+                        } else {
+                            Some(fetched_message(summary))
+                        }
+                    })
+                    .collect();
+                if !deleted_uids.is_empty() {
+                    store_for_batch.ignore_uids(mailbox_id, &deleted_uids, "deleted")?;
+                }
+                let rejected_duplicates = store_for_batch.insert_messages_tracking_duplicates(
+                    &account_id_owned,
+                    mailbox_id,
+                    &messages,
+                )?;
+                Ok(messages.len().saturating_sub(rejected_duplicates.len()))
+            })
+            .await?;
+            if inserted > 0 {
+                total_inserted = total_inserted.saturating_add(inserted as u32);
+                events.mailboxes_changed([mailbox_id]);
+            }
+        }
+    }
+
+    if !any_succeeded
+        && let Some(error) = first_error
+    {
+        return Err(error);
+    }
+    Ok(total_inserted)
 }
 
 #[cfg(test)]

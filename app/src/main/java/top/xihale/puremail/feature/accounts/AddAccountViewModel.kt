@@ -42,6 +42,8 @@ enum class EmailProvider(
     val defaultSmtpSecurity: Security = Security.TLS,
     val credentialHint: String? = null,
     @StringRes val credentialHintRes: Int? = null,
+    val oauthHint: String? = null,
+    @StringRes val oauthHintRes: Int? = null,
 ) {
     GOOGLE(
         displayName = "Google",
@@ -50,7 +52,7 @@ enum class EmailProvider(
         subtitleRes = R.string.account_provider_google_subtitle,
         supportsOAuth = true,
         oauthAuthentication = Authentication.GOOGLE,
-        defaultToAppPassword = true,
+        defaultToAppPassword = false,
         defaultImapHost = "imap.gmail.com",
         defaultImapPort = 993,
         defaultImapSecurity = Security.TLS,
@@ -59,6 +61,8 @@ enum class EmailProvider(
         defaultSmtpSecurity = Security.TLS,
         credentialHint = "Use a 16-character Google App Password (Google Account → Security → 2-Step Verification → App passwords). Spaces are removed automatically.",
         credentialHintRes = R.string.account_provider_google_hint,
+        oauthHint = "Sign in with your Google account in Chrome Custom Tabs.",
+        oauthHintRes = R.string.account_provider_google_oauth_hint,
     ),
     QQ_MAIL(
         displayName = "QQ Mail",
@@ -107,6 +111,8 @@ enum class EmailProvider(
         defaultSmtpSecurity = Security.START_TLS,
         credentialHint = "Sign in securely with Microsoft OAuth in Chrome Custom Tabs.",
         credentialHintRes = R.string.account_provider_microsoft_hint,
+        oauthHint = "Sign in securely with Microsoft OAuth in Chrome Custom Tabs.",
+        oauthHintRes = R.string.account_provider_microsoft_hint,
     ),
     FASTMAIL(
         displayName = "Fastmail",
@@ -194,6 +200,7 @@ data class AddAccountUiState(
     val pendingSignInRequest: SignInRequest? = null,
     val error: String? = null,
     val errorText: LocalizedText? = null,
+    val isOAuthError: Boolean = false,
     val addedAccount: Account? = null,
 ) {
     val isBusy: Boolean get() = activeOp != null
@@ -221,42 +228,58 @@ class AddAccountViewModel(
 
     fun updateEmail(value: String) {
         _uiState.update {
-            it.copy(email = value, error = null, errorText = null, connectionTestMessage = null, connectionTestText = null)
+            it.copy(
+                email = value,
+                error = null,
+                errorText = null,
+                isOAuthError = false,
+                connectionTestMessage = null,
+                connectionTestText = null,
+            )
         }
     }
 
     fun updateDisplayName(value: String) {
-        _uiState.update { it.copy(displayName = value, error = null, errorText = null) }
+        _uiState.update { it.copy(displayName = value, error = null, errorText = null, isOAuthError = false) }
     }
 
     fun updatePassword(value: String) {
-        _uiState.update { it.copy(password = value, error = null, errorText = null) }
+        _uiState.update { it.copy(password = value, error = null, errorText = null, isOAuthError = false) }
     }
 
     fun updateUsername(value: String) {
-        _uiState.update { it.copy(username = value, error = null, errorText = null) }
+        _uiState.update { it.copy(username = value, error = null, errorText = null, isOAuthError = false) }
     }
 
     fun setUseSeparateSmtpCredentials(enabled: Boolean) {
-        _uiState.update { it.copy(useSeparateSmtpCredentials = enabled, error = null, errorText = null) }
+        _uiState.update { it.copy(useSeparateSmtpCredentials = enabled, error = null, errorText = null, isOAuthError = false) }
     }
 
     fun updateSmtpUsername(value: String) {
-        _uiState.update { it.copy(smtpUsername = value, error = null, errorText = null) }
+        _uiState.update { it.copy(smtpUsername = value, error = null, errorText = null, isOAuthError = false) }
     }
 
     fun updateSmtpPassword(value: String) {
-        _uiState.update { it.copy(smtpPassword = value, error = null, errorText = null) }
+        _uiState.update { it.copy(smtpPassword = value, error = null, errorText = null, isOAuthError = false) }
     }
 
     fun updateImapHost(value: String) {
         _uiState.update {
-            it.copy(imapHost = value, error = null, errorText = null, connectionTestMessage = null, connectionTestText = null)
+            it.copy(
+                imapHost = value,
+                error = null,
+                errorText = null,
+                isOAuthError = false,
+                connectionTestMessage = null,
+                connectionTestText = null,
+            )
         }
     }
 
     fun updateImapPort(value: String) {
-        _uiState.update { it.copy(imapPort = value.filter { ch -> ch.isDigit() }, error = null, errorText = null) }
+        _uiState.update {
+            it.copy(imapPort = value.filter { ch -> ch.isDigit() }, error = null, errorText = null, isOAuthError = false)
+        }
     }
 
     fun updateImapSecurity(security: Security) {
@@ -266,18 +289,27 @@ class AddAccountViewModel(
                 current.imapPort == "143" && security == Security.TLS -> "993"
                 else -> current.imapPort
             }
-            current.copy(imapSecurity = security, imapPort = updatedPort, error = null, errorText = null)
+            current.copy(imapSecurity = security, imapPort = updatedPort, error = null, errorText = null, isOAuthError = false)
         }
     }
 
     fun updateSmtpHost(value: String) {
         _uiState.update {
-            it.copy(smtpHost = value, error = null, errorText = null, connectionTestMessage = null, connectionTestText = null)
+            it.copy(
+                smtpHost = value,
+                error = null,
+                errorText = null,
+                isOAuthError = false,
+                connectionTestMessage = null,
+                connectionTestText = null,
+            )
         }
     }
 
     fun updateSmtpPort(value: String) {
-        _uiState.update { it.copy(smtpPort = value.filter { ch -> ch.isDigit() }, error = null, errorText = null) }
+        _uiState.update {
+            it.copy(smtpPort = value.filter { ch -> ch.isDigit() }, error = null, errorText = null, isOAuthError = false)
+        }
     }
 
     fun updateSmtpSecurity(security: Security) {
@@ -287,16 +319,20 @@ class AddAccountViewModel(
                 current.smtpPort == "587" && security == Security.TLS -> "465"
                 else -> current.smtpPort
             }
-            current.copy(smtpSecurity = security, smtpPort = updatedPort, error = null, errorText = null)
+            current.copy(smtpSecurity = security, smtpPort = updatedPort, error = null, errorText = null, isOAuthError = false)
         }
     }
 
     fun setShowManualServerFields(show: Boolean) {
-        _uiState.update { it.copy(showManualServerFields = show, error = null, errorText = null) }
+        _uiState.update { it.copy(showManualServerFields = show, error = null, errorText = null, isOAuthError = false) }
+    }
+
+    fun switchToAppPasswordFallback() {
+        setShowManualServerFields(true)
     }
 
     fun clearError() {
-        _uiState.update { it.copy(error = null, errorText = null) }
+        _uiState.update { it.copy(error = null, errorText = null, isOAuthError = false) }
     }
 
     /**
@@ -382,18 +418,30 @@ class AddAccountViewModel(
         val authProvider = state.provider.oauthAuthentication
         if (authProvider != null) {
             viewModelScope.launch {
-                _uiState.update { it.copy(activeOp = AccountSetupOp.CONNECTING, error = null, errorText = null) }
+                _uiState.update {
+                    it.copy(activeOp = AccountSetupOp.CONNECTING, error = null, errorText = null, isOAuthError = false)
+                }
                 runSuspendCatching {
                     mailRepository.beginSignIn(authProvider, loginHint = emailHint)
                 }.onSuccess { request ->
-                    _uiState.update { it.copy(activeOp = null, pendingSignInRequest = request, error = null, errorText = null) }
+                    _uiState.update {
+                        it.copy(
+                            activeOp = null,
+                            pendingSignInRequest = request,
+                            error = null,
+                            errorText = null,
+                            isOAuthError = false,
+                        )
+                    }
                 }.onFailure { err ->
                     val (msg, loc) = friendlyError(
                         err,
                         "Unable to start OAuth sign-in.",
                         R.string.account_error_oauth_start_failed,
                     )
-                    _uiState.update { it.copy(activeOp = null, error = msg, errorText = loc) }
+                    _uiState.update {
+                        it.copy(activeOp = null, error = msg, errorText = loc, isOAuthError = true)
+                    }
                 }
             }
             return
@@ -403,11 +451,13 @@ class AddAccountViewModel(
         if (state.discoveredOAuthIssuer != null) {
             val serverConfig = buildServerConfig(state) ?: return
             viewModelScope.launch {
-                _uiState.update { it.copy(activeOp = AccountSetupOp.CONNECTING, error = null, errorText = null) }
+                _uiState.update {
+                    it.copy(activeOp = AccountSetupOp.CONNECTING, error = null, errorText = null, isOAuthError = false)
+                }
                 runSuspendCatching {
                     mailRepository.beginServerSignIn(state.email.trim(), serverConfig)
                 }.onSuccess { request ->
-                    _uiState.update { it.copy(activeOp = null, pendingSignInRequest = request) }
+                    _uiState.update { it.copy(activeOp = null, pendingSignInRequest = request, isOAuthError = false) }
                 }.onFailure { err ->
                     val (msg, loc) = friendlyError(
                         err,
@@ -419,6 +469,7 @@ class AddAccountViewModel(
                             activeOp = null,
                             error = msg,
                             errorText = loc,
+                            isOAuthError = true,
                         )
                     }
                 }
@@ -437,14 +488,16 @@ class AddAccountViewModel(
         if (_uiState.value.isBusy) return
         val displayName = _uiState.value.displayName.trim()
         viewModelScope.launch {
-            _uiState.update { it.copy(activeOp = AccountSetupOp.CONNECTING, error = null, errorText = null) }
+            _uiState.update {
+                it.copy(activeOp = AccountSetupOp.CONNECTING, error = null, errorText = null, isOAuthError = false)
+            }
             runSuspendCatching {
                 mailRepository.addOAuthAccount(
                     callbackUrl = callbackUrl,
                     displayName = displayName,
                 )
             }.onSuccess { account ->
-                _uiState.update { it.copy(activeOp = null, addedAccount = account) }
+                _uiState.update { it.copy(activeOp = null, addedAccount = account, isOAuthError = false) }
             }.onFailure { err ->
                 val (msg, loc) = friendlyError(
                     err,
@@ -456,6 +509,7 @@ class AddAccountViewModel(
                         activeOp = null,
                         error = msg,
                         errorText = loc,
+                        isOAuthError = true,
                     )
                 }
             }

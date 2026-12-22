@@ -80,6 +80,7 @@ import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.ui.icons.AllInbox
+import top.xihale.puremail.ui.icons.ExpandMore
 import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
@@ -120,26 +121,21 @@ internal sealed interface QuickSwitchTarget {
     }
 }
 
-internal fun buildQuickSwitchTargets(
+internal fun buildAccountSwitcherTargets(
     accounts: List<Account>,
     mailboxes: List<Mailbox>,
     accountAvatars: Map<String, String>,
 ): List<QuickSwitchTarget> {
-    if (accounts.size <= 1) return emptyList()
+    if (accounts.isEmpty()) return emptyList()
     val mailboxesByAccount = mailboxes.groupBy { it.accountId }
-    val unifiedUnread = mailboxes
-        .filter { it.role == MailboxRole.INBOX }
-        .sumOf { it.unreadCount }
-
-    val targets = ArrayList<QuickSwitchTarget>(accounts.size + 1)
-    targets += QuickSwitchTarget.Unified(unreadCount = unifiedUnread)
+    val accountTargets = ArrayList<QuickSwitchTarget.AccountInbox>(accounts.size)
     accounts.forEach { account ->
         val accountMailboxes = mailboxesByAccount[account.id].orEmpty()
         val inbox = accountMailboxes.firstOrNull { it.role == MailboxRole.INBOX && it.selectable }
             ?: accountMailboxes.firstOrNull { it.role == MailboxRole.INBOX }
             ?: accountMailboxes.firstOrNull { it.selectable }
         if (inbox != null) {
-            targets += QuickSwitchTarget.AccountInbox(
+            accountTargets += QuickSwitchTarget.AccountInbox(
                 account = account,
                 avatarUrl = accountAvatars[account.id],
                 inboxMailboxId = inbox.id,
@@ -147,6 +143,40 @@ internal fun buildQuickSwitchTargets(
             )
         }
     }
+    if (accountTargets.isEmpty()) return emptyList()
+    if (accounts.size <= 1) return accountTargets
+
+    val unifiedUnread = mailboxes
+        .filter { it.role == MailboxRole.INBOX }
+        .sumOf { it.unreadCount }
+
+    val targets = ArrayList<QuickSwitchTarget>(accountTargets.size + 1)
+    targets += QuickSwitchTarget.Unified(unreadCount = unifiedUnread)
+    targets += accountTargets
+    return targets
+}
+
+internal fun isAccountTargetSelected(
+    target: QuickSwitchTarget,
+    currentScope: ThreadScope,
+    accountCount: Int,
+): Boolean = when {
+    target.scope == currentScope -> true
+    accountCount == 1 && target is QuickSwitchTarget.AccountInbox && currentScope is ThreadScope.Unified -> true
+    else -> false
+}
+
+internal fun buildQuickSwitchTargets(
+    accounts: List<Account>,
+    mailboxes: List<Mailbox>,
+    accountAvatars: Map<String, String>,
+): List<QuickSwitchTarget> {
+    if (accounts.size <= 1) return emptyList()
+    val targets = buildAccountSwitcherTargets(
+        accounts = accounts,
+        mailboxes = mailboxes,
+        accountAvatars = accountAvatars,
+    )
     return if (targets.size > 1) targets else emptyList()
 }
 
@@ -241,19 +271,36 @@ internal fun QuickSwitchAccountAvatarButton(
     onOpenAccountMenu: () -> Unit,
     onSelectScope: (ThreadScope) -> Unit,
     modifier: Modifier = Modifier,
+    gestureEnabled: Boolean = true,
 ) {
     val switcherEnabled = targets.size > 1
     val reduceMotion = LocalReduceMotion.current
     val currentTargets by rememberUpdatedState(targets)
     val currentScopeState by rememberUpdatedState(currentScope)
-    val currentSwitcherEnabled by rememberUpdatedState(switcherEnabled)
+    val currentSwitcherEnabled by rememberUpdatedState(switcherEnabled && gestureEnabled)
     val currentOnOpenMenu by rememberUpdatedState(onOpenAccountMenu)
     val currentOnSelectScope by rememberUpdatedState(onSelectScope)
     val currentHaptics by rememberUpdatedState(haptics)
 
-    val cdText = stringResource(R.string.inbox_cd_account_switcher)
+    LaunchedEffect(gestureEnabled) {
+        if (!gestureEnabled && switcherState.isOpen) {
+            switcherState.close()
+        }
+    }
+
+    val currentAccountLabel = when {
+        isUnifiedScope && targets.size > 1 -> stringResource(R.string.drawer_unified_inbox)
+        activeAccount != null -> activeAccount.displayName.takeIf { it.isNotBlank() } ?: activeAccount.email
+        else -> null
+    }
+    val cdText = if (currentAccountLabel != null) {
+        stringResource(R.string.inbox_cd_account_switcher_current, currentAccountLabel)
+    } else {
+        stringResource(R.string.inbox_cd_account_switcher)
+    }
 
     val targetScale = when {
+        reduceMotion -> 1f
         switcherState.isOpen -> 1.10f
         switcherState.isPressed -> 0.92f
         else -> 1f
@@ -402,6 +449,21 @@ internal fun QuickSwitchAccountAvatarButton(
             },
         contentAlignment = Alignment.Center,
     ) {
+        if (switcherEnabled && !switcherState.isOpen) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .graphicsLayer {
+                        scaleX = avatarScale
+                        scaleY = avatarScale
+                    }
+                    .border(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        shape = CircleShape,
+                    ),
+            )
+        }
         Box(
             modifier = Modifier
                 .size(38.dp)
@@ -417,10 +479,12 @@ internal fun QuickSwitchAccountAvatarButton(
                 ),
         )
         Box(
-            modifier = Modifier.graphicsLayer {
-                scaleX = avatarScale
-                scaleY = avatarScale
-            },
+            modifier = Modifier
+                .size(36.dp)
+                .graphicsLayer {
+                    scaleX = avatarScale
+                    scaleY = avatarScale
+                },
             contentAlignment = Alignment.Center,
         ) {
             val spatial = PureMailMotion.fastSpatialSpec<Float>()
@@ -459,6 +523,28 @@ internal fun QuickSwitchAccountAvatarButton(
                         size = 32.dp,
                         avatarUrl = activeAccountAvatarUrl,
                         showContactPicture = true,
+                    )
+                }
+            }
+            if (switcherEnabled) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(14.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                        .border(
+                            width = 0.75.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant,
+                            shape = CircleShape,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ExpandMore,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(10.dp),
                     )
                 }
             }

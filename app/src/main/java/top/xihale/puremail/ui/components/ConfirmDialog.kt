@@ -26,9 +26,10 @@ fun ConfirmDialog(
     dismissLabel: String = stringResource(R.string.common_cancel),
     icon: ImageVector? = null,
     isDestructive: Boolean = false,
+    onDismissRequest: () -> Unit = onDismiss,
 ) {
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = onDismissRequest,
         shape = MaterialTheme.shapes.extraLarge,
         containerColor = thingsDialogContainerColor(),
         icon = icon?.let { vector ->

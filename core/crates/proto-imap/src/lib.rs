@@ -10,7 +10,8 @@ use async_imap::imap_proto::{BodyContentCommon, BodyContentSinglePart, BodyStruc
 use async_imap::types::{Fetch, Flag};
 use futures::TryStreamExt;
 use mail_model::{
-    Credential, Error, Flags, MailboxRole, RemoteMailbox, Result, Security, ServerEndpoint,
+    Credential, Error, Flags, MailboxRole, ParsedSearchQuery, RemoteMailbox, Result, Security,
+    ServerEndpoint,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -53,10 +54,10 @@ static TLS_CONNECTOR: LazyLock<TlsConnector> = LazyLock::new(|| {
             let _ = roots.add(certificate);
         }
     }
-    let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+    let provider = Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider());
     let config = tokio_rustls::rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
-        .expect("ring supports the default protocol versions")
+        .expect("aws-lc-rs supports the default protocol versions")
         .with_root_certificates(roots)
         .with_no_client_auth();
     TlsConnector::from(Arc::new(config))
@@ -818,6 +819,29 @@ impl ImapConnection {
         Ok(uids.into_iter().collect())
     }
 
+    pub async fn search_messages(&mut self, query: &ParsedSearchQuery) -> Result<Vec<u32>> {
+        let Some(primary) = build_imap_search_query(query, ImapSearchMode::Full) else {
+            return Ok(Vec::new());
+        };
+        match search_complete(&mut self.session, &mut self.poisoned, primary.clone()).await {
+            Ok(uids) => Ok(uids.into_iter().collect()),
+            Err(error @ Error::Server(_)) => {
+                let Some(fallback) =
+                    build_imap_search_query(query, ImapSearchMode::AsciiHeaderFallback)
+                else {
+                    return Err(error);
+                };
+                if fallback == primary {
+                    return Err(error);
+                }
+                let uids =
+                    search_complete(&mut self.session, &mut self.poisoned, fallback).await?;
+                Ok(uids.into_iter().collect())
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     pub async fn fetch_summaries(&mut self, uids: &[u32]) -> Result<Vec<FetchedSummary>> {
         let hosts_without_bodystructure = || {
             HOSTS_WITHOUT_BODYSTRUCTURE
@@ -1195,6 +1219,102 @@ where
         timed_on(poisoned, NOOP_TIMEOUT, session.noop()).await?;
     }
     timed_on(poisoned, NETWORK_TIMEOUT, session.status(remote_name, items)).await
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImapSearchMode {
+    Full,
+    AsciiHeaderFallback,
+}
+
+fn format_imap_quoted(value: &str, ascii_only: bool) -> Option<(String, bool)> {
+    let cleaned: String = value
+        .chars()
+        .filter(|ch| {
+            if *ch == '\r' || *ch == '\n' || *ch == '\0' {
+                return false;
+            }
+            if ascii_only {
+                ch.is_ascii() && !ch.is_ascii_control()
+            } else {
+                !ch.is_control()
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let has_non_ascii = !trimmed.is_ascii();
+    let escaped = trimmed.replace('\\', "\\\\").replace('"', "\\\"");
+    Some((format!("\"{escaped}\""), has_non_ascii))
+}
+
+pub fn build_imap_search_query(
+    query: &ParsedSearchQuery,
+    mode: ImapSearchMode,
+) -> Option<String> {
+    if query.is_empty() {
+        return None;
+    }
+    let ascii_only = mode == ImapSearchMode::AsciiHeaderFallback;
+    let mut parts = vec!["UNDELETED".to_owned()];
+    let mut needs_utf8 = false;
+    let mut has_criterion = false;
+
+    for sender in &query.from {
+        if let Some((quoted, non_ascii)) = format_imap_quoted(sender, ascii_only) {
+            needs_utf8 |= non_ascii;
+            has_criterion = true;
+            parts.push(format!("FROM {quoted}"));
+        }
+    }
+    for recipient in &query.to {
+        if let Some((quoted, non_ascii)) = format_imap_quoted(recipient, ascii_only) {
+            needs_utf8 |= non_ascii;
+            has_criterion = true;
+            parts.push(format!("TO {quoted}"));
+        }
+    }
+    if let Some(unread) = query.is_unread {
+        has_criterion = true;
+        parts.push(if unread { "UNSEEN" } else { "SEEN" }.to_owned());
+    }
+    if query.is_starred {
+        has_criterion = true;
+        parts.push("FLAGGED".to_owned());
+    }
+    if let Some(after) = query.after {
+        has_criterion = true;
+        parts.push(format!("SINCE {}", after.to_imap_date()));
+    }
+    if let Some(before) = query.before {
+        has_criterion = true;
+        parts.push(format!("BEFORE {}", before.to_imap_date()));
+    }
+    for term in &query.terms {
+        if let Some((quoted, non_ascii)) = format_imap_quoted(term, ascii_only) {
+            needs_utf8 |= non_ascii;
+            has_criterion = true;
+            match mode {
+                ImapSearchMode::Full => parts.push(format!("TEXT {quoted}")),
+                ImapSearchMode::AsciiHeaderFallback => {
+                    parts.push(format!("OR SUBJECT {quoted} FROM {quoted}"));
+                }
+            }
+        }
+    }
+
+    if !has_criterion && !query.has_attachment {
+        return None;
+    }
+
+    let criteria = parts.join(" ");
+    if !ascii_only && needs_utf8 {
+        Some(format!("CHARSET UTF-8 {criteria}"))
+    } else {
+        Some(criteria)
+    }
 }
 
 async fn search_complete<T>(
@@ -2222,5 +2342,47 @@ mod regression_tests {
         let fields: Vec<&str> = SUMMARY_HEADER_FIELDS.split_whitespace().collect();
         assert!(fields.contains(&"LIST-ID"));
         assert!(fields.contains(&"MAILING-LIST"));
+    }
+
+    #[test]
+    fn builds_imap_search_query_for_structured_and_text_filters() {
+        let parsed = ParsedSearchQuery::parse(
+            "invoice from:billing@stripe.com is:unread is:starred after:2026-01-10 before:2026-06-01",
+        );
+        let full = build_imap_search_query(&parsed, ImapSearchMode::Full).unwrap();
+        assert_eq!(
+            full,
+            "UNDELETED FROM \"billing@stripe.com\" UNSEEN FLAGGED SINCE 10-Jan-2026 BEFORE 01-Jun-2026 TEXT \"invoice\""
+        );
+        let fallback =
+            build_imap_search_query(&parsed, ImapSearchMode::AsciiHeaderFallback).unwrap();
+        assert_eq!(
+            fallback,
+            "UNDELETED FROM \"billing@stripe.com\" UNSEEN FLAGGED SINCE 10-Jan-2026 BEFORE 01-Jun-2026 OR SUBJECT \"invoice\" FROM \"invoice\""
+        );
+    }
+
+    #[test]
+    fn imap_search_query_handles_utf8_and_fallback_guardrails() {
+        let cjk = ParsedSearchQuery::parse("发票");
+        let full = build_imap_search_query(&cjk, ImapSearchMode::Full).unwrap();
+        assert_eq!(full, "CHARSET UTF-8 UNDELETED TEXT \"发票\"");
+        // Purely non-ASCII query has no ASCII criteria left in fallback mode -> None (never dumps all mail).
+        assert_eq!(
+            build_imap_search_query(&cjk, ImapSearchMode::AsciiHeaderFallback),
+            None
+        );
+
+        let mixed = ParsedSearchQuery::parse("发票 from:alice@example.com");
+        let fallback =
+            build_imap_search_query(&mixed, ImapSearchMode::AsciiHeaderFallback).unwrap();
+        assert_eq!(fallback, "UNDELETED FROM \"alice@example.com\"");
+    }
+
+    #[test]
+    fn imap_search_query_strips_crlf_injection() {
+        let parsed = ParsedSearchQuery::parse("hello\r\nLOGOUT");
+        let full = build_imap_search_query(&parsed, ImapSearchMode::Full).unwrap();
+        assert!(!full.contains('\r') && !full.contains('\n'));
     }
 }

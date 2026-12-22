@@ -30,16 +30,26 @@ data class SearchUiState(
     val scopeToMailboxId: String? = null,
     val errorMessage: String? = null,
     @StringRes val errorMessageResId: Int? = null,
+    val filters: ParsedSearchFilters = ParsedSearchFilters(),
+    val isSearchingRemote: Boolean = false,
+    val remoteSearchDone: Boolean = false,
+    val remoteFetchedCount: Int = 0,
+    val remoteFailedAccounts: List<String> = emptyList(),
+    val remoteErrorMessage: String? = null,
+    @StringRes val remoteErrorResId: Int? = null,
 )
 
 class SearchViewModel(
     private val mailRepository: MailRepository,
-    settingsRepository: SettingsRepository,
+    private val settingsRepository: SettingsRepository,
     val initialMailboxId: String? = null,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
-        SearchUiState(scopeToMailboxId = initialMailboxId),
+        SearchUiState(
+            scopeToMailboxId = initialMailboxId,
+            recentQueries = settingsRepository.settings.value.recentSearchQueries,
+        ),
     )
     val uiState: StateFlow<SearchUiState> = _uiState.asStateFlow()
 
@@ -48,9 +58,39 @@ class SearchViewModel(
     val settings: StateFlow<UserSettings> = settingsRepository.settings
 
     private var searchJob: Job? = null
+    private var remoteSearchJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            settingsRepository.settings.collect { userSettings ->
+                _uiState.update { state ->
+                    if (state.recentQueries == userSettings.recentSearchQueries) {
+                        state
+                    } else {
+                        state.copy(recentQueries = userSettings.recentSearchQueries)
+                    }
+                }
+            }
+        }
+    }
 
     fun onQueryChange(newQuery: String) {
-        _uiState.update { it.copy(query = newQuery, errorMessage = null, errorMessageResId = null) }
+        remoteSearchJob?.cancel()
+        val parsed = SearchQueryHelper.parse(newQuery)
+        _uiState.update {
+            it.copy(
+                query = newQuery,
+                filters = parsed,
+                errorMessage = null,
+                errorMessageResId = null,
+                isSearchingRemote = false,
+                remoteSearchDone = false,
+                remoteFetchedCount = 0,
+                remoteFailedAccounts = emptyList(),
+                remoteErrorMessage = null,
+                remoteErrorResId = null,
+            )
+        }
         searchJob?.cancel()
         if (newQuery.isBlank()) {
             _uiState.update { it.copy(results = emptyList(), isSearching = false) }
@@ -65,7 +105,22 @@ class SearchViewModel(
     fun submitQuery(queryOverride: String? = null) {
         val raw = (queryOverride ?: _uiState.value.query).trim()
         if (raw.isEmpty()) return
-        _uiState.update { it.copy(query = raw, errorMessage = null, errorMessageResId = null) }
+        remoteSearchJob?.cancel()
+        val parsed = SearchQueryHelper.parse(raw)
+        _uiState.update {
+            it.copy(
+                query = raw,
+                filters = parsed,
+                errorMessage = null,
+                errorMessageResId = null,
+                isSearchingRemote = false,
+                remoteSearchDone = false,
+                remoteFetchedCount = 0,
+                remoteFailedAccounts = emptyList(),
+                remoteErrorMessage = null,
+                remoteErrorResId = null,
+            )
+        }
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             executeSearch(raw, recordRecent = true)
@@ -74,12 +129,84 @@ class SearchViewModel(
 
     fun setMailboxScope(mailboxId: String?) {
         if (_uiState.value.scopeToMailboxId == mailboxId) return
-        _uiState.update { it.copy(scopeToMailboxId = mailboxId) }
+        remoteSearchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                scopeToMailboxId = mailboxId,
+                isSearchingRemote = false,
+                remoteSearchDone = false,
+                remoteFetchedCount = 0,
+                remoteFailedAccounts = emptyList(),
+                remoteErrorMessage = null,
+                remoteErrorResId = null,
+            )
+        }
         val currentQuery = _uiState.value.query.trim()
         if (currentQuery.isNotEmpty()) {
             searchJob?.cancel()
             searchJob = viewModelScope.launch {
                 executeSearch(currentQuery, recordRecent = false)
+            }
+        }
+    }
+
+    fun toggleHasAttachment() {
+        applyTransformedQuery(SearchQueryHelper.toggleHasAttachment(_uiState.value.query))
+    }
+
+    fun toggleUnread() {
+        applyTransformedQuery(SearchQueryHelper.toggleUnread(_uiState.value.query))
+    }
+
+    fun setFromFilter(sender: String?) {
+        applyTransformedQuery(SearchQueryHelper.setFrom(_uiState.value.query, sender))
+    }
+
+    fun applyDatePreset(preset: SearchDatePreset?) {
+        applyTransformedQuery(SearchQueryHelper.applyDatePreset(_uiState.value.query, preset))
+    }
+
+    fun searchOnServer() {
+        val raw = _uiState.value.query.trim()
+        if (raw.isEmpty() || _uiState.value.isSearchingRemote) return
+        remoteSearchJob?.cancel()
+        val mailboxIds = _uiState.value.scopeToMailboxId?.let { listOf(it) } ?: emptyList()
+        _uiState.update {
+            it.copy(
+                isSearchingRemote = true,
+                remoteErrorMessage = null,
+                remoteErrorResId = null,
+            )
+        }
+        remoteSearchJob = viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.searchRemote(query = raw, limit = 50, mailboxIds = mailboxIds)
+            }.onSuccess { remote ->
+                recordRecentQuery(raw)
+                _uiState.update { state ->
+                    state.copy(
+                        results = remote.hits,
+                        isSearchingRemote = false,
+                        remoteSearchDone = true,
+                        remoteFetchedCount = remote.fetchedCount,
+                        remoteFailedAccounts = remote.failedAccounts,
+                        remoteErrorMessage = null,
+                        remoteErrorResId = null,
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { state ->
+                    state.copy(
+                        isSearchingRemote = false,
+                        remoteSearchDone = false,
+                        remoteErrorMessage = err.message,
+                        remoteErrorResId = if (err.message.isNullOrBlank()) {
+                            R.string.search_remote_failed
+                        } else {
+                            null
+                        },
+                    )
+                }
             }
         }
     }
@@ -90,17 +217,73 @@ class SearchViewModel(
         _uiState.update { state ->
             state.copy(recentQueries = prependRecentQuery(state.recentQueries, raw))
         }
+        viewModelScope.launch {
+            settingsRepository.recordSearchQuery(raw)
+        }
     }
 
     fun removeRecentQuery(query: String) {
         _uiState.update { state ->
             state.copy(recentQueries = state.recentQueries.filterNot { it == query })
         }
+        viewModelScope.launch {
+            settingsRepository.removeSearchQuery(query)
+        }
+    }
+
+    fun clearRecentQueries() {
+        _uiState.update { it.copy(recentQueries = emptyList()) }
+        viewModelScope.launch {
+            settingsRepository.clearSearchHistory()
+        }
     }
 
     fun clearQuery() {
         searchJob?.cancel()
-        _uiState.update { it.copy(query = "", results = emptyList(), isSearching = false, errorMessage = null, errorMessageResId = null) }
+        remoteSearchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                query = "",
+                filters = ParsedSearchFilters(),
+                results = emptyList(),
+                isSearching = false,
+                errorMessage = null,
+                errorMessageResId = null,
+                isSearchingRemote = false,
+                remoteSearchDone = false,
+                remoteFetchedCount = 0,
+                remoteFailedAccounts = emptyList(),
+                remoteErrorMessage = null,
+                remoteErrorResId = null,
+            )
+        }
+    }
+
+    private fun applyTransformedQuery(nextQuery: String) {
+        remoteSearchJob?.cancel()
+        val parsed = SearchQueryHelper.parse(nextQuery)
+        _uiState.update {
+            it.copy(
+                query = nextQuery,
+                filters = parsed,
+                errorMessage = null,
+                errorMessageResId = null,
+                isSearchingRemote = false,
+                remoteSearchDone = false,
+                remoteFetchedCount = 0,
+                remoteFailedAccounts = emptyList(),
+                remoteErrorMessage = null,
+                remoteErrorResId = null,
+            )
+        }
+        searchJob?.cancel()
+        if (nextQuery.isBlank()) {
+            _uiState.update { it.copy(results = emptyList(), isSearching = false) }
+            return
+        }
+        searchJob = viewModelScope.launch {
+            executeSearch(nextQuery.trim(), recordRecent = false)
+        }
     }
 
     private suspend fun executeSearch(query: String, recordRecent: Boolean) {
@@ -109,15 +292,12 @@ class SearchViewModel(
         runSuspendCatching {
             mailRepository.search(query = query, limit = 50, mailboxIds = mailboxIds)
         }.onSuccess { hits ->
+            if (recordRecent) {
+                recordRecentQuery(query)
+            }
             _uiState.update { state ->
-                val updatedRecent = if (recordRecent) {
-                    prependRecentQuery(state.recentQueries, query)
-                } else {
-                    state.recentQueries
-                }
                 state.copy(
                     results = hits,
-                    recentQueries = updatedRecent,
                     isSearching = false,
                 )
             }
@@ -133,7 +313,8 @@ class SearchViewModel(
     }
 
     private fun prependRecentQuery(existing: List<String>, query: String): List<String> =
-        (listOf(query) + existing.filterNot { it.equals(query, ignoreCase = true) }).take(8)
+        (listOf(query) + existing.filterNot { it.equals(query, ignoreCase = true) })
+            .take(SettingsRepository.MAX_RECENT_SEARCH_QUERIES)
 
     class Factory(
         private val mailRepository: MailRepository,

@@ -82,8 +82,9 @@ fun MessageFileScreen(
     var isLoading by remember(filePath) { mutableStateOf(true) }
     var error by remember(filePath) { mutableStateOf<String?>(null) }
     var allowRemoteImages by remember(filePath) { mutableStateOf(false) }
+    var retryCount by remember(filePath) { mutableStateOf(0) }
 
-    LaunchedEffect(filePath) {
+    LaunchedEffect(filePath, retryCount) {
         isLoading = true
         error = null
         runCatching { mailRepository.readMessageFile(filePath) }
@@ -151,8 +152,10 @@ fun MessageFileScreen(
                             icon = Icons.Outlined.Description,
                             title = stringResource(R.string.thread_cannot_open_message),
                             subtitle = fileState.message,
-                            actionLabel = stringResource(R.string.thread_go_back),
-                            onAction = onBack,
+                            actionLabel = stringResource(R.string.thread_retry),
+                            onAction = { retryCount += 1 },
+                            secondaryActionLabel = stringResource(R.string.thread_go_back),
+                            onSecondaryAction = onBack,
                             modifier = Modifier.fillMaxSize(),
                         )
                     }

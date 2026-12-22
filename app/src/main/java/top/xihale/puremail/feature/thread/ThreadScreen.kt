@@ -1,5 +1,6 @@
 package top.xihale.puremail.feature.thread
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
@@ -203,6 +204,7 @@ fun ThreadScreen(
     val context = LocalContext.current
     val resources = LocalResources.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     var overflowExpanded by remember { mutableStateOf(false) }
 
@@ -383,8 +385,10 @@ fun ThreadScreen(
                         subtitle = uiState.errorMessage
                             ?: uiState.errorMessageRes?.let { stringResource(it) }
                             ?: stringResource(R.string.thread_unavailable_subtitle),
-                        actionLabel = stringResource(R.string.thread_go_back),
-                        onAction = onBack,
+                        actionLabel = stringResource(R.string.thread_retry),
+                        onAction = viewModel::loadThread,
+                        secondaryActionLabel = stringResource(R.string.thread_go_back),
+                        onSecondaryAction = onBack,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -443,6 +447,7 @@ fun ThreadScreen(
                                     isUnsubscribing = uiState.unsubscribingEmailId == email.id,
                                     isUnsubscribed = email.id in uiState.unsubscribedEmailIds,
                                     inviteAnswer = settings.inviteAnswers[email.id],
+                                    sendingInviteAnswer = uiState.sendingInviteAnswers[email.id],
                                     showContactPicture = settings.contactPictures,
                                     timeFormat = settings.timeFormat,
                                     hapticsEnabled = settings.hapticsEnabled,
@@ -453,6 +458,17 @@ fun ThreadScreen(
                                     onAllowRemoteImages = { viewModel.allowRemoteImages(email.id) },
                                     onUnsubscribe = { viewModel.unsubscribe(email.id) },
                                     onAnswerInvite = { answer -> viewModel.answerCalendarInvite(email.id, answer) },
+                                    onAddToCalendar = { event ->
+                                        try {
+                                            context.startActivity(createCalendarInsertIntent(event))
+                                        } catch (_: ActivityNotFoundException) {
+                                            coroutineScope.launch {
+                                                snackbarHostState.showSnackbar(
+                                                    resources.getString(R.string.thread_invite_no_calendar_app),
+                                                )
+                                            }
+                                        }
+                                    },
                                     onOpenAttachment = { attachment -> onOpenAttachment(email.id, attachment) },
                                     onRetryBody = { viewModel.retryBody(email.id) },
                                 )
@@ -643,6 +659,7 @@ private fun MessageCard(
     isUnsubscribing: Boolean,
     isUnsubscribed: Boolean,
     inviteAnswer: String?,
+    sendingInviteAnswer: String? = null,
     showContactPicture: Boolean,
     timeFormat: TimeFormatPreference,
     hapticsEnabled: Boolean,
@@ -653,6 +670,7 @@ private fun MessageCard(
     onAllowRemoteImages: () -> Unit,
     onUnsubscribe: () -> Unit,
     onAnswerInvite: (String) -> Unit,
+    onAddToCalendar: (ParsedCalendarEvent) -> Unit = {},
     onOpenAttachment: (Attachment) -> Unit,
     onRetryBody: () -> Unit = {},
 ) {
@@ -1328,7 +1346,9 @@ private fun MessageCard(
                                     CalendarInviteCard(
                                         icsContent = loadedBody.calendar!!,
                                         selectedAnswer = inviteAnswer,
+                                        sendingAnswer = sendingInviteAnswer,
                                         onAnswer = onAnswerInvite,
+                                        onAddToCalendar = onAddToCalendar,
                                     )
                                 }
                             }

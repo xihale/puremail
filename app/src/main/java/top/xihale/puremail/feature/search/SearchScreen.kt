@@ -8,44 +8,54 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import top.xihale.puremail.ui.icons.AttachFile
 import androidx.compose.material.icons.outlined.Close
-import top.xihale.puremail.ui.icons.History
 import androidx.compose.material.icons.outlined.Search
-import top.xihale.puremail.ui.icons.SearchOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -77,14 +87,29 @@ import top.xihale.puremail.ui.components.AdaptiveCenteredRowContainer
 import top.xihale.puremail.ui.components.AdaptiveReaderMaxWidth
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
+import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.StationerySheetShape
+import top.xihale.puremail.ui.components.stationeryTextFieldColors
+import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
+import top.xihale.puremail.ui.components.thingsSheetContainerColor
+import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
+import top.xihale.puremail.ui.icons.AttachFile
+import top.xihale.puremail.ui.icons.CloudSync
+import top.xihale.puremail.ui.icons.ErrorOutline
+import top.xihale.puremail.ui.icons.History
+import top.xihale.puremail.ui.icons.Schedule
+import top.xihale.puremail.ui.icons.SearchOff
 import top.xihale.puremail.ui.motion.PureMailMotion
 
+private val SearchCardShape = RoundedCornerShape(16.dp)
+
 /**
- * Full-screen offline SQLite FTS5 search screen with instant results,
- * query match highlighting, scope chips, and recent searches.
+ * Full-screen hybrid local FTS5 + on-demand IMAP server search screen with
+ * structured filter chips, match highlighting, and persisted search history.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
     mailRepository: MailRepository,
@@ -103,6 +128,9 @@ fun SearchScreen(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
 
     val focusRequester = remember { FocusRequester() }
+    var showFromDialog by remember { mutableStateOf(false) }
+    var showDateSheet by remember { mutableStateOf(false) }
+
     val accountColorById = remember(accounts) {
         accounts.associate { it.id to accountColorFromArgb(it.color) }
     }
@@ -114,100 +142,120 @@ fun SearchScreen(
         runCatching { focusRequester.requestFocus() }
     }
 
+    if (showFromDialog) {
+        FromFilterDialog(
+            initialSender = uiState.filters.from.orEmpty(),
+            onDismiss = { showFromDialog = false },
+            onApply = { sender ->
+                viewModel.setFromFilter(sender)
+                showFromDialog = false
+            },
+            onClear = {
+                viewModel.setFromFilter(null)
+                showFromDialog = false
+            },
+        )
+    }
+
+    if (showDateSheet) {
+        DateFilterBottomSheet(
+            onDismiss = { showDateSheet = false },
+            onSelectPreset = { preset ->
+                viewModel.applyDatePreset(preset)
+                showDateSheet = false
+            },
+        )
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             AdaptiveCenteredRowContainer(maxWidth = AdaptiveReaderMaxWidth) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.sm),
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = thingsPaperBorder(),
-                    shadowElevation = thingsPaperShadowElevation(),
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(56.dp),
+                        .statusBarsPadding()
+                        .padding(top = OpenMailboxSpacing.sm, bottom = OpenMailboxSpacing.xs),
                 ) {
-                    Row(
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = thingsPaperBorder(),
+                        shadowElevation = thingsPaperShadowElevation(),
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = OpenMailboxSpacing.xs),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .fillMaxWidth()
+                            .padding(horizontal = OpenMailboxSpacing.lg)
+                            .height(56.dp),
                     ) {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
-                                contentDescription = stringResource(R.string.search_back),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
+                                .fillMaxSize()
                                 .padding(horizontal = OpenMailboxSpacing.xs),
-                            contentAlignment = Alignment.CenterStart,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            if (uiState.query.isEmpty()) {
-                                Text(
-                                    text = stringResource(R.string.search_placeholder),
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            BasicTextField(
-                                value = uiState.query,
-                                onValueChange = viewModel::onQueryChange,
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                ),
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                keyboardActions = KeyboardActions(
-                                    onSearch = { viewModel.submitQuery() },
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusRequester(focusRequester),
-                            )
-                        }
-                        if (uiState.query.isNotEmpty()) {
-                            IconButton(onClick = viewModel::clearQuery) {
+                            IconButton(onClick = onBack) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Close,
-                                    contentDescription = stringResource(R.string.search_clear),
+                                    imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                                    contentDescription = stringResource(R.string.search_back),
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(horizontal = OpenMailboxSpacing.xs),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                if (uiState.query.isEmpty()) {
+                                    Text(
+                                        text = stringResource(R.string.search_placeholder),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = uiState.query,
+                                    onValueChange = viewModel::onQueryChange,
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    ),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(
+                                        onSearch = { viewModel.submitQuery() },
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .focusRequester(focusRequester),
+                                )
+                            }
+                            if (uiState.query.isNotEmpty()) {
+                                IconButton(onClick = viewModel::clearQuery) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = stringResource(R.string.search_clear),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
                         }
                     }
-                }
 
-                if (initialMailboxId != null && initialMailboxName != null) {
                     Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                    ) {
-                        FilterChip(
-                            selected = uiState.scopeToMailboxId == null,
-                            onClick = { viewModel.setMailboxScope(null) },
-                            label = { Text(stringResource(R.string.search_scope_all_mail)) },
-                            shape = MaterialTheme.shapes.extraSmall,
-                        )
-                        FilterChip(
-                            selected = uiState.scopeToMailboxId == initialMailboxId,
-                            onClick = { viewModel.setMailboxScope(initialMailboxId) },
-                            label = { Text(initialMailboxName) },
-                            shape = MaterialTheme.shapes.extraSmall,
-                        )
-                    }
+
+                    SearchFilterChipsRow(
+                        initialMailboxId = initialMailboxId,
+                        initialMailboxName = initialMailboxName,
+                        scopeToMailboxId = uiState.scopeToMailboxId,
+                        filters = uiState.filters,
+                        onSelectScope = viewModel::setMailboxScope,
+                        onToggleHasAttachment = viewModel::toggleHasAttachment,
+                        onClickFrom = { showFromDialog = true },
+                        onToggleUnread = viewModel::toggleUnread,
+                        onClickDate = { showDateSheet = true },
+                    )
                 }
-            }
             }
         },
         modifier = modifier,
@@ -237,55 +285,90 @@ fun SearchScreen(
                     } else {
                         val reduceMotion = LocalReduceMotion.current
                         LazyColumn(
-                            contentPadding = PaddingValues(vertical = OpenMailboxSpacing.sm),
+                            contentPadding = PaddingValues(
+                                start = OpenMailboxSpacing.lg,
+                                end = OpenMailboxSpacing.lg,
+                                top = OpenMailboxSpacing.sm,
+                                bottom = OpenMailboxSpacing.xl,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                             modifier = Modifier.fillMaxSize(),
                         ) {
                             item(key = "recent_header", contentType = "recent_header") {
-                                Text(
-                                    text = stringResource(R.string.search_recent_header),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(
-                                        horizontal = OpenMailboxSpacing.lg,
-                                        vertical = OpenMailboxSpacing.sm,
-                                    ),
-                                )
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = OpenMailboxSpacing.xs),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.search_recent_header),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    TextButton(
+                                        onClick = viewModel::clearRecentQueries,
+                                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.search_clear_history),
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                }
                             }
                             items(
                                 items = uiState.recentQueries,
                                 key = { "recent_$it" },
                                 contentType = { "recent_query" },
                             ) { recent ->
-                                Row(
+                                Surface(
+                                    shape = SearchCardShape,
+                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    border = thingsPaperBorder(),
+                                    shadowElevation = thingsPaperShadowElevation(),
                                     modifier = Modifier
                                         .then(if (reduceMotion) Modifier else Modifier.animateItem())
-                                        .fillMaxWidth()
-                                        .clickable { viewModel.submitQuery(recent) }
-                                        .padding(
-                                            horizontal = OpenMailboxSpacing.lg,
-                                            vertical = OpenMailboxSpacing.md,
-                                        ),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                        .fillMaxWidth(),
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.History,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Spacer(modifier = Modifier.width(OpenMailboxSpacing.md))
-                                    Text(
-                                        text = recent,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    IconButton(onClick = { viewModel.removeRecentQuery(recent) }) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .defaultMinSize(minHeight = 52.dp)
+                                            .clickable { viewModel.submitQuery(recent) }
+                                            .padding(
+                                                start = OpenMailboxSpacing.lg,
+                                                end = OpenMailboxSpacing.xs,
+                                                top = OpenMailboxSpacing.xs,
+                                                bottom = OpenMailboxSpacing.xs,
+                                            ),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
                                         Icon(
-                                            imageVector = Icons.Outlined.Close,
-                                            contentDescription = stringResource(R.string.search_remove_recent),
+                                            imageVector = Icons.Outlined.History,
+                                            contentDescription = null,
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp),
+                                            modifier = Modifier.size(20.dp),
                                         )
+                                        Spacer(modifier = Modifier.width(OpenMailboxSpacing.md))
+                                        Text(
+                                            text = recent,
+                                            style = MaterialTheme.typography.bodyLarge,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        IconButton(onClick = { viewModel.removeRecentQuery(recent) }) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Close,
+                                                contentDescription = stringResource(R.string.search_remove_recent),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -294,20 +377,46 @@ fun SearchScreen(
                 }
 
                 uiState.results.isEmpty() -> {
-                    EmptyState(
-                        icon = Icons.Outlined.SearchOff,
-                        title = stringResource(R.string.search_no_results_title),
-                        subtitle = stringResource(R.string.search_no_results_subtitle, uiState.query),
+                    LazyColumn(
+                        contentPadding = PaddingValues(
+                            horizontal = OpenMailboxSpacing.lg,
+                            vertical = OpenMailboxSpacing.lg,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.lg),
                         modifier = Modifier.fillMaxSize(),
-                    )
+                    ) {
+                        item(key = "no_results_empty", contentType = "no_results_empty") {
+                            EmptyState(
+                                icon = Icons.Outlined.SearchOff,
+                                title = stringResource(R.string.search_no_results_title),
+                                subtitle = stringResource(R.string.search_no_results_subtitle, uiState.query),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = OpenMailboxSpacing.lg),
+                            )
+                        }
+                        item(key = "remote_search_empty_card", contentType = "remote_search_card") {
+                            SearchOnServerCard(
+                                uiState = uiState,
+                                onSearchOnServer = viewModel::searchOnServer,
+                            )
+                        }
+                    }
                 }
 
                 else -> {
                     val showAccountDot = accounts.size > 1
                     val reduceMotion = LocalReduceMotion.current
                     val resultFadeSpec = PureMailMotion.fastEffectsSpec<Float>()
+                    val highlightNeedle = uiState.filters.freeText
                     LazyColumn(
-                        contentPadding = PaddingValues(bottom = OpenMailboxSpacing.xl),
+                        contentPadding = PaddingValues(
+                            start = OpenMailboxSpacing.lg,
+                            end = OpenMailboxSpacing.lg,
+                            top = OpenMailboxSpacing.sm,
+                            bottom = OpenMailboxSpacing.xl,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         items(
@@ -322,7 +431,7 @@ fun SearchScreen(
                             }
                             SearchHitRow(
                                 hit = hit,
-                                query = uiState.query,
+                                highlightQuery = highlightNeedle,
                                 accountDotColor = dotColor,
                                 showContactPicture = settings.contactPictures,
                                 timeFormat = settings.timeFormat,
@@ -341,6 +450,13 @@ fun SearchScreen(
                                 },
                             )
                         }
+                        item(key = "remote_search_card", contentType = "remote_search_card") {
+                            Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
+                            SearchOnServerCard(
+                                uiState = uiState,
+                                onSearchOnServer = viewModel::searchOnServer,
+                            )
+                        }
                     }
                 }
             }
@@ -349,9 +465,363 @@ fun SearchScreen(
 }
 
 @Composable
+private fun SearchFilterChipsRow(
+    initialMailboxId: String?,
+    initialMailboxName: String?,
+    scopeToMailboxId: String?,
+    filters: ParsedSearchFilters,
+    onSelectScope: (String?) -> Unit,
+    onToggleHasAttachment: () -> Unit,
+    onClickFrom: () -> Unit,
+    onToggleUnread: () -> Unit,
+    onClickDate: () -> Unit,
+) {
+    val chipColors = FilterChipDefaults.filterChipColors(
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        iconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+        selectedLabelColor = MaterialTheme.colorScheme.primary,
+        selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
+    )
+
+    val fromLabel = filters.from?.let {
+        stringResource(R.string.search_filter_from_value, it)
+    } ?: stringResource(R.string.search_filter_from)
+
+    val dateLabel = when {
+        filters.afterDate != null -> stringResource(R.string.search_filter_date_after, filters.afterDate)
+        filters.beforeDate != null -> stringResource(R.string.search_filter_date_before, filters.beforeDate)
+        else -> stringResource(R.string.search_filter_date)
+    }
+
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = OpenMailboxSpacing.lg),
+        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        item(key = "chip_all_mail") {
+            FilterChip(
+                selected = scopeToMailboxId == null,
+                onClick = { onSelectScope(null) },
+                label = { Text(stringResource(R.string.search_scope_all_mail)) },
+                shape = CircleShape,
+                border = null,
+                colors = chipColors,
+            )
+        }
+        if (initialMailboxId != null && initialMailboxName != null) {
+            item(key = "chip_scoped_mailbox") {
+                FilterChip(
+                    selected = scopeToMailboxId == initialMailboxId,
+                    onClick = { onSelectScope(initialMailboxId) },
+                    label = { Text(initialMailboxName) },
+                    shape = CircleShape,
+                    border = null,
+                    colors = chipColors,
+                )
+            }
+        }
+        item(key = "chip_has_attachment") {
+            FilterChip(
+                selected = filters.hasAttachment,
+                onClick = onToggleHasAttachment,
+                label = { Text(stringResource(R.string.search_has_attachment)) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.AttachFile,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                    )
+                },
+                shape = CircleShape,
+                border = null,
+                colors = chipColors,
+            )
+        }
+        item(key = "chip_from") {
+            FilterChip(
+                selected = !filters.from.isNullOrBlank(),
+                onClick = onClickFrom,
+                label = {
+                    Text(
+                        text = fromLabel,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                },
+                shape = CircleShape,
+                border = null,
+                colors = chipColors,
+            )
+        }
+        item(key = "chip_unread") {
+            FilterChip(
+                selected = filters.isUnread,
+                onClick = onToggleUnread,
+                label = { Text(stringResource(R.string.search_filter_unread)) },
+                shape = CircleShape,
+                border = null,
+                colors = chipColors,
+            )
+        }
+        item(key = "chip_date") {
+            FilterChip(
+                selected = filters.hasDateFilter,
+                onClick = onClickDate,
+                label = { Text(dateLabel) },
+                leadingIcon = if (filters.hasDateFilter) {
+                    {
+                        Icon(
+                            imageVector = Icons.Rounded.Schedule,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                } else {
+                    null
+                },
+                shape = CircleShape,
+                border = null,
+                colors = chipColors,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SearchOnServerCard(
+    uiState: SearchUiState,
+    onSearchOnServer: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val hasError = uiState.remoteErrorMessage != null ||
+        uiState.remoteErrorResId != null ||
+        uiState.remoteFailedAccounts.isNotEmpty()
+
+    val subtitleText = when {
+        uiState.isSearchingRemote -> stringResource(R.string.search_remote_searching)
+        uiState.remoteErrorResId != null -> stringResource(uiState.remoteErrorResId)
+        !uiState.remoteErrorMessage.isNullOrBlank() -> uiState.remoteErrorMessage
+        uiState.remoteFailedAccounts.isNotEmpty() -> stringResource(
+            R.string.search_remote_partial_failure,
+            uiState.remoteFailedAccounts.joinToString(", "),
+        )
+        uiState.remoteSearchDone && uiState.remoteFetchedCount > 0 -> stringResource(
+            R.string.search_remote_found_count,
+            uiState.remoteFetchedCount,
+        )
+        uiState.remoteSearchDone -> stringResource(R.string.search_remote_none_found)
+        else -> stringResource(R.string.search_remote_subtitle)
+    }
+
+    val badgeContainer = if (hasError) {
+        MaterialTheme.colorScheme.errorContainer
+    } else {
+        MaterialTheme.colorScheme.primaryContainer
+    }
+    val badgeTint = if (hasError) {
+        MaterialTheme.colorScheme.error
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+
+    Surface(
+        shape = SearchCardShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = thingsPaperBorder(),
+        shadowElevation = thingsPaperShadowElevation(),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(OpenMailboxSpacing.lg),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(badgeContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (hasError) Icons.Rounded.ErrorOutline else Icons.Rounded.CloudSync,
+                    contentDescription = null,
+                    tint = badgeTint,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.search_remote_title),
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = subtitleText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (hasError) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+            }
+            if (uiState.isSearchingRemote) {
+                ExpressiveLoadingIndicator(size = 32.dp, contained = false)
+            } else {
+                Button(
+                    onClick = onSearchOnServer,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                    ),
+                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (hasError) R.string.search_remote_retry else R.string.search_remote_action,
+                        ),
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FromFilterDialog(
+    initialSender: String,
+    onDismiss: () -> Unit,
+    onApply: (String) -> Unit,
+    onClear: () -> Unit,
+) {
+    var senderInput by remember(initialSender) { mutableStateOf(initialSender) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = thingsDialogContainerColor(),
+        shape = MaterialTheme.shapes.extraLarge,
+        title = {
+            Text(
+                text = stringResource(R.string.search_from_dialog_title),
+                style = MaterialTheme.typography.headlineSmall,
+            )
+        },
+        text = {
+            OutlinedTextField(
+                value = senderInput,
+                onValueChange = { senderInput = it },
+                singleLine = true,
+                placeholder = { Text(stringResource(R.string.search_from_dialog_hint)) },
+                shape = StationeryInputShape,
+                colors = stationeryTextFieldColors(),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(
+                    onDone = { onApply(senderInput) },
+                ),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onApply(senderInput) },
+                shape = CircleShape,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                Text(stringResource(R.string.search_from_dialog_apply))
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = {
+                    if (initialSender.isNotBlank()) onClear() else onDismiss()
+                },
+                shape = CircleShape,
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+            ) {
+                Text(stringResource(R.string.search_from_dialog_clear))
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DateFilterBottomSheet(
+    onDismiss: () -> Unit,
+    onSelectPreset: (SearchDatePreset?) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = StationerySheetShape,
+        containerColor = thingsSheetContainerColor(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+        ) {
+            Text(
+                text = stringResource(R.string.search_date_sheet_title),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(bottom = OpenMailboxSpacing.xs),
+            )
+            val options: List<Pair<Int, SearchDatePreset?>> = listOf(
+                R.string.search_date_any to null,
+                R.string.search_date_last_7_days to SearchDatePreset.LAST_7_DAYS,
+                R.string.search_date_last_30_days to SearchDatePreset.LAST_30_DAYS,
+                R.string.search_date_last_6_months to SearchDatePreset.LAST_6_MONTHS,
+                R.string.search_date_older_than_30_days to SearchDatePreset.OLDER_THAN_30_DAYS,
+            )
+            options.forEach { (labelRes, preset) ->
+                Surface(
+                    shape = StationeryInputShape,
+                    color = thingsSheetItemContainerColor(),
+                    border = thingsPaperBorder(),
+                    shadowElevation = thingsPaperShadowElevation(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 52.dp)
+                            .clickable { onSelectPreset(preset) }
+                            .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Text(
+                            text = stringResource(labelRes),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(OpenMailboxSpacing.md))
+        }
+    }
+}
+
+@Composable
 private fun SearchHitRow(
     hit: SearchHit,
-    query: String,
+    highlightQuery: String,
     accountDotColor: androidx.compose.ui.graphics.Color?,
     showContactPicture: Boolean,
     timeFormat: TimeFormatPreference,
@@ -369,96 +839,91 @@ private fun SearchHitRow(
     }
     val highlightBg = MaterialTheme.colorScheme.primaryContainer
     val highlightFg = MaterialTheme.colorScheme.onPrimaryContainer
-    val highlightedSender = remember(senderName, query, highlightBg, highlightFg) {
-        highlightQuery(senderName, query, highlightBg, highlightFg)
+    val highlightedSender = remember(senderName, highlightQuery, highlightBg, highlightFg) {
+        highlightQuery(senderName, highlightQuery, highlightBg, highlightFg)
     }
-    val highlightedSubject = remember(subject, query, highlightBg, highlightFg) {
-        highlightQuery(subject, query, highlightBg, highlightFg)
+    val highlightedSubject = remember(subject, highlightQuery, highlightBg, highlightFg) {
+        highlightQuery(subject, highlightQuery, highlightBg, highlightFg)
     }
-    val highlightedPreview = remember(preview, query, highlightBg, highlightFg) {
-        if (preview.isNotBlank()) highlightQuery(preview, query, highlightBg, highlightFg) else null
-    }
-
-    val rowBackground = if (isUnread) {
-        MaterialTheme.colorScheme.surfaceContainerLow
-    } else {
-        Color.Transparent
+    val highlightedPreview = remember(preview, highlightQuery, highlightBg, highlightFg) {
+        if (preview.isNotBlank()) highlightQuery(preview, highlightQuery, highlightBg, highlightFg) else null
     }
 
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(rowBackground)
-            .clickable(onClick = onClick)
-            .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
-        verticalAlignment = Alignment.Top,
+    Surface(
+        shape = SearchCardShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = thingsPaperBorder(),
+        shadowElevation = thingsPaperShadowElevation(),
+        modifier = modifier.fillMaxWidth(),
     ) {
-        AccountAvatar(
-            name = senderName,
-            email = senderEmail,
-            size = 40.dp,
-            accountDotColor = accountDotColor,
-            showContactPicture = showContactPicture,
-        )
-        Spacer(modifier = Modifier.width(OpenMailboxSpacing.md))
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(OpenMailboxSpacing.lg),
+            verticalAlignment = Alignment.Top,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+            AccountAvatar(
+                name = senderName,
+                email = senderEmail,
+                size = 40.dp,
+                accountDotColor = accountDotColor,
+                showContactPicture = showContactPicture,
+            )
+            Spacer(modifier = Modifier.width(OpenMailboxSpacing.md))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                if (isUnread) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                ) {
+                    if (isUnread) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary),
+                        )
+                    }
+                    Text(
+                        text = highlightedSender,
+                        style = if (isUnread) {
+                            MaterialTheme.typography.titleMedium.copy(
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        } else {
+                            MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        },
+                        color = if (isUnread) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.80f)
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = timestamp,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontSize = 12.sp,
+                            fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Normal,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = if (isUnread) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.80f)
+                        },
                     )
                 }
-                Text(
-                    text = highlightedSender,
-                    style = if (isUnread) {
-                        MaterialTheme.typography.titleMedium.copy(
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    } else {
-                        MaterialTheme.typography.bodyLarge.copy(
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium,
-                        )
-                    },
-                    color = if (isUnread) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.76f)
-                    },
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                Text(
-                    text = timestamp,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontSize = 12.sp,
-                        fontWeight = if (isUnread) FontWeight.Bold else FontWeight.Normal,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = if (isUnread) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.80f)
-                    },
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
-            ) {
                 Text(
                     text = highlightedSubject,
                     style = if (isUnread) {
@@ -479,33 +944,43 @@ private fun SearchHitRow(
                     },
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
                 )
-                if (email.hasAttachment) {
-                    Icon(
-                        imageVector = Icons.Outlined.AttachFile,
-                        contentDescription = stringResource(R.string.search_has_attachment),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
-                    )
+                if (highlightedPreview != null || email.hasAttachment) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                    ) {
+                        if (highlightedPreview != null) {
+                            Text(
+                                text = highlightedPreview,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Normal,
+                                    lineHeight = 18.sp,
+                                ),
+                                color = if (isUnread) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        } else {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                        if (email.hasAttachment) {
+                            Icon(
+                                imageVector = Icons.Outlined.AttachFile,
+                                contentDescription = stringResource(R.string.search_has_attachment),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
                 }
-            }
-            if (highlightedPreview != null) {
-                Text(
-                    text = highlightedPreview,
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Normal,
-                        lineHeight = 18.sp,
-                    ),
-                    color = if (isUnread) {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f)
-                    },
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
         }
     }

@@ -941,16 +941,19 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
       var isRemoteSrc = function(src) {
         return /^(?:https?:)?\/\//i.test((src || '').trim());
       };
+      var hiddenSet = new Set();
+      var visibleImgSet = new Set();
+      var isHiddenEl = function(el) {
+        return !el || hiddenSet.has(el) || (el.style && el.style.display === 'none');
+      };
+      var hideNode = function(el) {
+        if (!el) return;
+        hiddenSet.add(el);
+        el.classList.add('om-hidden');
+        el.style.setProperty('display', 'none', 'important');
+      };
       var isVisibleImg = function(img) {
-        if (!img) return false;
-        var src = img.getAttribute('src') || '';
-        if (!allowRemote && isRemoteSrc(src)) return false;
-        var cs = window.getComputedStyle(img);
-        if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) === 0)) return false;
-        var w = img.naturalWidth || img.width || parseInt(img.getAttribute('width') || '0', 10) || 0;
-        var h = img.naturalHeight || img.height || parseInt(img.getAttribute('height') || '0', 10) || 0;
-        if ((w > 0 && w <= 2) || (h > 0 && h <= 2)) return false;
-        return true;
+        return !!img && !isHiddenEl(img) && visibleImgSet.has(img);
       };
       var isLinkHeavyBar = function(el, minLinks, maxChars, minRatio) {
         var txt = cleanText(el.textContent);
@@ -968,25 +971,108 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
 
       // 1. Strip hidden preheaders, zero-height spacers, and 1x1 tracking pixels;
       //    classify small inline icons (<= 28px) and preserve originally muted ink.
+      //    Phase 1a (Read): snapshot all computed styles & image dimensions before any mutation.
       var monoFontRe = /(?:mono|courier|consolas|menlo|monaco|fira\s*code|jetbrains|sfmono|inconsolata|source\s*code)/i;
+      var classifyLoadedImg = function(imgEl) {
+        var iw = imgEl.naturalWidth || imgEl.width || parseInt(imgEl.getAttribute('width') || '0', 10) || 0;
+        var ih = imgEl.naturalHeight || imgEl.height || parseInt(imgEl.getAttribute('height') || '0', 10) || 0;
+        if ((iw > 0 && iw <= 2) || (ih > 0 && ih <= 2)) {
+          hideNode(imgEl);
+        } else if (iw > 2 && iw <= 28 && ih > 2 && ih <= 28) {
+          imgEl.classList.add('om-inline-icon');
+        }
+      };
       var allEls = root.querySelectorAll('*');
-      for (var p = 0; p < allEls.length; p++) {
+      var elCount = allEls.length;
+      var elIndex = new Map();
+      var pDisplay = new Array(elCount);
+      var pOpacity = new Float64Array(elCount);
+      var pOverflow = new Array(elCount);
+      var pFontSize = new Float64Array(elCount);
+      var pMaxHeight = new Float64Array(elCount);
+      var pWidth = new Float64Array(elCount);
+      var pHeight = new Float64Array(elCount);
+      var pImgW = new Int32Array(elCount);
+      var pImgH = new Int32Array(elCount);
+      for (var pr = 0; pr < elCount; pr++) {
+        var preEl1 = allEls[pr];
+        var preTag = preEl1.tagName;
+        pFontSize[pr] = NaN;
+        pMaxHeight[pr] = NaN;
+        pWidth[pr] = NaN;
+        pHeight[pr] = NaN;
+        pOpacity[pr] = 1;
+        if (preTag === 'STYLE' || preTag === 'SCRIPT' || preTag === 'META' || preTag === 'LINK') continue;
+        elIndex.set(preEl1, pr);
+        var pcs = window.getComputedStyle(preEl1);
+        if (pcs) {
+          pDisplay[pr] = pcs.display;
+          pOpacity[pr] = parseFloat(pcs.opacity);
+          pOverflow[pr] = pcs.overflow;
+          pFontSize[pr] = parseFloat(pcs.fontSize);
+          pMaxHeight[pr] = parseFloat(pcs.maxHeight);
+          pWidth[pr] = parseFloat(pcs.width);
+          pHeight[pr] = parseFloat(pcs.height);
+          if (pcs.display === 'none') {
+            hiddenSet.add(preEl1);
+          }
+        }
+        if (preTag === 'IMG') {
+          var iw0 = preEl1.naturalWidth || preEl1.width || parseInt(preEl1.getAttribute('width') || '0', 10) || 0;
+          var ih0 = preEl1.naturalHeight || preEl1.height || parseInt(preEl1.getAttribute('height') || '0', 10) || 0;
+          pImgW[pr] = iw0;
+          pImgH[pr] = ih0;
+          var imgSrc = preEl1.getAttribute('src') || '';
+          var imgHiddenByStyle = pcs && (pcs.display === 'none' || pcs.visibility === 'hidden' || parseFloat(pcs.opacity) === 0);
+          var imgTiny = (iw0 > 0 && iw0 <= 2) || (ih0 > 0 && ih0 <= 2);
+          if ((allowRemote || !isRemoteSrc(imgSrc)) && !imgHiddenByStyle && !imgTiny) {
+            visibleImgSet.add(preEl1);
+          }
+        }
+      }
+      //    Phase 1b (Bottom-up O(N) propagation): compute descendant font-size >= 8 and structural tags.
+      var hasVisibleFontDescendant = new Uint8Array(elCount);
+      var hasStructuralDescendant = new Uint8Array(elCount);
+      var isStructuralTag = function(t) {
+        return t === 'TABLE' || t === 'TR' || t === 'TD' || t === 'P' ||
+          t === 'H1' || t === 'H2' || t === 'H3' || t === 'H4' ||
+          t === 'UL' || t === 'OL' || t === 'IMG';
+      };
+      for (var pb = elCount - 1; pb >= 0; pb--) {
+        var bEl = allEls[pb];
+        var bParent = bEl.parentElement;
+        if (!bParent) continue;
+        var parentIdx = elIndex.get(bParent);
+        if (parentIdx === undefined) continue;
+        if ((!isNaN(pFontSize[pb]) && pFontSize[pb] >= 8) || hasVisibleFontDescendant[pb]) {
+          hasVisibleFontDescendant[parentIdx] = 1;
+        }
+        if (isStructuralTag(bEl.tagName) || hasStructuralDescendant[pb]) {
+          hasStructuralDescendant[parentIdx] = 1;
+        }
+      }
+      //    Phase 1c (Write): apply all Pass 1 class and style mutations without further style reads.
+      var fontResetAncestor = new Uint8Array(elCount);
+      for (var p = 0; p < elCount; p++) {
         var pe = allEls[p];
         var tag = pe.tagName;
         if (tag === 'STYLE' || tag === 'SCRIPT' || tag === 'META' || tag === 'LINK') continue;
+        var peParent = pe.parentElement;
+        var peParentIdx = peParent ? elIndex.get(peParent) : undefined;
+        var underResetAncestor = peParentIdx !== undefined && fontResetAncestor[peParentIdx] === 1;
+        if (underResetAncestor) {
+          fontResetAncestor[p] = 1;
+        }
         if (tag === 'IMG') {
-          var classifyImg = function(imgEl) {
-            var iw = imgEl.naturalWidth || imgEl.width || parseInt(imgEl.getAttribute('width') || '0', 10) || 0;
-            var ih = imgEl.naturalHeight || imgEl.height || parseInt(imgEl.getAttribute('height') || '0', 10) || 0;
-            if ((iw > 0 && iw <= 2) || (ih > 0 && ih <= 2)) {
-              imgEl.style.setProperty('display', 'none', 'important');
-            } else if (iw > 2 && iw <= 28 && ih > 2 && ih <= 28) {
-              imgEl.classList.add('om-inline-icon');
-            }
-          };
-          classifyImg(pe);
+          var iw = pImgW[p];
+          var ih = pImgH[p];
+          if ((iw > 0 && iw <= 2) || (ih > 0 && ih <= 2)) {
+            hideNode(pe);
+          } else if (iw > 2 && iw <= 28 && ih > 2 && ih <= 28) {
+            pe.classList.add('om-inline-icon');
+          }
           if (allowRemote && !pe.complete) {
-            pe.addEventListener('load', function() { classifyImg(this); }, { once: true });
+            pe.addEventListener('load', function() { classifyLoadedImg(this); }, { once: true });
           }
           continue;
         }
@@ -1007,41 +1093,36 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
             pe.classList.add('om-muted');
           }
         }
-        var pcs = window.getComputedStyle(pe);
-        if (!pcs) continue;
-        var pfs = parseFloat(pcs.fontSize);
-        var pmh = parseFloat(pcs.maxHeight);
-        var pw = parseFloat(pcs.width);
-        var ph = parseFloat(pcs.height);
+        if (pDisplay[p] === undefined) continue;
+        var pfs = pFontSize[p];
+        var pmh = pMaxHeight[p];
+        var pw = pWidth[p];
+        var ph = pHeight[p];
         var isHardHiddenPreheader =
-          pcs.display === 'none' ||
-          parseFloat(pcs.opacity) === 0 ||
-          (!isNaN(pmh) && pmh <= 1 && pcs.overflow === 'hidden') ||
-          (!isNaN(pw) && pw <= 1 && !isNaN(ph) && ph <= 1 && pcs.overflow === 'hidden');
+          pDisplay[p] === 'none' ||
+          pOpacity[p] === 0 ||
+          (!isNaN(pmh) && pmh <= 1 && pOverflow[p] === 'hidden') ||
+          (!isNaN(pw) && pw <= 1 && !isNaN(ph) && ph <= 1 && pOverflow[p] === 'hidden');
         if (isHardHiddenPreheader) {
-          pe.style.setProperty('display', 'none', 'important');
+          hideNode(pe);
         } else if (!isNaN(pfs) && pfs < 1.5 && tag !== 'BR' && tag !== 'HR') {
+          var inlineFsRaw = (pe.style && pe.style.fontSize) || '';
+          var hasOwnTinyFont = inlineFsRaw.length > 0 && parseFloat(inlineFsRaw) < 1.5;
+          if (underResetAncestor && !hasOwnTinyFont) {
+            continue;
+          }
           var isTableWrapper = tag === 'TABLE' || tag === 'TBODY' || tag === 'THEAD' ||
             tag === 'TFOOT' || tag === 'TR' || tag === 'TD' || tag === 'TH';
-          var hasStructuralChild = pe.querySelector('table, tr, td, p, h1, h2, h3, h4, ul, ol, img') !== null;
-          var hasVisibleFontChild = false;
-          if (!isTableWrapper && !hasStructuralChild) {
-            var childEls = pe.querySelectorAll('*');
-            for (var ce = 0; ce < childEls.length; ce++) {
-              var ccs = window.getComputedStyle(childEls[ce]);
-              if (ccs && parseFloat(ccs.fontSize) >= 8) {
-                hasVisibleFontChild = true;
-                break;
-              }
-            }
-          }
+          var hasStructuralChild = hasStructuralDescendant[p] === 1;
+          var hasVisibleFontChild = hasVisibleFontDescendant[p] === 1;
           if (isTableWrapper || hasStructuralChild || hasVisibleFontChild) {
             // Standard MJML/Steam whitespace-collapse wrapper (e.g. td style="font-size:0pt;line-height:0pt"):
             // reset font-size/line-height without hiding nested content.
             pe.style.removeProperty('font-size');
             pe.style.removeProperty('line-height');
+            fontResetAncestor[p] = 1;
           } else {
-            pe.style.setProperty('display', 'none', 'important');
+            hideNode(pe);
           }
         }
       }
@@ -1085,12 +1166,17 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
         }
       };
       var links = root.querySelectorAll('a[href]');
+      var ctaAnchors = [];
       for (var m = 0; m < links.length; m++) {
         var a = links[m];
+        if (isHiddenEl(a)) continue;
         var aText = cleanText(a.textContent);
         if (!aText || aText.length > 64) continue;
         var acs = window.getComputedStyle(a);
-        if (!acs || acs.display === 'none') continue;
+        if (!acs || acs.display === 'none') {
+          hiddenSet.add(a);
+          continue;
+        }
         var aInlineBg = (a.style && (a.style.backgroundColor || a.style.background)) || '';
         var aBg = isNonNeutralBg(aInlineBg) ? aInlineBg : (acs.backgroundColor || '');
         var apt = parseFloat(acs.paddingTop) || 0;
@@ -1100,8 +1186,11 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
         var abr = parseFloat(acs.borderRadius) || 0;
         var hasBtnPadding = (apt >= 6 || apb >= 6) && (apl >= 10 || apr >= 10);
         if (isNonNeutralBg(aBg) && (hasBtnPadding || abr >= 3)) {
-          harmonizeCta(a, null);
+          ctaAnchors.push(a);
         }
+      }
+      for (var ca = 0; ca < ctaAnchors.length; ca++) {
+        harmonizeCta(ctaAnchors[ca], null);
       }
       var ctaWrappers = root.querySelectorAll('td, div');
       for (var w = 0; w < ctaWrappers.length; w++) {
@@ -1131,6 +1220,7 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
 
       // 3. Classify tables into compact data tables, 2-column key-value summary cards,
       //    or layout tables (flattened to full-width block flow).
+      //    Phase 3a (Read & Classify): complete all getComputedStyle reads before table mutations.
       var getDirectRows = function(table) {
         var out = [];
         for (var c = 0; c < table.children.length; c++) {
@@ -1145,7 +1235,9 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
         }
         return out;
       };
+      var priceOrValRe = /(?:^[\s+\-]*[$€£¥₺₹]\s*[\d,.]+|[\d,.]+\s*(?:USD|EUR|GBP|CNY|TRY|JPY|HKD|CAD|AUD)${'$'}|^[\d,.]+%?${'$'})/i;
       var tables = root.querySelectorAll('table');
+      var tablePlans = [];
       for (var t = 0; t < tables.length; t++) {
         var tbl = tables[t];
         var role = (tbl.getAttribute('role') || '').toLowerCase();
@@ -1230,7 +1322,6 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
           (kvValTotal / kvValidRows) <= 85 &&
           !tbl.querySelector('a.om-cta-btn');
         if (isCompactData) {
-          tbl.classList.add('om-data-table');
           // Auto-hide completely empty columns (e.g. GitHub CI empty status icon column).
           // When a table has both header (th) and body (td) rows, check body cells so a
           // named header like "Status" above all-blocked icon cells is also pruned.
@@ -1239,6 +1330,7 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
             if (rows[brIdx].querySelector('td')) bodyRows.push(rows[brIdx]);
           }
           var rowsToCheck = (hasTh && bodyRows.length > 0) ? bodyRows : rows;
+          var emptyCols = [];
           for (var col = 0; col < maxCols; col++) {
             var colHasContent = false;
             for (var rr = 0; rr < rowsToCheck.length; rr++) {
@@ -1254,37 +1346,15 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
               }
               if (colHasContent) break;
             }
-            if (!colHasContent) {
-              for (var rr2 = 0; rr2 < rows.length; rr2++) {
-                var emptyCell = rows[rr2].children[col];
-                if (emptyCell) emptyCell.style.setProperty('display', 'none', 'important');
-              }
-            }
+            if (!colHasContent) emptyCols.push(col);
           }
-          // Count remaining visible columns; wrap >= 3-column data tables in a horizontal
-          // scroll container so multi-column tables (e.g. pricing grids) never split words mid-syllable.
-          var visibleCols = 0;
-          if (rows.length > 0) {
-            for (var vcIdx = 0; vcIdx < rows[0].children.length; vcIdx++) {
-              var vcCell = rows[0].children[vcIdx];
-              if (vcCell.tagName !== 'TD' && vcCell.tagName !== 'TH') continue;
-              if (vcCell.style.display !== 'none') visibleCols++;
-            }
-          }
-          if (visibleCols >= 3 && tbl.parentElement && !tbl.parentElement.classList.contains('om-table-scroll')) {
-            var scrollWrap = document.createElement('div');
-            scrollWrap.className = 'om-table-scroll';
-            tbl.classList.add('om-data-table-wide');
-            tbl.parentElement.insertBefore(scrollWrap, tbl);
-            scrollWrap.appendChild(tbl);
-          }
+          tablePlans.push({ tbl: tbl, kind: 'data', rows: rows, emptyCols: emptyCols });
         } else if (isKeyValueTable) {
-          tbl.classList.add('om-kv-table');
+          tablePlans.push({ tbl: tbl, kind: 'kv' });
         } else {
-          tbl.classList.add('om-layout-table');
           // Preserve side-by-side 2-column receipt/summary rows (e.g. Stripe 1-row-per-table items
           // like "Total | $8.00" or "Amount paid | $8.00") instead of stacking onto two lines.
-          var priceOrValRe = /(?:^[\s+\-]*[$€£¥₺₹]\s*[\d,.]+|[\d,.]+\s*(?:USD|EUR|GBP|CNY|TRY|JPY|HKD|CAD|AUD)${'$'}|^[\d,.]+%?${'$'})/i;
+          var kvInlineRows = [];
           for (var lr = 0; lr < rows.length; lr++) {
             var lRow = rows[lr];
             var lCells = [];
@@ -1304,15 +1374,56 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
                 ((lvCs && lvCs.textAlign) || '')).toLowerCase();
               var lvIsRightOrVal = lvAlign.indexOf('right') >= 0 || lvAlign.indexOf('end') >= 0 || priceOrValRe.test(lvTxt);
               if (lkTxt.length >= 1 && lkTxt.length <= 56 && lvTxt.length >= 1 && lvTxt.length <= 36 && lvIsRightOrVal) {
-                lRow.classList.add('om-kv-inline-row');
-                lCells[0].classList.add('om-kv-inline-key');
-                lCells[1].classList.add('om-kv-inline-val');
-                for (var sc = 0; sc < lRow.children.length; sc++) {
-                  var sCell = lRow.children[sc];
-                  if (sCell !== lCells[0] && sCell !== lCells[1]) {
-                    sCell.style.setProperty('display', 'none', 'important');
-                  }
-                }
+                kvInlineRows.push({ row: lRow, keyCell: lCells[0], valCell: lCells[1] });
+              }
+            }
+          }
+          tablePlans.push({ tbl: tbl, kind: 'layout', kvInlineRows: kvInlineRows });
+        }
+      }
+      //    Phase 3b (Write): apply table classifications, empty-column hiding, scroll wrappers, and inline KV rows.
+      for (var tp = 0; tp < tablePlans.length; tp++) {
+        var plan = tablePlans[tp];
+        var pTbl = plan.tbl;
+        if (plan.kind === 'data') {
+          pTbl.classList.add('om-data-table');
+          for (var ecIdx = 0; ecIdx < plan.emptyCols.length; ecIdx++) {
+            var eCol = plan.emptyCols[ecIdx];
+            for (var rr2 = 0; rr2 < plan.rows.length; rr2++) {
+              var emptyCell = plan.rows[rr2].children[eCol];
+              if (emptyCell) hideNode(emptyCell);
+            }
+          }
+          // Count remaining visible columns; wrap >= 3-column data tables in a horizontal
+          // scroll container so multi-column tables (e.g. pricing grids) never split words mid-syllable.
+          var visibleCols = 0;
+          if (plan.rows.length > 0) {
+            for (var vcIdx = 0; vcIdx < plan.rows[0].children.length; vcIdx++) {
+              var vcCell = plan.rows[0].children[vcIdx];
+              if (vcCell.tagName !== 'TD' && vcCell.tagName !== 'TH') continue;
+              if (!isHiddenEl(vcCell)) visibleCols++;
+            }
+          }
+          if (visibleCols >= 3 && pTbl.parentElement && !pTbl.parentElement.classList.contains('om-table-scroll')) {
+            var scrollWrap = document.createElement('div');
+            scrollWrap.className = 'om-table-scroll';
+            pTbl.classList.add('om-data-table-wide');
+            pTbl.parentElement.insertBefore(scrollWrap, pTbl);
+            scrollWrap.appendChild(pTbl);
+          }
+        } else if (plan.kind === 'kv') {
+          pTbl.classList.add('om-kv-table');
+        } else {
+          pTbl.classList.add('om-layout-table');
+          for (var kr = 0; kr < plan.kvInlineRows.length; kr++) {
+            var kvItem = plan.kvInlineRows[kr];
+            kvItem.row.classList.add('om-kv-inline-row');
+            kvItem.keyCell.classList.add('om-kv-inline-key');
+            kvItem.valCell.classList.add('om-kv-inline-val');
+            for (var sc = 0; sc < kvItem.row.children.length; sc++) {
+              var sCell = kvItem.row.children[sc];
+              if (sCell !== kvItem.keyCell && sCell !== kvItem.valCell) {
+                hideNode(sCell);
               }
             }
           }
@@ -1363,20 +1474,37 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
       }
 
       // 4. Unified editorial typography hierarchy, alignment normalization & raw URL tidying.
+      //    Phase 4a (Read): snapshot computed typography styles before any mutation.
       var typoEls = root.querySelectorAll('h1, h2, h3, h4, h5, h6, p, div, span, td, th, li, font, center, a');
-      for (var u = 0; u < typoEls.length; u++) {
-        var te = typoEls[u];
-        if (te.closest('pre, code, summary, .om-cta-btn, .om-data-table, .om-kv-table')) continue;
-        var tcs = window.getComputedStyle(te);
-        if (!tcs || tcs.display === 'none') continue;
+      var typoSnapshots = [];
+      for (var ur = 0; ur < typoEls.length; ur++) {
+        var rTe = typoEls[ur];
+        if (isHiddenEl(rTe)) continue;
+        if (rTe.closest('pre, code, summary, .om-cta-btn, .om-data-table, .om-kv-table')) continue;
+        var tcs = window.getComputedStyle(rTe);
+        if (!tcs || tcs.display === 'none') {
+          hiddenSet.add(rTe);
+          continue;
+        }
+        typoSnapshots.push({
+          el: rTe,
+          fs: parseFloat(tcs.fontSize),
+          fw: parseInt(tcs.fontWeight, 10) || 400,
+          textAlign: tcs.textAlign
+        });
+      }
+      //    Phase 4b (Write): apply typography hierarchy, URL shortening, and alignment overrides.
+      for (var u = 0; u < typoSnapshots.length; u++) {
+        var tSnap = typoSnapshots[u];
+        var te = tSnap.el;
         var isSemanticHeading = /^H[1-6]${'$'}/.test(te.tagName);
         var hasExplicitSize = (te.style && te.style.fontSize) ||
           te.tagName === 'FONT' ||
           isSemanticHeading;
         var teText = cleanText(te.textContent);
         var teLen = teText.length;
-        var fs = parseFloat(tcs.fontSize);
-        var fw = parseInt(tcs.fontWeight, 10) || 400;
+        var fs = tSnap.fs;
+        var fw = tSnap.fw;
         var isShortStandalone = teLen > 0 && teLen <= 120 && !te.querySelector('p, div, table, ul, ol, blockquote');
         if (!isNaN(fs) && fs >= 1.5 && (hasExplicitSize || fs >= 19 || fs <= 12.5)) {
           if (te.tagName === 'H1' || (isShortStandalone && fs >= 22)) {
@@ -1421,7 +1549,7 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
         // Left-align centered long paragraphs (> 50 chars) for calm reading rhythm.
         if (te.tagName === 'P' || te.tagName === 'DIV' || te.tagName === 'TD' || te.tagName === 'LI' || te.tagName === 'CENTER') {
           var alignAttr = (te.getAttribute('align') || '').toLowerCase();
-          if ((tcs.textAlign === 'center' || alignAttr === 'center' || te.tagName === 'CENTER') &&
+          if ((tSnap.textAlign === 'center' || alignAttr === 'center' || te.tagName === 'CENTER') &&
               !te.classList.contains('om-cta-wrap') &&
               teLen > 50) {
             te.style.setProperty('text-align', 'left', 'important');
@@ -1474,54 +1602,66 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
         }
       }
 
-      // 5. Clamp excessive desktop padding/margins, remap harsh light-mode borders, and strip outer card borders.
+      // 5. Clamp excessive desktop padding/margins and remap harsh light-mode borders
+      //    (outer card border removal for DIV/SECTION/CENTER is handled by #om-md3-theme CSS).
+      //    Phase 5a (Read): snapshot box-model styles before any mutation.
       var containers = root.querySelectorAll('div, section, article, center, p, td, th');
-      for (var k = 0; k < containers.length; k++) {
-        var el = containers[k];
-        if (el.closest('blockquote, pre, code, details, ul, ol, .om-data-table, .om-kv-table, .om-kv-inline-row, .om-callout-card')) continue;
-        var cs = window.getComputedStyle(el);
-        if (!cs || cs.display === 'none') continue;
-        var pl = parseFloat(cs.paddingLeft) || 0;
-        var pr = parseFloat(cs.paddingRight) || 0;
-        if (pl > $MAX_MOBILE_HORIZONTAL_PADDING_PX) {
+      var containerSnapshots = [];
+      for (var kr5 = 0; kr5 < containers.length; kr5++) {
+        var rEl = containers[kr5];
+        if (isHiddenEl(rEl)) continue;
+        if (rEl.closest('blockquote, pre, code, details, ul, ol, .om-data-table, .om-kv-table, .om-kv-inline-row, .om-callout-card')) continue;
+        var cs = window.getComputedStyle(rEl);
+        if (!cs || cs.display === 'none') {
+          hiddenSet.add(rEl);
+          continue;
+        }
+        containerSnapshots.push({
+          el: rEl,
+          pl: parseFloat(cs.paddingLeft) || 0,
+          pr: parseFloat(cs.paddingRight) || 0,
+          pt: parseFloat(cs.paddingTop) || 0,
+          pb: parseFloat(cs.paddingBottom) || 0,
+          ml: parseFloat(cs.marginLeft) || 0,
+          mr: parseFloat(cs.marginRight) || 0,
+          mt: parseFloat(cs.marginTop) || 0,
+          mb: parseFloat(cs.marginBottom) || 0,
+          btW: parseFloat(cs.borderTopWidth) || 0,
+          bbW: parseFloat(cs.borderBottomWidth) || 0
+        });
+      }
+      //    Phase 5b (Write): apply padding/margin clamping and border-color remapping.
+      for (var k = 0; k < containerSnapshots.length; k++) {
+        var cSnap = containerSnapshots[k];
+        var el = cSnap.el;
+        if (cSnap.pl > $MAX_MOBILE_HORIZONTAL_PADDING_PX) {
           el.style.setProperty('padding-left', '${CLAMPED_HORIZONTAL_PADDING_PX}px', 'important');
         }
-        if (pr > $MAX_MOBILE_HORIZONTAL_PADDING_PX) {
+        if (cSnap.pr > $MAX_MOBILE_HORIZONTAL_PADDING_PX) {
           el.style.setProperty('padding-right', '${CLAMPED_HORIZONTAL_PADDING_PX}px', 'important');
         }
-        var pt = parseFloat(cs.paddingTop) || 0;
-        var pb = parseFloat(cs.paddingBottom) || 0;
-        if (pt > 24) el.style.setProperty('padding-top', '12px', 'important');
-        if (pb > 24) el.style.setProperty('padding-bottom', '12px', 'important');
+        if (cSnap.pt > 24) el.style.setProperty('padding-top', '12px', 'important');
+        if (cSnap.pb > 24) el.style.setProperty('padding-bottom', '12px', 'important');
         var inlineMl = (el.style && el.style.marginLeft) || '';
         var inlineMr = (el.style && el.style.marginRight) || '';
         var isAutoCentered = inlineMl === 'auto' || inlineMr === 'auto';
-        var ml = parseFloat(cs.marginLeft) || 0;
-        var mr = parseFloat(cs.marginRight) || 0;
         if (!isAutoCentered) {
-          if (ml > $MAX_MOBILE_HORIZONTAL_PADDING_PX) el.style.setProperty('margin-left', '0px', 'important');
-          if (mr > $MAX_MOBILE_HORIZONTAL_PADDING_PX) el.style.setProperty('margin-right', '0px', 'important');
+          if (cSnap.ml > $MAX_MOBILE_HORIZONTAL_PADDING_PX) el.style.setProperty('margin-left', '0px', 'important');
+          if (cSnap.mr > $MAX_MOBILE_HORIZONTAL_PADDING_PX) el.style.setProperty('margin-right', '0px', 'important');
         }
-        var mt = parseFloat(cs.marginTop) || 0;
-        var mb = parseFloat(cs.marginBottom) || 0;
-        if (mt > 24) el.style.setProperty('margin-top', '12px', 'important');
-        if (mb > 24) el.style.setProperty('margin-bottom', '12px', 'important');
-        var btW = parseFloat(cs.borderTopWidth) || 0;
-        var bbW = parseFloat(cs.borderBottomWidth) || 0;
-        if (btW > 0) el.style.setProperty('border-top-color', 'var(--om-outline-variant)', 'important');
-        if (bbW > 0) el.style.setProperty('border-bottom-color', 'var(--om-outline-variant)', 'important');
-        if (el.tagName === 'DIV' || el.tagName === 'SECTION' || el.tagName === 'CENTER') {
-          el.style.setProperty('border', 'none', 'important');
-        }
+        if (cSnap.mt > 24) el.style.setProperty('margin-top', '12px', 'important');
+        if (cSnap.mb > 24) el.style.setProperty('margin-bottom', '12px', 'important');
+        if (cSnap.btW > 0) el.style.setProperty('border-top-color', 'var(--om-outline-variant)', 'important');
+        if (cSnap.bbW > 0) el.style.setProperty('border-bottom-color', 'var(--om-outline-variant)', 'important');
       }
 
       // 6. Recursive bottom-up empty-void pruning, <br> collapsing, and redundant <hr> cleanup.
+      //    Uses in-memory hiddenSet & visibleImgSet with zero getComputedStyle calls.
       var prunable = root.querySelectorAll('td, th, tr, thead, tbody, tfoot, table, div, p, center, a, section, span');
       for (var b = prunable.length - 1; b >= 0; b--) {
         var node = prunable[b];
+        if (isHiddenEl(node)) continue;
         if (node.closest('pre, code, summary, .om-data-table, .om-kv-table')) continue;
-        var ncs = window.getComputedStyle(node);
-        if (ncs && ncs.display === 'none') continue;
         if (compactTextLen(node.textContent) > 0) continue;
         var hasVisibleMedia = false;
         var nImgs = node.querySelectorAll('img');
@@ -1532,33 +1672,30 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
           hasVisibleMedia = true;
         }
         if (!hasVisibleMedia) {
-          node.style.setProperty('display', 'none', 'important');
-          node.style.setProperty('height', '0', 'important');
-          node.style.setProperty('margin', '0', 'important');
-          node.style.setProperty('padding', '0', 'important');
+          hideNode(node);
         }
       }
 
       var brs = root.querySelectorAll('br');
       for (var bi = 0; bi < brs.length; bi++) {
         var br = brs[bi];
-        if (br.closest('pre, code')) continue;
+        if (isHiddenEl(br) || br.closest('pre, code')) continue;
         var prev = br.previousSibling;
         while (prev && ((prev.nodeType === 3 && compactTextLen(prev.nodeValue) === 0) ||
-            (prev.nodeType === 1 && window.getComputedStyle(prev).display === 'none'))) {
+            (prev.nodeType === 1 && isHiddenEl(prev)))) {
           prev = prev.previousSibling;
         }
         if (!prev) {
-          br.style.setProperty('display', 'none', 'important');
+          hideNode(br);
         } else if (prev.nodeType === 1 && prev.tagName === 'BR') {
           // Keep up to 2 consecutive <br>s (intentional paragraph breaks); hide 3rd+.
           var prev2 = prev.previousSibling;
           while (prev2 && ((prev2.nodeType === 3 && compactTextLen(prev2.nodeValue) === 0) ||
-              (prev2.nodeType === 1 && window.getComputedStyle(prev2).display === 'none'))) {
+              (prev2.nodeType === 1 && isHiddenEl(prev2)))) {
             prev2 = prev2.previousSibling;
           }
           if (prev2 && prev2.nodeType === 1 && prev2.tagName === 'BR') {
-            br.style.setProperty('display', 'none', 'important');
+            hideNode(br);
           }
         }
       }
@@ -1566,26 +1703,17 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
       var hrs = root.querySelectorAll('hr');
       for (var hi = 0; hi < hrs.length; hi++) {
         var hr = hrs[hi];
-        hr.style.removeProperty('background');
-        hr.style.removeProperty('background-color');
-        hr.style.removeProperty('border');
-        hr.style.removeProperty('border-color');
-        hr.style.removeProperty('border-top');
-        hr.style.removeProperty('border-bottom');
-        hr.style.setProperty('border', 'none', 'important');
-        hr.style.setProperty('border-top', '1px solid var(--om-outline-variant)', 'important');
-        hr.style.setProperty('background-color', 'transparent', 'important');
-        hr.style.setProperty('height', '0', 'important');
+        if (isHiddenEl(hr)) continue;
         var hPrev = hr.previousElementSibling;
-        while (hPrev && window.getComputedStyle(hPrev).display === 'none') {
+        while (hPrev && isHiddenEl(hPrev)) {
           hPrev = hPrev.previousElementSibling;
         }
         var hNext = hr.nextElementSibling;
-        while (hNext && window.getComputedStyle(hNext).display === 'none') {
+        while (hNext && isHiddenEl(hNext)) {
           hNext = hNext.nextElementSibling;
         }
         if (!hPrev || !hNext || hPrev.tagName === 'HR') {
-          hr.style.setProperty('display', 'none', 'important');
+          hideNode(hr);
         }
       }
 
@@ -1601,8 +1729,7 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
         for (var vc = 0; vc < container.children.length; vc++) {
           var child = container.children[vc];
           if (child.tagName === 'STYLE' || child.tagName === 'SCRIPT' || child.tagName === 'BR') continue;
-          var vcs = window.getComputedStyle(child);
-          if (vcs && vcs.display !== 'none') list.push(child);
+          if (!isHiddenEl(child)) list.push(child);
         }
         return list;
       };
@@ -1633,7 +1760,7 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
           var isViewInBrowser = tTxt.length > 0 && tTxt.length <= 140 && leadingChromeRe.test(tTxt);
           var isTopNavBar = isLinkHeavyBar(tBlk, 3, 160, 0.8);
           if ((isViewInBrowser || isTopNavBar) && (totalDocTextLen - tTxt.length) >= 60) {
-            tBlk.style.setProperty('display', 'none', 'important');
+            hideNode(tBlk);
             prunedTop++;
           } else {
             break;
@@ -1713,7 +1840,7 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
                   }
                 }
                 footerDetails.appendChild(rowWrap);
-                fRow.style.setProperty('display', 'none', 'important');
+                hideNode(fRow);
               }
               if (anchor.nextSibling) {
                 anchor.parentElement.insertBefore(footerDetails, anchor.nextSibling);
@@ -2007,6 +2134,11 @@ internal fun buildStyledHtmlDocument(
             color: inherit !important;
             border-color: ${palette.outlineVariantHex} !important;
             box-shadow: none !important;
+          }
+          div:not(.om-callout-card):not(.om-table-scroll),
+          section:not(.om-callout-card),
+          center:not(.om-callout-card) {
+            border: none !important;
           }
           h1 {
             font-size: 21px !important;
@@ -2330,6 +2462,7 @@ internal fun buildStyledHtmlDocument(
             border-radius: 0 !important;
             white-space: pre-wrap !important;
           }
+          #puremail-body-root hr,
           hr {
             border: none !important;
             border-top: 1px solid ${palette.outlineVariantHex} !important;
@@ -2361,6 +2494,13 @@ internal fun buildStyledHtmlDocument(
             vertical-align: middle !important;
             border-radius: 4px !important;
             margin: 0 3px !important;
+          }
+          #puremail-body-root .om-hidden,
+          .om-hidden {
+            display: none !important;
+            height: 0 !important;
+            margin: 0 !important;
+            padding: 0 !important;
           }
           $hideBlockedRemoteImagesCss
         </style>

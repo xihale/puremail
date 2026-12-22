@@ -122,4 +122,31 @@ class SettingsRepositoryTest {
         assertEquals(SyncBatteryWarning.NONE, SyncIntervalOptions.batteryWarningLevel(15))
         assertEquals(SyncBatteryWarning.NONE, SyncIntervalOptions.batteryWarningLevel(60))
     }
+
+    @Test
+    fun `recent search history deduplicates case-insensitively caps at 12 and supports remove and clear`() = runTest {
+        val repo = InMemorySettingsRepository()
+        assertTrue(repo.settings.value.recentSearchQueries.isEmpty())
+
+        repo.recordSearchQuery("   ")
+        assertTrue(repo.settings.value.recentSearchQueries.isEmpty())
+
+        for (i in 1..14) {
+            repo.recordSearchQuery("query-$i")
+        }
+        assertEquals(SettingsRepository.MAX_RECENT_SEARCH_QUERIES, repo.settings.value.recentSearchQueries.size)
+        assertEquals("query-14", repo.settings.value.recentSearchQueries.first())
+        assertEquals("query-3", repo.settings.value.recentSearchQueries.last())
+
+        repo.recordSearchQuery("QUERY-5")
+        assertEquals("QUERY-5", repo.settings.value.recentSearchQueries.first())
+        assertEquals(SettingsRepository.MAX_RECENT_SEARCH_QUERIES, repo.settings.value.recentSearchQueries.size)
+        assertEquals(1, repo.settings.value.recentSearchQueries.count { it.equals("query-5", ignoreCase = true) })
+
+        repo.removeSearchQuery("QUERY-5")
+        assertFalse(repo.settings.value.recentSearchQueries.any { it.equals("query-5", ignoreCase = true) })
+
+        repo.clearSearchHistory()
+        assertTrue(repo.settings.value.recentSearchQueries.isEmpty())
+    }
 }

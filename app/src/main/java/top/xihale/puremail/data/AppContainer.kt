@@ -23,6 +23,7 @@ import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.NativeMailCoreGateway
 import top.xihale.puremail.core.NewMessage
 import top.xihale.puremail.core.Relocation
+import top.xihale.puremail.core.RemoteSearchResult
 import top.xihale.puremail.core.RenderedBody
 import top.xihale.puremail.core.SavedMessage
 import top.xihale.puremail.core.SearchHit
@@ -442,6 +443,12 @@ internal class LazyMailCoreGateway(
         limit: Int,
         mailboxIds: List<String>,
     ): List<SearchHit> = awaitGateway().search(query, limit, mailboxIds)
+
+    override suspend fun searchRemote(
+        query: String,
+        limit: Int,
+        mailboxIds: List<String>,
+    ): RemoteSearchResult = awaitGateway().searchRemote(query, limit, mailboxIds)
 
     override suspend fun setSenderCategory(
         sender: String,

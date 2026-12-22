@@ -13,10 +13,10 @@ use mail_mime::{AttachmentContent, OutgoingMessage};
 use mail_model::{
     Account, AccountConfig, Address, Authentication, BurstStreamSummary, Category, CoreEvent,
     Credential, DeliveryMode, DigestItem, Draft, EmailSummary, Error, Keyword,
-    MAX_ATTACHMENTS_BYTES, Mailbox, MailboxRole, NewMessage, OutgoingAttachment, RenderedBody,
-    Result, SearchHit, ServerConfig, StreamDeliveryMode, StreamNotificationState, StreamRule,
-    StreamScopeKind, ThreadFilter, ThreadKey, ThreadPage, ThreadRelocation, ThreadScope,
-    UnsubscribeOutcome, now_millis,
+    MAX_ATTACHMENTS_BYTES, Mailbox, MailboxRole, NewMessage, OutgoingAttachment,
+    ParsedSearchQuery, RemoteSearchResult, RenderedBody, Result, SearchHit, ServerConfig,
+    StreamDeliveryMode, StreamNotificationState, StreamRule, StreamScopeKind, ThreadFilter,
+    ThreadKey, ThreadPage, ThreadRelocation, ThreadScope, UnsubscribeOutcome, now_millis,
 };
 use mail_store::Store;
 use tokio::runtime::Handle;
@@ -37,6 +37,7 @@ const IDLE_RENEWAL: Duration = Duration::from_secs(14 * 60);
 const IDLE_BACKOFF_SECS: [u64; 5] = [15, 30, 60, 300, 900];
 const UNSUBSCRIBE_TIMEOUT: Duration = Duration::from_secs(15);
 const STALLED_WORKER_TIMEOUT_MS: i64 = 20 * 60 * 1000;
+const REMOTE_SEARCH_MAX_PER_MAILBOX: usize = 50;
 pub(crate) const BACKGROUND_BLOCKING_PERMITS: usize = 4;
 const BODY_TOUCH_FLUSH_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -967,6 +968,89 @@ impl Engine {
 
     pub fn search(&self, query: &str, limit: u32, mailbox_ids: &[i64]) -> Result<Vec<SearchHit>> {
         self.store.search(query, limit, mailbox_ids)
+    }
+
+    pub async fn search_remote(
+        &self,
+        query: &str,
+        limit: u32,
+        mailbox_ids: &[i64],
+    ) -> Result<RemoteSearchResult> {
+        let parsed = ParsedSearchQuery::parse(query);
+        if parsed.is_empty() {
+            return Ok(RemoteSearchResult {
+                hits: Vec::new(),
+                fetched_count: 0,
+                failed_accounts: Vec::new(),
+            });
+        }
+        let targets: Vec<(String, String)> = if mailbox_ids.is_empty() {
+            self.accounts()
+                .values()
+                .map(|handle| (handle.account.id.clone(), handle.account.email.clone()))
+                .collect()
+        } else {
+            let store = self.store.clone();
+            let mailbox_ids_vec = mailbox_ids.to_vec();
+            let account_ids = run_blocking(move || {
+                let mut account_ids = std::collections::HashSet::new();
+                for mailbox_id in mailbox_ids_vec {
+                    if let Ok(mailbox) = store.mailbox(mailbox_id) {
+                        account_ids.insert(mailbox.account_id);
+                    }
+                }
+                Ok(account_ids)
+            })
+            .await?;
+            self.accounts()
+                .values()
+                .filter(|handle| account_ids.contains(&handle.account.id))
+                .map(|handle| (handle.account.id.clone(), handle.account.email.clone()))
+                .collect()
+        };
+
+        let mut receivers = Vec::with_capacity(targets.len());
+        for (account_id, email) in targets {
+            let rx_result = {
+                let accounts = self.accounts();
+                accounts.get(&account_id).map(|handle| {
+                    let (tx, rx) = oneshot::channel();
+                    let sent = handle
+                        .commands
+                        .send(Command::SearchRemote {
+                            query: query.to_owned(),
+                            mailbox_ids: mailbox_ids.to_vec(),
+                            max_per_mailbox: REMOTE_SEARCH_MAX_PER_MAILBOX,
+                            reply: tx,
+                        })
+                        .is_ok();
+                    (sent, rx)
+                })
+            };
+            receivers.push((email, rx_result));
+        }
+
+        let mut fetched_count: u32 = 0;
+        let mut failed_accounts = Vec::new();
+        for (email, rx_result) in receivers {
+            match rx_result {
+                Some((true, rx)) => match rx.await {
+                    Ok(Ok(count)) => fetched_count = fetched_count.saturating_add(count),
+                    Ok(Err(_)) | Err(_) => failed_accounts.push(email),
+                },
+                _ => failed_accounts.push(email),
+            }
+        }
+
+        let store = self.store.clone();
+        let query = query.to_owned();
+        let mailbox_ids = mailbox_ids.to_vec();
+        let hits = run_blocking(move || store.search(&query, limit, &mailbox_ids)).await?;
+        Ok(RemoteSearchResult {
+            hits,
+            fetched_count,
+            failed_accounts,
+        })
     }
 
     pub async fn body(&self, email_id: i64) -> Result<RenderedBody> {
