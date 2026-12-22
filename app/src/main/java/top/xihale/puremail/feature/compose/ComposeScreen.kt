@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -73,9 +74,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -896,6 +900,9 @@ private fun RecipientChipRow(
     onRemove: (String) -> Unit,
     trailingAction: (@Composable () -> Unit)? = null,
 ) {
+    val focusRequester = remember { FocusRequester() }
+    val interactionSource = remember { MutableInteractionSource() }
+    val keyboardController = LocalSoftwareKeyboardController.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -911,7 +918,15 @@ private fun RecipientChipRow(
         )
         Spacer(modifier = Modifier.width(12.dp))
         FlowRow(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                ) {
+                    focusRequester.requestFocus()
+                    keyboardController?.show()
+                },
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -959,8 +974,10 @@ private fun RecipientChipRow(
                     onDone = { onCommit() },
                 ),
                 modifier = Modifier
+                    .then(if (recipients.isEmpty()) Modifier.weight(1f) else Modifier)
                     .widthIn(min = 120.dp)
-                    .padding(vertical = 6.dp),
+                    .padding(vertical = 6.dp)
+                    .focusRequester(focusRequester),
                 decorationBox = { innerTextField ->
                     if (input.isEmpty() && recipients.isEmpty()) {
                         Text(
