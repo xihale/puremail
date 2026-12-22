@@ -158,7 +158,10 @@ impl Store {
     pub fn clear_ignored_uids(&self, mailbox_id: i64) -> Result<()> {
         self.write(|transaction| {
             transaction
-                .execute("DELETE FROM ignored_uid WHERE mailbox_id = ?1", [mailbox_id])
+                .execute(
+                    "DELETE FROM ignored_uid WHERE mailbox_id = ?1",
+                    [mailbox_id],
+                )
                 .storage()?;
             Ok(())
         })
@@ -937,7 +940,9 @@ impl Store {
                     .optional()
                     .storage()?;
                 if let Some((email_id, thread_id, previous)) = row {
-                    update.execute(params![email_id, has_attachment]).storage()?;
+                    update
+                        .execute(params![email_id, has_attachment])
+                        .storage()?;
                     if previous != has_attachment {
                         touched_threads.insert(thread_id);
                         changed = true;
@@ -1230,7 +1235,9 @@ fn participants_of_email(transaction: &Transaction, email_id: i64) -> Result<Str
     let (from, to, cc): (String, String, String) = transaction
         .prepare_cached("SELECT from_json, to_json, cc_json FROM email WHERE id = ?1")
         .storage()?
-        .query_row([email_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .query_row([email_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })
         .storage()?;
     Ok(participants_from_json(&from, &to, &cc))
 }
@@ -1436,7 +1443,10 @@ fn move_emails_tx(
     let moved = sources.len() as i64;
     let moved_unread = sources.iter().filter(|(_, flags)| !flags.seen).count() as i64;
     adjust_counts(transaction, from_mailbox_id, -moved, -moved_unread)?;
-    let moved_ids: Vec<i64> = sources.iter().map(|(location, _)| location.email_id).collect();
+    let moved_ids: Vec<i64> = sources
+        .iter()
+        .map(|(location, _)| location.email_id)
+        .collect();
     match to_mailbox_id {
         Some(target) => {
             let mut link = transaction

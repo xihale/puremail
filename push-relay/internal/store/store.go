@@ -21,12 +21,12 @@ import (
 )
 
 const (
-	stateMagic    = "PMST02"
-	statePurpose  = "puremail-pushd:state:v2"
-	saltLen       = 16
-	argon2Time    = 2
-	argon2Memory  = 19 * 1024 // 19 MiB (OWASP Argon2id minimum)
-	argon2Threads = 1
+	stateMagic             = "PMST02"
+	statePurpose           = "puremail-pushd:state:v2"
+	saltLen                = 16
+	argon2Time             = 2
+	argon2Memory           = 19 * 1024 // 19 MiB (OWASP Argon2id minimum)
+	argon2Threads          = 1
 	aes256KeyLen           = 32
 	gcmNonceLen            = 12
 	gcmTagLen              = 16

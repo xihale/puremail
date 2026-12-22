@@ -708,10 +708,7 @@ impl Store {
                 .iter()
                 .map(|&idx| entries[idx].thread.clone())
                 .collect();
-            let unread_count = member_threads
-                .iter()
-                .filter(|t| t.unread_count > 0)
-                .count() as u32;
+            let unread_count = member_threads.iter().filter(|t| t.unread_count > 0).count() as u32;
             let total_count = member_threads.len() as u32;
             let summary_rollup = build_burst_summary_rollup(&member_threads);
             bundle_by_anchor.insert(
@@ -741,7 +738,7 @@ impl Store {
                 items.push(bundle);
             } else {
                 items.push(InboxListItem::SingleThread {
-                    thread: entry.thread,
+                    thread: Box::new(entry.thread),
                 });
             }
         }

@@ -3,3 +3,29 @@ repos:
     rev: v8.24.2
     hooks:
       - id: gitleaks
+  - repo: local
+    hooks:
+      - id: rust-fmt
+        name: cargo fmt (core)
+        entry: bash -c 'cd core && cargo fmt --all -- --check'
+        language: system
+        files: ^core/.*\.rs$
+        pass_filenames: false
+      - id: rust-clippy
+        name: cargo clippy (core)
+        entry: bash -c 'cd core && cargo clippy --workspace --all-targets --locked -- -D warnings'
+        language: system
+        files: ^core/.*(\.rs|Cargo\.toml|Cargo\.lock|rust-toolchain\.toml)$
+        pass_filenames: false
+      - id: go-fmt
+        name: gofmt (push-relay)
+        entry: bash -c 'cd push-relay && unformatted=$(gofmt -l .) && if [ -n "$unformatted" ]; then echo "$unformatted"; exit 1; fi'
+        language: system
+        files: ^push-relay/.*\.go$
+        pass_filenames: false
+      - id: go-vet
+        name: go vet (push-relay)
+        entry: bash -c 'cd push-relay && go vet ./...'
+        language: system
+        files: ^push-relay/.*(\.go|go\.mod|go\.sum)$
+        pass_filenames: false

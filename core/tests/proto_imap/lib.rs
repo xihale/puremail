@@ -673,8 +673,10 @@ async fn fetch_section_uses_body_peek_section_and_enforces_max_bytes() {
             if trimmed.contains("BODY.PEEK[2.1]<0.11>") {
                 write_half
                     .write_all(
-                        format!("* 1 FETCH (UID 42 BODY[2.1]<0> {{5}}\r\nhello)\r\n{tag} OK done\r\n")
-                            .as_bytes(),
+                        format!(
+                            "* 1 FETCH (UID 42 BODY[2.1]<0> {{5}}\r\nhello)\r\n{tag} OK done\r\n"
+                        )
+                        .as_bytes(),
                     )
                     .await
                     .unwrap();
@@ -703,16 +705,20 @@ async fn fetch_section_uses_body_peek_section_and_enforces_max_bytes() {
     let mut session = client.login("user", "pass").await.unwrap();
     let mut poisoned = false;
 
-    let bytes = fetch_section_on_session(&mut session, &mut poisoned, 42, "2.1", 10, NETWORK_TIMEOUT)
-        .await
-        .unwrap();
+    let bytes =
+        fetch_section_on_session(&mut session, &mut poisoned, 42, "2.1", 10, NETWORK_TIMEOUT)
+            .await
+            .unwrap();
     assert_eq!(bytes, b"hello");
     assert!(!poisoned);
 
     let err = fetch_section_on_session(&mut session, &mut poisoned, 42, "3", 10, NETWORK_TIMEOUT)
         .await
         .unwrap_err();
-    assert!(matches!(err, Error::Server(ref m) if m.contains("maximum size")), "{err:?}");
+    assert!(
+        matches!(err, Error::Server(ref m) if m.contains("maximum size")),
+        "{err:?}"
+    );
     assert!(!poisoned);
 
     drop(session);
@@ -728,7 +734,6 @@ async fn fetch_section_uses_body_peek_section_and_enforces_max_bytes() {
         "must not issue full-message BODY.PEEK[], got {commands:?}"
     );
 }
-
 
 #[tokio::test]
 async fn empty_uid_search_sends_zero_noop_commands() {
@@ -752,9 +757,7 @@ async fn empty_uid_search_sends_zero_noop_commands() {
                 commands.push(trimmed.clone());
                 if trimmed.contains("UID SEARCH") {
                     write
-                        .write_all(
-                            format!("* SEARCH\r\n{tag} OK SEARCH completed\r\n").as_bytes(),
-                        )
+                        .write_all(format!("* SEARCH\r\n{tag} OK SEARCH completed\r\n").as_bytes())
                         .await
                         .unwrap();
                 } else {
@@ -783,7 +786,11 @@ async fn empty_uid_search_sends_zero_noop_commands() {
     let commands = server_task.await.unwrap();
     assert!(uids.is_empty());
     assert!(!poisoned);
-    assert_eq!(commands.len(), 1, "expected exactly 1 command: {commands:?}");
+    assert_eq!(
+        commands.len(),
+        1,
+        "expected exactly 1 command: {commands:?}"
+    );
     assert!(commands[0].ends_with("UID SEARCH UNSEEN UNDELETED"));
     assert!(
         !commands.iter().any(|cmd| cmd.contains("NOOP")),
@@ -823,7 +830,11 @@ async fn uid_search_collects_multiple_search_lines_and_reports_server_no() {
 
 #[test]
 fn batched_message_id_search_queries_use_or_terms_validate_and_chunk() {
-    assert!(build_message_id_search_queries(&[], 2048).unwrap().is_empty());
+    assert!(
+        build_message_id_search_queries(&[], 2048)
+            .unwrap()
+            .is_empty()
+    );
 
     let single = build_message_id_search_queries(&["a@x"], 2048).unwrap();
     assert_eq!(single, vec!["HEADER Message-ID \"<a@x>\""]);
@@ -838,7 +849,12 @@ fn batched_message_id_search_queries_use_or_terms_validate_and_chunk() {
     );
 
     // Bounded chunking respects max_query_bytes.
-    let ids = ["m1@example.com", "m2@example.com", "m3@example.com", "m4@example.com"];
+    let ids = [
+        "m1@example.com",
+        "m2@example.com",
+        "m3@example.com",
+        "m4@example.com",
+    ];
     let chunked = build_message_id_search_queries(&ids, 90).unwrap();
     assert_eq!(chunked.len(), 2, "{chunked:?}");
     assert!(chunked.iter().all(|q| q.len() <= 90), "{chunked:?}");
@@ -874,5 +890,8 @@ async fn fetch_message_id_headers_parses_uid_and_header_bytes() {
         .await
         .unwrap();
     assert!(!poisoned);
-    assert_eq!(headers, vec![(4, h1.as_bytes().to_vec()), (9, h2.as_bytes().to_vec())]);
+    assert_eq!(
+        headers,
+        vec![(4, h1.as_bytes().to_vec()), (9, h2.as_bytes().to_vec())]
+    );
 }

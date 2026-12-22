@@ -182,10 +182,7 @@ impl Store {
         })
     }
 
-    pub fn list_outbox_operations(
-        &self,
-        account_id: Option<&str>,
-    ) -> Result<Vec<OutboxOperation>> {
+    pub fn list_outbox_operations(&self, account_id: Option<&str>) -> Result<Vec<OutboxOperation>> {
         let connection = self.read();
         let mut statement = connection
             .prepare_cached(
@@ -251,7 +248,11 @@ impl Store {
         Ok(count.max(0) as u32)
     }
 
-    pub fn retry_outbox_operation(&self, id: i64, new_payload: Option<&str>) -> Result<Option<String>> {
+    pub fn retry_outbox_operation(
+        &self,
+        id: i64,
+        new_payload: Option<&str>,
+    ) -> Result<Option<String>> {
         self.write(|transaction| {
             let result = match new_payload {
                 Some(payload) => transaction

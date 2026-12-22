@@ -56,7 +56,8 @@ fn decide(
         .optional()
         .storage()?
         .unwrap_or(false);
-    let correspondent_primary = written_to && !normalized_sender.eq_ignore_ascii_case(account_email);
+    let correspondent_primary =
+        written_to && !normalized_sender.eq_ignore_ascii_case(account_email);
 
     bypass.human_correspondent = (colleague_primary
         && !normalized_sender.eq_ignore_ascii_case(account_email))

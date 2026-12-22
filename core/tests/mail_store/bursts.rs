@@ -1,6 +1,6 @@
 use mail_model::{
-    Address, Attachment, Category, FetchedMessage, Flags, MailboxRole, ParsedHeaders, RemoteMailbox,
-    RenderedBody, SendingSignals,
+    Address, Attachment, Category, FetchedMessage, Flags, MailboxRole, ParsedHeaders,
+    RemoteMailbox, RenderedBody, SendingSignals,
 };
 
 use super::*;
@@ -108,7 +108,7 @@ fn detects_burst_of_three_or_more_distinct_threads_within_window() {
                 ),
                 automated_message(
                     4,
-                    now - 1 * minute,
+                    now - minute,
                     "ci@bot.example",
                     "[ci] Build #103 failed",
                     Some("ci.bot.example"),
@@ -155,7 +155,7 @@ fn excludes_primary_otp_security_calendar_answered_and_flagged_threads() {
         .unwrap();
     let primary_msg = automated_message(
         1,
-        now - 1 * minute,
+        now - minute,
         "primary-bot@example.org",
         "Status update 1",
         Some("mixed.example.org"),
@@ -330,7 +330,7 @@ fn isolates_bursts_across_accounts_and_mailboxes() {
             &[
                 automated_message(
                     1,
-                    now - 1 * minute,
+                    now - minute,
                     "noreply@ci.example",
                     "[ops] Job #1",
                     None,
@@ -354,7 +354,7 @@ fn isolates_bursts_across_accounts_and_mailboxes() {
             &[
                 automated_message(
                     1,
-                    now - 1 * minute,
+                    now - minute,
                     "noreply@ci.example",
                     "[ops] Job #3",
                     None,

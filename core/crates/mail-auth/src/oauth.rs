@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use aws_lc_rs::rand::SecureRandom;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use mail_model::{
     Authentication, Error, OAuthServer, Result, Security, ServerConfig, ServerEndpoint, now_millis,
 };
-use aws_lc_rs::rand::SecureRandom;
 use serde::Deserialize;
 
 use crate::server::{MAIL_SCOPE, REDIRECT_URI};

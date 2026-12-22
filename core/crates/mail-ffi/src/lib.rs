@@ -453,6 +453,9 @@ impl From<BurstBundleConfig> for mail_model::BurstBundleConfig {
     }
 }
 
+// UniFFI 0.31 does not implement Lower/Lift for Box<Record> fields in #[derive(uniffi::Enum)],
+// so ThreadSummary must remain unboxed at the FFI boundary to preserve the generated Kotlin schema.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum InboxListItem {
     SingleThread {
@@ -477,7 +480,7 @@ impl From<mail_model::InboxListItem> for InboxListItem {
     fn from(item: mail_model::InboxListItem) -> Self {
         match item {
             mail_model::InboxListItem::SingleThread { thread } => InboxListItem::SingleThread {
-                thread: thread.into(),
+                thread: (*thread).into(),
             },
             mail_model::InboxListItem::BurstBundle {
                 bundle_id,
@@ -2035,7 +2038,9 @@ impl MailCore {
     ) -> CoreResult<RemoteSearchResult> {
         let mailbox_ids = parse_ids(&mailbox_ids)?;
         let result = self
-            .asynchronous(async move |engine| engine.search_remote(&query, limit, &mailbox_ids).await)
+            .asynchronous(async move |engine| {
+                engine.search_remote(&query, limit, &mailbox_ids).await
+            })
             .await?;
         Ok(RemoteSearchResult {
             hits: result
@@ -2211,7 +2216,10 @@ impl MailCore {
         let relocations = self
             .blocking(move |engine| engine.move_threads(&threads, destination, hold))
             .await?;
-        Ok(relocations.into_iter().map(ThreadRelocation::from).collect())
+        Ok(relocations
+            .into_iter()
+            .map(ThreadRelocation::from)
+            .collect())
     }
 
     pub async fn move_emails(
@@ -2283,8 +2291,12 @@ impl MailCore {
     ) -> CoreResult<Draft> {
         let op_id = parse_id(&op_id)?;
         let directory = validated_directory(&attachment_directory)?;
-        self.blocking(move |engine| engine.edit_outbox_message(op_id, &directory).map(Draft::from))
-            .await
+        self.blocking(move |engine| {
+            engine
+                .edit_outbox_message(op_id, &directory)
+                .map(Draft::from)
+        })
+        .await
     }
 
     pub async fn save_draft(&self, draft: Draft) -> CoreResult<()> {
@@ -2433,7 +2445,10 @@ mod tests {
         let with_slash = format!("{}/", non_existent.display());
 
         // Non-existent path and its lexical variants resolve to the same canonical key.
-        assert_eq!(canonical_core_key(&non_existent), canonical_core_key(&with_dot));
+        assert_eq!(
+            canonical_core_key(&non_existent),
+            canonical_core_key(&with_dot)
+        );
         assert_eq!(
             canonical_core_key(&non_existent),
             canonical_core_key(Path::new(&with_slash))

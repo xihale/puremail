@@ -48,7 +48,12 @@ fn mailbox_from_row_without_parent(row: &Row) -> rusqlite::Result<Mailbox> {
 fn assign_parent_ids(mailboxes: &mut [Mailbox]) {
     let lookup: HashMap<(&str, u32, &str), i64> = mailboxes
         .iter()
-        .map(|m| ((m.account_id.as_str(), m.depth, m.remote_name.as_str()), m.id))
+        .map(|m| {
+            (
+                (m.account_id.as_str(), m.depth, m.remote_name.as_str()),
+                m.id,
+            )
+        })
         .collect();
     let parents: Vec<Option<i64>> = mailboxes
         .iter()
@@ -254,7 +259,12 @@ impl Store {
                      WHERE id = ?1 AND (
                          total_count != ?2 OR unread_count != ?3 OR remote_unfetched_unread != ?4
                      )",
-                    params![mailbox_id, total_count, unread_count, remote_unfetched_unread],
+                    params![
+                        mailbox_id,
+                        total_count,
+                        unread_count,
+                        remote_unfetched_unread
+                    ],
                 )
                 .storage()?;
             Ok(changed > 0)

@@ -445,7 +445,7 @@ impl Default for BurstBundleConfig {
 #[derive(Debug, Clone)]
 pub enum InboxListItem {
     SingleThread {
-        thread: ThreadSummary,
+        thread: Box<ThreadSummary>,
     },
     BurstBundle {
         bundle_id: String,
@@ -872,7 +872,9 @@ pub fn resolve_delivery_mode(
                 continue;
             }
             match rule.account_id.as_deref() {
-                Some(rule_account) if rule_account == account_id => return Some(rule.delivery_mode),
+                Some(rule_account) if rule_account == account_id => {
+                    return Some(rule.delivery_mode);
+                }
                 None => global_match = Some(rule.delivery_mode),
                 Some(_) => {}
             }
@@ -1170,7 +1172,10 @@ mod search_query_tests {
     #[test]
     fn unknown_prefixes_and_invalid_dates_fall_back_to_free_text() {
         let parsed = ParsedSearchQuery::parse("re:hello before:lunch after:2026-02-30");
-        assert_eq!(parsed.terms, vec!["re:hello", "before:lunch", "after:2026-02-30"]);
+        assert_eq!(
+            parsed.terms,
+            vec!["re:hello", "before:lunch", "after:2026-02-30"]
+        );
         assert!(!parsed.has_structured_filters());
     }
 
@@ -1190,4 +1195,3 @@ mod search_query_tests {
         assert!(SearchDate::parse("2025-02-29").is_none());
     }
 }
-

@@ -663,7 +663,13 @@ fn sender_category_overrides_preserve_bypass_signals_on_existing_and_new_message
         .unwrap();
 
     let threads = store
-        .list_threads(ThreadScope::Unified, &ThreadFilter::default(), None, None, 50)
+        .list_threads(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            50,
+        )
         .unwrap()
         .threads;
     let by_subject = |subject: &str| {
@@ -714,12 +720,24 @@ fn starring_answering_and_saving_calendar_body_update_thread_bypass_signals() {
         .insert_messages(
             "alice",
             inbox,
-            &[message(1, "news@service.example", "Weekly release notes", LIST, &[])],
+            &[message(
+                1,
+                "news@service.example",
+                "Weekly release notes",
+                LIST,
+                &[],
+            )],
         )
         .unwrap();
 
     let thread = &store
-        .list_threads(ThreadScope::Unified, &ThreadFilter::default(), None, None, 10)
+        .list_threads(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+        )
         .unwrap()
         .threads[0];
     let email_id = thread.latest.id;
@@ -739,17 +757,27 @@ fn starring_answering_and_saving_calendar_body_update_thread_bypass_signals() {
         )
         .unwrap();
     let starred = &store
-        .list_threads(ThreadScope::Unified, &ThreadFilter::default(), None, None, 10)
+        .list_threads(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+        )
         .unwrap()
         .threads[0];
     assert!(starred.bypass_signals.user_replied_or_starred);
 
     // Unstarring clears it when not answered.
-    store
-        .update_flags(inbox, &[(1, Flags::default())])
-        .unwrap();
+    store.update_flags(inbox, &[(1, Flags::default())]).unwrap();
     let unstarred = &store
-        .list_threads(ThreadScope::Unified, &ThreadFilter::default(), None, None, 10)
+        .list_threads(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+        )
         .unwrap()
         .threads[0];
     assert!(!unstarred.bypass_signals.user_replied_or_starred);
@@ -768,7 +796,13 @@ fn starring_answering_and_saving_calendar_body_update_thread_bypass_signals() {
         )
         .unwrap();
     let answered = &store
-        .list_threads(ThreadScope::Unified, &ThreadFilter::default(), None, None, 10)
+        .list_threads(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+        )
         .unwrap()
         .threads[0];
     assert!(answered.bypass_signals.user_replied_or_starred);
@@ -789,7 +823,13 @@ fn starring_answering_and_saving_calendar_body_update_thread_bypass_signals() {
         )
         .unwrap();
     let with_cal = &store
-        .list_threads(ThreadScope::Unified, &ThreadFilter::default(), None, None, 10)
+        .list_threads(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+        )
         .unwrap()
         .threads[0];
     assert!(with_cal.latest.bypass_signals.has_calendar);

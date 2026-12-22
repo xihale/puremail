@@ -340,9 +340,12 @@ fn embed_inline_images(
             continue;
         };
         let cid_plain = format!("cid:{}", content_id.to_ascii_lowercase());
-        let cid_encoded = content_id
-            .contains('@')
-            .then(|| format!("cid:{}", content_id.replace('@', "%40").to_ascii_lowercase()));
+        let cid_encoded = content_id.contains('@').then(|| {
+            format!(
+                "cid:{}",
+                content_id.replace('@', "%40").to_ascii_lowercase()
+            )
+        });
         let has_plain = html_lower.contains(&cid_plain);
         let has_encoded = cid_encoded
             .as_deref()
@@ -378,9 +381,7 @@ fn embed_inline_images(
         if has_plain {
             needles.push((cid_plain, uri_index));
         }
-        if has_encoded
-            && let Some(encoded_needle) = cid_encoded
-        {
+        if has_encoded && let Some(encoded_needle) = cid_encoded {
             needles.push((encoded_needle, uri_index));
         }
         inline_content_ids.insert(content_id.to_owned());
@@ -792,7 +793,10 @@ mod regression_tests {
 
     #[test]
     fn normalize_whitespace_streams_and_respects_char_limit() {
-        assert_eq!(normalize_whitespace("  hello   world\t\nfoo  ", 100), "hello world foo");
+        assert_eq!(
+            normalize_whitespace("  hello   world\t\nfoo  ", 100),
+            "hello world foo"
+        );
         assert_eq!(normalize_whitespace("hello   world", 5), "hello");
         assert_eq!(normalize_whitespace("hello   world", 6), "hello ");
         assert_eq!(normalize_whitespace("hello   world", 7), "hello w");
@@ -803,13 +807,27 @@ mod regression_tests {
 
     #[test]
     fn references_remote_content_matches_case_insensitively_without_false_positives() {
-        assert!(references_remote_content(r#"<img SRC="HTTPS://cdn.example/a.png">"#));
-        assert!(references_remote_content(r#"<img src='Http://cdn.example/a.png'>"#));
-        assert!(references_remote_content(r#"<div style="background: URL(https://cdn.example/a.png)">"#));
-        assert!(references_remote_content(r#"<table BACKGROUND="https://cdn.example/a.png">"#));
-        assert!(references_remote_content(r#"<img SRCSET="https://cdn.example/a.png 2x">"#));
-        assert!(!references_remote_content(r#"<p>Visit https://example.com today</p>"#));
-        assert!(!references_remote_content(r#"<img src="data:image/png;base64,AAAA">"#));
+        assert!(references_remote_content(
+            r#"<img SRC="HTTPS://cdn.example/a.png">"#
+        ));
+        assert!(references_remote_content(
+            r#"<img src='Http://cdn.example/a.png'>"#
+        ));
+        assert!(references_remote_content(
+            r#"<div style="background: URL(https://cdn.example/a.png)">"#
+        ));
+        assert!(references_remote_content(
+            r#"<table BACKGROUND="https://cdn.example/a.png">"#
+        ));
+        assert!(references_remote_content(
+            r#"<img SRCSET="https://cdn.example/a.png 2x">"#
+        ));
+        assert!(!references_remote_content(
+            r#"<p>Visit https://example.com today</p>"#
+        ));
+        assert!(!references_remote_content(
+            r#"<img src="data:image/png;base64,AAAA">"#
+        ));
     }
 
     #[test]
@@ -876,7 +894,10 @@ mod regression_tests {
             "Content-Type: text/calendar; method=REQUEST; charset=utf-8\r\n",
             "\r\n"
         );
-        let parsed = parse_summary(with_calendar.as_bytes(), b"BEGIN:VCALENDAR\r\nEND:VCALENDAR");
+        let parsed = parse_summary(
+            with_calendar.as_bytes(),
+            b"BEGIN:VCALENDAR\r\nEND:VCALENDAR",
+        );
         assert!(parsed.has_calendar);
     }
 }

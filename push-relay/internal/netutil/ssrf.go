@@ -19,13 +19,13 @@ import (
 
 var (
 	blockedPrefixes = []netip.Prefix{
-		netip.MustParsePrefix("0.0.0.0/8"),     // RFC 1122 "this network"
-		netip.MustParsePrefix("100.64.0.0/10"), // RFC 6598 CGNAT
-		netip.MustParsePrefix("198.18.0.0/15"), // RFC 2544 benchmarking
-		netip.MustParsePrefix("240.0.0.0/4"),   // RFC 1112 reserved
-		netip.MustParsePrefix("64:ff9b::/96"),  // RFC 6052 NAT64 well-known prefix
+		netip.MustParsePrefix("0.0.0.0/8"),      // RFC 1122 "this network"
+		netip.MustParsePrefix("100.64.0.0/10"),  // RFC 6598 CGNAT
+		netip.MustParsePrefix("198.18.0.0/15"),  // RFC 2544 benchmarking
+		netip.MustParsePrefix("240.0.0.0/4"),    // RFC 1112 reserved
+		netip.MustParsePrefix("64:ff9b::/96"),   // RFC 6052 NAT64 well-known prefix
 		netip.MustParsePrefix("64:ff9b:1::/48"), // RFC 8215 NAT64 local-use prefix
-		netip.MustParsePrefix("2002::/16"),     // RFC 3056 6to4
+		netip.MustParsePrefix("2002::/16"),      // RFC 3056 6to4
 	}
 	ErrBlockedHost   = errors.New("target host or IP is not allowed")
 	defaultNetDialer = &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}

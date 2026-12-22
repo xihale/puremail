@@ -416,7 +416,12 @@ fn role_destinations_resolve_per_account_across_multiple_accounts() {
 
     let alice_relocation = fixture
         .engine
-        .move_thread(alice_inbox, alice_thread, Destination::Archive, Duration::ZERO)
+        .move_thread(
+            alice_inbox,
+            alice_thread,
+            Destination::Archive,
+            Duration::ZERO,
+        )
         .unwrap();
     let bob_relocation = fixture
         .engine
@@ -1832,9 +1837,7 @@ fn no_blocking_calls_directly_in_async_methods() {
                 continue;
             }
 
-            if !in_async_fn
-                && (trimmed.contains("async fn ") || trimmed.starts_with("async fn "))
-            {
+            if !in_async_fn && (trimmed.contains("async fn ") || trimmed.starts_with("async fn ")) {
                 pending_async_fn = true;
             }
             if in_async_fn
@@ -1851,7 +1854,8 @@ fn no_blocking_calls_directly_in_async_methods() {
             if in_async_fn && !in_blocking_closure && !pending_blocking_closure {
                 for pattern in forbidden {
                     if trimmed.contains(pattern) {
-                        violations.push(format!("{path}:{line_no}: `{trimmed}` matches `{pattern}`"));
+                        violations
+                            .push(format!("{path}:{line_no}: `{trimmed}` matches `{pattern}`"));
                     }
                 }
                 // Check direct store method calls (excluding `.clone()` and passing `&self.store`).
@@ -1933,7 +1937,9 @@ fn deliver_many(store: &Store, account_id: &str, mailbox_id: i64, count: u32) ->
             },
         })
         .collect();
-    store.insert_messages(account_id, mailbox_id, &messages).unwrap();
+    store
+        .insert_messages(account_id, mailbox_id, &messages)
+        .unwrap();
     store
         .list_threads(
             ThreadScope::Mailbox(mailbox_id),
@@ -2011,7 +2017,12 @@ fn batch_set_threads_keywords_commits_one_transaction_and_one_event_across_accou
         0
     );
     assert_eq!(
-        fixture.engine.store.mailbox(bob_inbox).unwrap().unread_count,
+        fixture
+            .engine
+            .store
+            .mailbox(bob_inbox)
+            .unwrap()
+            .unread_count,
         0
     );
     assert_eq!(
@@ -2035,7 +2046,8 @@ fn batch_set_threads_keywords_commits_one_transaction_and_one_event_across_accou
 }
 
 #[test]
-fn batch_move_threads_and_bulk_undo_across_multiple_accounts_use_one_transaction_and_cancel_pending_moves() {
+fn batch_move_threads_and_bulk_undo_across_multiple_accounts_use_one_transaction_and_cancel_pending_moves()
+ {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let directory =
         std::env::temp_dir().join(format!("mail-sync-batch-undo-{}", uuid::Uuid::new_v4()));
@@ -2109,11 +2121,19 @@ fn batch_move_threads_and_bulk_undo_across_multiple_accounts_use_one_transaction
     assert_eq!(engine.store.mailbox(alice_inbox).unwrap().total_count, 0);
     assert_eq!(engine.store.mailbox(bob_inbox).unwrap().total_count, 0);
     assert_eq!(
-        engine.store.waiting_operations("alice", "move").unwrap().len(),
+        engine
+            .store
+            .waiting_operations("alice", "move")
+            .unwrap()
+            .len(),
         1
     );
     assert_eq!(
-        engine.store.waiting_operations("bob", "move").unwrap().len(),
+        engine
+            .store
+            .waiting_operations("bob", "move")
+            .unwrap()
+            .len(),
         1
     );
 
@@ -2192,7 +2212,10 @@ fn batch_move_threads_skips_noop_and_deletes_from_trash_in_one_transaction() {
         .engine
         .move_threads(&trash_refs, Destination::Trash, Duration::ZERO)
         .unwrap();
-    assert_eq!(fixture.engine.store.write_transaction_count() - tx_before, 1);
+    assert_eq!(
+        fixture.engine.store.write_transaction_count() - tx_before,
+        1
+    );
     assert_eq!(
         fixture.engine.events.mailboxes_changed_emit_count() - emit_before,
         1
@@ -2286,10 +2309,17 @@ fn benchmark_sequential_vs_batch_mutations_50_and_500_threads() {
         // --- Batch keywords ---
         let batch_kw_fixture = Fixture::new(STANDARD);
         let batch_kw_inbox = batch_kw_fixture.id(MailboxRole::Inbox);
-        let batch_kw_refs =
-            deliver_many(&batch_kw_fixture.engine.store, "alice", batch_kw_inbox, count);
+        let batch_kw_refs = deliver_many(
+            &batch_kw_fixture.engine.store,
+            "alice",
+            batch_kw_inbox,
+            count,
+        );
         let tx_before = batch_kw_fixture.engine.store.write_transaction_count();
-        let emit_before = batch_kw_fixture.engine.events.mailboxes_changed_emit_count();
+        let emit_before = batch_kw_fixture
+            .engine
+            .events
+            .mailboxes_changed_emit_count();
         let start = std::time::Instant::now();
         batch_kw_fixture
             .engine
@@ -2297,8 +2327,11 @@ fn benchmark_sequential_vs_batch_mutations_50_and_500_threads() {
             .unwrap();
         let batch_kw_ms = start.elapsed().as_secs_f64() * 1_000.0;
         let batch_kw_tx = batch_kw_fixture.engine.store.write_transaction_count() - tx_before;
-        let batch_kw_events =
-            batch_kw_fixture.engine.events.mailboxes_changed_emit_count() - emit_before;
+        let batch_kw_events = batch_kw_fixture
+            .engine
+            .events
+            .mailboxes_changed_emit_count()
+            - emit_before;
 
         // --- Sequential move + undo ---
         let seq_mv_fixture = Fixture::new(STANDARD);
@@ -2328,10 +2361,17 @@ fn benchmark_sequential_vs_batch_mutations_50_and_500_threads() {
         // --- Batch move + undo ---
         let batch_mv_fixture = Fixture::new(STANDARD);
         let batch_mv_inbox = batch_mv_fixture.id(MailboxRole::Inbox);
-        let batch_mv_refs =
-            deliver_many(&batch_mv_fixture.engine.store, "alice", batch_mv_inbox, count);
+        let batch_mv_refs = deliver_many(
+            &batch_mv_fixture.engine.store,
+            "alice",
+            batch_mv_inbox,
+            count,
+        );
         let tx_before = batch_mv_fixture.engine.store.write_transaction_count();
-        let emit_before = batch_mv_fixture.engine.events.mailboxes_changed_emit_count();
+        let emit_before = batch_mv_fixture
+            .engine
+            .events
+            .mailboxes_changed_emit_count();
         let start = std::time::Instant::now();
         let batch_rels = batch_mv_fixture
             .engine
@@ -2339,8 +2379,11 @@ fn benchmark_sequential_vs_batch_mutations_50_and_500_threads() {
             .unwrap();
         let batch_mv_ms = start.elapsed().as_secs_f64() * 1_000.0;
         let batch_mv_tx = batch_mv_fixture.engine.store.write_transaction_count() - tx_before;
-        let batch_mv_events =
-            batch_mv_fixture.engine.events.mailboxes_changed_emit_count() - emit_before;
+        let batch_mv_events = batch_mv_fixture
+            .engine
+            .events
+            .mailboxes_changed_emit_count()
+            - emit_before;
 
         let undo_moves: Vec<EmailMove> = batch_mv_refs
             .iter()
@@ -2353,7 +2396,10 @@ fn benchmark_sequential_vs_batch_mutations_50_and_500_threads() {
             })
             .collect();
         let tx_before_undo = batch_mv_fixture.engine.store.write_transaction_count();
-        let emit_before_undo = batch_mv_fixture.engine.events.mailboxes_changed_emit_count();
+        let emit_before_undo = batch_mv_fixture
+            .engine
+            .events
+            .mailboxes_changed_emit_count();
         let start_undo = std::time::Instant::now();
         batch_mv_fixture
             .engine
@@ -2362,8 +2408,11 @@ fn benchmark_sequential_vs_batch_mutations_50_and_500_threads() {
         let batch_undo_ms = start_undo.elapsed().as_secs_f64() * 1_000.0;
         let batch_undo_tx =
             batch_mv_fixture.engine.store.write_transaction_count() - tx_before_undo;
-        let batch_undo_events =
-            batch_mv_fixture.engine.events.mailboxes_changed_emit_count() - emit_before_undo;
+        let batch_undo_events = batch_mv_fixture
+            .engine
+            .events
+            .mailboxes_changed_emit_count()
+            - emit_before_undo;
 
         println!(
             "[BENCH {count} threads] keywords: seq={seq_kw_ms:.2}ms ({seq_kw_tx} tx, {seq_kw_events} events) vs batch={batch_kw_ms:.2}ms ({batch_kw_tx} tx, {batch_kw_events} events)"
@@ -2580,10 +2629,7 @@ fn outbox_edit_reconstructs_draft_with_attachments_and_removes_stale_row() {
         .fail_operation(op_id, "550 Rejected")
         .unwrap();
 
-    let draft = fixture
-        .engine
-        .edit_outbox_message(op_id, &dst_dir)
-        .unwrap();
+    let draft = fixture.engine.edit_outbox_message(op_id, &dst_dir).unwrap();
 
     assert_eq!(draft.account_id, "alice");
     assert_eq!(draft.subject, "Budget review");

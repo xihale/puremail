@@ -160,8 +160,8 @@ mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
 
     use mail_model::{
-        Account, Authentication, Category, DeliveryMode, Security, ServerEndpoint,
-        StreamScopeKind, resolve_delivery_mode,
+        Account, Authentication, Category, DeliveryMode, Security, ServerEndpoint, StreamScopeKind,
+        resolve_delivery_mode,
     };
 
     use crate::Store;
@@ -265,9 +265,16 @@ mod tests {
         assert_eq!(all_rules.len(), 2);
 
         assert!(store.delete_stream_rule(created.id).expect("delete rule"));
-        assert!(!store.delete_stream_rule(created.id).expect("delete missing"));
+        assert!(
+            !store
+                .delete_stream_rule(created.id)
+                .expect("delete missing")
+        );
         assert_eq!(
-            store.list_stream_rules(Some(&acc1)).expect("after delete").len(),
+            store
+                .list_stream_rules(Some(&acc1))
+                .expect("after delete")
+                .len(),
             1
         );
     }
