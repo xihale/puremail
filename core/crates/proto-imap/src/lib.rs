@@ -6,7 +6,10 @@ use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use async_imap::extensions::idle::IdleResponse;
-use async_imap::imap_proto::{BodyContentCommon, BodyContentSinglePart, BodyStructure, NameAttribute};
+use async_imap::imap_proto::{
+    BodyContentCommon, BodyContentSinglePart, BodyStructure, ContentEncoding, NameAttribute,
+    SectionPath,
+};
 use async_imap::types::{Fetch, Flag};
 use futures::TryStreamExt;
 use mail_model::{
@@ -98,6 +101,18 @@ pub struct FetchedSummary {
 pub struct FlagUpdate {
     pub uid: u32,
     pub flags: Flags,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BodyPart {
+    pub section: String,
+    pub transfer_encoding: String,
+    pub mime_type: String,
+    pub disposition: Option<String>,
+    pub filename: Option<String>,
+    pub content_id: Option<String>,
+    pub octets: u32,
+    pub is_attachment: bool,
 }
 
 pub struct ImapConnection {
@@ -203,6 +218,32 @@ fn validate_flag_token(flag: &str) -> Result<()> {
         return Err(Error::InvalidInput("invalid IMAP flag".into()));
     }
     Ok(())
+}
+
+fn validate_section(section: &str) -> Result<Vec<u32>> {
+    if section.is_empty() {
+        return Err(Error::InvalidInput("empty MIME section".into()));
+    }
+    let mut parts = Vec::new();
+    for segment in section.split('.') {
+        if segment.is_empty()
+            || segment.starts_with('0')
+            || !segment.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Err(Error::InvalidInput("invalid MIME section".into()));
+        }
+        let number = segment
+            .parse::<u32>()
+            .map_err(|_| Error::InvalidInput("invalid MIME section".into()))?;
+        if number == 0 {
+            return Err(Error::InvalidInput("invalid MIME section".into()));
+        }
+        parts.push(number);
+        if parts.len() > MAX_BODYSTRUCTURE_DEPTH {
+            return Err(Error::InvalidInput("MIME section too deep".into()));
+        }
+    }
+    Ok(parts)
 }
 
 fn transfer_timeout(bytes: usize) -> Duration {
@@ -1041,6 +1082,59 @@ impl ImapConnection {
         .await
     }
 
+    pub async fn fetch_body_structure(&mut self, uid: u32) -> Result<Option<Vec<BodyPart>>> {
+        let hosts_without_bodystructure = || {
+            HOSTS_WITHOUT_BODYSTRUCTURE
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+        };
+        if hosts_without_bodystructure().contains(&self.host) {
+            return Ok(None);
+        }
+        match fetch_body_structure_on_session(
+            &mut self.session,
+            &mut self.poisoned,
+            uid,
+            NETWORK_TIMEOUT,
+        )
+        .await
+        {
+            Err(error)
+                if matches!(
+                    &error,
+                    Error::Network(message) | Error::Server(message)
+                        if message.contains("during parsing")
+                ) =>
+            {
+                hosts_without_bodystructure().insert(self.host.clone());
+                Err(error)
+            }
+            result => result,
+        }
+    }
+
+    pub async fn fetch_section(&mut self, uid: u32, section: &str) -> Result<Vec<u8>> {
+        self.fetch_section_with_timeout(uid, section, NETWORK_TIMEOUT)
+            .await
+    }
+
+    pub async fn fetch_section_with_timeout(
+        &mut self,
+        uid: u32,
+        section: &str,
+        timeout: Duration,
+    ) -> Result<Vec<u8>> {
+        fetch_section_on_session(
+            &mut self.session,
+            &mut self.poisoned,
+            uid,
+            section,
+            MAX_RAW_MESSAGE_BYTES,
+            timeout,
+        )
+        .await
+    }
+
     pub async fn store_flags(&mut self, uids: &[u32], add: bool, flags: &[&str]) -> Result<()> {
         for flag in flags {
             validate_flag_token(flag)?;
@@ -1364,6 +1458,130 @@ where
     Ok(body)
 }
 
+async fn fetch_body_structure_on_session<T>(
+    session: &mut async_imap::Session<T>,
+    poisoned: &mut bool,
+    uid: u32,
+    timeout: Duration,
+) -> Result<Option<Vec<BodyPart>>>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
+{
+    let fetches: Vec<Fetch> = timed_on(poisoned, timeout, async {
+        session
+            .uid_fetch(uid.to_string(), "(UID BODYSTRUCTURE)")
+            .await?
+            .try_collect()
+            .await
+    })
+    .await?;
+    let structure = fetches
+        .iter()
+        .find(|fetch| fetch.uid.is_none_or(|found| found == uid))
+        .and_then(|fetch| fetch.bodystructure());
+    Ok(structure.and_then(body_structure_parts))
+}
+
+async fn fetch_section_on_session<T>(
+    session: &mut async_imap::Session<T>,
+    poisoned: &mut bool,
+    uid: u32,
+    section: &str,
+    max_bytes: usize,
+    timeout: Duration,
+) -> Result<Vec<u8>>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
+{
+    let section_parts = validate_section(section)?;
+    let section_path = SectionPath::Part(section_parts, None);
+    let limit = max_bytes.saturating_add(1);
+    let query = format!("(UID BODY.PEEK[{section}]<0.{limit}>)");
+    let fetches: Vec<Fetch> = timed_on(poisoned, timeout, async {
+        session
+            .uid_fetch(uid.to_string(), &query)
+            .await?
+            .try_collect()
+            .await
+    })
+    .await?;
+    let body = fetches
+        .iter()
+        .filter(|fetch| fetch.uid.is_none_or(|found| found == uid))
+        .find_map(|fetch| fetch.section(&section_path).map(<[u8]>::to_vec))
+        .ok_or(Error::NotFound)?;
+    if body.len() > max_bytes {
+        return Err(Error::Server(format!(
+            "section exceeds maximum size of {max_bytes} bytes"
+        )));
+    }
+    Ok(body)
+}
+
+#[doc(hidden)]
+pub struct StreamImapSession<T>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
+{
+    session: async_imap::Session<T>,
+    poisoned: bool,
+}
+
+#[doc(hidden)]
+impl<T> StreamImapSession<T>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
+{
+    pub async fn login(stream: T, username: &str, password: &str) -> Result<Self> {
+        let mut client = async_imap::Client::new(stream);
+        let _ = client
+            .read_response()
+            .await
+            .map_err(async_imap::error::Error::Io)
+            .map_err(map_error)?;
+        let session = client
+            .login(username, password)
+            .await
+            .map_err(|(error, _)| map_error(error))?;
+        Ok(Self {
+            session,
+            poisoned: false,
+        })
+    }
+
+    pub fn is_poisoned(&self) -> bool {
+        self.poisoned
+    }
+
+    pub async fn fetch_body_structure(&mut self, uid: u32) -> Result<Option<Vec<BodyPart>>> {
+        fetch_body_structure_on_session(&mut self.session, &mut self.poisoned, uid, NETWORK_TIMEOUT)
+            .await
+    }
+
+    pub async fn fetch_section(&mut self, uid: u32, section: &str) -> Result<Vec<u8>> {
+        fetch_section_on_session(
+            &mut self.session,
+            &mut self.poisoned,
+            uid,
+            section,
+            MAX_RAW_MESSAGE_BYTES,
+            NETWORK_TIMEOUT,
+        )
+        .await
+    }
+
+    pub async fn fetch_raw(&mut self, uid: u32) -> Result<Vec<u8>> {
+        fetch_raw_on_session(
+            &mut self.session,
+            &mut self.poisoned,
+            uid,
+            MAX_RAW_MESSAGE_BYTES,
+            NETWORK_TIMEOUT,
+        )
+        .await
+    }
+}
+
 async fn fetch_whole_texts_on_session<T>(
     session: &mut async_imap::Session<T>,
     poisoned: &mut bool,
@@ -1593,6 +1811,49 @@ fn has_calendar_part(structure: &BodyStructure<'_>, depth: usize) -> bool {
     }
 }
 
+pub fn body_structure_parts(structure: &BodyStructure<'_>) -> Option<Vec<BodyPart>> {
+    let mut parts = Vec::new();
+    let mut root = BodyWalkContainer::message();
+    walk_body_structure(structure, None, &mut root, 0, &mut parts)?;
+    if parts.is_empty() {
+        return None;
+    }
+    Some(parts)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WalkMimeType {
+    MultipartMixed,
+    MultipartAlternative,
+    MultipartRelated,
+    MultipartDigest,
+    TextPlain,
+    TextHtml,
+    TextOther,
+    Inline,
+    Message,
+    Other,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WalkDisposition {
+    None,
+    Inline,
+    Attachment,
+    Other,
+}
+
+impl WalkDisposition {
+    fn from_str(value: Option<&str>) -> Self {
+        match value {
+            None => WalkDisposition::None,
+            Some(v) if v.eq_ignore_ascii_case("inline") => WalkDisposition::Inline,
+            Some(v) if v.eq_ignore_ascii_case("attachment") => WalkDisposition::Attachment,
+            Some(_) => WalkDisposition::Other,
+        }
+    }
+}
+
 fn is_ics_filename(value: &str) -> bool {
     let trimmed = value.trim();
     trimmed.len() >= 4 && trimmed[trimmed.len() - 4..].eq_ignore_ascii_case(".ics")
@@ -1629,6 +1890,231 @@ fn is_calendar_part(common: &BodyContentCommon<'_>, is_text: bool) -> bool {
         return true;
     }
     false
+}
+
+#[derive(Debug, Clone, Copy)]
+struct BodyWalkContainer {
+    mime_type: WalkMimeType,
+    in_alternative: bool,
+    parts: u32,
+    need_html_body: bool,
+    need_text_body: bool,
+}
+
+impl BodyWalkContainer {
+    fn message() -> Self {
+        Self {
+            mime_type: WalkMimeType::Message,
+            in_alternative: false,
+            parts: 0,
+            need_html_body: true,
+            need_text_body: true,
+        }
+    }
+
+    fn multipart(&self, mime_type: WalkMimeType) -> Self {
+        Self {
+            mime_type,
+            in_alternative: self.in_alternative || mime_type == WalkMimeType::MultipartAlternative,
+            parts: 0,
+            need_html_body: self.need_html_body,
+            need_text_body: self.need_text_body,
+        }
+    }
+
+    fn is_first(&self) -> bool {
+        self.parts == 1
+    }
+
+    // Mirrors mail-parser's RFC 8621 attachment classification (`parser/classify.rs`)
+    // so attachment indices match `mail_mime::render` and `mail_mime::attachment`.
+    fn classify_leaf_is_attachment(
+        &mut self,
+        ty: &str,
+        subtype: &str,
+        disposition: WalkDisposition,
+        has_filename: bool,
+    ) -> bool {
+        let (is_inline_type, is_text_body, mime_type) = if ty.eq_ignore_ascii_case("text") {
+            if subtype.eq_ignore_ascii_case("plain") {
+                (true, true, WalkMimeType::TextPlain)
+            } else if subtype.eq_ignore_ascii_case("html") {
+                (true, true, WalkMimeType::TextHtml)
+            } else {
+                (false, false, WalkMimeType::TextOther)
+            }
+        } else if ty.eq_ignore_ascii_case("image")
+            || ty.eq_ignore_ascii_case("audio")
+            || ty.eq_ignore_ascii_case("video")
+        {
+            (true, false, WalkMimeType::Inline)
+        } else if ty.eq_ignore_ascii_case("message")
+            && (subtype.eq_ignore_ascii_case("rfc822") || subtype.eq_ignore_ascii_case("global"))
+        {
+            return true;
+        } else {
+            (false, false, WalkMimeType::Other)
+        };
+
+        let has_part_name = is_text_body && has_filename;
+        let is_media = mime_type == WalkMimeType::Inline;
+        let is_inline = is_inline_type
+            && disposition != WalkDisposition::Attachment
+            && (self.is_first()
+                || self.mime_type != WalkMimeType::MultipartRelated
+                    && (is_media || !has_part_name));
+        if !is_inline {
+            return true;
+        }
+        if self.mime_type == WalkMimeType::MultipartAlternative {
+            return !matches!(mime_type, WalkMimeType::TextPlain | WalkMimeType::TextHtml);
+        }
+        if self.in_alternative {
+            match mime_type {
+                WalkMimeType::TextPlain => self.need_html_body = false,
+                WalkMimeType::TextHtml => self.need_text_body = false,
+                _ => (),
+            }
+        }
+        is_media && !(self.need_text_body && self.need_html_body)
+    }
+}
+
+fn content_encoding_name(encoding: &ContentEncoding<'_>) -> String {
+    match encoding {
+        ContentEncoding::SevenBit => "7bit".to_owned(),
+        ContentEncoding::EightBit => "8bit".to_owned(),
+        ContentEncoding::Binary => "binary".to_owned(),
+        ContentEncoding::Base64 => "base64".to_owned(),
+        ContentEncoding::QuotedPrintable => "quoted-printable".to_owned(),
+        ContentEncoding::Other(other) => other.trim().to_ascii_lowercase(),
+    }
+}
+
+fn part_filename(common: &BodyContentCommon<'_>) -> Option<String> {
+    let find_param = |params: &Option<Vec<(std::borrow::Cow<'_, str>, std::borrow::Cow<'_, str>)>>,
+                      key: &str|
+     -> Option<String> {
+        let params = params.as_ref()?;
+        params
+            .iter()
+            .find(|(k, v)| k.eq_ignore_ascii_case(key) && !v.is_empty())
+            .or_else(|| {
+                let star = format!("{key}*");
+                params
+                    .iter()
+                    .find(|(k, v)| k.eq_ignore_ascii_case(&star) && !v.is_empty())
+            })
+            .map(|(_, v)| v.as_ref().to_owned())
+    };
+    common
+        .disposition
+        .as_ref()
+        .and_then(|d| find_param(&d.params, "filename"))
+        .or_else(|| find_param(&common.ty.params, "name"))
+}
+
+fn cleaned_content_id(id: Option<&str>) -> Option<String> {
+    let trimmed = id?.trim().trim_start_matches('<').trim_end_matches('>').trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+fn walk_body_structure(
+    structure: &BodyStructure<'_>,
+    section_prefix: Option<&str>,
+    container: &mut BodyWalkContainer,
+    depth: usize,
+    out: &mut Vec<BodyPart>,
+) -> Option<()> {
+    if depth > MAX_BODYSTRUCTURE_DEPTH {
+        return None;
+    }
+    container.parts = container.parts.saturating_add(1);
+    match structure {
+        BodyStructure::Multipart { common, bodies, .. } => {
+            if bodies.is_empty() {
+                return None;
+            }
+            let subtype = common.ty.subtype.as_ref();
+            let mp_type = if subtype.eq_ignore_ascii_case("mixed") {
+                WalkMimeType::MultipartMixed
+            } else if subtype.eq_ignore_ascii_case("alternative") {
+                WalkMimeType::MultipartAlternative
+            } else if subtype.eq_ignore_ascii_case("related") {
+                WalkMimeType::MultipartRelated
+            } else if subtype.eq_ignore_ascii_case("digest") {
+                WalkMimeType::MultipartDigest
+            } else {
+                WalkMimeType::Other
+            };
+            let mut child_container = container.multipart(mp_type);
+            for (idx, child) in bodies.iter().enumerate() {
+                let child_num = idx + 1;
+                let child_section = match section_prefix {
+                    Some(prefix) => format!("{prefix}.{child_num}"),
+                    None => child_num.to_string(),
+                };
+                walk_body_structure(
+                    child,
+                    Some(&child_section),
+                    &mut child_container,
+                    depth + 1,
+                    out,
+                )?;
+            }
+            Some(())
+        }
+        BodyStructure::Text { common, other, .. } | BodyStructure::Basic { common, other, .. } => {
+            let section = section_prefix.unwrap_or("1").to_owned();
+            let ty = common.ty.ty.as_ref();
+            let subtype = common.ty.subtype.as_ref();
+            let disposition_str = common
+                .disposition
+                .as_ref()
+                .map(|d| d.ty.as_ref().to_ascii_lowercase());
+            let filename = part_filename(common);
+            let is_attachment = container.classify_leaf_is_attachment(
+                ty,
+                subtype,
+                WalkDisposition::from_str(disposition_str.as_deref()),
+                filename.is_some(),
+            );
+            out.push(BodyPart {
+                section,
+                transfer_encoding: content_encoding_name(&other.transfer_encoding),
+                mime_type: format!("{}/{}", ty.to_ascii_lowercase(), subtype.to_ascii_lowercase()),
+                disposition: disposition_str,
+                filename,
+                content_id: cleaned_content_id(other.id.as_deref()),
+                octets: other.octets,
+                is_attachment,
+            });
+            Some(())
+        }
+        BodyStructure::Message { common, other, .. } => {
+            // RFC 3501: BODY.PEEK[<section>] fetches the complete encapsulated RFC822 message,
+            // matching mail-parser which treats message/rfc822 as a single root attachment part.
+            let section = section_prefix.unwrap_or("1").to_owned();
+            let ty = common.ty.ty.as_ref();
+            let subtype = common.ty.subtype.as_ref();
+            let disposition_str = common
+                .disposition
+                .as_ref()
+                .map(|d| d.ty.as_ref().to_ascii_lowercase());
+            let filename = part_filename(common);
+            out.push(BodyPart {
+                section,
+                transfer_encoding: content_encoding_name(&other.transfer_encoding),
+                mime_type: format!("{}/{}", ty.to_ascii_lowercase(), subtype.to_ascii_lowercase()),
+                disposition: disposition_str,
+                filename,
+                content_id: cleaned_content_id(other.id.as_deref()),
+                octets: other.octets,
+                is_attachment: true,
+            });
+            Some(())
+        }
+    }
 }
 
 fn has_real_attachment(structure: &BodyStructure<'_>, in_related: bool, depth: usize) -> bool {

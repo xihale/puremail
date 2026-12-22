@@ -5,11 +5,11 @@ use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use mail_model::{
-    Account, Authentication, CoreEvent, Credential, Error, FetchedMessage, Mailbox, MailboxRole,
-    ParsedSearchQuery, RenderedBody, Result, SyncErrorKind, SyncStatus, now_millis,
+    Account, Attachment, Authentication, CoreEvent, Credential, Error, FetchedMessage, Mailbox,
+    MailboxRole, ParsedSearchQuery, RenderedBody, Result, SyncErrorKind, SyncStatus, now_millis,
 };
 use mail_store::{MailboxSyncState, Store};
-use proto_imap::{FetchedSummary, FlagUpdate, ImapConnection, MailboxStatus, uid_set};
+use proto_imap::{BodyPart, FetchedSummary, FlagUpdate, ImapConnection, MailboxStatus, uid_set};
 use tokio::sync::{Semaphore, mpsc, oneshot};
 
 use crate::credentials::{self, TokenCache};
@@ -29,6 +29,7 @@ const FLAG_RESYNC_INTERVAL_MS: i64 = 5 * 60 * 1000;
 const ONE_DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const SYNC_WINDOW_MS: i64 = 30 * ONE_DAY_MS;
 const MAX_ACTIVE_MAILBOXES: usize = 5;
+const MAX_CACHED_BODYSTRUCTURES: usize = 32;
 
 pub enum Command {
     Sync {
@@ -84,6 +85,7 @@ pub struct Worker {
     connection: Option<ImapConnection>,
     connection_used_at: i64,
     active_mailboxes: VecDeque<i64>,
+    bodystructure_cache: VecDeque<((String, u32), Vec<BodyPart>)>,
     mailbox_list_refreshed_at: Option<Instant>,
     failed: bool,
     synced_at: Option<i64>,
@@ -115,6 +117,7 @@ impl Worker {
             connection: None,
             connection_used_at: 0,
             active_mailboxes: VecDeque::new(),
+            bodystructure_cache: VecDeque::new(),
             mailbox_list_refreshed_at: None,
             failed: false,
             synced_at: None,
@@ -762,17 +765,8 @@ impl Worker {
         index: u32,
         directory: PathBuf,
     ) -> Result<String> {
-        let raw = self.fetch_raw(email_id).await?;
-        run_blocking(move || {
-            let (filename, bytes) = mail_mime::attachment(&raw, index).ok_or(Error::NotFound)?;
-            crate::write_contained_file(
-                &directory,
-                &format!("{email_id}-{index}"),
-                &filename,
-                &bytes,
-            )
-        })
-        .await
+        let store = self.store.clone();
+        save_attachment_with(self, &store, email_id, index, &directory).await
     }
 
     async fn save_source(&mut self, email_id: i64, directory: PathBuf) -> Result<String> {
@@ -1427,6 +1421,229 @@ fn reconciled_sync_counts(
         };
         (unread, 0)
     }
+}
+
+trait AttachmentFetchClient {
+    async fn fetch_body_structure(
+        &mut self,
+        remote_name: &str,
+        uid: u32,
+    ) -> Result<Option<Vec<BodyPart>>>;
+    async fn fetch_section(
+        &mut self,
+        remote_name: &str,
+        uid: u32,
+        section: &str,
+    ) -> Result<Vec<u8>>;
+    async fn fetch_raw(&mut self, remote_name: &str, uid: u32) -> Result<Vec<u8>>;
+}
+
+impl AttachmentFetchClient for Worker {
+    async fn fetch_body_structure(
+        &mut self,
+        remote_name: &str,
+        uid: u32,
+    ) -> Result<Option<Vec<BodyPart>>> {
+        if let Some(position) = self
+            .bodystructure_cache
+            .iter()
+            .position(|((mailbox, cached_uid), _)| mailbox == remote_name && *cached_uid == uid)
+            && let Some((key, parts)) = self.bodystructure_cache.remove(position)
+        {
+            let cloned = parts.clone();
+            self.bodystructure_cache.push_back((key, parts));
+            return Ok(Some(cloned));
+        }
+        let fetched = self
+            .with_imap(Some(remote_name), async |connection| {
+                connection.fetch_body_structure(uid).await
+            })
+            .await?;
+        if let Some(parts) = fetched {
+            if self.bodystructure_cache.len() >= MAX_CACHED_BODYSTRUCTURES {
+                self.bodystructure_cache.pop_front();
+            }
+            self.bodystructure_cache
+                .push_back(((remote_name.to_owned(), uid), parts.clone()));
+            return Ok(Some(parts));
+        }
+        Ok(None)
+    }
+
+    async fn fetch_section(
+        &mut self,
+        remote_name: &str,
+        uid: u32,
+        section: &str,
+    ) -> Result<Vec<u8>> {
+        self.with_imap(Some(remote_name), async |connection| {
+            connection.fetch_section(uid, section).await
+        })
+        .await
+    }
+
+    async fn fetch_raw(&mut self, remote_name: &str, uid: u32) -> Result<Vec<u8>> {
+        self.with_imap(Some(remote_name), async |connection| {
+            connection.fetch_raw(uid).await
+        })
+        .await
+    }
+}
+
+fn is_tnef_mime_type(mime_type: &str) -> bool {
+    mime_type.eq_ignore_ascii_case("application/ms-tnef")
+        || mime_type.eq_ignore_ascii_case("application/vnd.ms-tnef")
+}
+
+fn is_tnef_filename(filename: &str) -> bool {
+    let lower = filename.trim().to_ascii_lowercase();
+    lower == "winmail.dat" || lower.ends_with(".tnef")
+}
+
+fn looks_encoded_header_value(value: &str) -> bool {
+    value.contains("=?") || value.contains("''")
+}
+
+fn normalized_part_mime_type(part: &BodyPart, filename: Option<&str>) -> String {
+    let declared = part.mime_type.to_ascii_lowercase();
+    if declared == "application/octet-stream"
+        && filename.is_some_and(|name| name.to_ascii_lowercase().ends_with(".eml"))
+    {
+        return "message/rfc822".to_owned();
+    }
+    declared
+}
+
+fn resolve_attachment_part<'a>(
+    parts: &'a [BodyPart],
+    index: u32,
+    cached: Option<&Attachment>,
+) -> Option<(&'a BodyPart, String)> {
+    if parts.iter().any(|part| {
+        is_tnef_mime_type(&part.mime_type)
+            || part.filename.as_deref().is_some_and(is_tnef_filename)
+    }) {
+        return None;
+    }
+    let part = parts
+        .iter()
+        .filter(|part| part.is_attachment)
+        .nth(index as usize)?;
+
+    if let Some(cached) = cached {
+        let part_mime = normalized_part_mime_type(part, Some(&cached.filename));
+        if !part_mime.eq_ignore_ascii_case(&cached.mime_type) {
+            return None;
+        }
+        if let Some(raw_name) = part.filename.as_deref()
+            && !looks_encoded_header_value(raw_name)
+            && raw_name != cached.filename
+        {
+            return None;
+        }
+        return Some((part, cached.filename.clone()));
+    }
+
+    let filename = match part.filename.as_deref() {
+        Some(raw_name) if !looks_encoded_header_value(raw_name) => raw_name.to_owned(),
+        Some(_) => return None,
+        None if part.mime_type.eq_ignore_ascii_case("message/rfc822") => return None,
+        None if part.mime_type.eq_ignore_ascii_case("text/calendar") => "invite.ics".to_owned(),
+        None => format!("attachment-{}", index + 1),
+    };
+    Some((part, filename))
+}
+
+async fn save_attachment_with<C: AttachmentFetchClient>(
+    client: &mut C,
+    store: &Arc<Store>,
+    email_id: i64,
+    index: u32,
+    directory: &std::path::Path,
+) -> Result<String> {
+    let subdir = format!("{email_id}-{index}");
+    let lookup_dir = directory.to_path_buf();
+    let lookup_subdir = subdir.clone();
+    let cached = run_blocking(move || {
+        Ok(crate::find_cached_contained_file(
+            &lookup_dir,
+            &lookup_subdir,
+        ))
+    })
+    .await?;
+    if let Some(cached) = cached {
+        return Ok(cached);
+    }
+    let store_for_lookup = store.clone();
+    let (remote_name, uid, cached_attachment) = run_blocking(move || {
+        let (remote_name, uid) = store_for_lookup.fetch_location(email_id)?;
+        let cached_attachment = store_for_lookup
+            .body(email_id)?
+            .and_then(|body| body.attachments.into_iter().find(|att| att.index == index));
+        Ok((remote_name, uid, cached_attachment))
+    })
+    .await?;
+
+    let is_cached_tnef = cached_attachment
+        .as_ref()
+        .is_some_and(|att| is_tnef_mime_type(&att.mime_type) || is_tnef_filename(&att.filename));
+
+    if !is_cached_tnef {
+        match client.fetch_body_structure(&remote_name, uid).await {
+            Ok(Some(parts)) => {
+                if let Some((part, filename)) =
+                    resolve_attachment_part(&parts, index, cached_attachment.as_ref())
+                {
+                    match client.fetch_section(&remote_name, uid, &part.section).await {
+                        Ok(raw_section) => {
+                            let encoding = part.transfer_encoding.clone();
+                            let cached_size = cached_attachment.as_ref().map(|att| att.size);
+                            let section_dir = directory.to_path_buf();
+                            let section_subdir = subdir.clone();
+                            let saved = run_blocking(move || {
+                                let Ok(decoded) = mail_mime::decode_transfer_encoding(
+                                    &raw_section,
+                                    &encoding,
+                                ) else {
+                                    return Ok(None);
+                                };
+                                if cached_size.is_some_and(|size| decoded.len() as u64 != size) {
+                                    return Ok(None);
+                                }
+                                crate::write_contained_file(
+                                    &section_dir,
+                                    &section_subdir,
+                                    &filename,
+                                    &decoded,
+                                )
+                                .map(Some)
+                            })
+                            .await?;
+                            if let Some(saved) = saved {
+                                return Ok(saved);
+                            }
+                        }
+                        Err(error @ (Error::Auth | Error::Network(_))) => return Err(error),
+                        Err(Error::Server(message)) if message.contains("maximum size") => {
+                            return Err(Error::Server(message));
+                        }
+                        Err(_) => {}
+                    }
+                }
+            }
+            Err(Error::Network(ref message)) if message.contains("during parsing") => {}
+            Err(error @ (Error::Auth | Error::Network(_))) => return Err(error),
+            Ok(None) | Err(_) => {}
+        }
+    }
+
+    let raw = client.fetch_raw(&remote_name, uid).await?;
+    let fallback_dir = directory.to_path_buf();
+    run_blocking(move || {
+        let (filename, bytes) = mail_mime::attachment(&raw, index).ok_or(Error::NotFound)?;
+        crate::write_contained_file(&fallback_dir, &subdir, &filename, &bytes)
+    })
+    .await
 }
 
 trait MailboxSyncClient {

@@ -551,6 +551,28 @@ pub fn attachment(raw: &[u8], index: u32) -> Option<(String, Vec<u8>)> {
     ))
 }
 
+pub fn decode_transfer_encoding(raw: &[u8], transfer_encoding: &str) -> Result<Vec<u8>> {
+    let normalized = transfer_encoding.trim();
+    if normalized.is_empty()
+        || normalized.eq_ignore_ascii_case("7bit")
+        || normalized.eq_ignore_ascii_case("8bit")
+        || normalized.eq_ignore_ascii_case("binary")
+    {
+        return Ok(raw.to_vec());
+    }
+    if normalized.eq_ignore_ascii_case("base64") {
+        return Ok(mail_parser::Encoding::Base64.decode(raw).into_owned());
+    }
+    if normalized.eq_ignore_ascii_case("quoted-printable") {
+        return Ok(mail_parser::Encoding::QuotedPrintable
+            .decode(raw)
+            .into_owned());
+    }
+    Err(Error::InvalidInput(format!(
+        "unsupported transfer encoding: {transfer_encoding}"
+    )))
+}
+
 pub fn read_message(raw: &[u8]) -> Result<SavedMessage> {
     if let Some(tnef) = tnef::read(raw) {
         return tnef_message(tnef);

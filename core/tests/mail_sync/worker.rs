@@ -1144,3 +1144,634 @@ async fn remote_search_deduplicates_local_uids_caps_batch_and_upserts_into_sqlit
     let hits = store.search("Test", 20, &[inbox.id]).unwrap();
     assert_eq!(hits.len(), 4);
 }
+
+#[derive(Debug, Default)]
+struct MockImapStats {
+    commands: Vec<String>,
+    bytes_sent: usize,
+    bodystructure_fetches: usize,
+    section_fetches: usize,
+    raw_fetches: usize,
+}
+
+struct MockImapMessage {
+    raw: Vec<u8>,
+    bodystructure_reply: String,
+    sections: std::collections::HashMap<String, Vec<u8>>,
+}
+
+struct MockImapAttachmentClient {
+    messages: Arc<std::collections::HashMap<u32, MockImapMessage>>,
+    stats: Arc<tokio::sync::Mutex<MockImapStats>>,
+    session: Option<proto_imap::StreamImapSession<tokio::io::DuplexStream>>,
+    servers: Vec<tokio::task::JoinHandle<()>>,
+    bodystructure_cache: VecDeque<((String, u32), Vec<BodyPart>)>,
+}
+
+impl MockImapAttachmentClient {
+    async fn ensure_session(
+        &mut self,
+    ) -> &mut proto_imap::StreamImapSession<tokio::io::DuplexStream> {
+        let needs_new = self
+            .session
+            .as_ref()
+            .is_none_or(proto_imap::StreamImapSession::is_poisoned);
+        if needs_new {
+            self.session = None;
+            let (session, handle) =
+                spawn_mock_imap_connection(self.messages.clone(), self.stats.clone()).await;
+            self.session = Some(session);
+            self.servers.push(handle);
+        }
+        self.session.as_mut().unwrap()
+    }
+
+    async fn finish(mut self) -> MockImapStats {
+        self.session = None;
+        for handle in self.servers {
+            handle.await.unwrap();
+        }
+        let mut guard = self.stats.lock().await;
+        std::mem::take(&mut *guard)
+    }
+}
+
+impl AttachmentFetchClient for MockImapAttachmentClient {
+    async fn fetch_body_structure(
+        &mut self,
+        remote_name: &str,
+        uid: u32,
+    ) -> Result<Option<Vec<BodyPart>>> {
+        if let Some(position) = self
+            .bodystructure_cache
+            .iter()
+            .position(|((mailbox, cached_uid), _)| mailbox == remote_name && *cached_uid == uid)
+            && let Some((key, parts)) = self.bodystructure_cache.remove(position)
+        {
+            let cloned = parts.clone();
+            self.bodystructure_cache.push_back((key, parts));
+            return Ok(Some(cloned));
+        }
+        let fetched = self.ensure_session().await.fetch_body_structure(uid).await?;
+        if let Some(parts) = fetched {
+            self.bodystructure_cache
+                .push_back(((remote_name.to_owned(), uid), parts.clone()));
+            return Ok(Some(parts));
+        }
+        Ok(None)
+    }
+
+    async fn fetch_section(
+        &mut self,
+        _remote_name: &str,
+        uid: u32,
+        section: &str,
+    ) -> Result<Vec<u8>> {
+        self.ensure_session().await.fetch_section(uid, section).await
+    }
+
+    async fn fetch_raw(&mut self, _remote_name: &str, uid: u32) -> Result<Vec<u8>> {
+        self.ensure_session().await.fetch_raw(uid).await
+    }
+}
+
+async fn spawn_mock_imap_connection(
+    messages: Arc<std::collections::HashMap<u32, MockImapMessage>>,
+    stats: Arc<tokio::sync::Mutex<MockImapStats>>,
+) -> (
+    proto_imap::StreamImapSession<tokio::io::DuplexStream>,
+    tokio::task::JoinHandle<()>,
+) {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let (client_stream, server_stream) = tokio::io::duplex(512 * 1024);
+    let handle = tokio::spawn(async move {
+        let (read_half, mut write_half) = tokio::io::split(server_stream);
+        let mut reader = BufReader::new(read_half);
+
+        async fn send(
+            write_half: &mut tokio::io::WriteHalf<tokio::io::DuplexStream>,
+            stats: &Arc<tokio::sync::Mutex<MockImapStats>>,
+            bytes: &[u8],
+        ) {
+            if write_half.write_all(bytes).await.is_ok() {
+                stats.lock().await.bytes_sent += bytes.len();
+            }
+        }
+
+        let _ = write_half.write_all(b"* OK mock ready\r\n").await;
+        let mut line = String::new();
+        while reader.read_line(&mut line).await.unwrap_or(0) > 0 {
+            let trimmed = line.trim().to_owned();
+            let mut tokens = trimmed.split_whitespace();
+            let tag = tokens.next().unwrap_or("A0").to_owned();
+            let cmd = tokens.next().unwrap_or("").to_ascii_uppercase();
+            stats.lock().await.commands.push(trimmed.clone());
+
+            if cmd == "LOGIN" {
+                let _ = write_half
+                    .write_all(format!("{tag} OK LOGIN completed\r\n").as_bytes())
+                    .await;
+            } else if cmd == "UID" {
+                let sub = tokens.next().unwrap_or("").to_ascii_uppercase();
+                if sub == "FETCH" {
+                    let uid: u32 = tokens.next().unwrap_or("0").parse().unwrap_or(0);
+                    let rest = trimmed.to_ascii_uppercase();
+                    if let Some(msg) = messages.get(&uid) {
+                        if rest.contains("BODYSTRUCTURE") {
+                            stats.lock().await.bodystructure_fetches += 1;
+                            let resp = format!(
+                                "* 1 FETCH (UID {uid} BODYSTRUCTURE {})\r\n{tag} OK FETCH completed\r\n",
+                                msg.bodystructure_reply
+                            );
+                            send(&mut write_half, &stats, resp.as_bytes()).await;
+                        } else if rest.contains("BODY.PEEK[]") {
+                            stats.lock().await.raw_fetches += 1;
+                            let head = format!(
+                                "* 1 FETCH (UID {uid} BODY[]<0> {{{}}}\r\n",
+                                msg.raw.len()
+                            );
+                            let tail = format!(")\r\n{tag} OK FETCH completed\r\n");
+                            send(&mut write_half, &stats, head.as_bytes()).await;
+                            send(&mut write_half, &stats, &msg.raw).await;
+                            send(&mut write_half, &stats, tail.as_bytes()).await;
+                        } else if let Some(start) = rest.find("BODY.PEEK[") {
+                            let after = &trimmed[start + "BODY.PEEK[".len()..];
+                            let section = after.split(']').next().unwrap_or("");
+                            stats.lock().await.section_fetches += 1;
+                            if let Some(data) = msg.sections.get(section) {
+                                let head = format!(
+                                    "* 1 FETCH (UID {uid} BODY[{section}]<0> {{{}}}\r\n",
+                                    data.len()
+                                );
+                                let tail = format!(")\r\n{tag} OK FETCH completed\r\n");
+                                send(&mut write_half, &stats, head.as_bytes()).await;
+                                send(&mut write_half, &stats, data).await;
+                                send(&mut write_half, &stats, tail.as_bytes()).await;
+                            } else {
+                                let resp = format!("{tag} NO section not found\r\n");
+                                send(&mut write_half, &stats, resp.as_bytes()).await;
+                            }
+                        } else {
+                            let resp = format!("{tag} BAD unsupported fetch\r\n");
+                            send(&mut write_half, &stats, resp.as_bytes()).await;
+                        }
+                    } else {
+                        let resp = format!("{tag} NO uid not found\r\n");
+                        send(&mut write_half, &stats, resp.as_bytes()).await;
+                    }
+                } else {
+                    let resp = format!("{tag} OK done\r\n");
+                    send(&mut write_half, &stats, resp.as_bytes()).await;
+                }
+            } else {
+                let resp = format!("{tag} OK done\r\n");
+                send(&mut write_half, &stats, resp.as_bytes()).await;
+            }
+            line.clear();
+        }
+    });
+
+    let session = proto_imap::StreamImapSession::login(client_stream, "alice", "secret")
+        .await
+        .unwrap();
+    (session, handle)
+}
+
+async fn spawn_mock_imap_server(
+    messages: std::collections::HashMap<u32, MockImapMessage>,
+) -> MockImapAttachmentClient {
+    let mut client = MockImapAttachmentClient {
+        messages: Arc::new(messages),
+        stats: Arc::new(tokio::sync::Mutex::new(MockImapStats::default())),
+        session: None,
+        servers: Vec::new(),
+        bodystructure_cache: VecDeque::new(),
+    };
+    client.ensure_session().await;
+    client
+}
+
+fn seed_email_for_attachment_test(
+    store: &Store,
+    inbox: &Mailbox,
+    uid: u32,
+    raw: &[u8],
+    cache_body: bool,
+) -> i64 {
+    let header_end = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map_or(raw.len(), |pos| pos + 4);
+    let seed = fetched_message(FetchedSummary {
+        uid,
+        flags: mail_model::Flags::default(),
+        internal_date: Some(now_millis()),
+        size: raw.len() as u32,
+        header: raw[..header_end].to_vec(),
+        text: Vec::new(),
+        preview: None,
+        has_attachment: Some(true),
+        has_calendar: None,
+    });
+    store.insert_messages("alice", inbox.id, &[seed]).unwrap();
+    let email_id = store
+        .take_new_mail("alice")
+        .unwrap()
+        .into_iter()
+        .last()
+        .unwrap()
+        .email
+        .id;
+    if cache_body {
+        let body = mail_mime::render(raw).unwrap();
+        store.save_body(email_id, &body).unwrap();
+    }
+    email_id
+}
+
+fn temp_attachment_dir(label: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "puremail-att-{label}-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[tokio::test]
+async fn save_attachment_fetches_individual_mime_sections_and_matches_mail_mime_byte_for_byte() {
+    let (store, _events, inbox, _) = setup_fake_sync();
+
+    let cid_png_b64 = b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ioAAAAASUVORK5CYII=";
+    let sig_b64 = b"LS0tLS1CRUdJTiBQR1AgU0lHTkFUVVJFLS0tLS0K";
+    let pdf_b64 = b"JVBERi0xLjQKJcOkw7zDtsOf\r\nMSAwIG9iago8PD4+CmVuZG9iagp0cmFpbGVyCjw8Pj4KJSVFT0YK";
+    let csv_qp = b"item,note\r\n1,caf=C3=A9=\r\n=20=3D=20ok\r\n";
+    let txt_8bit = "Plain 8-bit attachment with résumé\r\nSecond line\r\n".as_bytes();
+    let nested_eml = b"From: bob@example.com\r\nTo: alice@example.com\r\nSubject: Fwd: Quarterly\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nAttached email body.\r\n";
+
+    let mut raw = Vec::new();
+    raw.extend_from_slice(
+        b"From: sender@example.com\r\nTo: alice@example.com\r\nSubject: Complex multipart\r\nMIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"mix\"\r\n\r\n\
+--mix\r\nContent-Type: multipart/alternative; boundary=\"alt\"\r\n\r\n\
+--alt\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nHello plain\r\n\
+--alt\r\nContent-Type: multipart/related; boundary=\"rel\"\r\n\r\n\
+--rel\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<p>Hello <img src=\"cid:logo@example.com\"></p>\r\n\
+--rel\r\nContent-Type: image/png; name=\"logo.png\"\r\nContent-Disposition: inline; filename=\"logo.png\"\r\nContent-ID: <logo@example.com>\r\nContent-Transfer-Encoding: base64\r\n\r\n",
+    );
+    raw.extend_from_slice(cid_png_b64);
+    raw.extend_from_slice(b"\r\n--rel--\r\n--alt--\r\n");
+    raw.extend_from_slice(
+        b"--mix\r\nContent-Type: application/pgp-signature; name=\"signature.asc\"\r\nContent-Disposition: attachment; filename=\"signature.asc\"\r\nContent-Transfer-Encoding: base64\r\n\r\n",
+    );
+    raw.extend_from_slice(sig_b64);
+    raw.extend_from_slice(
+        b"\r\n--mix\r\nContent-Type: application/pdf; name=\"report.pdf\"\r\nContent-Disposition: attachment; filename=\"report.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\n",
+    );
+    raw.extend_from_slice(pdf_b64);
+    raw.extend_from_slice(
+        b"\r\n--mix\r\nContent-Type: text/csv; name=\"data.csv\"\r\nContent-Disposition: attachment; filename=\"data.csv\"\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n",
+    );
+    raw.extend_from_slice(csv_qp);
+    raw.extend_from_slice(
+        b"\r\n--mix\r\nContent-Type: text/plain; name=\"notes.txt\"\r\nContent-Disposition: attachment; filename=\"notes.txt\"\r\nContent-Transfer-Encoding: 8bit\r\n\r\n",
+    );
+    raw.extend_from_slice(txt_8bit);
+    raw.extend_from_slice(
+        b"\r\n--mix\r\nContent-Type: message/rfc822\r\nContent-Disposition: attachment\r\n\r\n",
+    );
+    raw.extend_from_slice(nested_eml);
+    raw.extend_from_slice(b"\r\n--mix--\r\n");
+
+    let bodystructure = format!(
+        concat!(
+            "(",
+            "(",
+            "(\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 11 1 NIL NIL NIL NIL)",
+            "(",
+            "(\"TEXT\" \"HTML\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 47 1 NIL NIL NIL NIL)",
+            "(\"IMAGE\" \"PNG\" (\"NAME\" \"logo.png\") \"<logo@example.com>\" NIL \"BASE64\" {} NIL (\"INLINE\" (\"FILENAME\" \"logo.png\")) NIL NIL)",
+            " \"RELATED\" (\"BOUNDARY\" \"rel\") NIL NIL NIL",
+            ")",
+            " \"ALTERNATIVE\" (\"BOUNDARY\" \"alt\") NIL NIL NIL",
+            ")",
+            "(\"APPLICATION\" \"PGP-SIGNATURE\" (\"NAME\" \"signature.asc\") NIL NIL \"BASE64\" {} NIL (\"ATTACHMENT\" (\"FILENAME\" \"signature.asc\")) NIL NIL)",
+            "(\"APPLICATION\" \"PDF\" (\"NAME\" \"report.pdf\") NIL NIL \"BASE64\" {} NIL (\"ATTACHMENT\" (\"FILENAME\" \"report.pdf\")) NIL NIL)",
+            "(\"TEXT\" \"CSV\" (\"NAME\" \"data.csv\") NIL NIL \"QUOTED-PRINTABLE\" {} 3 NIL (\"ATTACHMENT\" (\"FILENAME\" \"data.csv\")) NIL NIL)",
+            "(\"TEXT\" \"PLAIN\" (\"NAME\" \"notes.txt\") NIL NIL \"8BIT\" {} 2 NIL (\"ATTACHMENT\" (\"FILENAME\" \"notes.txt\")) NIL NIL)",
+            "(\"MESSAGE\" \"RFC822\" NIL NIL NIL \"7BIT\" {} (\"Mon, 1 Jan 2026 00:00:00 +0000\" \"Fwd: Quarterly\" NIL NIL NIL NIL NIL NIL NIL NIL) (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 20 1 NIL NIL NIL NIL) 6 NIL (\"ATTACHMENT\" NIL) NIL NIL)",
+            " \"MIXED\" (\"BOUNDARY\" \"mix\") NIL NIL NIL",
+            ")"
+        ),
+        cid_png_b64.len(),
+        sig_b64.len(),
+        pdf_b64.len(),
+        csv_qp.len(),
+        txt_8bit.len(),
+        nested_eml.len(),
+    );
+
+    let mut sections = std::collections::HashMap::new();
+    sections.insert("1.2.2".into(), cid_png_b64.to_vec());
+    sections.insert("2".into(), sig_b64.to_vec());
+    sections.insert("3".into(), pdf_b64.to_vec());
+    sections.insert("4".into(), csv_qp.to_vec());
+    sections.insert("5".into(), txt_8bit.to_vec());
+    sections.insert("6".into(), nested_eml.to_vec());
+
+    let uid = 101;
+    let email_id = seed_email_for_attachment_test(&store, &inbox, uid, &raw, true);
+    let body = store.body(email_id).unwrap().unwrap();
+    let user_indices: Vec<u32> = body.attachments.iter().map(|a| a.index).collect();
+    assert_eq!(user_indices, vec![2, 3, 4, 5]);
+
+    let mut messages = std::collections::HashMap::new();
+    messages.insert(
+        uid,
+        MockImapMessage {
+            raw: raw.clone(),
+            bodystructure_reply: bodystructure,
+            sections,
+        },
+    );
+    let mut client = spawn_mock_imap_server(messages).await;
+    let dir = temp_attachment_dir("parity");
+
+    for &idx in &user_indices {
+        let saved_path = save_attachment_with(&mut client, &store, email_id, idx, &dir)
+            .await
+            .unwrap();
+        let (expected_name, expected_bytes) = mail_mime::attachment(&raw, idx).unwrap();
+        assert_eq!(
+            std::path::Path::new(&saved_path)
+                .file_name()
+                .unwrap()
+                .to_string_lossy(),
+            crate::safe_file_name(&expected_name)
+        );
+        assert_eq!(std::fs::read(&saved_path).unwrap(), expected_bytes);
+    }
+
+    // Repeat open must hit the disk cache with zero additional IMAP commands.
+    let cached_path = save_attachment_with(&mut client, &store, email_id, 2, &dir)
+        .await
+        .unwrap();
+    assert!(std::path::Path::new(&cached_path).exists());
+
+    let stats = client.finish().await;
+    assert_eq!(
+        stats.raw_fetches, 0,
+        "regression: save_attachment must NOT issue BODY.PEEK[] for standard multipart attachments; commands={:?}",
+        stats.commands
+    );
+    assert_eq!(stats.bodystructure_fetches, 1);
+    assert_eq!(stats.section_fetches, 4);
+    for expected_section in ["BODY.PEEK[3]", "BODY.PEEK[4]", "BODY.PEEK[5]", "BODY.PEEK[6]"] {
+        assert!(
+            stats.commands.iter().any(|c| c.contains(expected_section)),
+            "expected {expected_section} in {:?}",
+            stats.commands
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn save_attachment_falls_back_to_fetch_raw_for_tnef_and_malformed_bodystructure() {
+    let (store, _events, inbox, _) = setup_fake_sync();
+
+    // Fixture 1: TNEF (winmail.dat) part inside multipart/mixed
+    let tnef_raw = b"From: outlook@example.com\r\nTo: alice@example.com\r\nSubject: TNEF\r\nMIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"t\"\r\n\r\n\
+--t\r\nContent-Type: text/plain\r\n\r\nHi\r\n\
+--t\r\nContent-Type: application/ms-tnef; name=\"winmail.dat\"\r\nContent-Disposition: attachment; filename=\"winmail.dat\"\r\nContent-Transfer-Encoding: base64\r\n\r\nSGVsbG8gVE5FRg==\r\n\
+--t--\r\n";
+    let tnef_bs = concat!(
+        "(",
+        "(\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" 2 1 NIL NIL NIL NIL)",
+        "(\"APPLICATION\" \"MS-TNEF\" (\"NAME\" \"winmail.dat\") NIL NIL \"BASE64\" 16 NIL (\"ATTACHMENT\" (\"FILENAME\" \"winmail.dat\")) NIL NIL)",
+        " \"MIXED\" (\"BOUNDARY\" \"t\") NIL NIL NIL",
+        ")"
+    );
+
+    // Fixture 2: Standard email whose server returns malformed BODYSTRUCTURE
+    let malformed_raw = b"From: a@example.com\r\nTo: alice@example.com\r\nSubject: Malformed BS\r\nMIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"m\"\r\n\r\n\
+--m\r\nContent-Type: text/plain\r\n\r\nBody\r\n\
+--m\r\nContent-Type: application/pdf; name=\"doc.pdf\"\r\nContent-Disposition: attachment; filename=\"doc.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQK\r\n\
+--m--\r\n";
+
+    let tnef_email_id = seed_email_for_attachment_test(&store, &inbox, 201, tnef_raw, true);
+    let malformed_email_id =
+        seed_email_for_attachment_test(&store, &inbox, 202, malformed_raw, true);
+
+    let mut messages = std::collections::HashMap::new();
+    messages.insert(
+        201,
+        MockImapMessage {
+            raw: tnef_raw.to_vec(),
+            bodystructure_reply: tnef_bs.to_owned(),
+            sections: std::collections::HashMap::new(),
+        },
+    );
+    messages.insert(
+        202,
+        MockImapMessage {
+            raw: malformed_raw.to_vec(),
+            bodystructure_reply: "(((BROKEN".to_owned(),
+            sections: std::collections::HashMap::new(),
+        },
+    );
+
+    let mut client = spawn_mock_imap_server(messages).await;
+    let dir = temp_attachment_dir("fallback");
+
+    let tnef_path = save_attachment_with(&mut client, &store, tnef_email_id, 0, &dir)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&tnef_path).unwrap(), b"Hello TNEF");
+
+    let malformed_path = save_attachment_with(&mut client, &store, malformed_email_id, 0, &dir)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&malformed_path).unwrap(), b"%PDF-1.4\n");
+
+    let stats = client.finish().await;
+    assert_eq!(stats.raw_fetches, 2);
+    assert_eq!(stats.section_fetches, 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn benchmark_15mb_four_attachments_section_fetch_vs_fetch_raw() {
+    use std::time::Instant;
+
+    let (store, _events, inbox, _) = setup_fake_sync();
+
+    // Build a ~15 MiB email containing 4 distinct base64-encoded attachments (~3.75 MiB encoded each).
+    const RAW_ATTACHMENT_BYTES: usize = 2_812_500; // ~2.68 MiB binary -> ~3.75 MiB base64 each -> ~15 MiB total
+    let encode_base64 = |data: &[u8]| -> Vec<u8> {
+        const TABLE: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = Vec::with_capacity(data.len().div_ceil(3) * 4);
+        for chunk in data.chunks(3) {
+            let b0 = chunk[0] as u32;
+            let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+            let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+            let n = (b0 << 16) | (b1 << 8) | b2;
+            out.push(TABLE[((n >> 18) & 0x3f) as usize]);
+            out.push(TABLE[((n >> 12) & 0x3f) as usize]);
+            out.push(if chunk.len() > 1 {
+                TABLE[((n >> 6) & 0x3f) as usize]
+            } else {
+                b'='
+            });
+            out.push(if chunk.len() > 2 {
+                TABLE[(n & 0x3f) as usize]
+            } else {
+                b'='
+            });
+        }
+        out
+    };
+
+    let mut raw = Vec::with_capacity(16 * 1024 * 1024);
+    raw.extend_from_slice(
+        b"From: sender@example.com\r\nTo: alice@example.com\r\nSubject: 15MiB multi-attachment\r\nMIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"bench\"\r\n\r\n\
+--bench\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nPlease review the 4 attached files.\r\n",
+    );
+
+    let mut sections = std::collections::HashMap::new();
+    let mut bs_parts = vec![
+        "(\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 35 1 NIL NIL NIL NIL)"
+            .to_owned(),
+    ];
+    let mut expected_payloads = Vec::with_capacity(4);
+    for i in 0..4usize {
+        let payload: Vec<u8> = (0..RAW_ATTACHMENT_BYTES)
+            .map(|j| ((j.wrapping_mul(31) + i * 17) & 0xff) as u8)
+            .collect();
+        let encoded = encode_base64(&payload);
+        let filename = format!("attachment-{}.pdf", i + 1);
+        raw.extend_from_slice(
+            format!(
+                "--bench\r\nContent-Type: application/pdf; name=\"{filename}\"\r\n\
+Content-Disposition: attachment; filename=\"{filename}\"\r\n\
+Content-Transfer-Encoding: base64\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        raw.extend_from_slice(&encoded);
+        raw.extend_from_slice(b"\r\n");
+        bs_parts.push(format!(
+            "(\"APPLICATION\" \"PDF\" (\"NAME\" \"{filename}\") NIL NIL \"BASE64\" {} NIL (\"ATTACHMENT\" (\"FILENAME\" \"{filename}\")) NIL NIL)",
+            encoded.len()
+        ));
+        sections.insert((i + 2).to_string(), encoded);
+        expected_payloads.push(payload);
+    }
+    raw.extend_from_slice(b"--bench--\r\n");
+    let total_message_bytes = raw.len();
+    assert!(
+        total_message_bytes >= 15_000_000,
+        "expected ~15 MiB message, got {total_message_bytes} bytes"
+    );
+
+    let bodystructure = format!(
+        "({} \"MIXED\" (\"BOUNDARY\" \"bench\") NIL NIL NIL)",
+        bs_parts.join("")
+    );
+
+    let uid = 301;
+    let email_id = seed_email_for_attachment_test(&store, &inbox, uid, &raw, true);
+
+    // 1. Baseline: 4x fetch_raw + full-message mail_mime::attachment
+    let mut baseline_messages = std::collections::HashMap::new();
+    baseline_messages.insert(
+        uid,
+        MockImapMessage {
+            raw: raw.clone(),
+            bodystructure_reply: bodystructure.clone(),
+            sections: sections.clone(),
+        },
+    );
+    let mut baseline_client = spawn_mock_imap_server(baseline_messages).await;
+    let baseline_dir = temp_attachment_dir("bench-baseline");
+    let baseline_start = Instant::now();
+    for idx in 0..4u32 {
+        let fetched_raw = baseline_client.fetch_raw("INBOX", uid).await.unwrap();
+        let (filename, bytes) = mail_mime::attachment(&fetched_raw, idx).unwrap();
+        let path = crate::write_contained_file(
+            &baseline_dir,
+            &format!("{email_id}-{idx}"),
+            &filename,
+            &bytes,
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap().len(), RAW_ATTACHMENT_BYTES);
+    }
+    let baseline_elapsed = baseline_start.elapsed();
+    let baseline_stats = baseline_client.finish().await;
+
+    // 2. Optimized: 4x save_attachment_with (BODYSTRUCTURE + BODY.PEEK[<section>])
+    let mut opt_messages = std::collections::HashMap::new();
+    opt_messages.insert(
+        uid,
+        MockImapMessage {
+            raw,
+            bodystructure_reply: bodystructure,
+            sections,
+        },
+    );
+    let mut opt_client = spawn_mock_imap_server(opt_messages).await;
+    let opt_dir = temp_attachment_dir("bench-optimized");
+    let opt_start = Instant::now();
+    for idx in 0..4u32 {
+        let path = save_attachment_with(&mut opt_client, &store, email_id, idx, &opt_dir)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), expected_payloads[idx as usize]);
+    }
+    let opt_elapsed = opt_start.elapsed();
+    let opt_stats = opt_client.finish().await;
+
+    eprintln!(
+        "\n[benchmark 15 MiB / 4 attachments]\n\
+         message size M  : {} bytes ({:.2} MiB)\n\
+         baseline (4x raw): {} bytes ({:.2} MiB), raw_fetches={}, elapsed={:?}\n\
+         optimized (sect) : {} bytes ({:.2} MiB), bs_fetches={}, section_fetches={}, raw_fetches={}, elapsed={:?}\n\
+         transfer ratio   : {:.2}x reduction",
+        total_message_bytes,
+        total_message_bytes as f64 / (1024.0 * 1024.0),
+        baseline_stats.bytes_sent,
+        baseline_stats.bytes_sent as f64 / (1024.0 * 1024.0),
+        baseline_stats.raw_fetches,
+        baseline_elapsed,
+        opt_stats.bytes_sent,
+        opt_stats.bytes_sent as f64 / (1024.0 * 1024.0),
+        opt_stats.bodystructure_fetches,
+        opt_stats.section_fetches,
+        opt_stats.raw_fetches,
+        opt_elapsed,
+        baseline_stats.bytes_sent as f64 / opt_stats.bytes_sent as f64,
+    );
+
+    assert_eq!(baseline_stats.raw_fetches, 4);
+    assert!(baseline_stats.bytes_sent >= 4 * total_message_bytes);
+    assert_eq!(opt_stats.raw_fetches, 0);
+    assert_eq!(opt_stats.bodystructure_fetches, 1);
+    assert_eq!(opt_stats.section_fetches, 4);
+    assert!(
+        opt_stats.bytes_sent <= total_message_bytes + 64 * 1024,
+        "expected ~1*M bytes transferred, got {} vs M={}",
+        opt_stats.bytes_sent,
+        total_message_bytes
+    );
+
+    let _ = std::fs::remove_dir_all(&baseline_dir);
+    let _ = std::fs::remove_dir_all(&opt_dir);
+}
+
