@@ -1,7 +1,6 @@
 package top.xihale.puremail.ui.components
 
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -28,10 +27,8 @@ fun ConfirmDialog(
     isDestructive: Boolean = false,
     onDismissRequest: () -> Unit = onDismiss,
 ) {
-    AlertDialog(
+    StationeryDialog(
         onDismissRequest = onDismissRequest,
-        shape = MaterialTheme.shapes.extraLarge,
-        containerColor = thingsDialogContainerColor(),
         icon = icon?.let { vector ->
             {
                 Icon(

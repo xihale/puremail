@@ -108,6 +108,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import top.xihale.puremail.ui.components.AdaptiveCenteredBox
 import top.xihale.puremail.ui.components.AdaptiveReaderMaxWidth
+import top.xihale.puremail.ui.components.StationeryIconButton
+import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.horizontalCutoutPadding
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -788,7 +790,12 @@ private fun MessageCard(
                                 showRecipients = !showRecipients
                             }
                         }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(
+                            start = 16.dp,
+                            end = if (hasViewMenuOptions) 4.dp else 16.dp,
+                            top = 12.dp,
+                            bottom = 12.dp,
+                        ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
             ) {
@@ -856,17 +863,13 @@ private fun MessageCard(
                 }
                 if (hasViewMenuOptions) {
                     Box {
-                        IconButton(
+                        StationeryIconButton(
                             onClick = { messageMenuExpanded = true },
-                            modifier = Modifier.size(32.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.MoreVert,
-                                contentDescription = stringResource(R.string.thread_cd_view_options),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = stringResource(R.string.thread_cd_view_options),
+                            iconSize = 20.dp,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         DropdownMenu(
                             expanded = messageMenuExpanded,
                             onDismissRequest = { messageMenuExpanded = false },
@@ -1043,12 +1046,12 @@ private fun MessageCard(
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp)
                         .padding(bottom = OpenMailboxSpacing.xs)
-                        .heightIn(min = 34.dp),
+                        .heightIn(min = StationeryMinTouchTarget),
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                            .padding(start = 10.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -1077,7 +1080,7 @@ private fun MessageCard(
                             TextButton(
                                 onClick = onAllowRemoteImages,
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                modifier = Modifier.height(32.dp),
+                                modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
                             ) {
                                 Text(
                                     text = stringResource(R.string.thread_load_remote_images),
@@ -1090,7 +1093,7 @@ private fun MessageCard(
                                 onClick = onUnsubscribe,
                                 enabled = !isUnsubscribing,
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                modifier = Modifier.height(32.dp),
+                                modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
                             ) {
                                 Text(
                                     text = stringResource(

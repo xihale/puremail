@@ -20,7 +20,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
@@ -80,6 +79,7 @@ import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
+import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.rememberOnResumeState
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
@@ -352,7 +352,7 @@ fun PushRelaySettingsScreen(
     }
 
     if (showEnableConsentDialog) {
-        AlertDialog(
+        StationeryDialog(
             onDismissRequest = { showEnableConsentDialog = false },
             shape = MaterialTheme.shapes.extraLarge,
             containerColor = thingsDialogContainerColor(),
@@ -396,7 +396,7 @@ fun PushRelaySettingsScreen(
     }
 
     pendingCleanupFailure?.let { (failedOldUrl, errorDetail) ->
-        AlertDialog(
+        StationeryDialog(
             onDismissRequest = { pendingCleanupFailure = null },
             shape = MaterialTheme.shapes.extraLarge,
             containerColor = thingsDialogContainerColor(),
@@ -459,7 +459,7 @@ fun PushRelaySettingsScreen(
     }
 
     testStatus?.let { (ok, message) ->
-        AlertDialog(
+        StationeryDialog(
             onDismissRequest = { testStatus = null },
             shape = MaterialTheme.shapes.extraLarge,
             containerColor = thingsDialogContainerColor(),
