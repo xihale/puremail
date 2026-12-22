@@ -680,7 +680,7 @@ fn queued_raw(fixture: &Fixture, kind: &str) -> String {
         .waiting_operations("alice", kind)
         .unwrap();
     match serde_json::from_str(&queued.last().unwrap().payload).unwrap() {
-        Operation::AppendDraft { raw } | Operation::Send { raw, .. } => raw,
+        Operation::AppendDraft { raw, .. } | Operation::Send { raw, .. } => raw,
         _ => panic!("no message in {kind}"),
     }
 }
@@ -773,6 +773,65 @@ fn a_resumed_reply_is_sent_in_its_conversation() {
     let raw = queued_raw(&fixture, "send");
     assert!(raw.contains("In-Reply-To: <question@example.org>"));
     assert!(raw.contains("References: <root@example.org> <question@example.org>"));
+}
+
+#[test]
+fn repeated_save_draft_coalesces_waiting_append_draft_operations() {
+    let fixture = Fixture::new(WITH_DRAFTS);
+    let mut first = draft_with(vec![]);
+    first.body_text = "First autosave".into();
+    fixture.engine.save_draft(first).unwrap();
+
+    let mut second = draft_with(vec![]);
+    second.body_text = "Second autosave".into();
+    fixture.engine.save_draft(second).unwrap();
+
+    let queued = fixture
+        .engine
+        .store
+        .waiting_operations("alice", "append_draft")
+        .unwrap();
+    assert_eq!(queued.len(), 1);
+    let rendered = mail_mime::render(queued_raw(&fixture, "append_draft").as_bytes()).unwrap();
+    assert!(rendered.text.contains("Second autosave"));
+    assert!(!rendered.text.contains("First autosave"));
+}
+
+#[test]
+fn sending_a_draft_cancels_stale_waiting_append_draft() {
+    let fixture = Fixture::new(WITH_DRAFTS);
+    let mut draft = draft_with(vec![]);
+    draft.body_text = "Queued autosave".into();
+    fixture.engine.save_draft(draft.clone()).unwrap();
+    assert_eq!(
+        fixture
+            .engine
+            .store
+            .waiting_operations("alice", "append_draft")
+            .unwrap()
+            .len(),
+        1
+    );
+
+    draft.body_text = "Final send".into();
+    fixture.engine.send(draft).unwrap();
+    assert!(
+        fixture
+            .engine
+            .store
+            .waiting_operations("alice", "append_draft")
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        fixture
+            .engine
+            .store
+            .waiting_operations("alice", "send")
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 fn newsletter(fixture: &Fixture, unsubscribe: Unsubscribe) -> i64 {

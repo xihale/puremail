@@ -166,6 +166,8 @@ class MailRepository(
 
     private val _sendQueuedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
     val sendQueuedEvents: SharedFlow<Unit> = _sendQueuedEvents.asSharedFlow()
+    private val _draftSavedEvents = MutableSharedFlow<CoreEvent.DraftSaved>(extraBufferCapacity = 32)
+    val draftSavedEvents: SharedFlow<CoreEvent.DraftSaved> = _draftSavedEvents.asSharedFlow()
 
     private val bootMutex = Mutex()
     private var eventJob: Job? = null
@@ -397,6 +399,9 @@ class MailRepository(
                 if (messages.isNotEmpty()) {
                     _newMailEvents.tryEmit(messages)
                 }
+            }
+            is CoreEvent.DraftSaved -> {
+                _draftSavedEvents.tryEmit(event)
             }
         }
     }
@@ -1065,6 +1070,9 @@ class MailRepository(
 
     suspend fun saveDraft(draft: Draft) =
         withContext(ioDispatcher) { gateway.saveDraft(draft) }
+
+    suspend fun deleteDraft(accountId: String, emailId: String) =
+        withContext(ioDispatcher) { gateway.deleteDraft(accountId, emailId) }
 
     suspend fun unsubscribe(emailId: String): UnsubscribeOutcome =
         withContext(ioDispatcher) { gateway.unsubscribe(emailId) }

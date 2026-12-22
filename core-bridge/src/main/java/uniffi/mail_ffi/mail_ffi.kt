@@ -697,6 +697,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_compact_database(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_delete_draft(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_delete_stream_rule(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_discover(
@@ -881,6 +883,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_clear_all_bodies(`ptr`: Long,
 external fun uniffi_mail_ffi_fn_method_mailcore_clear_thread_reminders(`ptr`: Long,`threadId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_compact_database(`ptr`: Long,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_delete_draft(`ptr`: Long,`accountId`: RustBuffer.ByValue,`emailId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_delete_stream_rule(`ptr`: Long,`ruleId`: RustBuffer.ByValue,
 ): Long
@@ -1171,6 +1175,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_compact_database() != 39464) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_delete_draft() != 14656) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_delete_stream_rule() != 3913) {
@@ -2240,6 +2247,8 @@ public interface MailCoreInterface {
     
     suspend fun `compactDatabase`(): kotlin.ULong
     
+    suspend fun `deleteDraft`(`accountId`: kotlin.String, `emailId`: kotlin.String)
+    
     suspend fun `deleteStreamRule`(`ruleId`: kotlin.String): kotlin.Boolean
     
     suspend fun `discover`(`email`: kotlin.String): ServerConfig
@@ -2738,6 +2747,28 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
         { future -> UniffiLib.ffi_mail_ffi_rust_future_free_u64(future) },
         // lift function
         { FfiConverterULong.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `deleteDraft`(`accountId`: kotlin.String, `emailId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_delete_draft(
+                uniffiHandle,
+                FfiConverterString.lower(`accountId`),FfiConverterString.lower(`emailId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
         // Error FFI converter
         CoreException.ErrorHandler,
     )
@@ -4673,6 +4704,8 @@ data class EmailSummary (
     , 
     var `isAnswered`: kotlin.Boolean
     , 
+    var `isDraft`: kotlin.Boolean
+    , 
     var `hasAttachment`: kotlin.Boolean
     , 
     var `originalSender`: kotlin.String?
@@ -4712,6 +4745,7 @@ public object FfiConverterTypeEmailSummary: FfiConverterRustBuffer<EmailSummary>
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
@@ -4733,6 +4767,7 @@ public object FfiConverterTypeEmailSummary: FfiConverterRustBuffer<EmailSummary>
             FfiConverterBoolean.allocationSize(value.`isSeen`) +
             FfiConverterBoolean.allocationSize(value.`isFlagged`) +
             FfiConverterBoolean.allocationSize(value.`isAnswered`) +
+            FfiConverterBoolean.allocationSize(value.`isDraft`) +
             FfiConverterBoolean.allocationSize(value.`hasAttachment`) +
             FfiConverterOptionalString.allocationSize(value.`originalSender`) +
             FfiConverterOptionalString.allocationSize(value.`listId`) +
@@ -4754,6 +4789,7 @@ public object FfiConverterTypeEmailSummary: FfiConverterRustBuffer<EmailSummary>
             FfiConverterBoolean.write(value.`isSeen`, buf)
             FfiConverterBoolean.write(value.`isFlagged`, buf)
             FfiConverterBoolean.write(value.`isAnswered`, buf)
+            FfiConverterBoolean.write(value.`isDraft`, buf)
             FfiConverterBoolean.write(value.`hasAttachment`, buf)
             FfiConverterOptionalString.write(value.`originalSender`, buf)
             FfiConverterOptionalString.write(value.`listId`, buf)
@@ -6359,6 +6395,16 @@ sealed class CoreEvent {
         companion object
     }
     
+    data class DraftSaved(
+        val `accountId`: kotlin.String, 
+        val `emailId`: kotlin.String) : CoreEvent()
+        
+    {
+        
+
+        companion object
+    }
+    
 
     
 
@@ -6403,6 +6449,10 @@ public object FfiConverterTypeCoreEvent : FfiConverterRustBuffer<CoreEvent>{
                 FfiConverterString.read(buf),
                 )
             8 -> CoreEvent.NewMail(
+                FfiConverterString.read(buf),
+                )
+            8 -> CoreEvent.DraftSaved(
+                FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 )
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
@@ -6473,6 +6523,14 @@ public object FfiConverterTypeCoreEvent : FfiConverterRustBuffer<CoreEvent>{
                 + FfiConverterString.allocationSize(value.`accountId`)
             )
         }
+        is CoreEvent.DraftSaved -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+                + FfiConverterString.allocationSize(value.`accountId`)
+                + FfiConverterString.allocationSize(value.`emailId`)
+            )
+        }
     }
 
     override fun write(value: CoreEvent, buf: ByteBuffer) {
@@ -6522,6 +6580,12 @@ public object FfiConverterTypeCoreEvent : FfiConverterRustBuffer<CoreEvent>{
             is CoreEvent.NewMail -> {
                 buf.putInt(8)
                 FfiConverterString.write(value.`accountId`, buf)
+                Unit
+            }
+            is CoreEvent.DraftSaved -> {
+                buf.putInt(8)
+                FfiConverterString.write(value.`accountId`, buf)
+                FfiConverterString.write(value.`emailId`, buf)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

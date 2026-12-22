@@ -116,6 +116,7 @@ data class EmailSummary(
     val isSeen: Boolean = false,
     val isFlagged: Boolean = false,
     val isAnswered: Boolean = false,
+    val isDraft: Boolean = false,
     val hasAttachment: Boolean = false,
     val originalSender: String? = null,
     val listId: String? = null,
@@ -471,4 +472,5 @@ sealed class CoreEvent {
     ) : CoreEvent()
     data class SecretChanged(val accountId: String, val secret: String) : CoreEvent()
     data class NewMail(val accountId: String) : CoreEvent()
+    data class DraftSaved(val accountId: String, val emailId: String) : CoreEvent()
 }

@@ -109,6 +109,7 @@ pub struct EmailMove {
 
 struct Built {
     raw: String,
+    message_id: String,
     envelope_from: String,
     recipients: Vec<String>,
 }
@@ -1628,6 +1629,7 @@ impl Engine {
             return Err(Error::InvalidInput("no recipient".into()));
         }
         let built = self.build(&draft, false)?;
+        operations::cancel_waiting_drafts(&self.store, &draft.account_id, draft.draft_email_id)?;
         operations::enqueue(
             &self.store,
             &draft.account_id,
@@ -1737,15 +1739,24 @@ impl Engine {
             return Err(Error::InvalidInput("no drafts mailbox".into()));
         }
         let built = self.build(&draft, true)?;
-        operations::enqueue(
+        operations::enqueue_draft(
             &self.store,
             &draft.account_id,
-            &Operation::AppendDraft { raw: built.raw },
+            built.raw,
+            built.message_id,
+            draft.draft_email_id,
         )?;
         if let Some(email_id) = draft.draft_email_id {
             self.drop_draft(&draft.account_id, email_id)?;
         }
         self.dispatch(&draft.account_id, Command::DrainOperations);
+        Ok(())
+    }
+
+    pub fn delete_draft(&self, account_id: &str, email_id: i64) -> Result<()> {
+        operations::cancel_waiting_drafts(&self.store, account_id, Some(email_id))?;
+        self.drop_draft(account_id, email_id)?;
+        self.dispatch(account_id, Command::DrainOperations);
         Ok(())
     }
 
@@ -1810,6 +1821,7 @@ impl Engine {
         Ok(Built {
             raw: String::from_utf8(built.raw)
                 .map_err(|_| Error::InvalidInput("message is not 7-bit safe".into()))?,
+            message_id,
             envelope_from: built.envelope_from,
             recipients: built.recipients,
         })

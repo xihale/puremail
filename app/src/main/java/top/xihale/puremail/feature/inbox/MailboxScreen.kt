@@ -194,6 +194,7 @@ fun MailboxScreen(
     onOpenBurstDigest: (InboxListItem.BurstBundle) -> Unit = {},
     onOpenSearch: (mailboxId: String?) -> Unit,
     onOpenCompose: (accountId: String?) -> Unit,
+    onEditDraft: ((draftEmailId: String, accountId: String, threadId: String, mailboxId: String) -> Unit)? = null,
     onAddAccount: () -> Unit,
     onReconnectAccount: (accountId: String) -> Unit,
     onOpenSettings: () -> Unit,
@@ -315,6 +316,7 @@ fun MailboxScreen(
             mailboxes.firstOrNull { it.id == scope.mailboxId }
         }
     }
+    val isDraftsMailbox = currentMailbox?.role == MailboxRole.DRAFTS
     val activeAccount = remember(currentMailbox, accounts, settings.defaultAccountId) {
         currentMailbox?.let { accountById[it.accountId] }
             ?: settings.defaultAccountId?.let { accountById[it] }
@@ -747,10 +749,27 @@ fun MailboxScreen(
                                             } else {
                                                 null
                                             }
-                                            val onRowClick = remember(thread.key, thread.threadId, thread.mailboxId, isSelectionMode, isTwoPane) {
+                                            val onRowClick = remember(
+                                                thread.key,
+                                                thread.threadId,
+                                                thread.mailboxId,
+                                                thread.latest.id,
+                                                thread.accountId,
+                                                isSelectionMode,
+                                                isTwoPane,
+                                                isDraftsMailbox,
+                                                onEditDraft,
+                                            ) {
                                                 {
                                                     if (isSelectionMode) {
                                                         viewModel.toggleSelection(thread.key)
+                                                    } else if (isDraftsMailbox && onEditDraft != null) {
+                                                        onEditDraft(
+                                                            thread.latest.id,
+                                                            thread.accountId,
+                                                            thread.threadId,
+                                                            thread.mailboxId,
+                                                        )
                                                     } else if (isTwoPane) {
                                                         selectedDetailTarget = DetailPaneTarget.Thread(
                                                             threadId = thread.threadId,
@@ -1154,6 +1173,11 @@ fun MailboxScreen(
                                 },
                                 onForward = { emailId ->
                                     onForward!!(detail.threadId, detail.mailboxId, emailId)
+                                },
+                                onEditDraft = onEditDraft?.let { editDraft ->
+                                    { draftEmailId, accountId ->
+                                        editDraft(draftEmailId, accountId, detail.threadId, detail.mailboxId)
+                                    }
                                 },
                                 onOpenAttachment = { emailId, attachment ->
                                     onOpenAttachment!!(emailId, attachment)

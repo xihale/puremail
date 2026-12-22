@@ -64,6 +64,10 @@ pub enum Operation {
     },
     AppendDraft {
         raw: String,
+        #[serde(default)]
+        message_id: Option<String>,
+        #[serde(default)]
+        replaces_email_id: Option<i64>,
     },
 }
 
@@ -337,6 +341,62 @@ pub fn invalidate_mailbox_uids(
 
 pub fn update_payload(store: &Store, id: i64, operation: &Operation) -> Result<()> {
     store.update_operation_payload(id, &serialize(operation))
+}
+
+pub fn enqueue_draft(
+    store: &Store,
+    account_id: &str,
+    raw: String,
+    message_id: String,
+    replaces_email_id: Option<i64>,
+) -> Result<()> {
+    let mut rewrites = Vec::new();
+    for waiting in store.waiting_operations(account_id, "append_draft")? {
+        let Ok(Operation::AppendDraft {
+            replaces_email_id: waiting_replaces,
+            ..
+        }) = serde_json::from_str(&waiting.payload)
+        else {
+            continue;
+        };
+        if waiting_replaces == replaces_email_id {
+            rewrites.push(OperationRewrite::Remove { id: waiting.id });
+        }
+    }
+    let operation = Operation::AppendDraft {
+        raw,
+        message_id: Some(message_id),
+        replaces_email_id,
+    };
+    store.enqueue_operation(
+        account_id,
+        operation.kind(),
+        &serialize(&operation),
+        &rewrites,
+        0,
+    )?;
+    Ok(())
+}
+
+pub fn cancel_waiting_drafts(
+    store: &Store,
+    account_id: &str,
+    replaces_email_id: Option<i64>,
+) -> Result<()> {
+    let mut rewrites = Vec::new();
+    for waiting in store.waiting_operations(account_id, "append_draft")? {
+        let Ok(Operation::AppendDraft {
+            replaces_email_id: waiting_replaces,
+            ..
+        }) = serde_json::from_str(&waiting.payload)
+        else {
+            continue;
+        };
+        if waiting_replaces == replaces_email_id {
+            rewrites.push(OperationRewrite::Remove { id: waiting.id });
+        }
+    }
+    store.rewrite_operations(&rewrites)
 }
 
 pub fn enqueue(store: &Store, account_id: &str, operation: &Operation) -> Result<()> {

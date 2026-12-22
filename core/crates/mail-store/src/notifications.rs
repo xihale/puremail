@@ -32,12 +32,12 @@ impl Store {
                         let bypass_signals = email.bypass_signals;
                         Ok(NewMessage {
                             email,
-                            mailbox_id: row.get(18)?,
-                            category: Category::from_code(row.get(19)?),
+                            mailbox_id: row.get(19)?,
+                            category: Category::from_code(row.get(20)?),
                             list_id,
                             stream_key,
                             bypass_signals,
-                            signals: SendingSignals::from_bits(row.get(20)?),
+                            signals: SendingSignals::from_bits(row.get(21)?),
                         })
                     })
                     .storage()?
@@ -64,12 +64,12 @@ impl Store {
                         let bypass_signals = email.bypass_signals;
                         Ok(NewMessage {
                             email,
-                            mailbox_id: row.get(18)?,
-                            category: Category::from_code(row.get(19)?),
+                            mailbox_id: row.get(19)?,
+                            category: Category::from_code(row.get(20)?),
                             list_id,
                             stream_key,
                             bypass_signals,
-                            signals: SendingSignals::from_bits(row.get(20)?),
+                            signals: SendingSignals::from_bits(row.get(21)?),
                         })
                     })
                     .storage()?
@@ -270,16 +270,16 @@ impl Store {
                         Ok(DigestItem {
                             message: NewMessage {
                                 email,
-                                mailbox_id: row.get(18)?,
-                                category: Category::from_code(row.get(19)?),
+                                mailbox_id: row.get(19)?,
+                                category: Category::from_code(row.get(20)?),
                                 list_id,
                                 stream_key,
                                 bypass_signals,
-                                signals: SendingSignals::from_bits(row.get(20)?),
+                                signals: SendingSignals::from_bits(row.get(21)?),
                             },
-                            stream_key: row.get(21)?,
-                            enqueued_at: row.get(22)?,
-                            scheduled_for: row.get(23)?,
+                            stream_key: row.get(22)?,
+                            enqueued_at: row.get(23)?,
+                            scheduled_for: row.get(24)?,
                         })
                     })
                     .storage()?

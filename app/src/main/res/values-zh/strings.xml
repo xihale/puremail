@@ -153,7 +153,13 @@
     <string name="compose_discard_dialog_message">此邮件有尚未保存的更改。</string>
     <string name="compose_save_draft">保存草稿</string>
     <string name="compose_discard">丢弃</string>
+    <string name="compose_discard_draft">丢弃草稿</string>
+    <string name="compose_discard_draft_dialog_title">丢弃草稿？</string>
+    <string name="compose_discard_draft_dialog_message">此草稿将被永久删除。</string>
     <string name="compose_keep_editing">继续编辑</string>
+    <string name="compose_status_saving">正在保存…</string>
+    <string name="compose_status_saved">已保存</string>
+    <string name="compose_status_saved_locally">已保存在本地</string>
     <string name="compose_title_new">写邮件</string>
     <string name="compose_title_reply">回复</string>
     <string name="compose_title_reply_all">全部回复</string>
@@ -497,6 +503,8 @@
     <string name="thread_recipient_me">我</string>
     <string name="thread_cd_toggle_recipients">展开或收起收件人详情</string>
     <string name="thread_cd_view_options">邮件显示选项</string>
+    <string name="thread_draft_badge">草稿</string>
+    <string name="thread_cd_edit_draft">编辑草稿</string>
     <string name="thread_view_dark_email">深色邮件视图</string>
     <string name="thread_view_light_email">浅色邮件视图</string>
     <string name="thread_view_formatted">富文本视图</string>

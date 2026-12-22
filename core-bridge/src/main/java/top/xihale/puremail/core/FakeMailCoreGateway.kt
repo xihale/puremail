@@ -1332,8 +1332,16 @@ class FakeMailCoreGateway(
             }
         }
 
+    val deletedDraftIds = mutableListOf<String>()
+
     override suspend fun send(draft: Draft) {
         sentDrafts += draft
+        val affected = mutableListOf<String>()
+        draft.draftEmailId?.let { oldId ->
+            emailMailbox.remove(oldId)?.let { affected += it }
+            emails.remove(oldId)
+            bodies.remove(oldId)
+        }
         val sentMb = mailboxes.firstOrNull { it.accountId == draft.accountId && it.role == MailboxRole.SENT }
         if (sentMb != null) {
             val id = idCounter.incrementAndGet().toString()
@@ -1342,7 +1350,7 @@ class FakeMailCoreGateway(
             val email = EmailSummary(
                 id = id,
                 accountId = draft.accountId,
-                threadId = id,
+                threadId = draft.inReplyToEmailId?.let { emails[it]?.threadId } ?: id,
                 subject = draft.subject,
                 from = listOf(sender),
                 to = draft.to,
@@ -1354,8 +1362,11 @@ class FakeMailCoreGateway(
             emails[id] = email
             emailMailbox[id] = sentMb.id
             bodies[id] = RenderedBody(html = draft.bodyHtml, text = draft.bodyText)
+            affected += sentMb.id
+        }
+        if (affected.isNotEmpty()) {
             recomputeMailboxCounts()
-            _events.tryEmit(CoreEvent.MailboxesChanged(listOf(sentMb.id)))
+            _events.tryEmit(CoreEvent.MailboxesChanged(affected.distinct()))
         }
     }
 
@@ -1471,6 +1482,65 @@ class FakeMailCoreGateway(
 
     override suspend fun saveDraft(draft: Draft) {
         savedDrafts += draft
+        val affected = mutableListOf<String>()
+        draft.draftEmailId?.let { oldId ->
+            emailMailbox.remove(oldId)?.let { affected += it }
+            emails.remove(oldId)
+            bodies.remove(oldId)
+        }
+        val draftsMb = mailboxes.firstOrNull { it.accountId == draft.accountId && it.role == MailboxRole.DRAFTS }
+        val id = idCounter.incrementAndGet().toString()
+        if (draftsMb != null) {
+            val account = accounts.firstOrNull { it.id == draft.accountId }
+            val sender = draft.from ?: Address(account?.displayName, account?.email ?: "me@example.com")
+            val threadId = draft.inReplyToEmailId?.let { emails[it]?.threadId } ?: id
+            val email = EmailSummary(
+                id = id,
+                accountId = draft.accountId,
+                threadId = threadId,
+                subject = draft.subject,
+                from = listOf(sender),
+                to = draft.to,
+                cc = draft.cc,
+                preview = draft.bodyText.take(120),
+                receivedAt = System.currentTimeMillis().toDouble(),
+                isSeen = true,
+                isDraft = true,
+                hasAttachment = draft.attachments.isNotEmpty(),
+            )
+            emails[id] = email
+            emailMailbox[id] = draftsMb.id
+            bodies[id] = RenderedBody(
+                html = draft.bodyHtml,
+                text = draft.bodyText,
+                bcc = draft.bcc,
+                attachments = draft.attachments.mapIndexed { idx, att ->
+                    Attachment(
+                        index = idx,
+                        filename = att.filename,
+                        mimeType = att.mimeType,
+                        size = 0.0,
+                    )
+                },
+            )
+            affected += draftsMb.id
+        }
+        if (affected.isNotEmpty()) {
+            recomputeMailboxCounts()
+            _events.tryEmit(CoreEvent.MailboxesChanged(affected.distinct()))
+        }
+        _events.tryEmit(CoreEvent.DraftSaved(draft.accountId, id))
+    }
+
+    override suspend fun deleteDraft(accountId: String, emailId: String) {
+        deletedDraftIds += emailId
+        val mbId = emailMailbox.remove(emailId)
+        emails.remove(emailId)
+        bodies.remove(emailId)
+        if (mbId != null) {
+            recomputeMailboxCounts()
+            _events.tryEmit(CoreEvent.MailboxesChanged(listOf(mbId)))
+        }
     }
 
     override fun syncNow(accountId: String?) {

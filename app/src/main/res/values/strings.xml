@@ -153,7 +153,13 @@
     <string name="compose_discard_dialog_message">You have unsaved changes in this message.</string>
     <string name="compose_save_draft">Save draft</string>
     <string name="compose_discard">Discard</string>
+    <string name="compose_discard_draft">Discard draft</string>
+    <string name="compose_discard_draft_dialog_title">Discard draft?</string>
+    <string name="compose_discard_draft_dialog_message">This draft will be permanently deleted.</string>
     <string name="compose_keep_editing">Keep editing</string>
+    <string name="compose_status_saving">Saving…</string>
+    <string name="compose_status_saved">Saved</string>
+    <string name="compose_status_saved_locally">Saved locally</string>
     <string name="compose_title_new">Compose</string>
     <string name="compose_title_reply">Reply</string>
     <string name="compose_title_reply_all">Reply all</string>
@@ -497,6 +503,8 @@
     <string name="thread_recipient_me">me</string>
     <string name="thread_cd_toggle_recipients">Toggle recipient details</string>
     <string name="thread_cd_view_options">Message view options</string>
+    <string name="thread_draft_badge">Draft</string>
+    <string name="thread_cd_edit_draft">Edit draft</string>
     <string name="thread_view_dark_email">Dark email view</string>
     <string name="thread_view_light_email">Light email view</string>
     <string name="thread_view_formatted">Formatted view</string>

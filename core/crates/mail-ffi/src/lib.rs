@@ -193,6 +193,7 @@ pub struct EmailSummary {
     pub is_seen: bool,
     pub is_flagged: bool,
     pub is_answered: bool,
+    pub is_draft: bool,
     pub has_attachment: bool,
     pub original_sender: Option<String>,
     pub list_id: Option<String>,
@@ -935,6 +936,10 @@ pub enum CoreEvent {
     NewMail {
         account_id: String,
     },
+    DraftSaved {
+        account_id: String,
+        email_id: String,
+    },
 }
 
 impl std::fmt::Debug for CoreEvent {
@@ -986,6 +991,14 @@ impl std::fmt::Debug for CoreEvent {
             Self::NewMail { account_id } => f
                 .debug_struct("NewMail")
                 .field("account_id", account_id)
+                .finish(),
+            Self::DraftSaved {
+                account_id,
+                email_id,
+            } => f
+                .debug_struct("DraftSaved")
+                .field("account_id", account_id)
+                .field("email_id", email_id)
                 .finish(),
         }
     }
@@ -1169,6 +1182,7 @@ impl From<mail_model::EmailSummary> for EmailSummary {
             is_seen: email.is_seen,
             is_flagged: email.is_flagged,
             is_answered: email.is_answered,
+            is_draft: email.is_draft,
             has_attachment: email.has_attachment,
             original_sender: email.original_sender,
             list_id: email.list_id,
@@ -1323,6 +1337,13 @@ impl From<mail_model::CoreEvent> for CoreEvent {
                 CoreEvent::SecretChanged { account_id, secret }
             }
             Event::NewMail { account_id } => CoreEvent::NewMail { account_id },
+            Event::DraftSaved {
+                account_id,
+                email_id,
+            } => CoreEvent::DraftSaved {
+                account_id,
+                email_id: email_id.to_string(),
+            },
         }
     }
 }
@@ -2269,6 +2290,12 @@ impl MailCore {
     pub async fn save_draft(&self, draft: Draft) -> CoreResult<()> {
         let draft = model_draft(draft)?;
         self.blocking(move |engine| engine.save_draft(draft)).await
+    }
+
+    pub async fn delete_draft(&self, account_id: String, email_id: String) -> CoreResult<()> {
+        let email_id = parse_id(&email_id)?;
+        self.blocking(move |engine| engine.delete_draft(&account_id, email_id))
+            .await
     }
 
     pub fn sync_now(&self, account_id: Option<String>) {

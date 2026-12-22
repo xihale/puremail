@@ -1,6 +1,10 @@
 package top.xihale.puremail.feature.compose
 
+import androidx.lifecycle.SavedStateHandle
+import top.xihale.puremail.core.Address
+import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.FakeMailCoreGateway
+import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.data.AccountIdentity
 import top.xihale.puremail.data.InMemorySecretStore
@@ -395,5 +399,234 @@ class ComposeViewModelTest {
         assertEquals(1, gateway.sentDrafts.size)
         assertEquals("Instant send", gateway.sentDrafts.first().subject)
         assertNull(undoManager.activeEntry.value)
+    }
+
+    @Test
+    fun `editDraft mode loads recipients, sender identity, subject, body, and reply threading`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository(
+            UserSettings(
+                signatures = mapOf("acc-1" to "Cheers,\nAlex"),
+                sentFromFooter = true,
+                identities = mapOf(
+                    "acc-1" to listOf(AccountIdentity("id-1", "Alex Alias", "alias@openmailbox.dev")),
+                ),
+            ),
+        )
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val draftsMailbox = gateway.listMailboxes("acc-1").first { it.role == MailboxRole.DRAFTS }
+        gateway.saveDraft(
+            Draft(
+                accountId = "acc-1",
+                to = listOf(Address("Maya", "maya@design.studio")),
+                cc = listOf(Address("Sam", "sam@design.studio")),
+                bcc = listOf(Address("Audit", "audit@design.studio")),
+                subject = "Q3 Design Review",
+                bodyText = "Here is the latest draft.\n\n-- \nCheers,\nAlex",
+                from = Address("Alex Alias", "alias@openmailbox.dev"),
+            ),
+        )
+        val draftThread = gateway.listThreads(
+            scope = top.xihale.puremail.core.ThreadScope.Mailbox(draftsMailbox.id),
+        ).threads.first()
+        val savedDraftId = draftThread.latest.id
+
+        val vm = ComposeViewModel(
+            mailRepository = repo,
+            settingsRepository = settings,
+            initialParams = ComposeInitialParams(
+                mode = ComposeMode.EDIT_DRAFT,
+                accountId = "acc-1",
+                draftEmailId = savedDraftId,
+                threadId = draftThread.threadId,
+                mailboxId = draftsMailbox.id,
+            ),
+        )
+        advanceUntilIdle()
+
+        val state = vm.uiState.value
+        assertEquals(ComposeMode.EDIT_DRAFT, state.mode)
+        assertEquals(savedDraftId, state.draftEmailId)
+        assertEquals(DraftSaveStatus.SAVED, state.draftSaveStatus)
+        assertFalse(state.hasUnsavedChanges)
+        assertEquals("alias@openmailbox.dev", state.selectedFrom?.email)
+        assertEquals(listOf("maya@design.studio"), state.to.map { it.email })
+        assertEquals(listOf("sam@design.studio"), state.cc.map { it.email })
+        assertEquals(listOf("audit@design.studio"), state.bcc.map { it.email })
+        assertTrue(state.showCcBcc)
+        assertEquals("Q3 Design Review", state.subject)
+        assertEquals("Here is the latest draft.\n\n-- \nCheers,\nAlex", state.body)
+        // Signature and footer must not be re-appended in EDIT_DRAFT mode.
+        assertEquals("", state.signature)
+        assertFalse(state.includeSentFromFooter)
+    }
+
+    @Test
+    fun `debounced autosave tracks draftEmailId and replaces prior draft on subsequent saves and send`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = ComposeViewModel(
+            mailRepository = repo,
+            settingsRepository = settings,
+            autosaveDebounceMs = 500L,
+        )
+        advanceUntilIdle()
+
+        vm.updateRecipientInput(RecipientField.TO, "maya@design.studio,")
+        vm.updateSubject("Draft v1")
+        vm.updateBody("First paragraph")
+
+        // Before debounce expires, no draft has been saved yet.
+        advanceTimeBy(300L)
+        assertEquals(0, gateway.savedDrafts.size)
+
+        // After debounce expires, first autosave runs and tracks returned draftEmailId.
+        advanceTimeBy(300L)
+        advanceUntilIdle()
+        assertEquals(1, gateway.savedDrafts.size)
+        assertNull(gateway.savedDrafts[0].draftEmailId)
+        val firstDraftId = vm.uiState.value.draftEmailId
+        assertNotNull(firstDraftId)
+        assertEquals(DraftSaveStatus.SAVED, vm.uiState.value.draftSaveStatus)
+        assertFalse(vm.uiState.value.hasUnsavedChanges)
+        assertEquals(ComposeStatus.Editing, vm.uiState.value.status)
+
+        // Second edit replaces the first draft instead of creating a duplicate.
+        vm.updateBody("First paragraph + second paragraph")
+        advanceTimeBy(600L)
+        advanceUntilIdle()
+        assertEquals(2, gateway.savedDrafts.size)
+        assertEquals(firstDraftId, gateway.savedDrafts[1].draftEmailId)
+        val secondDraftId = vm.uiState.value.draftEmailId
+        assertNotNull(secondDraftId)
+
+        // Sending passes the latest tracked draftEmailId so core deletes it.
+        vm.send()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.sentSuccess)
+        assertEquals(1, gateway.sentDrafts.size)
+        assertEquals(secondDraftId, gateway.sentDrafts.first().draftEmailId)
+    }
+
+    @Test
+    fun `onScreenStop flushes pending autosave immediately without closing Compose`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = ComposeViewModel(
+            mailRepository = repo,
+            settingsRepository = settings,
+            autosaveDebounceMs = 5_000L,
+        )
+        advanceUntilIdle()
+
+        vm.updateSubject("Urgent notes")
+        vm.updateBody("Stopping before debounce fires")
+        assertEquals(0, gateway.savedDrafts.size)
+
+        vm.onScreenStop()
+        advanceUntilIdle()
+
+        assertEquals(1, gateway.savedDrafts.size)
+        assertEquals(DraftSaveStatus.SAVED, vm.uiState.value.draftSaveStatus)
+        assertEquals(ComposeStatus.Editing, vm.uiState.value.status)
+    }
+
+    @Test
+    fun `SavedStateHandle recovers recipients, subject, body, draftEmailId, and inReplyToEmailId across process death`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val handle = SavedStateHandle()
+        val firstVm = ComposeViewModel(
+            mailRepository = repo,
+            settingsRepository = settings,
+            initialParams = ComposeInitialParams(
+                mode = ComposeMode.REPLY,
+                replyToEmailId = "105",
+                threadId = "204",
+                mailboxId = "11",
+            ),
+            savedStateHandle = handle,
+            autosaveDebounceMs = 500L,
+        )
+        advanceUntilIdle()
+
+        firstVm.updateRecipientInput(RecipientField.CC, "extra@soluce.io,")
+        firstVm.updateSubject("Re: Custom subject")
+        firstVm.updateBody("Unsent reply text surviving process death")
+        advanceTimeBy(600L)
+        advanceUntilIdle()
+        val trackedDraftId = firstVm.uiState.value.draftEmailId
+        assertNotNull(trackedDraftId)
+
+        // Simulate Android process death: create a fresh ViewModel with the same SavedStateHandle.
+        val recoveredVm = ComposeViewModel(
+            mailRepository = repo,
+            settingsRepository = settings,
+            initialParams = ComposeInitialParams(
+                mode = ComposeMode.REPLY,
+                replyToEmailId = "105",
+                threadId = "204",
+                mailboxId = "11",
+            ),
+            savedStateHandle = handle,
+            autosaveDebounceMs = 500L,
+        )
+        advanceUntilIdle()
+
+        val recovered = recoveredVm.uiState.value
+        assertEquals("acc-2", recovered.selectedAccountId)
+        assertEquals(listOf("samir@soluce.io"), recovered.to.map { it.email })
+        assertEquals(listOf("extra@soluce.io"), recovered.cc.map { it.email })
+        assertEquals("Re: Custom subject", recovered.subject)
+        assertEquals("Unsent reply text surviving process death", recovered.body)
+        assertEquals(trackedDraftId, recovered.draftEmailId)
+        assertEquals("105", recovered.inReplyToEmailId)
+    }
+
+    @Test
+    fun `discardDraft deletes tracked server draft and transitions to Discarded`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val handle = SavedStateHandle()
+        val vm = ComposeViewModel(
+            mailRepository = repo,
+            settingsRepository = settings,
+            savedStateHandle = handle,
+            autosaveDebounceMs = 300L,
+        )
+        advanceUntilIdle()
+
+        vm.updateSubject("Throwaway draft")
+        vm.updateBody("Delete me")
+        advanceTimeBy(400L)
+        advanceUntilIdle()
+        val draftId = vm.uiState.value.draftEmailId
+        assertNotNull(draftId)
+
+        vm.discardDraft()
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.isDiscarded)
+        assertNull(vm.uiState.value.draftEmailId)
+        assertEquals(listOf(draftId), gateway.deletedDraftIds)
     }
 }

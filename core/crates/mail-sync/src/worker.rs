@@ -89,6 +89,7 @@ pub struct Worker {
     mailbox_list_refreshed_at: Option<Instant>,
     failed: bool,
     synced_at: Option<i64>,
+    pending_draft_message_ids: Vec<String>,
 }
 
 impl Worker {
@@ -121,6 +122,7 @@ impl Worker {
             mailbox_list_refreshed_at: None,
             failed: false,
             synced_at: None,
+            pending_draft_message_ids: Vec::new(),
         }
     }
 
@@ -466,6 +468,7 @@ impl Worker {
             Ok(()) => {
                 self.failed = false;
                 self.synced_at = Some(now_millis());
+                self.emit_pending_saved_drafts();
                 self.set_status(SyncStatus::Idle {
                     last_synced_at: self.synced_at,
                 });
@@ -858,7 +861,12 @@ impl Worker {
             }
             match result {
                 Ok(()) => {
-                    drafts_saved |= matches!(operation, Operation::AppendDraft { .. });
+                    if let Operation::AppendDraft { message_id, .. } = &operation {
+                        drafts_saved = true;
+                        if let Some(id) = message_id {
+                            self.pending_draft_message_ids.push(id.clone());
+                        }
+                    }
                     let store = self.store.clone();
                     run_bg_blocking(&self.bg_blocking, move || {
                         store.complete_operation(pending_id)
@@ -1220,7 +1228,7 @@ impl Worker {
                 changed_mailboxes.insert(sent.id);
                 Ok(())
             }
-            Operation::AppendDraft { raw } => {
+            Operation::AppendDraft { raw, .. } => {
                 let store = self.store.clone();
                 let account_id = self.account.id.clone();
                 let Some(drafts) = run_bg_blocking(&self.bg_blocking, move || {
@@ -1240,6 +1248,34 @@ impl Worker {
                 Ok(())
             }
         }
+    }
+
+    fn emit_pending_saved_drafts(&mut self) {
+        if self.pending_draft_message_ids.is_empty() {
+            return;
+        }
+        let Ok(Some(drafts)) = self
+            .store
+            .mailbox_by_role(&self.account.id, MailboxRole::Drafts)
+        else {
+            return;
+        };
+        let mut remaining = Vec::new();
+        for message_id in self.pending_draft_message_ids.drain(..) {
+            match self
+                .store
+                .email_id_by_message_id(&self.account.id, drafts.id, &message_id)
+            {
+                Ok(Some(email_id)) => {
+                    self.events.emit(CoreEvent::DraftSaved {
+                        account_id: self.account.id.clone(),
+                        email_id,
+                    });
+                }
+                _ => remaining.push(message_id),
+            }
+        }
+        self.pending_draft_message_ids = remaining;
     }
 }
 

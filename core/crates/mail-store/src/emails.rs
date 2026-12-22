@@ -45,12 +45,12 @@ fn new_mail(connection: &Connection, account_id: &str) -> Result<Vec<NewMessage>
             let bypass_signals = email.bypass_signals;
             Ok(NewMessage {
                 email,
-                mailbox_id: row.get(18)?,
-                category: Category::from_code(row.get(19)?),
+                mailbox_id: row.get(19)?,
+                category: Category::from_code(row.get(20)?),
                 list_id,
                 stream_key,
                 bypass_signals,
-                signals: SendingSignals::from_bits(row.get(20)?),
+                signals: SendingSignals::from_bits(row.get(21)?),
             })
         })
         .storage()?
@@ -694,6 +694,25 @@ impl Store {
             .map(Option::flatten)
     }
 
+    pub fn email_id_by_message_id(
+        &self,
+        account_id: &str,
+        mailbox_id: i64,
+        message_id: &str,
+    ) -> Result<Option<i64>> {
+        self.read()
+            .query_row(
+                "SELECT e.id FROM email e
+                 JOIN email_mailbox em ON em.email_id = e.id
+                 WHERE e.account_id = ?1 AND em.mailbox_id = ?2 AND e.message_id = ?3
+                 ORDER BY e.id DESC LIMIT 1",
+                params![account_id, mailbox_id, message_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .storage()
+    }
+
     pub fn reply_context(&self, email_id: i64) -> Result<ReplyContext> {
         let connection = self.read();
         connection
@@ -942,7 +961,7 @@ impl Store {
         let map_row = |row: &rusqlite::Row<'_>| {
             Ok(SearchHit {
                 email: email_from_row(row, 0)?,
-                mailbox_id: row.get(19)?,
+                mailbox_id: row.get(20)?,
             })
         };
 
