@@ -473,21 +473,6 @@ class ComposeViewModel(
         }
     }
 
-    fun applyBodySnippet(snippet: String) {
-        val current = _uiState.value.bodyValue
-        pushBodyHistory(current)
-        val separator = if (current.text.isEmpty() || current.text.endsWith("\n") || current.text.endsWith(" ")) "" else " "
-        val updatedText = current.text + separator + snippet
-        _uiState.update {
-            it.copy(
-                body = updatedText,
-                bodyValue = TextFieldValue(text = updatedText, selection = TextRange(updatedText.length)),
-                canUndoBody = bodyHistory.isNotEmpty(),
-                hasUnsavedChanges = true,
-            )
-        }
-    }
-
     fun undoBody() {
         val previous = bodyHistory.removeLastOrNull() ?: return
         _uiState.update {

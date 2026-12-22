@@ -217,15 +217,6 @@ class AddAccountViewModel(
     private val _uiState = MutableStateFlow(stateForProvider(initialProvider))
     val uiState: StateFlow<AddAccountUiState> = _uiState.asStateFlow()
 
-    fun selectProvider(provider: EmailProvider) {
-        _uiState.update { current ->
-            stateForProvider(provider).copy(
-                email = current.email,
-                displayName = current.displayName,
-            )
-        }
-    }
-
     fun updateEmail(value: String) {
         _uiState.update {
             it.copy(

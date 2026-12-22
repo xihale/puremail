@@ -94,18 +94,6 @@ class UndoManager(
         return true
     }
 
-    suspend fun commitNow() {
-        val commitAction = mutex.withLock {
-            val action = pendingCommit
-            timerJob?.cancel()
-            clearInternal()
-            action
-        }
-        if (commitAction != null) {
-            commitAction()
-        }
-    }
-
     fun dismiss() {
         scope.launch {
             val commitAction = mutex.withLock {
