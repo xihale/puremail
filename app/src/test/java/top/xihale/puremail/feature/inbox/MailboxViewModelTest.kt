@@ -4,6 +4,8 @@ import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.CoreEvent
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.MailCoreGateway
+import top.xihale.puremail.core.SyncErrorKind
+import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.core.ThreadFilter
 import top.xihale.puremail.core.ThreadPage
 import top.xihale.puremail.core.ThreadScope
@@ -203,5 +205,131 @@ class MailboxViewModelTest {
         advanceUntilIdle()
         assertEquals(3, pageCalls.get())
         assertEquals(3, unreadProbeCalls.get())
+    }
+
+    @Test
+    fun performRefreshPropagatesSyncNowFailureAndSyncStatusFailed() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        var shouldThrowOnSync = true
+        var accountIdsProvider: () -> List<String> = { emptyList() }
+        val failingGateway = object : MailCoreGateway by delegate {
+            override fun syncNow(accountId: String?) {
+                if (shouldThrowOnSync) {
+                    throw IllegalStateException("Could not reach mail server")
+                }
+                val targets = if (accountId != null) listOf(accountId) else accountIdsProvider()
+                targets.forEach { id ->
+                    delegate.emitEvent(CoreEvent.SyncState(id, SyncStatus.Syncing))
+                    delegate.emitEvent(
+                        CoreEvent.SyncState(
+                            id,
+                            SyncStatus.Failed(SyncErrorKind.NETWORK, "IMAP connection timed out"),
+                        ),
+                    )
+                }
+            }
+        }
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = failingGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot()
+        accountIdsProvider = { repo.accounts.value.map { it.id } }
+
+        val vm = MailboxViewModel(repo, settings)
+        advanceUntilIdle()
+
+        // 1. Direct exception from syncNow surfaces in errorMessage.
+        vm.refresh()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isRefreshing)
+        assertEquals("Could not reach mail server", vm.uiState.value.errorMessage)
+
+        vm.clearError()
+
+        // 2. SyncStatus.Failed emitted after sync cycle surfaces in errorMessage.
+        shouldThrowOnSync = false
+        vm.refresh()
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isRefreshing)
+        assertEquals("IMAP connection timed out", vm.uiState.value.errorMessage)
+    }
+
+    @Test
+    fun inboxSyncBannerStatePrioritizesAuthOverSyncErrorOverOffline() = runTest {
+        val (gateway, settings, repo) = createEnv(backgroundScope)
+        repo.boot()
+        val accounts = repo.accounts.value
+        assertTrue(accounts.size >= 2)
+        // Clear initial missing-secret authRequired flags from empty InMemorySecretStore.
+        accounts.forEach { acc ->
+            gateway.emitEvent(CoreEvent.SecretChanged(acc.id, "token-${acc.id}"))
+        }
+        runCurrent()
+        val firstAccountId = accounts[0].id
+        val secondAccountId = accounts[1].id
+        val firstAccountMailboxId = repo.mailboxes.value.first { it.accountId == firstAccountId }.id
+
+        val vm = MailboxViewModel(repo, settings)
+        val bannerCollector = backgroundScope.launch { vm.inboxSyncBannerState.collect {} }
+        val attentionCollector = backgroundScope.launch { vm.hasDrawerAttention.collect {} }
+        advanceUntilIdle()
+
+        assertEquals(InboxSyncBannerState.None, vm.inboxSyncBannerState.value)
+        assertFalse(vm.hasDrawerAttention.value)
+
+        // Background Syncing ticks keep banner None and attention false.
+        gateway.emitEvent(CoreEvent.SyncState(firstAccountId, SyncStatus.Syncing))
+        runCurrent()
+        assertEquals(InboxSyncBannerState.None, vm.inboxSyncBannerState.value)
+        assertFalse(vm.hasDrawerAttention.value)
+
+        // All accounts offline -> Offline banner, no error attention dot.
+        accounts.forEach { acc ->
+            gateway.emitEvent(CoreEvent.SyncState(acc.id, SyncStatus.Offline))
+        }
+        runCurrent()
+        assertEquals(InboxSyncBannerState.Offline, vm.inboxSyncBannerState.value)
+        assertFalse(vm.hasDrawerAttention.value)
+
+        // Sync error overrides offline and activates drawer attention dot.
+        gateway.emitEvent(
+            CoreEvent.SyncState(
+                firstAccountId,
+                SyncStatus.Failed(SyncErrorKind.NETWORK, "Server unreachable"),
+            ),
+        )
+        runCurrent()
+        assertEquals(
+            InboxSyncBannerState.SyncError(firstAccountId, "Server unreachable"),
+            vm.inboxSyncBannerState.value,
+        )
+        assertTrue(vm.hasDrawerAttention.value)
+
+        // AuthRequired on another account takes highest priority in unified scope.
+        gateway.emitEvent(CoreEvent.AuthRequired(secondAccountId))
+        runCurrent()
+        assertEquals(
+            InboxSyncBannerState.AuthRequired(secondAccountId),
+            vm.inboxSyncBannerState.value,
+        )
+        assertTrue(vm.hasDrawerAttention.value)
+
+        // Switching to firstAccount's mailbox scopes banner to firstAccount's SyncError,
+        // while drawer attention remains true for the app as a whole.
+        vm.selectScope(ThreadScope.Mailbox(firstAccountMailboxId))
+        advanceUntilIdle()
+        assertEquals(
+            InboxSyncBannerState.SyncError(firstAccountId, "Server unreachable"),
+            vm.inboxSyncBannerState.value,
+        )
+        assertTrue(vm.hasDrawerAttention.value)
+
+        bannerCollector.cancel()
+        attentionCollector.cancel()
     }
 }

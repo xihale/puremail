@@ -1105,6 +1105,52 @@ class NotificationHelper(private val context: Context) {
         notificationManager.notify(PROGRESS_LIVE_UPDATE_NOTIFICATION_ID, notification)
     }
 
+    fun notifyInlineReplyFailed(
+        emailId: String,
+        recipient: String,
+        subject: String,
+        draftSaved: Boolean,
+    ) {
+        if (!hasNotificationPermission()) return
+        ensureChannels()
+
+        val notificationId = notificationIdForEmail("inline_reply_failed:$emailId")
+        val openAppIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openPending = PendingIntent.getActivity(
+            appContext,
+            NotificationPolicy.pendingIntentRequestCode(notificationId, NotificationPolicy.ACTION_SLOT_OPEN),
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val resolvedRecipient = recipient.ifBlank { appContext.getString(R.string.unknown_sender) }
+        val bodyText = if (draftSaved) {
+            appContext.getString(R.string.notif_inline_reply_failed_draft_saved, resolvedRecipient)
+        } else {
+            appContext.getString(R.string.notif_inline_reply_failed_body, resolvedRecipient)
+        }
+        val bigText = if (subject.isNotBlank()) {
+            "$bodyText\n$subject"
+        } else {
+            bodyText
+        }
+
+        val notification = NotificationCompat.Builder(appContext, CHANNEL_NEW_MAIL)
+            .setSmallIcon(R.drawable.ic_stat_puremail)
+            .setContentTitle(appContext.getString(R.string.notif_inline_reply_failed_title))
+            .setContentText(bodyText)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
+            .setCategory(NotificationCompat.CATEGORY_ERROR)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true)
+            .setContentIntent(openPending)
+            .build()
+
+        notificationManager.notify(notificationId, notification)
+    }
+
     fun cancelProgressLiveUpdate() {
         notificationManager.cancel(PROGRESS_LIVE_UPDATE_NOTIFICATION_ID)
     }

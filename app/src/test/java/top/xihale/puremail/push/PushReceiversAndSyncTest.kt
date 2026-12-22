@@ -1,11 +1,13 @@
 package top.xihale.puremail.push
 
+import androidx.work.ListenableWorker
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.NewMessage
@@ -281,5 +283,80 @@ class PushReceiversAndSyncTest {
             NotificationActionReceiver.ACTION_MARK_STREAM_READ,
             markReadData.getString(NotificationActionReceiver.KEY_ACTION),
         )
+    }
+
+    @Test
+    fun notificationActionWorker_savesDraftAndNotifiesAfterExhaustedInlineReplyRetries() = runBlocking {
+        val draft = NotificationActionWorker.buildInlineReplyDraft(
+            accountId = "acc-1",
+            senderName = "Alice",
+            senderEmail = "alice@example.com",
+            subject = "Project update",
+            replyText = "Looks good, thanks!",
+            inReplyToEmailId = "email-42",
+        )
+        assertEquals("Re: Project update", draft.subject)
+
+        val savedDrafts = mutableListOf<Draft>()
+        val notifications = mutableListOf<Triple<String, String, Boolean>>()
+
+        // Attempts 0, 1, 2 should return Result.retry() without saving a draft or notifying.
+        for (attempt in 0 until NotificationActionWorker.MAX_RETRIES) {
+            val result = NotificationActionWorker.executeInlineReplyAttempt(
+                emailId = "email-42",
+                draft = draft,
+                recipient = "Alice",
+                runAttemptCount = attempt,
+                send = { throw IllegalStateException("SMTP unreachable") },
+                markReplied = {},
+                saveDraft = { savedDrafts += it },
+                notifyFailure = { id, rec, _, saved -> notifications += Triple(id, rec, saved) },
+            )
+            assertEquals(ListenableWorker.Result.retry(), result)
+        }
+        assertTrue(savedDrafts.isEmpty())
+        assertTrue(notifications.isEmpty())
+
+        // Final exhausted attempt persists the draft and posts failure notification with draftSaved = true.
+        val finalResult = NotificationActionWorker.executeInlineReplyAttempt(
+            emailId = "email-42",
+            draft = draft,
+            recipient = "Alice",
+            runAttemptCount = NotificationActionWorker.MAX_RETRIES,
+            send = { throw IllegalStateException("SMTP unreachable") },
+            markReplied = {},
+            saveDraft = { savedDrafts += it },
+            notifyFailure = { id, rec, _, saved -> notifications += Triple(id, rec, saved) },
+        )
+        assertEquals(ListenableWorker.Result.failure(), finalResult)
+        assertEquals(listOf(draft), savedDrafts)
+        assertEquals(listOf(Triple("email-42", "Alice", true)), notifications)
+    }
+
+    @Test
+    fun notificationActionWorker_stillNotifiesWhenSaveDraftThrows() = runBlocking {
+        val draft = NotificationActionWorker.buildInlineReplyDraft(
+            accountId = "acc-1",
+            senderName = null,
+            senderEmail = "bob@example.com",
+            subject = "Re: Lunch",
+            replyText = "Count me in!",
+            inReplyToEmailId = "email-99",
+        )
+        val notifications = mutableListOf<Triple<String, String, Boolean>>()
+
+        val result = NotificationActionWorker.executeInlineReplyAttempt(
+            emailId = "email-99",
+            draft = draft,
+            recipient = "bob@example.com",
+            runAttemptCount = NotificationActionWorker.MAX_RETRIES,
+            send = { throw IllegalStateException("Network offline") },
+            markReplied = {},
+            saveDraft = { throw RuntimeException("Storage unavailable") },
+            notifyFailure = { id, rec, _, saved -> notifications += Triple(id, rec, saved) },
+        )
+
+        assertEquals(ListenableWorker.Result.failure(), result)
+        assertEquals(listOf(Triple("email-99", "bob@example.com", false)), notifications)
     }
 }

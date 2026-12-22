@@ -383,8 +383,10 @@ fun ThreadScreen(
                         subtitle = uiState.errorMessage
                             ?: uiState.errorMessageRes?.let { stringResource(it) }
                             ?: stringResource(R.string.thread_unavailable_subtitle),
-                        actionLabel = stringResource(R.string.thread_go_back),
-                        onAction = onBack,
+                        actionLabel = stringResource(R.string.thread_retry),
+                        onAction = viewModel::loadThread,
+                        secondaryActionLabel = stringResource(R.string.thread_go_back),
+                        onSecondaryAction = onBack,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
