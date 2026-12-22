@@ -18,6 +18,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -153,6 +154,11 @@ type authEntry struct {
 	userID     string
 }
 
+type persistWaiter struct {
+	targetSeq uint64
+	done      chan error
+}
+
 type relayServer struct {
 	authEntries    []authEntry // precomputed token byte slices for zero-alloc constant-time auth
 	allowUnauth    bool
@@ -172,6 +178,13 @@ type relayServer struct {
 
 	persistMu        sync.Mutex
 	lastPersistedSeq uint64
+
+	persistStateMu   sync.Mutex
+	persistIdleCond  *sync.Cond
+	dirtySeq         uint64
+	persistedSeq     uint64
+	persisterRunning bool
+	persistWaiters   []persistWaiter
 }
 
 func isEnvFlagTrue(v string) bool {
@@ -433,10 +446,7 @@ func (s *relayServer) mutateAndPersist(
 	postCommit func(),
 ) bool {
 	needPersist := s.persistEnabled()
-	var (
-		snapshot store.PersistentState
-		seq      uint64
-	)
+	var seq uint64
 
 	s.mu.Lock()
 	changed, rollback := mutate(needPersist)
@@ -444,14 +454,13 @@ func (s *relayServer) mutateAndPersist(
 	if persistNow {
 		s.stateSeq++
 		seq = s.stateSeq
-		snapshot = s.cloneStateLocked()
 	} else if postCommit != nil {
 		postCommit()
 	}
 	s.mu.Unlock()
 
 	if persistNow {
-		if err := s.persist(seq, snapshot); err != nil {
+		if err := s.persistSync(seq); err != nil {
 			s.mu.Lock()
 			if s.stateSeq == seq && rollback != nil {
 				rollback()
@@ -647,8 +656,13 @@ func (s *relayServer) handleSyncAccounts(w http.ResponseWriter, r *http.Request)
 		activeIDs[acc.ID] = struct{}{}
 	}
 
+	accountsChanged := false
 	if !s.mutateAndPersist(w, userID, "sync accounts", func(needPersist bool) (bool, func()) {
 		u := s.ensureUserLocked(userID)
+		if slices.Equal(u.Accounts, cleaned) {
+			return false, nil
+		}
+		accountsChanged = true
 		var prevAccounts []store.AccountRecord
 		if needPersist {
 			prevAccounts = append([]store.AccountRecord(nil), u.Accounts...)
@@ -661,7 +675,9 @@ func (s *relayServer) handleSyncAccounts(w http.ResponseWriter, r *http.Request)
 			s.users[userID] = cur
 		}
 	}, func() {
-		s.pruneLastWakeupForUserLocked(userID, activeIDs)
+		if accountsChanged {
+			s.pruneLastWakeupForUserLocked(userID, activeIDs)
+		}
 	}) {
 		return
 	}
@@ -897,10 +913,9 @@ func (s *relayServer) pruneStaleDevicesLocked(userID string, now time.Time) int 
 func (s *relayServer) recordDeliveryOutcome(userID, endpoint string, now time.Time, sendErr error) (bool, string) {
 	needPersist := false
 	var (
-		snapshot store.PersistentState
-		seq      uint64
-		pruned   bool
-		reason   string
+		seq    uint64
+		pruned bool
+		reason string
 	)
 
 	s.mu.Lock()
@@ -953,14 +968,11 @@ func (s *relayServer) recordDeliveryOutcome(userID, endpoint string, now time.Ti
 	if needPersist {
 		s.stateSeq++
 		seq = s.stateSeq
-		snapshot = s.cloneStateLocked()
 	}
 	s.mu.Unlock()
 
 	if needPersist {
-		if err := s.persist(seq, snapshot); err != nil {
-			log.Printf("persist error updating device health [%s]: %v", userID, err)
-		}
+		s.markDirtyAsync(seq)
 	}
 	return pruned, reason
 }
@@ -991,6 +1003,124 @@ func (s *relayServer) cloneStateLocked() store.PersistentState {
 
 func (s *relayServer) persistEnabled() bool {
 	return s.saveState != nil || (s.store != nil && s.store.Enabled())
+}
+
+func (s *relayServer) ensurePersistCondLocked() {
+	if s.persistIdleCond == nil {
+		s.persistIdleCond = sync.NewCond(&s.persistStateMu)
+	}
+}
+
+func (s *relayServer) markDirtyAsync(seq uint64) {
+	if !s.persistEnabled() {
+		return
+	}
+	s.persistStateMu.Lock()
+	if seq > s.dirtySeq {
+		s.dirtySeq = seq
+	}
+	if !s.persisterRunning && s.dirtySeq > s.persistedSeq {
+		s.persisterRunning = true
+		go s.runPersistLoop()
+	}
+	s.persistStateMu.Unlock()
+}
+
+func (s *relayServer) persistSync(seq uint64) error {
+	if !s.persistEnabled() {
+		return nil
+	}
+	s.persistStateMu.Lock()
+	if s.persistedSeq >= seq {
+		s.persistStateMu.Unlock()
+		return nil
+	}
+	if seq > s.dirtySeq {
+		s.dirtySeq = seq
+	}
+	done := make(chan error, 1)
+	s.persistWaiters = append(s.persistWaiters, persistWaiter{
+		targetSeq: seq,
+		done:      done,
+	})
+	if !s.persisterRunning {
+		s.persisterRunning = true
+		go s.runPersistLoop()
+	}
+	s.persistStateMu.Unlock()
+	return <-done
+}
+
+func (s *relayServer) runPersistLoop() {
+	for {
+		s.persistStateMu.Lock()
+		if s.dirtySeq <= s.persistedSeq {
+			s.persisterRunning = false
+			if s.persistIdleCond != nil {
+				s.persistIdleCond.Broadcast()
+			}
+			s.persistStateMu.Unlock()
+			return
+		}
+		s.persistStateMu.Unlock()
+
+		s.mu.RLock()
+		snapSeq := s.stateSeq
+		snapshot := s.cloneStateLocked()
+		s.mu.RUnlock()
+
+		err := s.persist(snapSeq, snapshot)
+
+		var notified int
+		s.persistStateMu.Lock()
+		if err == nil {
+			if snapSeq > s.persistedSeq {
+				s.persistedSeq = snapSeq
+			}
+			remaining := s.persistWaiters[:0]
+			for _, w := range s.persistWaiters {
+				if w.targetSeq <= s.persistedSeq {
+					w.done <- nil
+					notified++
+				} else {
+					remaining = append(remaining, w)
+				}
+			}
+			s.persistWaiters = remaining
+		} else {
+			remaining := s.persistWaiters[:0]
+			for _, w := range s.persistWaiters {
+				if w.targetSeq <= snapSeq {
+					w.done <- err
+					notified++
+				} else {
+					remaining = append(remaining, w)
+				}
+			}
+			s.persistWaiters = remaining
+			if s.dirtySeq <= snapSeq {
+				s.dirtySeq = s.persistedSeq
+			}
+		}
+		s.persistStateMu.Unlock()
+
+		if err != nil && notified == 0 {
+			log.Printf("persist error updating device health: %v", err)
+		}
+	}
+}
+
+func (s *relayServer) shutdownPersister() {
+	s.persistStateMu.Lock()
+	s.ensurePersistCondLocked()
+	if s.dirtySeq > s.persistedSeq && !s.persisterRunning && s.persistEnabled() {
+		s.persisterRunning = true
+		go s.runPersistLoop()
+	}
+	for s.persisterRunning {
+		s.persistIdleCond.Wait()
+	}
+	s.persistStateMu.Unlock()
 }
 
 func (s *relayServer) persist(seq uint64, st store.PersistentState) error {
@@ -1157,5 +1287,6 @@ func main() {
 		log.Printf("graceful shutdown error: %v", err)
 	}
 	relaySrv.watchers.StopAll()
+	relaySrv.shutdownPersister()
 	encStore.Close()
 }

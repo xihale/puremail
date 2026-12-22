@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -918,4 +919,245 @@ func TestSyncAccountsEmailChangeKeepsWatcher(t *testing.T) {
 	// Changing a connection parameter should still restart the watcher.
 	syncAccount("new@ex.com", "pw2")
 	waitForStarts(2)
+}
+
+func TestDispatchWakeupAsyncPersistNonBlockingAndCoalesced(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	provider := &countingProvider{}
+	tokens := parseAuthTokens("alice:tok-alice", "")
+	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), provider)
+	s.wakeupDebounce = 0
+
+	var saveCalls atomic.Int32
+	saveStarted := make(chan struct{}, 1)
+	releaseSave := make(chan struct{})
+	s.saveState = func(_ store.PersistentState) error {
+		saveCalls.Add(1)
+		select {
+		case saveStarted <- struct{}{}:
+		default:
+		}
+		<-releaseSave
+		return nil
+	}
+
+	// Register 8 devices with zero LastSuccessAt so every delivery triggers a daily health refresh persist.
+	devs := make(map[string]store.DeviceRecord, 8)
+	for i := 0; i < 8; i++ {
+		ep := fmt.Sprintf("https://ntfy.example/dev-%d", i)
+		devs[ep] = store.DeviceRecord{Endpoint: ep, Mode: "unified_push", RegisteredAt: time.Now().UTC()}
+	}
+	s.mu.Lock()
+	s.users["alice"] = store.UserState{Devices: devs}
+	s.mu.Unlock()
+
+	start := time.Now()
+	if err := s.dispatchWakeup(ctx, "alice", relay.WakeupPayload{AccountID: "acc-1", Mailbox: "INBOX"}); err != nil {
+		t.Fatalf("dispatchWakeup: %v", err)
+	}
+	elapsed := time.Since(start)
+	if got := provider.sent.Load(); got != 8 {
+		t.Fatalf("expected 8 deliveries, got %d", got)
+	}
+	// dispatchWakeup must return immediately without waiting on releaseSave.
+	if elapsed >= 200*time.Millisecond {
+		t.Fatalf("dispatchWakeup blocked on slow saveState (%s)", elapsed)
+	}
+
+	// Wait for the background writer to start, then release it and drain.
+	select {
+	case <-saveStarted:
+	case <-time.After(time.Second):
+		t.Fatal("expected background persister to invoke saveState")
+	}
+	close(releaseSave)
+	s.shutdownPersister()
+
+	if calls := saveCalls.Load(); calls < 1 || calls > 2 {
+		t.Fatalf("expected 8 async updates to coalesce into 1 or 2 saves, got %d", calls)
+	}
+}
+
+func TestConcurrentHTTPMutationsCoalesceSaves(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	tokens := parseAuthTokens("alice:tok-alice", "")
+	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
+	s.ipLimiter = nil
+	s.userLimiter = nil
+
+	var saveCalls atomic.Int32
+	s.saveState = func(_ store.PersistentState) error {
+		saveCalls.Add(1)
+		time.Sleep(40 * time.Millisecond)
+		return nil
+	}
+	h := s.routes()
+
+	const workers = 8
+	startBarrier := make(chan struct{})
+	var wg sync.WaitGroup
+	errs := make(chan error, workers)
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			<-startBarrier
+			body := fmt.Sprintf(`{"endpoint":"https://ntfy.example/concurrent-%d"}`, id)
+			req := httptest.NewRequest(http.MethodPost, "/v1/devices/register", bytes.NewBufferString(body))
+			req.Header.Set("Authorization", "Bearer tok-alice")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				errs <- fmt.Errorf("worker %d: status %d (%s)", id, rec.Code, rec.Body.String())
+			}
+		}(i)
+	}
+	close(startBarrier)
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		t.Fatal(err)
+	}
+	if calls := saveCalls.Load(); calls < 1 || calls > 2 {
+		t.Fatalf("expected 8 concurrent HTTP mutations to coalesce into 1 or 2 saves, got %d", calls)
+	}
+	s.mu.RLock()
+	deviceCount := len(s.users["alice"].Devices)
+	s.mu.RUnlock()
+	if deviceCount != workers {
+		t.Fatalf("expected %d registered devices, got %d", workers, deviceCount)
+	}
+}
+
+func TestSyncAccountsSkipsUnchangedAndPropagatesCoalescedFailure(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	tokens := parseAuthTokens("alice:tok-alice,bob:tok-bob", "")
+	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
+	s.ipLimiter = nil
+	s.userLimiter = nil
+
+	var saveCalls atomic.Int32
+	var failSave atomic.Bool
+	s.saveState = func(_ store.PersistentState) error {
+		saveCalls.Add(1)
+		if failSave.Load() {
+			time.Sleep(25 * time.Millisecond)
+			return errors.New("simulated disk full")
+		}
+		return nil
+	}
+	h := s.routes()
+
+	syncBody := `{"accounts":[{"id":"acc-1","email":"a@ex.com","imap_host":"imap.ex.com","imap_port":993,"imap_tls":"tls","username":"a@ex.com","password":"pw"}]}`
+	for i := 0; i < 2; i++ {
+		req := httptest.NewRequest(http.MethodPost, "/v1/accounts/sync", bytes.NewBufferString(syncBody))
+		req.Header.Set("Authorization", "Bearer tok-alice")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("sync #%d: expected 200, got %d (%s)", i+1, rec.Code, rec.Body.String())
+		}
+	}
+	if got := saveCalls.Load(); got != 1 {
+		t.Fatalf("expected identical second POST /v1/accounts/sync to skip saveState (1 total), got %d", got)
+	}
+
+	// Now simulate a failed coalesced write shared by two concurrent API callers.
+	failSave.Store(true)
+	startBarrier := make(chan struct{})
+	var wg sync.WaitGroup
+	codes := make([]int, 2)
+	for i, tc := range []struct {
+		tok  string
+		body string
+	}{
+		{"tok-alice", `{"accounts":[{"id":"acc-2","email":"a2@ex.com","imap_host":"imap.ex.com","imap_port":993,"imap_tls":"tls","username":"a2@ex.com","password":"pw"}]}`},
+		{"tok-bob", `{"accounts":[{"id":"acc-b1","email":"b@ex.com","imap_host":"imap.ex.com","imap_port":993,"imap_tls":"tls","username":"b@ex.com","password":"pw"}]}`},
+	} {
+		wg.Add(1)
+		go func(idx int, tok, body string) {
+			defer wg.Done()
+			<-startBarrier
+			req := httptest.NewRequest(http.MethodPost, "/v1/accounts/sync", bytes.NewBufferString(body))
+			req.Header.Set("Authorization", "Bearer "+tok)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			codes[idx] = rec.Code
+		}(i, tc.tok, tc.body)
+	}
+	close(startBarrier)
+	wg.Wait()
+
+	for i, code := range codes {
+		if code != http.StatusInternalServerError {
+			t.Fatalf("caller %d: expected HTTP 500 on failed coalesced write, got %d", i, code)
+		}
+	}
+}
+
+func TestShutdownPersisterFlushesPendingAsyncUpdatesBeforeClose(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	statePath := filepath.Join(t.TempDir(), "state.enc")
+	encKey := strings.Repeat("55", 32)
+	encStore, err := store.NewEncryptedStore(statePath, encKey)
+	if err != nil {
+		t.Fatalf("NewEncryptedStore: %v", err)
+	}
+
+	tokens := parseAuthTokens("alice:tok-alice", "")
+	s := newRelayServer(ctx, tokens, encStore, imap.NewManager(fakeWatcher{}), &countingProvider{})
+
+	now := time.Now().UTC().Truncate(time.Second)
+	epLive := "https://ntfy.example/live"
+	epGone := "https://ntfy.example/gone"
+	s.mu.Lock()
+	s.users["alice"] = store.UserState{
+		Devices: map[string]store.DeviceRecord{
+			epLive: {Endpoint: epLive, Mode: "unified_push", RegisteredAt: now.Add(-48 * time.Hour)},
+			epGone: {Endpoint: epGone, Mode: "unified_push", RegisteredAt: now.Add(-48 * time.Hour)},
+		},
+	}
+	s.mu.Unlock()
+
+	// Trigger pending async device health updates: one success refresh, one 410 prune.
+	s.recordDeliveryOutcome("alice", epLive, now, nil)
+	if pruned, _ := s.recordDeliveryOutcome("alice", epGone, now, &relay.HTTPStatusError{StatusCode: http.StatusGone}); !pruned {
+		t.Fatal("expected epGone to be pruned")
+	}
+
+	// Drain persister before closing the encrypted store (matching main() shutdown order).
+	s.shutdownPersister()
+	encStore.Close()
+
+	// Reload from disk with a fresh store to verify all async updates were durably flushed.
+	verifyStore, err := store.NewEncryptedStore(statePath, encKey)
+	if err != nil {
+		t.Fatalf("NewEncryptedStore verify: %v", err)
+	}
+	defer verifyStore.Close()
+
+	loaded, err := verifyStore.Load()
+	if err != nil {
+		t.Fatalf("verifyStore.Load: %v", err)
+	}
+	devs := loaded.Users["alice"].Devices
+	if _, stillPresent := devs[epGone]; stillPresent {
+		t.Fatal("expected pruned device epGone to be absent on disk after shutdown flush")
+	}
+	liveRec, ok := devs[epLive]
+	if !ok {
+		t.Fatal("expected epLive to be persisted on disk after shutdown flush")
+	}
+	if !liveRec.LastSuccessAt.Equal(now) {
+		t.Fatalf("expected epLive LastSuccessAt=%v, got %v", now, liveRec.LastSuccessAt)
+	}
 }

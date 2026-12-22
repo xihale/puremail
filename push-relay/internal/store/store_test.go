@@ -214,7 +214,11 @@ func TestEncryptedStorePassphraseRoundTripAndTamperRejection(t *testing.T) {
 	if !bytes.HasPrefix(raw1, stateMagicBytes) {
 		t.Fatalf("expected PMST02 header, got %q", raw1[:min(len(raw1), 6)])
 	}
-	salt1 := append([]byte(nil), raw1[len(stateMagic):len(stateMagic)+saltLen]...)
+	prefixLen := len(stateMagic) + saltLen
+	headerLen := prefixLen + gcmNonceLen
+	salt1 := append([]byte(nil), raw1[len(stateMagic):prefixLen]...)
+	nonce1 := append([]byte(nil), raw1[prefixLen:headerLen]...)
+	ct1 := append([]byte(nil), raw1[headerLen:]...)
 
 	if err := st.Save(in); err != nil {
 		t.Fatalf("second Save: %v", err)
@@ -223,10 +227,40 @@ func TestEncryptedStorePassphraseRoundTripAndTamperRejection(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadFile 2: %v", err)
 	}
-	salt2 := raw2[len(stateMagic) : len(stateMagic)+saltLen]
-	if bytes.Equal(salt1, salt2) {
-		t.Fatal("expected distinct random 16-byte salt on each Save")
+	salt2 := raw2[len(stateMagic):prefixLen]
+	nonce2 := raw2[prefixLen:headerLen]
+	ct2 := raw2[headerLen:]
+	if !bytes.Equal(salt1, salt2) {
+		t.Fatal("expected cached epoch salt to be reused across consecutive saves within epoch")
 	}
+	if bytes.Equal(nonce1, nonce2) {
+		t.Fatal("expected distinct random 12-byte GCM nonce on each Save")
+	}
+	if bytes.Equal(ct1, ct2) {
+		t.Fatal("expected distinct ciphertext on each Save")
+	}
+
+	// Verify automatic salt rotation on epoch rollover.
+	st.mu.Lock()
+	st.maxSavesPerSalt = 2
+	st.mu.Unlock()
+
+	if err := st.Save(in); err != nil {
+		t.Fatalf("third Save (epoch rollover): %v", err)
+	}
+	raw3, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile 3: %v", err)
+	}
+	salt3 := raw3[len(stateMagic):prefixLen]
+	nonce3 := raw3[prefixLen:headerLen]
+	if bytes.Equal(salt2, salt3) {
+		t.Fatal("expected salt rotation when maxSavesPerSalt epoch rolls over")
+	}
+	if bytes.Equal(nonce2, nonce3) {
+		t.Fatal("expected distinct nonce after epoch rollover")
+	}
+	raw2 = raw3
 
 	loaded, err := st.Load()
 	if err != nil {
@@ -410,6 +444,141 @@ func TestEncryptedStorePermissionsAndClose(t *testing.T) {
 	st.Close()
 	if st.Enabled() {
 		t.Fatal("expected store to be disabled after Close()")
+	}
+	st.mu.RLock()
+	hasCachedKey := len(st.cachedKey) > 0
+	hasCachedSalt := len(st.cachedSalt) > 0
+	cachedSaves := st.cachedSaves
+	st.mu.RUnlock()
+	if hasCachedKey || hasCachedSalt || cachedSaves != 0 {
+		t.Fatalf("expected Close() to zeroize cached KDF material (key=%v, salt=%v, saves=%d)", hasCachedKey, hasCachedSalt, cachedSaves)
+	}
+}
+
+func TestEncryptedStoreLoadWarmsCacheAndPreservesPMST02Compatibility(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.enc")
+	key := strings.Repeat("7c", 32)
+
+	writer, err := NewEncryptedStore(path, key)
+	if err != nil {
+		t.Fatalf("NewEncryptedStore writer: %v", err)
+	}
+	defer writer.Close()
+
+	in := PersistentState{
+		Users: map[string]UserState{
+			"alice": {
+				Devices: map[string]DeviceRecord{
+					"https://ntfy.example/a": {Endpoint: "https://ntfy.example/a", Mode: "unified_push"},
+				},
+			},
+		},
+	}
+	if err := writer.Save(in); err != nil {
+		t.Fatalf("writer.Save: %v", err)
+	}
+	rawBefore, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile before: %v", err)
+	}
+	saltBefore := rawBefore[len(stateMagic) : len(stateMagic)+saltLen]
+
+	// Fresh reader loads pre-existing PMST02 file, warming its KDF cache.
+	reader, err := NewEncryptedStore(path, key)
+	if err != nil {
+		t.Fatalf("NewEncryptedStore reader: %v", err)
+	}
+	defer reader.Close()
+
+	loaded, err := reader.Load()
+	if err != nil {
+		t.Fatalf("reader.Load: %v", err)
+	}
+	if len(loaded.Users["alice"].Devices) != 1 {
+		t.Fatalf("unexpected loaded state: %+v", loaded)
+	}
+
+	// Next Save on reader reuses the salt learned during Load with a fresh nonce.
+	if err := reader.Save(loaded); err != nil {
+		t.Fatalf("reader.Save: %v", err)
+	}
+	rawAfter, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("ReadFile after: %v", err)
+	}
+	saltAfter := rawAfter[len(stateMagic) : len(stateMagic)+saltLen]
+	if !bytes.Equal(saltBefore, saltAfter) {
+		t.Fatal("expected reader.Save to reuse salt cached by reader.Load")
+	}
+	nonceBefore := rawBefore[len(stateMagic)+saltLen : len(stateMagic)+saltLen+gcmNonceLen]
+	nonceAfter := rawAfter[len(stateMagic)+saltLen : len(stateMagic)+saltLen+gcmNonceLen]
+	if bytes.Equal(nonceBefore, nonceAfter) {
+		t.Fatal("expected fresh nonce on reader.Save")
+	}
+
+	// Independent store can still decrypt the newly written PMST02 file.
+	verifier, err := NewEncryptedStore(path, key)
+	if err != nil {
+		t.Fatalf("NewEncryptedStore verifier: %v", err)
+	}
+	defer verifier.Close()
+	if _, err := verifier.Load(); err != nil {
+		t.Fatalf("verifier.Load: %v", err)
+	}
+}
+
+func TestEncryptedStoreWarmSaveNoArgon2AllocationRegression(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.enc")
+	st, err := NewEncryptedStore(path, strings.Repeat("ab", 32))
+	if err != nil {
+		t.Fatalf("NewEncryptedStore: %v", err)
+	}
+	defer st.Close()
+
+	sample := PersistentState{
+		Users: map[string]UserState{
+			"alice": {
+				Devices: map[string]DeviceRecord{
+					"https://ntfy.example/a": {Endpoint: "https://ntfy.example/a", Mode: "unified_push", RegisteredAt: time.Unix(1765900000, 0).UTC()},
+				},
+				Accounts: []AccountRecord{
+					{ID: "acc-1", Email: "alice@example.com", IMAPHost: "imap.example.com", IMAPPort: 993, IMAPTLS: "tls", Username: "alice@example.com", Password: "secret"},
+				},
+			},
+		},
+	}
+
+	// Warm up KDF cache with one save and record initial epoch salt.
+	if err := st.Save(sample); err != nil {
+		t.Fatalf("warmup Save: %v", err)
+	}
+	st.mu.RLock()
+	initialSalt := bytes.Clone(st.cachedSalt)
+	st.mu.RUnlock()
+
+	res := testing.Benchmark(func(b *testing.B) {
+		b.ReportAllocs()
+		for i := 0; i < b.N; i++ {
+			if err := st.Save(sample); err != nil {
+				b.Fatalf("Save: %v", err)
+			}
+		}
+	})
+
+	const maxBytesPerOp = 1 << 20 // 1 MiB (baseline was 19.0 MiB/op)
+	if got := res.AllocedBytesPerOp(); got >= maxBytesPerOp {
+		t.Fatalf("warm Save allocated %d B/op, want < %d B/op (1 MiB)", got, maxBytesPerOp)
+	}
+	st.mu.RLock()
+	sameSalt := bytes.Equal(initialSalt, st.cachedSalt)
+	gotSaves := st.cachedSaves
+	st.mu.RUnlock()
+	if !sameSalt {
+		t.Fatal("expected warm Save benchmark to reuse cached salt without re-running Argon2id")
+	}
+	if gotSaves < uint64(res.N)+1 {
+		t.Fatalf("expected cachedSaves >= %d, got %d", res.N+1, gotSaves)
 	}
 }
 
