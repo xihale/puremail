@@ -72,6 +72,7 @@ class MailRepository(
     private val onSyncReconcileRequested: (() -> Unit)? = null,
     private val onBeforeUnlock: (() -> Unit)? = null,
     private val pushRelayClient: PushRelayClient = PushRelayClient(),
+    private val onEmailsHandled: ((Collection<String>) -> Unit)? = null,
 ) {
     internal val applicationScope: CoroutineScope
         get() = scope
@@ -567,6 +568,12 @@ class MailRepository(
 
     // --- Reversible Mutations & Undo ---
 
+    private fun notifyEmailsHandled(emailIds: Collection<String>) {
+        if (emailIds.isEmpty()) return
+        val callback = onEmailsHandled ?: return
+        runCatching { callback(emailIds) }
+    }
+
     suspend fun moveThreadWithUndo(
         mailboxId: String,
         threadId: String,
@@ -575,6 +582,7 @@ class MailRepository(
         holdMs: Int = UndoManager.DEFAULT_HOLD_MS.toInt(),
     ): Relocation = withContext(ioDispatcher) {
         val relocation = gateway.moveThread(mailboxId, threadId, destination, holdMs)
+        notifyEmailsHandled(relocation.emailIds)
         val targetId = relocation.targetMailboxId
         if (targetId != null && relocation.emailIds.isNotEmpty()) {
             undoManager.enqueue(
@@ -605,6 +613,7 @@ class MailRepository(
             val relocation = gateway.moveThread(thread.mailboxId, thread.threadId, destination, holdMs)
             thread.mailboxId to relocation
         }
+        notifyEmailsHandled(moves.flatMap { (_, rel) -> rel.emailIds }.distinct())
         val reversible = moves.filter { (_, rel) ->
             rel.targetMailboxId != null && rel.emailIds.isNotEmpty()
         }
@@ -637,6 +646,7 @@ class MailRepository(
         holdMs: Int = UndoManager.DEFAULT_HOLD_MS.toInt(),
     ): Relocation = withContext(ioDispatcher) {
         val relocation = gateway.moveEmails(emailIds, fromMailboxId, destination, holdMs)
+        notifyEmailsHandled(relocation.emailIds)
         val targetId = relocation.targetMailboxId
         if (targetId != null && relocation.emailIds.isNotEmpty()) {
             undoManager.enqueue(
@@ -660,14 +670,27 @@ class MailRepository(
         emailIds: List<String>,
         add: List<Keyword> = emptyList(),
         remove: List<Keyword> = emptyList(),
-    ) = withContext(ioDispatcher) { gateway.setKeywords(emailIds, add, remove) }
+    ) = withContext(ioDispatcher) {
+        gateway.setKeywords(emailIds, add, remove)
+        if (Keyword.SEEN in add) {
+            notifyEmailsHandled(emailIds)
+        }
+    }
 
     suspend fun setThreadKeywords(
         mailboxId: String,
         threadId: String,
         add: List<Keyword> = emptyList(),
         remove: List<Keyword> = emptyList(),
-    ) = withContext(ioDispatcher) { gateway.setThreadKeywords(mailboxId, threadId, add, remove) }
+    ) = withContext(ioDispatcher) {
+        gateway.setThreadKeywords(mailboxId, threadId, add, remove)
+        if (Keyword.SEEN in add && onEmailsHandled != null) {
+            val threadEmailIds = runSuspendCatching {
+                gateway.threadEmails(threadId, mailboxId).map { it.id }
+            }.getOrDefault(emptyList())
+            notifyEmailsHandled(threadEmailIds)
+        }
+    }
 
     suspend fun markThreadUnreadWithUndo(
         mailboxId: String,

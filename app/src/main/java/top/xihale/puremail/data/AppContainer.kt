@@ -132,6 +132,7 @@ class DefaultAppContainer(context: Context) : AppContainer {
             accountAvatarRepository = accountAvatarRepository,
             onSyncReconcileRequested = { reconcileBackgroundSync() },
             onBeforeUnlock = { systemProxyObserver.start() },
+            onEmailsHandled = { ids -> notificationHelper.cancelEmailNotifications(ids) },
         )
     }
 
