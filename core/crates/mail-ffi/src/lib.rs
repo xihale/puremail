@@ -427,6 +427,87 @@ pub struct ThreadPage {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
+pub struct BurstBundleConfig {
+    pub window_ms: f64,
+    pub min_threads: u32,
+    pub unbundled_bundle_ids: Vec<String>,
+    pub instant_stream_keys: Vec<String>,
+}
+
+impl From<BurstBundleConfig> for mail_model::BurstBundleConfig {
+    fn from(config: BurstBundleConfig) -> Self {
+        Self {
+            window_ms: config.window_ms as i64,
+            min_threads: config.min_threads,
+            unbundled_bundle_ids: config.unbundled_bundle_ids,
+            instant_stream_keys: config.instant_stream_keys,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Enum)]
+pub enum InboxListItem {
+    SingleThread {
+        thread: ThreadSummary,
+    },
+    BurstBundle {
+        bundle_id: String,
+        stream_key: String,
+        stream_label: String,
+        account_id: String,
+        mailbox_id: String,
+        window_start: f64,
+        window_end: f64,
+        unread_count: u32,
+        total_count: u32,
+        summary_rollup: String,
+        threads: Vec<ThreadSummary>,
+    },
+}
+
+impl From<mail_model::InboxListItem> for InboxListItem {
+    fn from(item: mail_model::InboxListItem) -> Self {
+        match item {
+            mail_model::InboxListItem::SingleThread { thread } => InboxListItem::SingleThread {
+                thread: thread.into(),
+            },
+            mail_model::InboxListItem::BurstBundle {
+                bundle_id,
+                stream_key,
+                stream_label,
+                account_id,
+                mailbox_id,
+                window_start,
+                window_end,
+                unread_count,
+                total_count,
+                summary_rollup,
+                threads,
+            } => InboxListItem::BurstBundle {
+                bundle_id,
+                stream_key,
+                stream_label,
+                account_id,
+                mailbox_id: mailbox_id.to_string(),
+                window_start: window_start as f64,
+                window_end: window_end as f64,
+                unread_count,
+                total_count,
+                summary_rollup,
+                threads: convert_all(threads),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct InboxListPage {
+    pub items: Vec<InboxListItem>,
+    pub next_cursor: Option<String>,
+    pub raw_thread_count: u32,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct Attachment {
     pub index: u32,
     pub filename: String,
@@ -1492,6 +1573,42 @@ impl MailCore {
             })
             .await?,
         ))
+    }
+
+    pub async fn list_inbox_items(
+        &self,
+        scope: ThreadScope,
+        filter: ThreadFilter,
+        category: Option<Category>,
+        cursor: Option<String>,
+        limit: u32,
+        config: BurstBundleConfig,
+    ) -> CoreResult<InboxListPage> {
+        let filter = mail_model::ThreadFilter::try_from(filter)?;
+        let scope = match scope {
+            ThreadScope::Unified => mail_model::ThreadScope::Unified,
+            ThreadScope::Mailbox { mailbox_id } => {
+                mail_model::ThreadScope::Mailbox(parse_id(&mailbox_id)?)
+            }
+        };
+        let config = mail_model::BurstBundleConfig::from(config);
+        let page = self
+            .blocking(move |engine| {
+                engine.list_inbox_items(
+                    scope,
+                    &filter,
+                    category.map(Into::into),
+                    cursor.as_deref(),
+                    limit,
+                    &config,
+                )
+            })
+            .await?;
+        Ok(InboxListPage {
+            items: convert_all(page.items),
+            next_cursor: page.next_cursor,
+            raw_thread_count: page.raw_thread_count,
+        })
     }
 
     pub async fn thread_emails(

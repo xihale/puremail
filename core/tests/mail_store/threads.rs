@@ -753,3 +753,316 @@ fn thread_attachment_previews_include_email_id_index_and_size() {
     assert_eq!(thread.attachments[1].filename, "notes.txt");
     assert_eq!(thread.attachments[1].size, 128);
 }
+
+fn automated_message(
+    uid: u32,
+    message_id: &str,
+    sender_name: &str,
+    sender_email: &str,
+    subject: &str,
+    received_at: i64,
+    list_id: Option<&str>,
+    seen: bool,
+) -> FetchedMessage {
+    FetchedMessage {
+        uid,
+        flags: Flags {
+            seen,
+            ..Flags::default()
+        },
+        internal_date: Some(received_at),
+        size: 100,
+        headers: ParsedHeaders {
+            message_id: Some(message_id.into()),
+            subject: Some(subject.into()),
+            from: vec![Address {
+                name: Some(sender_name.into()),
+                email: sender_email.into(),
+            }],
+            preview: Some(format!("Details for {subject}")),
+            signals: SendingSignals {
+                automated: true,
+                bulk: list_id.is_some(),
+                ..SendingSignals::default()
+            },
+            list_id: list_id.map(str::to_owned),
+            ..ParsedHeaders::default()
+        },
+    }
+}
+
+#[test]
+fn burst_of_seven_automated_threads_collapses_while_preserving_rfc_threads_and_bypass_rules() {
+    let (store, _directory, inbox, _) = setup();
+    let base_ts: i64 = 1_765_850_000_000;
+    let mut batch = Vec::new();
+    // 7 distinct automated RFC threads within 12 minutes
+    for i in 0..7u32 {
+        batch.push(automated_message(
+            10 + i,
+            &format!("ci-{i}@builds.example.org"),
+            "Build Pipeline",
+            "notifications@builds.example.org",
+            &format!("Release check #{i} passed"),
+            base_ts + (i as i64) * 2 * 60_000,
+            Some("Build Pipeline <builds.lists.example.org>"),
+            i == 0, // 1 read, 6 unread
+        ));
+    }
+    // 1 human Primary thread in the middle of the burst
+    batch.push(message(50, "human@example.com", &[], base_ts + 5 * 60_000, false));
+    // 1 OTP / verification code email from the same automated sender
+    batch.push(automated_message(
+        51,
+        "otp@builds.example.org",
+        "Build Pipeline",
+        "notifications@builds.example.org",
+        "Your verification code is 482910",
+        base_ts + 6 * 60_000,
+        Some("Build Pipeline <builds.lists.example.org>"),
+        false,
+    ));
+    // 1 starred thread from the same stream
+    let mut starred = automated_message(
+        52,
+        "starred@builds.example.org",
+        "Build Pipeline",
+        "notifications@builds.example.org",
+        "Release check starred",
+        base_ts + 7 * 60_000,
+        Some("Build Pipeline <builds.lists.example.org>"),
+        false,
+    );
+    starred.flags.flagged = true;
+    batch.push(starred);
+    // 1 user-replied thread from the same stream
+    let mut answered = automated_message(
+        53,
+        "answered@builds.example.org",
+        "Build Pipeline",
+        "notifications@builds.example.org",
+        "Release check answered",
+        base_ts + 8 * 60_000,
+        Some("Build Pipeline <builds.lists.example.org>"),
+        false,
+    );
+    answered.flags.answered = true;
+    batch.push(answered);
+
+    store.insert_messages("alice", inbox, &batch).unwrap();
+
+    // Underlying mailbox_thread rows remain strictly 1:1 with RFC thread_id (11 distinct threads)
+    let raw_page = store
+        .list_threads(ThreadScope::Unified, &ThreadFilter::default(), None, None, 50)
+        .unwrap();
+    assert_eq!(raw_page.threads.len(), 11);
+
+    // Virtual projection collapses the 7 eligible burst threads into 1 BurstBundle + 4 SingleThreads
+    let page = store
+        .list_inbox_items(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            50,
+            &BurstBundleConfig::default(),
+        )
+        .unwrap();
+    assert_eq!(page.raw_thread_count, 11);
+    assert_eq!(page.items.len(), 5);
+
+    let bundles: Vec<_> = page
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            InboxListItem::BurstBundle {
+                bundle_id,
+                stream_key,
+                stream_label,
+                unread_count,
+                total_count,
+                threads,
+                ..
+            } => Some((bundle_id, stream_key, stream_label, *unread_count, *total_count, threads.len())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(bundles.len(), 1);
+    let (bundle_id, stream_key, stream_label, unread_count, total_count, thread_len) = bundles[0];
+    assert_eq!(stream_key, "list:builds.lists.example.org");
+    assert_eq!(stream_label, "Builds");
+    assert_eq!(total_count, 7);
+    assert_eq!(thread_len, 7);
+    assert_eq!(unread_count, 6);
+
+    // Unbundling by bundle_id expands back to all 11 individual threads
+    let unbundled_page = store
+        .list_inbox_items(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            50,
+            &BurstBundleConfig {
+                unbundled_bundle_ids: vec![bundle_id.clone()],
+                ..BurstBundleConfig::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(unbundled_page.raw_thread_count, 11);
+    assert_eq!(unbundled_page.items.len(), 11);
+    assert!(
+        unbundled_page
+            .items
+            .iter()
+            .all(|item| matches!(item, InboxListItem::SingleThread { .. }))
+    );
+
+    // Setting stream cadence to Instant also bypasses bundling for that StreamKey
+    let instant_page = store
+        .list_inbox_items(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            50,
+            &BurstBundleConfig {
+                instant_stream_keys: vec![stream_key.clone()],
+                ..BurstBundleConfig::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(instant_page.items.len(), 11);
+}
+
+#[test]
+fn burst_bundles_enforce_cross_account_isolation_and_window_bounds() {
+    let (store, _directory, alice_inbox, _) = setup();
+    store
+        .insert_account(&test_support::account("bob"))
+        .unwrap();
+    store
+        .replace_mailboxes(
+            "bob",
+            &[RemoteMailbox {
+                remote_name: "INBOX".into(),
+                name: "INBOX".into(),
+                depth: 0,
+                role: Some(MailboxRole::Inbox),
+                selectable: true,
+            }],
+        )
+        .unwrap();
+    let bob_inbox = store
+        .mailbox_by_role("bob", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+
+    let base_ts: i64 = 1_765_860_000_000;
+    // 2 messages in alice's inbox + 2 messages in bob's inbox with identical List-Id -> must NOT merge across accounts
+    store
+        .insert_messages(
+            "alice",
+            alice_inbox,
+            &[
+                automated_message(1, "a1@x", "Alerts", "alerts@ops.example", "CPU spike 1", base_ts, Some("<alerts.ops.example>"), false),
+                automated_message(2, "a2@x", "Alerts", "alerts@ops.example", "CPU spike 2", base_ts + 60_000, Some("<alerts.ops.example>"), false),
+                // 3rd message for alice arrives 45 minutes later -> outside 15 min window
+                automated_message(3, "a3@x", "Alerts", "alerts@ops.example", "CPU spike 3", base_ts + 45 * 60_000, Some("<alerts.ops.example>"), false),
+            ],
+        )
+        .unwrap();
+    store
+        .insert_messages(
+            "bob",
+            bob_inbox,
+            &[
+                automated_message(1, "b1@x", "Alerts", "alerts@ops.example", "CPU spike 1", base_ts + 30_000, Some("<alerts.ops.example>"), false),
+                automated_message(2, "b2@x", "Alerts", "alerts@ops.example", "CPU spike 2", base_ts + 90_000, Some("<alerts.ops.example>"), false),
+            ],
+        )
+        .unwrap();
+
+    let page = store
+        .list_inbox_items(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            50,
+            &BurstBundleConfig {
+                window_ms: 15 * 60 * 1000,
+                min_threads: 3,
+                ..BurstBundleConfig::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(page.raw_thread_count, 5);
+    assert_eq!(page.items.len(), 5);
+    assert!(
+        page.items
+            .iter()
+            .all(|item| matches!(item, InboxListItem::SingleThread { .. }))
+    );
+}
+
+#[test]
+fn burst_bundles_bypass_calendar_and_reminded_threads() {
+    let (store, _directory, inbox, _) = setup();
+    let base_ts: i64 = 1_765_870_000_000;
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[
+                automated_message(1, "c1@x", "Ops", "notify@ops.example", "Job 1", base_ts, Some("<ops.example>"), false),
+                automated_message(2, "c2@x", "Ops", "notify@ops.example", "Job 2", base_ts + 60_000, Some("<ops.example>"), false),
+                automated_message(3, "c3@x", "Ops", "notify@ops.example", "Job 3", base_ts + 120_000, Some("<ops.example>"), false),
+                automated_message(4, "c4@x", "Ops", "notify@ops.example", "Job 4", base_ts + 180_000, Some("<ops.example>"), false),
+            ],
+        )
+        .unwrap();
+
+    let threads = store
+        .list_threads(ThreadScope::Mailbox(inbox), &ThreadFilter::default(), None, None, 10)
+        .unwrap()
+        .threads;
+    // Mark newest thread as having a calendar body, and second thread as reminded
+    store
+        .save_body(
+            threads[0].latest.id,
+            &RenderedBody {
+                html: None,
+                text: "Invite".into(),
+                bcc: Vec::new(),
+                has_remote_content: false,
+                attachments: Vec::new(),
+                unsubscribe: None,
+                calendar: Some("BEGIN:VCALENDAR\nEND:VCALENDAR".into()),
+            },
+        )
+        .unwrap();
+    store
+        .set_reminder(threads[1].latest.id, base_ts + 3_600_000)
+        .unwrap();
+
+    // Only 2 eligible threads remain (< min_threads = 3), so nothing collapses
+    let page = store
+        .list_inbox_items(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+            &BurstBundleConfig::default(),
+        )
+        .unwrap();
+    assert_eq!(page.raw_thread_count, 4);
+    assert_eq!(page.items.len(), 4);
+    assert!(
+        page.items
+            .iter()
+            .all(|item| matches!(item, InboxListItem::SingleThread { .. }))
+    );
+}

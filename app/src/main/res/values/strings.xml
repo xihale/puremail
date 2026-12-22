@@ -947,4 +947,31 @@
     <string name="settings_notifications_cadence_edit_title">Edit delivery cadence</string>
     <string name="settings_notifications_cadence_updated">Delivery cadence rule updated</string>
     <string name="settings_notifications_cadence_deleted">Rule reset to default</string>
+    <!-- Virtual burst bundles & Unified Digest Reader -->
+    <string name="burst_unread_count_pill">%1$d unread</string>
+    <string name="burst_total_count_pill">%1$d threads</string>
+    <string name="burst_summary_fallback">%1$d updates in this burst</string>
+    <string name="burst_row_cd">%1$s burst, %2$d threads, %3$d unread, %4$s</string>
+    <string name="burst_digest_subtitle_unread">%1$s · %2$d unread</string>
+    <string name="burst_digest_subtitle_all_read">%1$s · %2$d threads</string>
+    <string name="burst_cd_more_options">More bundle actions</string>
+    <string name="burst_action_mark_all_read">Mark all read</string>
+    <string name="burst_action_archive">Archive</string>
+    <string name="burst_action_archive_bundle">Archive bundle</string>
+    <string name="burst_action_unbundle">Unbundle</string>
+    <string name="burst_action_cadence">Cadence</string>
+    <string name="burst_action_delivery_cadence">Delivery cadence</string>
+    <string name="burst_digest_empty_title">All caught up</string>
+    <string name="burst_digest_empty_subtitle">There are no remaining messages in this burst.</string>
+    <string name="burst_cadence_updated">Delivery cadence updated</string>
+    <string name="burst_cadence_sheet_title">Delivery cadence</string>
+    <string name="burst_cadence_sheet_subtitle">Choose how %1$s updates appear in your inbox</string>
+    <string name="burst_cadence_instant_title">Instant</string>
+    <string name="burst_cadence_instant_subtitle">Show every message individually as soon as it arrives</string>
+    <string name="burst_cadence_coalesced_title">Burst-Coalesced</string>
+    <string name="burst_cadence_coalesced_subtitle">Group rapid bursts of 3 or more updates into one calm row</string>
+    <string name="burst_cadence_digest_title">Scheduled Digest</string>
+    <string name="burst_cadence_digest_subtitle">Collect updates into a periodic digest summary</string>
+    <string name="burst_cadence_silent_title">Silent in Inbox</string>
+    <string name="burst_cadence_silent_subtitle">Keep updates bundled quietly without notification alerts</string>
 </resources>

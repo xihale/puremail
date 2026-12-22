@@ -18,6 +18,8 @@ import uniffi.mail_ffi.Authentication as FfiAuthentication
 import uniffi.mail_ffi.BodyCacheStats as FfiBodyCacheStats
 import uniffi.mail_ffi.BurstStreamSummary as FfiBurstStreamSummary
 import uniffi.mail_ffi.BypassSignals as FfiBypassSignals
+
+import uniffi.mail_ffi.BurstBundleConfig as FfiBurstBundleConfig
 import uniffi.mail_ffi.Category as FfiCategory
 import uniffi.mail_ffi.CoreEvent as FfiCoreEvent
 import uniffi.mail_ffi.DeliveryMode as FfiDeliveryMode
@@ -25,6 +27,8 @@ import uniffi.mail_ffi.Destination as FfiDestination
 import uniffi.mail_ffi.DigestItem as FfiDigestItem
 import uniffi.mail_ffi.Draft as FfiDraft
 import uniffi.mail_ffi.EmailSummary as FfiEmailSummary
+import uniffi.mail_ffi.InboxListItem as FfiInboxListItem
+import uniffi.mail_ffi.InboxListPage as FfiInboxListPage
 import uniffi.mail_ffi.Keyword as FfiKeyword
 import uniffi.mail_ffi.Mailbox as FfiMailbox
 import uniffi.mail_ffi.MailboxRole as FfiMailboxRole
@@ -191,6 +195,23 @@ class NativeMailCoreGateway private constructor(
             windowMinutes = windowMinutes?.coerceAtLeast(0)?.toUInt(),
             minThreads = minThreads?.coerceAtLeast(0)?.toUInt(),
         ).map { it.toDomain() }
+
+    override suspend fun listInboxItems(
+        scope: ThreadScope,
+        filter: ThreadFilter,
+        category: Category?,
+        cursor: String?,
+        limit: Int,
+        config: BurstBundleConfig,
+    ): InboxListPage = withIo {
+        core.listInboxItems(
+            scope = scope.toFfi(),
+            filter = filter.toFfi(),
+            category = category?.toFfi(),
+            cursor = cursor,
+            limit = limit.toUInt(),
+            config = config.toFfi(),
+        ).toDomain()
     }
 
     override suspend fun threadEmails(
@@ -719,6 +740,38 @@ private fun FfiDigestItem.toDomain(): DigestItem = DigestItem(
 private fun FfiThreadPage.toDomain(): ThreadPage = ThreadPage(
     threads = threads.map { it.toDomain() },
     nextCursor = nextCursor,
+)
+
+private fun BurstBundleConfig.toFfi(): FfiBurstBundleConfig = FfiBurstBundleConfig(
+    windowMs = windowMs,
+    minThreads = minThreads.coerceAtLeast(2).toUInt(),
+    unbundledBundleIds = unbundledBundleIds,
+    instantStreamKeys = instantStreamKeys,
+)
+
+private fun FfiInboxListItem.toDomain(): InboxListItem = when (this) {
+    is FfiInboxListItem.SingleThread -> InboxListItem.SingleThread(
+        thread = thread.toDomain(),
+    )
+    is FfiInboxListItem.BurstBundle -> InboxListItem.BurstBundle(
+        bundleId = bundleId,
+        streamKey = streamKey,
+        streamLabel = streamLabel,
+        accountId = accountId,
+        mailboxId = mailboxId,
+        windowStart = windowStart,
+        windowEnd = windowEnd,
+        unreadCount = unreadCount.toInt(),
+        totalCount = totalCount.toInt(),
+        summaryRollup = summaryRollup,
+        threads = threads.map { it.toDomain() },
+    )
+}
+
+private fun FfiInboxListPage.toDomain(): InboxListPage = InboxListPage(
+    items = items.map { it.toDomain() },
+    nextCursor = nextCursor,
+    rawThreadCount = rawThreadCount.toInt(),
 )
 
 private fun FfiAttachment.toDomain(): Attachment = Attachment(

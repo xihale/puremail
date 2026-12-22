@@ -1114,6 +1114,248 @@ pub fn classify(sender: Option<&str>, subject: Option<&str>, signals: SendingSig
     }
 }
 
+/// Vendor-agnostic identity for an automated or mailing-list email stream.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct StreamIdentity {
+    pub key: String,
+    pub label: String,
+}
+
+/// Normalizes an RFC 2919 `List-Id` or `Mailing-List` header value into a stable key and readable label.
+fn parse_list_header(raw: &str) -> Option<StreamIdentity> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (display_part, id_part) = if let Some(start) = trimmed.find('<') {
+        let rest = &trimmed[start + 1..];
+        let end = rest.find('>').unwrap_or(rest.len());
+        let before = trimmed[..start].trim().trim_matches('"').trim();
+        (before, rest[..end].trim())
+    } else {
+        ("", trimmed)
+    };
+    let normalized_id: String = id_part
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect();
+    let cleaned_id = normalized_id
+        .trim_start_matches("list:")
+        .trim_matches(|c: char| c == '<' || c == '>' || c == ';')
+        .to_owned();
+    if cleaned_id.is_empty() {
+        return None;
+    }
+    let label = if !display_part.is_empty() {
+        display_part.to_owned()
+    } else {
+        // Turn "builds.lists.example.org" or "alerts@lists.example.org" into a calm label
+        let head = cleaned_id
+            .split(['@', '.'])
+            .find(|segment| !segment.is_empty() && *segment != "lists" && *segment != "mail")
+            .unwrap_or(&cleaned_id);
+        humanize_token(head)
+    };
+    Some(StreamIdentity {
+        key: format!("list:{cleaned_id}"),
+        label,
+    })
+}
+
+fn humanize_token(token: &str) -> String {
+    let words: Vec<String> = token
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect();
+    if words.is_empty() {
+        token.to_owned()
+    } else {
+        words.join(" ")
+    }
+}
+
+/// Extracts an optional generic subject prefix stem such as `[ci]` or `Pipeline:` while ignoring reply/forward prefixes.
+fn generic_subject_prefix_stem(subject: Option<&str>) -> Option<String> {
+    let raw = subject?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let folded = fold(raw);
+    if quotes_content(&folded) {
+        return None;
+    }
+    if let Some(rest) = raw.strip_prefix('[')
+        && let Some((inside, _)) = rest.split_once(']')
+    {
+        let stem = inside.trim();
+        if !stem.is_empty() && stem.len() <= 32 && !stem.chars().all(|c| c.is_ascii_digit()) {
+            let normalized: String = fold(stem)
+                .chars()
+                .map(|c| if c.is_alphanumeric() { c } else { '-' })
+                .collect();
+            let normalized = normalized.trim_matches('-').to_owned();
+            if normalized.len() >= 2 {
+                return Some(normalized);
+            }
+        }
+    }
+    if let Some((prefix, _)) = raw.split_once(':') {
+        let trimmed_prefix = prefix.trim();
+        let word_count = trimmed_prefix.split_whitespace().count();
+        if (1..=3).contains(&word_count)
+            && trimmed_prefix.len() <= 24
+            && !trimmed_prefix.chars().any(|c| c.is_ascii_digit())
+        {
+            let normalized: String = fold(trimmed_prefix)
+                .chars()
+                .map(|c| if c.is_alphanumeric() { c } else { '-' })
+                .collect();
+            let normalized = normalized.trim_matches('-').to_owned();
+            if normalized.len() >= 3 {
+                return Some(normalized);
+            }
+        }
+    }
+    None
+}
+
+/// Derives a vendor-agnostic `StreamIdentity` using standard mail signals in priority order:
+/// 1. RFC `List-Id` or `Mailing-List` header
+/// 2. Normalized sender address or domain combined with `SendingSignals` (`bulk`, `automated`,
+///    `marketing`, `one_click`) or generic automated local-part/subdomain tokens
+///    (`NO_REPLY`, `PROGRAM_SENDERS`, `SENDING_SUBDOMAINS`, `TRANSACTION_SENDERS`, `MARKETING_SENDERS`),
+///    optionally refined by a generic subject prefix stem.
+///
+/// Zero vendor names or domain allowlists are used.
+pub fn derive_stream_identity(
+    list_id: Option<&str>,
+    sender_email: Option<&str>,
+    sender_name: Option<&str>,
+    subject: Option<&str>,
+    signals: SendingSignals,
+) -> Option<StreamIdentity> {
+    // Priority 1: RFC List-Id / Mailing-List header
+    if let Some(header) = list_id
+        && let Some(identity) = parse_list_header(header)
+    {
+        return Some(identity);
+    }
+
+    // Priority 2: Normalized sender address/domain + SendingSignals / generic program sender signals
+    let raw_sender = sender_email?.trim();
+    if raw_sender.is_empty() {
+        return None;
+    }
+    let normalized_sender = fold(raw_sender);
+    let (local_part, domain) = normalized_sender.rsplit_once('@')?;
+    let domain = domain.trim();
+    if domain.is_empty() {
+        return None;
+    }
+    let local_words = words(local_part);
+    let joined_local = local_words.concat();
+    let domain_labels: Vec<&str> = domain.split('.').collect();
+    let subdomain_words: Vec<&str> = domain_labels[..domain_labels.len().saturating_sub(2)]
+        .iter()
+        .flat_map(|label| words(label))
+        .collect();
+    let named = |names: &[&str]| local_words.iter().any(|word| names.contains(word));
+    let labelled = |names: &[&str]| subdomain_words.iter().any(|word| names.contains(word));
+
+    let has_automated_signal = signals.bulk
+        || signals.automated
+        || signals.marketing
+        || signals.one_click
+        || NO_REPLY.iter().any(|name| joined_local.contains(name))
+        || named(PROGRAM_SENDERS)
+        || named(TRANSACTION_SENDERS)
+        || named(MARKETING_SENDERS)
+        || labelled(SENDING_SUBDOMAINS)
+        || labelled(PROGRAM_SENDERS);
+
+    if !has_automated_signal {
+        return None;
+    }
+
+    // Strip ephemeral plus-addressing tags (e.g. notifications+12345@domain -> notifications@domain)
+    let canonical_local = local_part
+        .split_once('+')
+        .map_or(local_part, |(base, _)| base);
+    let base_key = if canonical_local.is_empty() {
+        domain.to_owned()
+    } else {
+        format!("{canonical_local}@{domain}")
+    };
+
+    // Priority 3: Optional generic subject prefix stem
+    let stem = generic_subject_prefix_stem(subject);
+    let key = match &stem {
+        Some(prefix) => format!("stream:{base_key}:{prefix}"),
+        None => format!("stream:{base_key}"),
+    };
+
+    let clean_sender_name = sender_name
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && !name.contains('@'));
+    let label = match (clean_sender_name, &stem) {
+        (Some(name), Some(prefix)) => {
+            let folded_name = fold(name);
+            if folded_name.contains(prefix) {
+                name.to_owned()
+            } else {
+                format!("{name} · {}", humanize_token(prefix))
+            }
+        }
+        (Some(name), None) => name.to_owned(),
+        (None, Some(prefix)) => humanize_token(prefix),
+        (None, None) => {
+            let root_label = if domain_labels.len() >= 2 {
+                domain_labels[domain_labels.len() - 2]
+            } else {
+                domain
+            };
+            humanize_token(root_label)
+        }
+    };
+
+    Some(StreamIdentity { key, label })
+}
+
+/// Returns true if the subject or preview indicates a time-sensitive security alert,
+/// verification code, or OTP that must never be collapsed into a burst bundle.
+pub fn is_burst_bypass_subject_or_preview(subject: Option<&str>, preview: Option<&str>) -> bool {
+    let check_text = |raw: &str| -> bool {
+        let folded = fold(raw);
+        let tokens = words(&folded);
+        if mentions(&tokens, OTP_AND_VERIFICATION)
+            || mentions(&tokens, SECURITY_ALERTS)
+            || mentions_a_code(&folded, &tokens)
+        {
+            return true;
+        }
+        false
+    };
+    if let Some(subj) = subject
+        && check_text(subj)
+    {
+        return true;
+    }
+    if let Some(prev) = preview
+        && check_text(prev)
+    {
+        return true;
+    }
+    false
+}
+
 #[cfg(test)]
 #[path = "../../../tests/mail_model/category.rs"]
 mod tests;

@@ -778,6 +778,19 @@ impl Engine {
             .list_active_bursts(account_id, mailbox_id, window_minutes, min_threads, None)
     }
 
+    pub fn list_inbox_items(
+        &self,
+        scope: ThreadScope,
+        filter: &ThreadFilter,
+        category: Option<Category>,
+        cursor: Option<&str>,
+        limit: u32,
+        config: &mail_model::BurstBundleConfig,
+    ) -> Result<mail_model::InboxListPage> {
+        self.store
+            .list_inbox_items(scope, filter, category, cursor, limit, config)
+    }
+
     pub fn set_sender_category(&self, sender: &str, category: Category) -> Result<()> {
         let mailbox_ids = self.store.set_sender_category(sender, category)?;
         self.events.mailboxes_changed(mailbox_ids);

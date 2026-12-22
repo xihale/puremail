@@ -54,6 +54,14 @@ enum class BodyPrefetchPolicy {
 }
 
 @Serializable
+enum class StreamDeliveryCadence {
+    INSTANT,
+    BURST_COALESCED,
+    SCHEDULED_DIGEST,
+    SILENT_IN_INBOX,
+}
+
+@Serializable
 data class AccountIdentity(
     val id: String,
     val name: String,
@@ -146,6 +154,9 @@ data class UserSettings(
     val bodyCacheLimitMb: Int = 250,
     val bodyCacheRetentionDays: Int = 90,
     val bodyPrefetchPolicy: BodyPrefetchPolicy = BodyPrefetchPolicy.WIFI_ONLY,
+    // Virtual Burst Bundles & Per-Stream Delivery Cadence
+    val unbundledBundleIds: Set<String> = emptySet(),
+    val streamCadences: Map<String, StreamDeliveryCadence> = emptyMap(),
 ) {
     fun toPushRelayConfig(): PushRelayConfig = PushRelayConfig(
         enabled = pushRelayEnabled,
@@ -261,6 +272,15 @@ interface SettingsRepository {
 
     suspend fun setSwipeLeft(action: SwipeAction) = update { it.copy(swipeLeft = action) }
     suspend fun setSwipeRight(action: SwipeAction) = update { it.copy(swipeRight = action) }
+
+    // Virtual Burst Bundles & Per-Stream Delivery Cadence
+    suspend fun unbundleBurst(bundleId: String) = update { current ->
+        current.copy(unbundledBundleIds = current.unbundledBundleIds + bundleId)
+    }
+
+    suspend fun setStreamCadence(streamKey: String, cadence: StreamDeliveryCadence) = update { current ->
+        current.copy(streamCadences = current.streamCadences + (streamKey to cadence))
+    }
 
     // Security & Privacy
     suspend fun setAppLockEnabled(enabled: Boolean) = update { it.copy(appLockEnabled = enabled) }
