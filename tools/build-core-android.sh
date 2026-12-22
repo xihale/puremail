@@ -75,6 +75,7 @@ tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
 
 ndk_clang="$ndk_bin/aarch64-linux-android26-clang"
+ndk_clangxx="$ndk_bin/aarch64-linux-android26-clang++"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$ndk_clang"
 if [[ -z ${CC_aarch64_linux_android:-} ]] && command -v ccache >/dev/null 2>&1; then
   # Use a stable wrapper path so cc-rs/cargo does not invalidate build scripts on every run.
@@ -91,8 +92,16 @@ if [[ -z ${CC_aarch64_linux_android:-} ]] && command -v ccache >/dev/null 2>&1; 
 else
   export CC_aarch64_linux_android="${CC_aarch64_linux_android:-$ndk_clang}"
 fi
+export CXX_aarch64_linux_android="${CXX_aarch64_linux_android:-$ndk_clangxx}"
 export AR_aarch64_linux_android="$ndk_bin/llvm-ar"
 export RANLIB_aarch64_linux_android="$ndk_bin/llvm-ranlib"
+export ANDROID_NDK_ROOT="${ANDROID_NDK_ROOT:-$ANDROID_NDK_HOME}"
+export ANDROID_NDK="${ANDROID_NDK:-$ANDROID_NDK_HOME}"
+export CMAKE_C_COMPILER_aarch64_linux_android="${CMAKE_C_COMPILER_aarch64_linux_android:-$ndk_clang}"
+export CMAKE_CXX_COMPILER_aarch64_linux_android="${CMAKE_CXX_COMPILER_aarch64_linux_android:-$ndk_clangxx}"
+export CMAKE_ASM_COMPILER_aarch64_linux_android="${CMAKE_ASM_COMPILER_aarch64_linux_android:-$ndk_clang}"
+export CMAKE_AR_aarch64_linux_android="${CMAKE_AR_aarch64_linux_android:-$ndk_bin/llvm-ar}"
+export CMAKE_RANLIB_aarch64_linux_android="${CMAKE_RANLIB_aarch64_linux_android:-$ndk_bin/llvm-ranlib}"
 
 if [[ "$profile" == "release" ]]; then
   # Setting CARGO_TARGET_<triple>_RUSTFLAGS replaces .cargo/config.toml rustflags,

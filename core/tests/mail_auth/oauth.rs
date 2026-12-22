@@ -30,7 +30,7 @@ fn microsoft_request_uses_pkce_and_hint() {
     assert_eq!(request.redirect_uri, "puremail://oauth");
     assert_eq!(query["response_type"], "code");
     assert_eq!(query["code_challenge_method"], "S256");
-    let digest = ring::digest::digest(&ring::digest::SHA256, pending.verifier.as_bytes());
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, pending.verifier.as_bytes());
     assert_eq!(query["code_challenge"], URL_SAFE_NO_PAD.encode(digest));
     assert_eq!(query["prompt"], "select_account");
     assert_eq!(query["login_hint"], "alice@outlook.com");
