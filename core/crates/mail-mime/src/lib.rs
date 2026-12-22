@@ -8,7 +8,7 @@ use lettre::message::{
 };
 use mail_model::{
     Address, Attachment, Error, ParsedHeaders, RenderedBody, Result, SavedMessage, SendingSignals,
-    Unsubscribe,
+    Unsubscribe, normalize_list_id, normalize_mailing_list,
 };
 use mail_parser::{AddressList, HeaderForm, Message, MessagePart};
 
@@ -38,6 +38,19 @@ pub fn parse_summary(header: &[u8], partial_text: &[u8]) -> ParsedHeaders {
         && message
             .attachments()
             .any(|part| is_user_attachment(&part, &empty_cids));
+    let has_calendar = message
+        .parts()
+        .any(|part| part.is_content_type("text", "calendar"))
+        || message
+            .headers()
+            .value("Content-Type")
+            .and_then(|value| value.as_content_type())
+            .is_some_and(|ct| {
+                ct.ctype().eq_ignore_ascii_case("text")
+                    && ct
+                        .subtype()
+                        .is_some_and(|sub| sub.eq_ignore_ascii_case("calendar"))
+            });
     ParsedHeaders {
         message_id: message.message_id().map(str::to_owned),
         in_reply_to: message
@@ -59,7 +72,20 @@ pub fn parse_summary(header: &[u8], partial_text: &[u8]) -> ParsedHeaders {
         }),
         signals: sending_signals(&message),
         original_sender: original_sender(&message),
+        list_id: header_text(&message, "List-Id").and_then(|value| normalize_list_id(&value)),
+        mailing_list: header_text(&message, "Mailing-List")
+            .and_then(|value| normalize_mailing_list(&value)),
+        has_calendar,
     }
+}
+
+fn header_text(message: &Message, name: &str) -> Option<String> {
+    let header = message.headers().get(name)?;
+    if let Some(text) = header.value().as_text() {
+        return Some(text.to_owned());
+    }
+    let parsed = header.parse_as(HeaderForm::Text);
+    parsed.value().as_text().map(str::to_owned)
 }
 
 const ORIGINAL_SENDER_HEADERS: &[&str] =
@@ -117,6 +143,7 @@ fn sending_signals(message: &Message) -> SendingSignals {
     SendingSignals {
         bulk: message.list_unsubscribe().is_some()
             || headers.contains("List-Id")
+            || headers.contains("Mailing-List")
             || ["bulk", "list", "junk"].contains(&precedence.trim()),
         automated: (!auto_submitted.is_empty() && auto_submitted.trim() != "no")
             || precedence.trim() == "auto_reply"
@@ -793,5 +820,40 @@ mod regression_tests {
         assert!(html.contains("data:image/png;base64,BBBB"));
         assert!(!html.contains("cid:"));
         assert!(body.attachments.is_empty());
+    }
+
+    #[test]
+    fn parse_summary_extracts_list_id_mailing_list_bulk_signal_and_calendar() {
+        let with_list_id = concat!(
+            "From: bot@example.org\r\n",
+            "Subject: Build #1\r\n",
+            "List-Id: \"CI Feed\" <CI-Feed.Example.ORG>\r\n",
+            "\r\n"
+        );
+        let parsed = parse_summary(with_list_id.as_bytes(), b"");
+        assert_eq!(parsed.list_id.as_deref(), Some("ci-feed.example.org"));
+        assert_eq!(parsed.mailing_list, None);
+        assert!(parsed.signals.bulk);
+        assert!(!parsed.has_calendar);
+
+        let with_mailing_list = concat!(
+            "From: list@example.org\r\n",
+            "Subject: Digest\r\n",
+            "Mailing-List: list dev@example.org; contact dev+owners@example.org\r\n",
+            "\r\n"
+        );
+        let parsed = parse_summary(with_mailing_list.as_bytes(), b"");
+        assert_eq!(parsed.list_id, None);
+        assert_eq!(parsed.mailing_list.as_deref(), Some("dev@example.org"));
+        assert!(parsed.signals.bulk);
+
+        let with_calendar = concat!(
+            "From: calendar@example.org\r\n",
+            "Subject: Sync\r\n",
+            "Content-Type: text/calendar; method=REQUEST; charset=utf-8\r\n",
+            "\r\n"
+        );
+        let parsed = parse_summary(with_calendar.as_bytes(), b"BEGIN:VCALENDAR\r\nEND:VCALENDAR");
+        assert!(parsed.has_calendar);
     }
 }

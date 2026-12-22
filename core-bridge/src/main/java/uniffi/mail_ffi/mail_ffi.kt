@@ -699,6 +699,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_list_accounts(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_list_active_bursts(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_list_mailboxes(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_list_threads(
@@ -841,6 +843,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_discover(`ptr`: Long,`email`: Ru
 external fun uniffi_mail_ffi_fn_method_mailcore_evict_bodies(`ptr`: Long,`maxBytes`: RustBuffer.ByValue,`maxAgeDays`: RustBuffer.ByValue,`preserveFlaggedAndUnread`: Byte,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_list_accounts(`ptr`: Long,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_list_active_bursts(`ptr`: Long,`accountId`: RustBuffer.ByValue,`mailboxId`: RustBuffer.ByValue,`windowMinutes`: RustBuffer.ByValue,`minThreads`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_list_mailboxes(`ptr`: Long,`accountId`: RustBuffer.ByValue,
 ): Long
@@ -1090,6 +1094,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_accounts() != 53732) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_active_bursts() != 50226) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_mailboxes() != 29520) {
@@ -2072,6 +2079,8 @@ public interface MailCoreInterface {
     
     suspend fun `listAccounts`(): List<Account>
     
+    suspend fun `listActiveBursts`(`accountId`: kotlin.String, `mailboxId`: kotlin.String, `windowMinutes`: kotlin.UInt?, `minThreads`: kotlin.UInt?): List<BurstStreamSummary>
+    
     suspend fun `listMailboxes`(`accountId`: kotlin.String?): List<Mailbox>
     
     suspend fun `listThreads`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `cursor`: kotlin.String?, `limit`: kotlin.UInt): ThreadPage
@@ -2545,6 +2554,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
         { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterSequenceTypeAccount.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `listActiveBursts`(`accountId`: kotlin.String, `mailboxId`: kotlin.String, `windowMinutes`: kotlin.UInt?, `minThreads`: kotlin.UInt?) : List<BurstStreamSummary> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_list_active_bursts(
+                uniffiHandle,
+                FfiConverterString.lower(`accountId`),FfiConverterString.lower(`mailboxId`),FfiConverterOptionalUInt.lower(`windowMinutes`),FfiConverterOptionalUInt.lower(`minThreads`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeBurstStreamSummary.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
     )
@@ -3634,6 +3664,79 @@ public object FfiConverterTypeBodyCacheStats: FfiConverterRustBuffer<BodyCacheSt
 
 
 
+data class BurstStreamSummary (
+    var `accountId`: kotlin.String
+    , 
+    var `mailboxId`: kotlin.String
+    , 
+    var `streamKey`: kotlin.String
+    , 
+    var `listId`: kotlin.String?
+    , 
+    var `threadIds`: List<kotlin.String>
+    , 
+    var `threadCount`: kotlin.UInt
+    , 
+    var `messageCount`: kotlin.UInt
+    , 
+    var `latestReceivedAt`: kotlin.Double
+    , 
+    var `windowStartAt`: kotlin.Double
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeBurstStreamSummary: FfiConverterRustBuffer<BurstStreamSummary> {
+    override fun read(buf: ByteBuffer): BurstStreamSummary {
+        return BurstStreamSummary(
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterUInt.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterDouble.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: BurstStreamSummary) = (
+            FfiConverterString.allocationSize(value.`accountId`) +
+            FfiConverterString.allocationSize(value.`mailboxId`) +
+            FfiConverterString.allocationSize(value.`streamKey`) +
+            FfiConverterOptionalString.allocationSize(value.`listId`) +
+            FfiConverterSequenceString.allocationSize(value.`threadIds`) +
+            FfiConverterUInt.allocationSize(value.`threadCount`) +
+            FfiConverterUInt.allocationSize(value.`messageCount`) +
+            FfiConverterDouble.allocationSize(value.`latestReceivedAt`) +
+            FfiConverterDouble.allocationSize(value.`windowStartAt`)
+    )
+
+    override fun write(value: BurstStreamSummary, buf: ByteBuffer) {
+            FfiConverterString.write(value.`accountId`, buf)
+            FfiConverterString.write(value.`mailboxId`, buf)
+            FfiConverterString.write(value.`streamKey`, buf)
+            FfiConverterOptionalString.write(value.`listId`, buf)
+            FfiConverterSequenceString.write(value.`threadIds`, buf)
+            FfiConverterUInt.write(value.`threadCount`, buf)
+            FfiConverterUInt.write(value.`messageCount`, buf)
+            FfiConverterDouble.write(value.`latestReceivedAt`, buf)
+            FfiConverterDouble.write(value.`windowStartAt`, buf)
+    }
+}
+
+
+
 data class Draft (
     var `accountId`: kotlin.String
     , 
@@ -3752,6 +3855,10 @@ data class EmailSummary (
     var `hasAttachment`: kotlin.Boolean
     , 
     var `originalSender`: kotlin.String?
+    , 
+    var `listId`: kotlin.String?
+    , 
+    var `streamKey`: kotlin.String?
     
 ){
     
@@ -3783,6 +3890,8 @@ public object FfiConverterTypeEmailSummary: FfiConverterRustBuffer<EmailSummary>
             FfiConverterBoolean.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -3801,7 +3910,9 @@ public object FfiConverterTypeEmailSummary: FfiConverterRustBuffer<EmailSummary>
             FfiConverterBoolean.allocationSize(value.`isFlagged`) +
             FfiConverterBoolean.allocationSize(value.`isAnswered`) +
             FfiConverterBoolean.allocationSize(value.`hasAttachment`) +
-            FfiConverterOptionalString.allocationSize(value.`originalSender`)
+            FfiConverterOptionalString.allocationSize(value.`originalSender`) +
+            FfiConverterOptionalString.allocationSize(value.`listId`) +
+            FfiConverterOptionalString.allocationSize(value.`streamKey`)
     )
 
     override fun write(value: EmailSummary, buf: ByteBuffer) {
@@ -3820,6 +3931,8 @@ public object FfiConverterTypeEmailSummary: FfiConverterRustBuffer<EmailSummary>
             FfiConverterBoolean.write(value.`isAnswered`, buf)
             FfiConverterBoolean.write(value.`hasAttachment`, buf)
             FfiConverterOptionalString.write(value.`originalSender`, buf)
+            FfiConverterOptionalString.write(value.`listId`, buf)
+            FfiConverterOptionalString.write(value.`streamKey`, buf)
     }
 }
 
@@ -3909,6 +4022,10 @@ data class NewMessage (
     var `email`: EmailSummary
     , 
     var `category`: Category
+    , 
+    var `listId`: kotlin.String?
+    , 
+    var `streamKey`: kotlin.String?
     
 ){
     
@@ -3928,19 +4045,25 @@ public object FfiConverterTypeNewMessage: FfiConverterRustBuffer<NewMessage> {
             FfiConverterString.read(buf),
             FfiConverterTypeEmailSummary.read(buf),
             FfiConverterTypeCategory.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
     override fun allocationSize(value: NewMessage) = (
             FfiConverterString.allocationSize(value.`mailboxId`) +
             FfiConverterTypeEmailSummary.allocationSize(value.`email`) +
-            FfiConverterTypeCategory.allocationSize(value.`category`)
+            FfiConverterTypeCategory.allocationSize(value.`category`) +
+            FfiConverterOptionalString.allocationSize(value.`listId`) +
+            FfiConverterOptionalString.allocationSize(value.`streamKey`)
     )
 
     override fun write(value: NewMessage, buf: ByteBuffer) {
             FfiConverterString.write(value.`mailboxId`, buf)
             FfiConverterTypeEmailSummary.write(value.`email`, buf)
             FfiConverterTypeCategory.write(value.`category`, buf)
+            FfiConverterOptionalString.write(value.`listId`, buf)
+            FfiConverterOptionalString.write(value.`streamKey`, buf)
     }
 }
 
@@ -6029,6 +6152,34 @@ public object FfiConverterSequenceTypeAttachment: FfiConverterRustBuffer<List<At
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeAttachment.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeBurstStreamSummary: FfiConverterRustBuffer<List<BurstStreamSummary>> {
+    override fun read(buf: ByteBuffer): List<BurstStreamSummary> {
+        val len = buf.getInt()
+        return List<BurstStreamSummary>(len) {
+            FfiConverterTypeBurstStreamSummary.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<BurstStreamSummary>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeBurstStreamSummary.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<BurstStreamSummary>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeBurstStreamSummary.write(it, buf)
         }
     }
 }

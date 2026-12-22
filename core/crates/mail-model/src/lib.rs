@@ -1,8 +1,16 @@
 mod category;
 mod proxy;
+mod stream;
 
-pub use category::{CLASSIFIER_VERSION, Category, SendingSignals, classify};
+pub use category::{
+    CLASSIFIER_VERSION, Category, SendingSignals, classify, is_burst_bypass_subject,
+};
 pub use proxy::{HttpProxy, http_proxy_for, http_proxy_url_for, set_http_proxy};
+pub use stream::{
+    DEFAULT_BURST_THRESHOLD, DEFAULT_BURST_WINDOW_MINUTES, MAX_BURST_WINDOW_MINUTES,
+    MIN_BURST_WINDOW_MINUTES, StreamKey, extract_structural_subject_token, normalize_list_id,
+    normalize_mailing_list,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -276,6 +284,8 @@ pub struct EmailSummary {
     pub is_answered: bool,
     pub has_attachment: bool,
     pub original_sender: Option<String>,
+    pub list_id: Option<String>,
+    pub stream_key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -327,6 +337,21 @@ pub struct NewMessage {
     pub mailbox_id: i64,
     pub email: EmailSummary,
     pub category: Category,
+    pub list_id: Option<String>,
+    pub stream_key: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BurstStreamSummary {
+    pub account_id: String,
+    pub mailbox_id: i64,
+    pub stream_key: String,
+    pub list_id: Option<String>,
+    pub thread_ids: Vec<i64>,
+    pub thread_count: u32,
+    pub message_count: u32,
+    pub latest_received_at: i64,
+    pub window_start_at: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -426,6 +451,9 @@ pub struct ParsedHeaders {
     pub preview: Option<String>,
     pub signals: SendingSignals,
     pub original_sender: Option<String>,
+    pub list_id: Option<String>,
+    pub mailing_list: Option<String>,
+    pub has_calendar: bool,
 }
 
 impl ParsedHeaders {
@@ -435,6 +463,30 @@ impl ParsedHeaders {
             .map(String::as_str)
             .or(self.in_reply_to.as_deref())
             .or(self.message_id.as_deref())
+    }
+
+    pub fn effective_sender(&self) -> Option<&str> {
+        self.original_sender
+            .as_deref()
+            .map(str::trim)
+            .filter(|sender| !sender.is_empty())
+            .or_else(|| {
+                self.from
+                    .first()
+                    .map(|address| address.email.trim())
+                    .filter(|sender| !sender.is_empty())
+            })
+    }
+
+    pub fn normalized_list_id(&self) -> Option<String> {
+        self.list_id
+            .as_deref()
+            .and_then(normalize_list_id)
+            .or_else(|| {
+                self.mailing_list
+                    .as_deref()
+                    .and_then(normalize_mailing_list)
+            })
     }
 }
 

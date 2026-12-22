@@ -7,6 +7,7 @@ import top.xihale.puremail.core.AccountConfig
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.core.BodyCacheStats
+import top.xihale.puremail.core.BurstStreamSummary
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.data.cache.CacheManager
 import top.xihale.puremail.core.CoreEvent
@@ -291,6 +292,18 @@ internal class LazyMailCoreGateway(
         cursor: String?,
         limit: Int,
     ): ThreadPage = awaitGateway().listThreads(scope, filter, category, cursor, limit)
+
+    override suspend fun listActiveBursts(
+        accountId: String,
+        mailboxId: String,
+        windowMinutes: Int?,
+        minThreads: Int?,
+    ): List<BurstStreamSummary> = awaitGateway().listActiveBursts(
+        accountId = accountId,
+        mailboxId = mailboxId,
+        windowMinutes = windowMinutes,
+        minThreads = minThreads,
+    )
 
     override suspend fun threadEmails(
         threadId: String,
