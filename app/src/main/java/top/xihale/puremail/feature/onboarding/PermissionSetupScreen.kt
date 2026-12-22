@@ -26,7 +26,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -71,6 +70,8 @@ import top.xihale.puremail.push.isNotificationPermissionGranted
 import top.xihale.puremail.push.openAppNotificationSettings
 import top.xihale.puremail.push.requestIgnoreBatteryOptimizations
 import top.xihale.puremail.theme.OpenMailboxSpacing
+import top.xihale.puremail.ui.components.StationeryIconBadgeShape
+import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.SyncIntervalSlider
 import top.xihale.puremail.ui.components.editorialLargeTitleStyle
 import top.xihale.puremail.ui.components.editorialMicroLabelStyle
@@ -601,7 +602,7 @@ private fun SetupPaperCard(
         thingsPaperBorder()
     }
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = StationeryTileShape,
         color = scheme.surfaceContainerLow,
         border = border,
         shadowElevation = thingsPaperShadowElevation(),
@@ -619,7 +620,7 @@ private fun SetupIconWell(
     Box(
         modifier = Modifier
             .size(40.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(StationeryIconBadgeShape)
             .background(if (highlighted) scheme.primaryContainer else scheme.surfaceContainer),
         contentAlignment = Alignment.Center,
     ) {

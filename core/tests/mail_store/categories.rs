@@ -504,3 +504,318 @@ fn mail_stored_before_categories_is_classified_from_its_sender() {
     assert_eq!(subjects(&store, Some(Category::Updates)), ["Weekly digest"]);
     assert!(subjects(&store, Some(Category::Primary)).is_empty());
 }
+
+#[test]
+fn relayed_alias_resolves_original_sender_for_category_rules_and_stream_key() {
+    let (store, _directory, inbox) = setup();
+    let mut relayed = message(
+        1,
+        "reply+alias123@simplelogin.co",
+        "[alerts] Build #99 failed",
+        SendingSignals {
+            automated: true,
+            ..SendingSignals::default()
+        },
+        &[],
+    );
+    relayed.headers.original_sender = Some("NoReply@CI.Example".into());
+
+    store.insert_messages("alice", inbox, &[relayed]).unwrap();
+
+    // Classified via original_sender (Updates) and stream_key derived from original_sender.
+    let threads = store
+        .list_threads(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            Some(Category::Updates),
+            None,
+            50,
+        )
+        .unwrap()
+        .threads;
+    assert_eq!(threads.len(), 1);
+    assert_eq!(
+        threads[0].latest.stream_key.as_deref(),
+        Some("sender:noreply@ci.example#alerts")
+    );
+
+    // set_sender_category keyed on original_sender moves both existing and future relayed mail.
+    let changed = store
+        .set_sender_category("noreply@ci.example", Category::Primary)
+        .unwrap();
+    assert_eq!(changed, [inbox]);
+    assert_eq!(
+        subjects(&store, Some(Category::Primary)),
+        ["[alerts] Build #99 failed"]
+    );
+
+    let mut second = message(
+        2,
+        "reply+other456@simplelogin.co",
+        "[alerts] Build #100 failed",
+        SendingSignals {
+            automated: true,
+            ..SendingSignals::default()
+        },
+        &[],
+    );
+    second.headers.original_sender = Some("noreply@ci.example".into());
+    store.insert_messages("alice", inbox, &[second]).unwrap();
+    assert_eq!(
+        subjects(&store, Some(Category::Primary)),
+        ["[alerts] Build #100 failed", "[alerts] Build #99 failed"]
+    );
+}
+
+#[test]
+fn sender_category_overrides_preserve_bypass_signals_on_existing_and_new_messages() {
+    let (store, _directory, inbox) = setup();
+    store
+        .record_sent(
+            &[Address {
+                name: Some("Sam".into()),
+                email: "sam@partner.example".into(),
+            }],
+            500,
+        )
+        .unwrap();
+
+    let mut calendar_msg = message(
+        3,
+        "events@service.example",
+        "Quarterly roadmap review",
+        LIST,
+        &[],
+    );
+    calendar_msg.headers.has_calendar = true;
+
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[
+                message(
+                    1,
+                    "no-reply@service.example",
+                    "482910 is your verification code",
+                    LIST,
+                    &[],
+                ),
+                message(
+                    2,
+                    "no-reply@service.example",
+                    "Security alert: new login detected",
+                    LIST,
+                    &[],
+                ),
+                calendar_msg,
+                message(4, "sam@partner.example", "Following up", LIST, &[]),
+                message(
+                    5,
+                    "colleague@example.com",
+                    "Quick question",
+                    SendingSignals::default(),
+                    &[],
+                ),
+            ],
+        )
+        .unwrap();
+
+    // Override all senders to Updates or Promotions.
+    store
+        .set_sender_category("no-reply@service.example", Category::Updates)
+        .unwrap();
+    store
+        .set_sender_category("events@service.example", Category::Promotions)
+        .unwrap();
+    store
+        .set_sender_category("sam@partner.example", Category::Updates)
+        .unwrap();
+    store
+        .set_sender_category("colleague@example.com", Category::Promotions)
+        .unwrap();
+
+    // Newly synced messages from overridden senders still compute bypass_signals.
+    let mut new_calendar = message(
+        7,
+        "events@service.example",
+        "New invite after override",
+        LIST,
+        &[],
+    );
+    new_calendar.headers.has_calendar = true;
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[
+                message(
+                    6,
+                    "no-reply@service.example",
+                    "Your login code is 991234",
+                    LIST,
+                    &[],
+                ),
+                new_calendar,
+                message(8, "sam@partner.example", "Second note", LIST, &[]),
+            ],
+        )
+        .unwrap();
+
+    let threads = store
+        .list_threads(ThreadScope::Unified, &ThreadFilter::default(), None, None, 50)
+        .unwrap()
+        .threads;
+    let by_subject = |subject: &str| {
+        threads
+            .iter()
+            .find(|thread| thread.latest.subject.as_deref() == Some(subject))
+            .unwrap_or_else(|| panic!("missing thread for {subject}"))
+    };
+
+    let otp_existing = by_subject("482910 is your verification code");
+    assert_eq!(otp_existing.category, Category::Updates);
+    assert!(otp_existing.bypass_signals.otp_code);
+    assert!(otp_existing.latest.bypass_signals.otp_code);
+
+    let alert_existing = by_subject("Security alert: new login detected");
+    assert_eq!(alert_existing.category, Category::Updates);
+    assert!(alert_existing.bypass_signals.security_alert);
+
+    let cal_existing = by_subject("Quarterly roadmap review");
+    assert_eq!(cal_existing.category, Category::Promotions);
+    assert!(cal_existing.bypass_signals.has_calendar);
+
+    let correspondent_existing = by_subject("Following up");
+    assert_eq!(correspondent_existing.category, Category::Updates);
+    assert!(correspondent_existing.bypass_signals.human_correspondent);
+
+    let colleague_existing = by_subject("Quick question");
+    assert_eq!(colleague_existing.category, Category::Promotions);
+    assert!(colleague_existing.bypass_signals.human_correspondent);
+
+    let otp_new = by_subject("Your login code is 991234");
+    assert_eq!(otp_new.category, Category::Updates);
+    assert!(otp_new.bypass_signals.otp_code);
+
+    let cal_new = by_subject("New invite after override");
+    assert_eq!(cal_new.category, Category::Promotions);
+    assert!(cal_new.bypass_signals.has_calendar);
+
+    let correspondent_new = by_subject("Second note");
+    assert_eq!(correspondent_new.category, Category::Updates);
+    assert!(correspondent_new.bypass_signals.human_correspondent);
+}
+
+#[test]
+fn starring_answering_and_saving_calendar_body_update_thread_bypass_signals() {
+    let (store, _directory, inbox) = setup();
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[message(1, "news@service.example", "Weekly release notes", LIST, &[])],
+        )
+        .unwrap();
+
+    let thread = &store
+        .list_threads(ThreadScope::Unified, &ThreadFilter::default(), None, None, 10)
+        .unwrap()
+        .threads[0];
+    let email_id = thread.latest.id;
+    assert!(!thread.bypass_signals.any());
+
+    // Starring sets user_replied_or_starred on mailbox_thread.
+    store
+        .update_flags(
+            inbox,
+            &[(
+                1,
+                Flags {
+                    flagged: true,
+                    ..Flags::default()
+                },
+            )],
+        )
+        .unwrap();
+    let starred = &store
+        .list_threads(ThreadScope::Unified, &ThreadFilter::default(), None, None, 10)
+        .unwrap()
+        .threads[0];
+    assert!(starred.bypass_signals.user_replied_or_starred);
+
+    // Unstarring clears it when not answered.
+    store
+        .update_flags(inbox, &[(1, Flags::default())])
+        .unwrap();
+    let unstarred = &store
+        .list_threads(ThreadScope::Unified, &ThreadFilter::default(), None, None, 10)
+        .unwrap()
+        .threads[0];
+    assert!(!unstarred.bypass_signals.user_replied_or_starred);
+
+    // Answering sets user_replied_or_starred on mailbox_thread.
+    store
+        .update_flags(
+            inbox,
+            &[(
+                1,
+                Flags {
+                    answered: true,
+                    ..Flags::default()
+                },
+            )],
+        )
+        .unwrap();
+    let answered = &store
+        .list_threads(ThreadScope::Unified, &ThreadFilter::default(), None, None, 10)
+        .unwrap()
+        .threads[0];
+    assert!(answered.bypass_signals.user_replied_or_starred);
+
+    // save_body with calendar sets bit 2 (has_calendar) on email and mailbox_thread.
+    store
+        .save_body(
+            email_id,
+            &mail_model::RenderedBody {
+                html: None,
+                text: "See invite".into(),
+                bcc: Vec::new(),
+                has_remote_content: false,
+                attachments: Vec::new(),
+                unsubscribe: None,
+                calendar: Some("BEGIN:VCALENDAR\r\nEND:VCALENDAR".into()),
+            },
+        )
+        .unwrap();
+    let with_cal = &store
+        .list_threads(ThreadScope::Unified, &ThreadFilter::default(), None, None, 10)
+        .unwrap()
+        .threads[0];
+    assert!(with_cal.latest.bypass_signals.has_calendar);
+    assert!(with_cal.bypass_signals.has_calendar);
+    assert!(with_cal.bypass_signals.user_replied_or_starred);
+}
+
+#[test]
+fn take_new_mail_exposes_persisted_bypass_signals() {
+    let (store, _directory, inbox) = setup();
+    store
+        .set_sender_category("no-reply@service.example", Category::Updates)
+        .unwrap();
+    let mut msg = message(
+        1,
+        "no-reply@service.example",
+        "Your OTP code is 654321",
+        LIST,
+        &[],
+    );
+    msg.internal_date = Some(mail_model::now_millis());
+    store.insert_messages("alice", inbox, &[msg]).unwrap();
+
+    let new_messages = store.take_new_mail("alice").unwrap();
+    assert_eq!(new_messages.len(), 1);
+    assert_eq!(new_messages[0].category, Category::Updates);
+    assert!(new_messages[0].bypass_signals.otp_code);
+    assert!(new_messages[0].email.bypass_signals.otp_code);
+}

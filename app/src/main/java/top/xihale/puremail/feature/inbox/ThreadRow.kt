@@ -87,6 +87,7 @@ import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
+import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.thingsTodayYellowColor
 import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
 import top.xihale.puremail.ui.motion.PureMailMotion
@@ -576,7 +577,7 @@ private fun ThreadRowContent(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SwipeBackground(
+internal fun SwipeBackground(
     dismissState: SwipeToDismissBoxState,
     direction: SwipeToDismissBoxValue,
     startToEndAction: SwipeAction,
@@ -1092,7 +1093,7 @@ private fun AttachmentPreviewChip(
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
             Surface(
                 onClick = onClick,
-                shape = RoundedCornerShape(10.dp),
+                shape = StationeryIconBadgeShape,
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 modifier = modifier,
@@ -1101,7 +1102,7 @@ private fun AttachmentPreviewChip(
         }
     } else {
         Surface(
-            shape = RoundedCornerShape(10.dp),
+            shape = StationeryIconBadgeShape,
             color = MaterialTheme.colorScheme.secondaryContainer,
             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
             modifier = modifier,
@@ -1134,7 +1135,7 @@ private fun AttachmentOverflowPill(
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
             Surface(
                 onClick = onClick,
-                shape = RoundedCornerShape(10.dp),
+                shape = StationeryIconBadgeShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = modifier,
@@ -1143,7 +1144,7 @@ private fun AttachmentOverflowPill(
         }
     } else {
         Surface(
-            shape = RoundedCornerShape(10.dp),
+            shape = StationeryIconBadgeShape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = modifier,

@@ -218,6 +218,9 @@ class PureMailApp : Application(), Configuration.Provider, SingletonImageLoader.
         val pushEnabled: Boolean,
         val pushRelayEnabled: Boolean,
         val unifiedPushEndpoint: String,
+        val notificationDigestEnabled: Boolean,
+        val notificationDigestHour: Int,
+        val notificationDigestMinute: Int,
     ) {
         companion object {
             fun from(settings: UserSettings) = SyncModeKey(
@@ -228,6 +231,9 @@ class PureMailApp : Application(), Configuration.Provider, SingletonImageLoader.
                 pushEnabled = settings.pushEnabled,
                 pushRelayEnabled = settings.pushRelayEnabled,
                 unifiedPushEndpoint = settings.unifiedPushEndpoint,
+                notificationDigestEnabled = settings.notificationDigestEnabled,
+                notificationDigestHour = settings.notificationDigestHour,
+                notificationDigestMinute = settings.notificationDigestMinute,
             )
         }
     }

@@ -143,10 +143,20 @@ class MailboxViewModelTest {
             ): ThreadPage {
                 if (limit == 1 && filter.unread) {
                     unreadProbeCalls.incrementAndGet()
-                } else {
-                    pageCalls.incrementAndGet()
                 }
                 return delegate.listThreads(scope, filter, category, cursor, limit)
+            }
+
+            override suspend fun listInboxItems(
+                scope: ThreadScope,
+                filter: ThreadFilter,
+                category: Category?,
+                cursor: String?,
+                limit: Int,
+                config: top.xihale.puremail.core.BurstBundleConfig,
+            ): top.xihale.puremail.core.InboxListPage {
+                pageCalls.incrementAndGet()
+                return delegate.listInboxItems(scope, filter, category, cursor, limit, config)
             }
         }
         val settings = InMemorySettingsRepository()

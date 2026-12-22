@@ -9,6 +9,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,7 +30,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -74,9 +74,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -104,6 +107,7 @@ import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.ConfirmDialog
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
+import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.horizontalCutoutPadding
@@ -301,7 +305,7 @@ fun ComposeScreen(
                 scrollBehavior = scrollBehavior,
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surface,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 ),
                 navigationIcon = {
                     IconButton(
@@ -478,7 +482,7 @@ fun ComposeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 44.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(StationeryIconBadgeShape)
                         .clickable { showFromMenu = true }
                         .padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -767,12 +771,12 @@ fun ComposeScreen(
             // Collapsible quoted / forwarded text block
             if (!state.quotedText.isNullOrBlank()) {
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
+                    shape = StationeryIconBadgeShape,
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 12.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(StationeryIconBadgeShape)
                         .clickable { showQuoted = !showQuoted },
                 ) {
                     Column(modifier = Modifier.padding(12.dp)) {
@@ -896,6 +900,9 @@ private fun RecipientChipRow(
     onRemove: (String) -> Unit,
     trailingAction: (@Composable () -> Unit)? = null,
 ) {
+    val focusRequester = remember { FocusRequester() }
+    val interactionSource = remember { MutableInteractionSource() }
+    val keyboardController = LocalSoftwareKeyboardController.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -911,7 +918,15 @@ private fun RecipientChipRow(
         )
         Spacer(modifier = Modifier.width(12.dp))
         FlowRow(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                ) {
+                    focusRequester.requestFocus()
+                    keyboardController?.show()
+                },
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -959,8 +974,10 @@ private fun RecipientChipRow(
                     onDone = { onCommit() },
                 ),
                 modifier = Modifier
+                    .then(if (recipients.isEmpty()) Modifier.weight(1f) else Modifier)
                     .widthIn(min = 120.dp)
-                    .padding(vertical = 6.dp),
+                    .padding(vertical = 6.dp)
+                    .focusRequester(focusRequester),
                 decorationBox = { innerTextField ->
                     if (input.isEmpty() && recipients.isEmpty()) {
                         Text(
@@ -1000,7 +1017,7 @@ private fun ComposeAttachmentChip(
 
     Surface(
         onClick = onRemove,
-        shape = RoundedCornerShape(10.dp),
+        shape = StationeryIconBadgeShape,
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
         modifier = modifier,
@@ -1024,7 +1041,7 @@ private fun ComposeAttachmentChip(
             )
             if (display.typeTag != null) {
                 Surface(
-                    shape = RoundedCornerShape(4.dp),
+                    shape = MaterialTheme.shapes.extraSmall,
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
                 ) {
                     Text(
@@ -1079,7 +1096,7 @@ private fun ComposeAccessoryBar(
         ) {
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(MaterialTheme.shapes.extraSmall)
                     .clickable(enabled = enabled, onClick = onAttach)
                     .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1161,7 +1178,7 @@ private fun FormatToggleButton(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(10.dp),
+        shape = StationeryIconBadgeShape,
         color = if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
         contentColor = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.size(38.dp),

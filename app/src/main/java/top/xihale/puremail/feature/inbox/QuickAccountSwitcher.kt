@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
@@ -84,12 +83,14 @@ import top.xihale.puremail.ui.icons.AllInbox
 import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
+import top.xihale.puremail.ui.components.StationeryFeaturedTileShape
+import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.haptics.PureMailHaptics
 import top.xihale.puremail.ui.motion.PureMailMotion
 
-private val SwitcherCardShape = RoundedCornerShape(22.dp)
-private val SwitcherItemShape = RoundedCornerShape(16.dp)
+private val SwitcherCardShape = StationeryFeaturedTileShape
+private val SwitcherItemShape = StationeryInputShape
 private val SwitcherRowHeight = 56.dp
 private val SwitcherRowGap = 4.dp
 private val SwitcherCardPadding = 8.dp

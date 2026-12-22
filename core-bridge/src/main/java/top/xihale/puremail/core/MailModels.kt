@@ -91,6 +91,17 @@ data class Address(
     val email: String,
 )
 
+data class BypassSignals(
+    val otpCode: Boolean = false,
+    val securityAlert: Boolean = false,
+    val hasCalendar: Boolean = false,
+    val humanCorrespondent: Boolean = false,
+    val userRepliedOrStarred: Boolean = false,
+) {
+    fun any(): Boolean =
+        otpCode || securityAlert || hasCalendar || humanCorrespondent || userRepliedOrStarred
+}
+
 data class EmailSummary(
     val id: String,
     val accountId: String,
@@ -107,6 +118,9 @@ data class EmailSummary(
     val isAnswered: Boolean = false,
     val hasAttachment: Boolean = false,
     val originalSender: String? = null,
+    val listId: String? = null,
+    val streamKey: String? = null,
+    val bypassSignals: BypassSignals = BypassSignals(),
 )
 
 data class SearchHit(
@@ -144,6 +158,7 @@ data class ThreadSummary(
     val category: Category,
     val remindAt: Double? = null,
     val reminded: Boolean = false,
+    val bypassSignals: BypassSignals = BypassSignals(),
 )
 
 data class ThreadReminder(
@@ -151,16 +166,117 @@ data class ThreadReminder(
     val reminded: Boolean = false,
 )
 
+data class SendingSignals(
+    val bulk: Boolean = false,
+    val automated: Boolean = false,
+    val marketing: Boolean = false,
+    val oneClick: Boolean = false,
+) {
+    fun hasAnyAutomatedSignal(): Boolean = bulk || automated || marketing || oneClick
+}
+
+enum class StreamDeliveryMode {
+    INSTANT,
+    BURST_COALESCED,
+    SCHEDULED_DIGEST,
+    SILENT,
+}
+
+data class StreamNotificationState(
+    val accountId: String,
+    val streamKey: String,
+    val deliveryMode: StreamDeliveryMode = StreamDeliveryMode.BURST_COALESCED,
+    val windowStartedAt: Long = 0L,
+    val lastAlertedAt: Long = 0L,
+    val burstCount: Int = 0,
+    val summaryNotificationId: Int = 0,
+)
+
 data class NewMessage(
     val mailboxId: String,
     val email: EmailSummary,
     val category: Category,
+    val listId: String? = email.listId,
+    val streamKey: String? = email.streamKey,
+    val bypassSignals: BypassSignals = email.bypassSignals,
+    val signals: SendingSignals = SendingSignals(),
+)
+
+data class BurstStreamSummary(
+    val accountId: String,
+    val mailboxId: String,
+    val streamKey: String,
+    val listId: String? = null,
+    val threadIds: List<String> = emptyList(),
+    val threadCount: Int = threadIds.size,
+    val messageCount: Int = threadCount,
+    val latestReceivedAt: Double = 0.0,
+    val windowStartAt: Double = 0.0,
+)
+
+data class DigestItem(
+    val streamKey: String,
+    val enqueuedAt: Long,
+    val scheduledFor: Long,
+    val message: NewMessage,
 )
 
 data class ThreadPage(
     val threads: List<ThreadSummary>,
     val nextCursor: String? = null,
 )
+
+data class BurstBundleConfig(
+    val windowMs: Double = DEFAULT_WINDOW_MS,
+    val minThreads: Int = DEFAULT_MIN_THREADS,
+    val unbundledBundleIds: List<String> = emptyList(),
+    val instantStreamKeys: List<String> = emptyList(),
+) {
+    companion object {
+        const val DEFAULT_WINDOW_MS: Double = 30.0 * 60.0 * 1000.0
+        const val DEFAULT_MIN_THREADS: Int = 3
+    }
+}
+
+sealed interface InboxListItem {
+    val itemKey: String
+    val listKey: String get() = itemKey
+    val memberThreads: List<ThreadSummary>
+
+    data class SingleThread(
+        val thread: ThreadSummary,
+    ) : InboxListItem {
+        override val itemKey: String get() = thread.key
+        override val memberThreads: List<ThreadSummary> get() = listOf(thread)
+    }
+
+    data class BurstBundle(
+        val bundleId: String,
+        val streamKey: String,
+        val streamLabel: String,
+        val accountId: String,
+        val mailboxId: String,
+        val windowStart: Double,
+        val windowEnd: Double,
+        val unreadCount: Int,
+        val totalCount: Int,
+        val summaryRollup: String,
+        val threads: List<ThreadSummary>,
+    ) : InboxListItem {
+        override val itemKey: String get() = bundleId
+        override val memberThreads: List<ThreadSummary> get() = threads
+        val threadCount: Int get() = totalCount
+    }
+}
+
+data class InboxListPage(
+    val items: List<InboxListItem>,
+    val nextCursor: String? = null,
+    val rawThreadCount: Int = items.sumOf { it.memberThreads.size },
+) {
+    val threads: List<ThreadSummary>
+        get() = items.flatMap { it.memberThreads }
+}
 
 data class Attachment(
     val index: Int,
@@ -235,6 +351,40 @@ sealed class Destination {
 }
 
 data class Relocation(
+    val emailIds: List<String>,
+    val targetMailboxId: String? = null,
+)
+
+enum class StreamScopeKind {
+    STREAM,
+    SENDER,
+    DOMAIN,
+    CATEGORY,
+}
+
+enum class DeliveryMode {
+    INSTANT,
+    BURST_COALESCED,
+    SCHEDULED_DIGEST,
+    SILENT_IN_INBOX,
+}
+
+data class StreamRule(
+    val id: String,
+    val accountId: String? = null,
+    val scopeKind: StreamScopeKind,
+    val scopeValue: String,
+    val deliveryMode: DeliveryMode,
+    val updatedAt: Double,
+)
+
+data class ThreadKey(
+    val mailboxId: String,
+    val threadId: String,
+)
+
+data class ThreadRelocation(
+    val mailboxId: String,
     val emailIds: List<String>,
     val targetMailboxId: String? = null,
 )

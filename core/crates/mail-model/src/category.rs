@@ -1,4 +1,4 @@
-pub const CLASSIFIER_VERSION: i64 = 5;
+pub const CLASSIFIER_VERSION: i64 = 6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Hash)]
 pub enum Category {
@@ -47,6 +47,45 @@ impl SendingSignals {
             marketing: bits & 1 << 2 != 0,
             one_click: bits & 1 << 3 != 0,
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BypassSignals {
+    pub otp_code: bool,
+    pub security_alert: bool,
+    pub has_calendar: bool,
+    pub human_correspondent: bool,
+    pub user_replied_or_starred: bool,
+}
+
+impl BypassSignals {
+    pub const OTP_CODE_BIT: i64 = 1 << 0;
+    pub const SECURITY_ALERT_BIT: i64 = 1 << 1;
+    pub const HAS_CALENDAR_BIT: i64 = 1 << 2;
+    pub const HUMAN_CORRESPONDENT_BIT: i64 = 1 << 3;
+    pub const USER_REPLIED_OR_STARRED_BIT: i64 = 1 << 4;
+
+    pub fn bits(self) -> i64 {
+        i64::from(self.otp_code)
+            | i64::from(self.security_alert) << 1
+            | i64::from(self.has_calendar) << 2
+            | i64::from(self.human_correspondent) << 3
+            | i64::from(self.user_replied_or_starred) << 4
+    }
+
+    pub fn from_bits(bits: i64) -> BypassSignals {
+        BypassSignals {
+            otp_code: bits & Self::OTP_CODE_BIT != 0,
+            security_alert: bits & Self::SECURITY_ALERT_BIT != 0,
+            has_calendar: bits & Self::HAS_CALENDAR_BIT != 0,
+            human_correspondent: bits & Self::HUMAN_CORRESPONDENT_BIT != 0,
+            user_replied_or_starred: bits & Self::USER_REPLIED_OR_STARRED_BIT != 0,
+        }
+    }
+
+    pub fn any(self) -> bool {
+        self.bits() != 0
     }
 }
 
@@ -268,49 +307,6 @@ const GREETING_SENDERS: &[&str] = &[
     "newsletter",
 ];
 
-const PLATFORMS: &[&str] = &[
-    "github.com",
-    "gitlab.com",
-    "bitbucket.org",
-    "atlassian.net",
-    "atlassian.com",
-    "sentry.io",
-    "vercel.com",
-    "netlify.com",
-    "slack.com",
-    "discord.com",
-    "discordapp.com",
-    "discoursemail.com",
-    "googlegroups.com",
-    "groups.io",
-    "meetup.com",
-    "linkedin.com",
-    "facebookmail.com",
-    "facebook.com",
-    "instagram.com",
-    "twitter.com",
-    "x.com",
-    "reddit.com",
-    "redditmail.com",
-    "pinterest.com",
-    "youtube.com",
-    "tiktok.com",
-    "quora.com",
-    "medium.com",
-    "substack.com",
-    "strava.com",
-    "nextdoor.com",
-    "tumblr.com",
-    "twitch.tv",
-    "goodreads.com",
-    "trello.com",
-    "asana.com",
-    "notion.so",
-    "figma.com",
-    "stackoverflow.email",
-    "producthunt.com",
-];
-
 const SPAM_TAGS: &[&str] = &[
     "[spam",
     "***spam",
@@ -342,7 +338,7 @@ const BOUNCES: &[&str] = &[
     "недоставлен*",
 ];
 
-const TIME_SENSITIVE: &[&str] = &[
+const OTP_AND_VERIFICATION: &[&str] = &[
     "verify your",
     "please verify",
     "verify email",
@@ -451,6 +447,9 @@ const TIME_SENSITIVE: &[&str] = &[
     "link di accesso",
     "inloglink",
     "ссылка для входа",
+];
+
+const SECURITY_ALERTS: &[&str] = &[
     "security alert",
     "alerte de securite",
     "alerte securite",
@@ -949,6 +948,56 @@ fn mentions_a_code(text: &str, words: &[&str]) -> bool {
         })
 }
 
+pub fn is_burst_bypass_subject(subject: Option<&str>) -> bool {
+    let text = fold(subject.unwrap_or_default());
+    if text.is_empty() {
+        return false;
+    }
+    let subject_words = words(&text);
+    mentions(&subject_words, OTP_AND_VERIFICATION)
+        || mentions(&subject_words, SECURITY_ALERTS)
+        || mentions_a_code(&text, &subject_words)
+}
+
+pub(crate) fn is_automated_sender(sender: Option<&str>, signals: SendingSignals) -> bool {
+    if signals.bulk || signals.automated || signals.marketing || signals.one_click {
+        return true;
+    }
+    let sender = fold(sender.unwrap_or_default());
+    let (local_part, domain) = sender.rsplit_once('@').unwrap_or((sender.as_str(), ""));
+    let local = words(local_part);
+    let joined = local.concat();
+    let labels: Vec<&str> = domain.split('.').collect();
+    let subdomain: Vec<&str> = labels[..labels.len().saturating_sub(2)]
+        .iter()
+        .flat_map(|label| words(label))
+        .collect();
+    let named = |names: &[&str]| local.iter().any(|word| names.contains(word));
+    let labelled = |names: &[&str]| subdomain.iter().any(|word| names.contains(word));
+
+    named(TRANSACTION_SENDERS)
+        || labelled(TRANSACTION_SENDERS)
+        || named(MARKETING_SENDERS)
+        || NO_REPLY.iter().any(|name| joined.contains(name))
+        || joined == "mailerdaemon"
+        || named(PROGRAM_SENDERS)
+        || labelled(SENDING_SUBDOMAINS)
+        || labelled(PROGRAM_SENDERS)
+}
+
+pub fn detect_bypass_signals(subject: Option<&str>) -> BypassSignals {
+    let text = fold(subject.unwrap_or_default());
+    if quotes_content(&text) {
+        return BypassSignals::default();
+    }
+    let subject = words(&text);
+    BypassSignals {
+        otp_code: mentions(&subject, OTP_AND_VERIFICATION) || mentions_a_code(&text, &subject),
+        security_alert: mentions(&subject, SECURITY_ALERTS),
+        ..BypassSignals::default()
+    }
+}
+
 pub fn classify(sender: Option<&str>, subject: Option<&str>, signals: SendingSignals) -> Category {
     let sender = fold(sender.unwrap_or_default());
     let (local_part, domain) = sender.rsplit_once('@').unwrap_or((sender.as_str(), ""));
@@ -971,17 +1020,12 @@ pub fn classify(sender: Option<&str>, subject: Option<&str>, signals: SendingSig
     {
         return Category::Promotions;
     }
-    let from_platform = PLATFORMS.iter().any(|platform| {
-        domain
-            .strip_suffix(platform)
-            .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
-    });
     let sends_transactions = named(TRANSACTION_SENDERS) || labelled(TRANSACTION_SENDERS);
     let sells = named(MARKETING_SENDERS);
     let program = signals.bulk
         || signals.automated
         || signals.marketing
-        || from_platform
+        || signals.one_click
         || sends_transactions
         || sells
         || NO_REPLY.iter().any(|name| joined.contains(name))
@@ -995,28 +1039,37 @@ pub fn classify(sender: Option<&str>, subject: Option<&str>, signals: SendingSig
     if joined == "mailerdaemon" || named(&["postmaster"]) || mentions(&subject, BOUNCES) {
         return Category::Primary;
     }
-    if !quotes_content(&text)
-        && (mentions(&subject, TIME_SENSITIVE) || mentions_a_code(&text, &subject))
+    let is_discussion_thread = quotes_content(&text);
+    if !is_discussion_thread
+        && (mentions(&subject, OTP_AND_VERIFICATION)
+            || mentions(&subject, SECURITY_ALERTS)
+            || mentions_a_code(&text, &subject))
     {
         return Category::Primary;
     }
     if sends_transactions {
         return Category::Transactions;
     }
-    if from_platform {
+    if is_discussion_thread {
         return Category::Updates;
     }
 
     let mut promotion = 0;
-    if signals.marketing || sells {
-        promotion += 3;
-    }
-    promotion += MARKETING_SUBDOMAINS
+    let marketing_subdomain = *MARKETING_SUBDOMAINS
         .iter()
         .filter(|(label, _)| subdomain.contains(label))
         .map(|(_, weight)| weight)
         .max()
         .unwrap_or(&0);
+    let has_promo_signal = signals.marketing
+        || sells
+        || marketing_subdomain > 0
+        || mentions(&subject, PROMOTIONS)
+        || mentions_an_amount(&text);
+    if signals.marketing || sells {
+        promotion += 3;
+    }
+    promotion += marketing_subdomain;
     if mentions(&subject, PROMOTIONS) {
         promotion += 2;
     }
@@ -1054,11 +1107,253 @@ pub fn classify(sender: Option<&str>, subject: Option<&str>, signals: SendingSig
 
     if transaction >= 2 && transaction >= promotion {
         Category::Transactions
-    } else if promotion >= 3 {
+    } else if promotion >= 3 && (has_promo_signal || promotion >= 4) {
         Category::Promotions
     } else {
         Category::Updates
     }
+}
+
+/// Vendor-agnostic identity for an automated or mailing-list email stream.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct StreamIdentity {
+    pub key: String,
+    pub label: String,
+}
+
+/// Normalizes an RFC 2919 `List-Id` or `Mailing-List` header value into a stable key and readable label.
+fn parse_list_header(raw: &str) -> Option<StreamIdentity> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let (display_part, id_part) = if let Some(start) = trimmed.find('<') {
+        let rest = &trimmed[start + 1..];
+        let end = rest.find('>').unwrap_or(rest.len());
+        let before = trimmed[..start].trim().trim_matches('"').trim();
+        (before, rest[..end].trim())
+    } else {
+        ("", trimmed)
+    };
+    let normalized_id: String = id_part
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect();
+    let cleaned_id = normalized_id
+        .trim_start_matches("list:")
+        .trim_matches(|c: char| c == '<' || c == '>' || c == ';')
+        .to_owned();
+    if cleaned_id.is_empty() {
+        return None;
+    }
+    let label = if !display_part.is_empty() {
+        display_part.to_owned()
+    } else {
+        // Turn "builds.lists.example.org" or "alerts@lists.example.org" into a calm label
+        let head = cleaned_id
+            .split(['@', '.'])
+            .find(|segment| !segment.is_empty() && *segment != "lists" && *segment != "mail")
+            .unwrap_or(&cleaned_id);
+        humanize_token(head)
+    };
+    Some(StreamIdentity {
+        key: format!("list:{cleaned_id}"),
+        label,
+    })
+}
+
+fn humanize_token(token: &str) -> String {
+    let words: Vec<String> = token
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect();
+    if words.is_empty() {
+        token.to_owned()
+    } else {
+        words.join(" ")
+    }
+}
+
+/// Extracts an optional generic subject prefix stem such as `[ci]` or `Pipeline:` while ignoring reply/forward prefixes.
+fn generic_subject_prefix_stem(subject: Option<&str>) -> Option<String> {
+    let raw = subject?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let folded = fold(raw);
+    if quotes_content(&folded) {
+        return None;
+    }
+    if let Some(rest) = raw.strip_prefix('[')
+        && let Some((inside, _)) = rest.split_once(']')
+    {
+        let stem = inside.trim();
+        if !stem.is_empty() && stem.len() <= 32 && !stem.chars().all(|c| c.is_ascii_digit()) {
+            let normalized: String = fold(stem)
+                .chars()
+                .map(|c| if c.is_alphanumeric() { c } else { '-' })
+                .collect();
+            let normalized = normalized.trim_matches('-').to_owned();
+            if normalized.len() >= 2 {
+                return Some(normalized);
+            }
+        }
+    }
+    if let Some((prefix, _)) = raw.split_once(':') {
+        let trimmed_prefix = prefix.trim();
+        let word_count = trimmed_prefix.split_whitespace().count();
+        if (1..=3).contains(&word_count)
+            && trimmed_prefix.len() <= 24
+            && !trimmed_prefix.chars().any(|c| c.is_ascii_digit())
+        {
+            let normalized: String = fold(trimmed_prefix)
+                .chars()
+                .map(|c| if c.is_alphanumeric() { c } else { '-' })
+                .collect();
+            let normalized = normalized.trim_matches('-').to_owned();
+            if normalized.len() >= 3 {
+                return Some(normalized);
+            }
+        }
+    }
+    None
+}
+
+/// Derives a vendor-agnostic `StreamIdentity` using standard mail signals in priority order:
+/// 1. RFC `List-Id` or `Mailing-List` header
+/// 2. Normalized sender address or domain combined with `SendingSignals` (`bulk`, `automated`,
+///    `marketing`, `one_click`) or generic automated local-part/subdomain tokens
+///    (`NO_REPLY`, `PROGRAM_SENDERS`, `SENDING_SUBDOMAINS`, `TRANSACTION_SENDERS`, `MARKETING_SENDERS`),
+///    optionally refined by a generic subject prefix stem.
+///
+/// Zero vendor names or domain allowlists are used.
+pub fn derive_stream_identity(
+    list_id: Option<&str>,
+    sender_email: Option<&str>,
+    sender_name: Option<&str>,
+    subject: Option<&str>,
+    signals: SendingSignals,
+) -> Option<StreamIdentity> {
+    // Priority 1: RFC List-Id / Mailing-List header
+    if let Some(header) = list_id
+        && let Some(identity) = parse_list_header(header)
+    {
+        return Some(identity);
+    }
+
+    // Priority 2: Normalized sender address/domain + SendingSignals / generic program sender signals
+    let raw_sender = sender_email?.trim();
+    if raw_sender.is_empty() {
+        return None;
+    }
+    let normalized_sender = fold(raw_sender);
+    let (local_part, domain) = normalized_sender.rsplit_once('@')?;
+    let domain = domain.trim();
+    if domain.is_empty() {
+        return None;
+    }
+    let local_words = words(local_part);
+    let joined_local = local_words.concat();
+    let domain_labels: Vec<&str> = domain.split('.').collect();
+    let subdomain_words: Vec<&str> = domain_labels[..domain_labels.len().saturating_sub(2)]
+        .iter()
+        .flat_map(|label| words(label))
+        .collect();
+    let named = |names: &[&str]| local_words.iter().any(|word| names.contains(word));
+    let labelled = |names: &[&str]| subdomain_words.iter().any(|word| names.contains(word));
+
+    let has_automated_signal = signals.bulk
+        || signals.automated
+        || signals.marketing
+        || signals.one_click
+        || NO_REPLY.iter().any(|name| joined_local.contains(name))
+        || named(PROGRAM_SENDERS)
+        || named(TRANSACTION_SENDERS)
+        || named(MARKETING_SENDERS)
+        || labelled(SENDING_SUBDOMAINS)
+        || labelled(PROGRAM_SENDERS);
+
+    if !has_automated_signal {
+        return None;
+    }
+
+    // Strip ephemeral plus-addressing tags (e.g. notifications+12345@domain -> notifications@domain)
+    let canonical_local = local_part
+        .split_once('+')
+        .map_or(local_part, |(base, _)| base);
+    let base_key = if canonical_local.is_empty() {
+        domain.to_owned()
+    } else {
+        format!("{canonical_local}@{domain}")
+    };
+
+    // Priority 3: Optional generic subject prefix stem
+    let stem = generic_subject_prefix_stem(subject);
+    let key = match &stem {
+        Some(prefix) => format!("stream:{base_key}:{prefix}"),
+        None => format!("stream:{base_key}"),
+    };
+
+    let clean_sender_name = sender_name
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && !name.contains('@'));
+    let label = match (clean_sender_name, &stem) {
+        (Some(name), Some(prefix)) => {
+            let folded_name = fold(name);
+            if folded_name.contains(prefix) {
+                name.to_owned()
+            } else {
+                format!("{name} · {}", humanize_token(prefix))
+            }
+        }
+        (Some(name), None) => name.to_owned(),
+        (None, Some(prefix)) => humanize_token(prefix),
+        (None, None) => {
+            let root_label = if domain_labels.len() >= 2 {
+                domain_labels[domain_labels.len() - 2]
+            } else {
+                domain
+            };
+            humanize_token(root_label)
+        }
+    };
+
+    Some(StreamIdentity { key, label })
+}
+
+/// Returns true if the subject or preview indicates a time-sensitive security alert,
+/// verification code, or OTP that must never be collapsed into a burst bundle.
+pub fn is_burst_bypass_subject_or_preview(subject: Option<&str>, preview: Option<&str>) -> bool {
+    let check_text = |raw: &str| -> bool {
+        let folded = fold(raw);
+        let tokens = words(&folded);
+        if mentions(&tokens, OTP_AND_VERIFICATION)
+            || mentions(&tokens, SECURITY_ALERTS)
+            || mentions_a_code(&folded, &tokens)
+        {
+            return true;
+        }
+        false
+    };
+    if let Some(subj) = subject
+        && check_text(subj)
+    {
+        return true;
+    }
+    if let Some(prev) = preview
+        && check_text(prev)
+    {
+        return true;
+    }
+    false
 }
 
 #[cfg(test)]
