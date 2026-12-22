@@ -15,6 +15,7 @@ import top.xihale.puremail.data.UndoManager
 import top.xihale.puremail.feature.settings.SettingsViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -23,9 +24,11 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import top.xihale.puremail.R
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsViewModelTest {
@@ -144,5 +147,48 @@ class SettingsViewModelTest {
         assertFalse(vm.uiState.value.isBusy)
         assertEquals(null, vm.uiState.value.error)
         assertFalse("acc-1" in repo.authRequiredAccountIds.value)
+    }
+
+    @Test
+    fun `mutations emit transient feedback and clearStatusAndError resets them`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = SettingsViewModel(repo, settings)
+        val collectJob = backgroundScope.launch { vm.uiState.collect {} }
+        advanceUntilIdle()
+
+        vm.renameAccount("acc-1", "Work Mail")
+        advanceUntilIdle()
+        assertEquals(R.string.settings_status_account_name_updated, vm.uiState.value.statusMessageRes)
+        vm.clearStatusAndError()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.statusMessageRes)
+
+        vm.setSignature("acc-1", "Regards,\nAlex")
+        advanceUntilIdle()
+        assertEquals(R.string.settings_status_signature_saved, vm.uiState.value.statusMessageRes)
+        vm.clearStatusAndError()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.statusMessageRes)
+
+        vm.addIdentity("acc-1", "Invalid", "a@b")
+        advanceUntilIdle()
+        assertEquals(R.string.settings_error_invalid_alias, vm.uiState.value.errorRes)
+        vm.clearStatusAndError()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.errorRes)
+
+        vm.addIdentity("acc-1", "Support", "support@openmailbox.dev")
+        advanceUntilIdle()
+        assertEquals(R.string.settings_status_alias_added, vm.uiState.value.statusMessageRes)
+        vm.clearStatusAndError()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.statusMessageRes)
+
+        collectJob.cancel()
     }
 }
