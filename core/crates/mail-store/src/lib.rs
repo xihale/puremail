@@ -44,6 +44,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0024_sync_integrity.sql"),
     include_str!("migrations/0025_per_mailbox_flags.sql"),
     include_str!("migrations/0026_ignored_uid_canonical.sql"),
+    include_str!("migrations/0027_body_cache_covering_index.sql"),
 ];
 
 pub struct Store {

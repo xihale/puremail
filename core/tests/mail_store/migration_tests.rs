@@ -275,3 +275,158 @@ fn migration_0026_scopes_duplicate_ignores_to_canonical_email_id() {
     assert!(store.ignored_uids(1).unwrap().is_empty());
     std::fs::remove_dir_all(&directory).ok();
 }
+
+#[test]
+fn migration_0027_body_cache_covering_index_uses_covering_plan() {
+    let directory =
+        std::env::temp_dir().join(format!("mail-store-mig27-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("mail.db");
+    let _ = std::fs::remove_file(&path);
+    {
+        let connection = Connection::open(&path).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..26]).unwrap();
+        connection
+            .execute_batch(
+                r#"INSERT INTO account (id, email, display_name, username, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, color, created_at)
+                     VALUES ('a', 'a@x.org', 'A', 'a', 'h', 993, 'tls', 'h', 465, 'tls', 0, 0);
+                   INSERT INTO mailbox (id, account_id, remote_name, name, role) VALUES (1, 'a', 'INBOX', 'INBOX', 'inbox');
+                   INSERT INTO thread (id, account_id, root) VALUES (1, 'a', 't1');
+                   INSERT INTO email (id, account_id, thread_id, message_id, subject, from_json, to_json, cc_json, reply_to_json, received_at, is_seen, is_flagged, body_state)
+                     VALUES (10, 'a', 1, 'm1@x', 'Hi', '[]', '[]', '[]', '[]', 1000, 1, 0, 2);
+                   INSERT INTO email_body (email_id, html, text, attachments_json, has_remote_content, last_accessed_at, byte_size)
+                     VALUES (10, '<p>hi</p>', 'hi', '[]', 0, 1000, 12);"#,
+            )
+            .unwrap();
+    }
+
+    // Opening applies migration 0027, recreating email_body_lru on (last_accessed_at, byte_size).
+    let store = Store::open(&path).unwrap();
+    {
+        let conn = store.read();
+        let mut stmt = conn
+            .prepare("SELECT name FROM pragma_index_info('email_body_lru') ORDER BY seqno ASC")
+            .unwrap();
+        let columns: Vec<String> = stmt
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(columns, vec!["last_accessed_at", "byte_size"]);
+    }
+    drop(store);
+    std::fs::remove_dir_all(&directory).ok();
+
+    // On a fresh database populated after migration without running ANALYZE (no sqlite_stat1),
+    // verify all body_cache_stats and evict_bodies queries use COVERING INDEX email_body_lru
+    // and never table-scan email_body or email.
+    let (store, fresh_dir) = crate::test_support::store();
+    store
+        .insert_account(&crate::test_support::account("alice"))
+        .unwrap();
+    store
+        .replace_mailboxes(
+            "alice",
+            &[mail_model::RemoteMailbox {
+                remote_name: "INBOX".into(),
+                name: "INBOX".into(),
+                depth: 0,
+                role: Some(mail_model::MailboxRole::Inbox),
+                selectable: true,
+            }],
+        )
+        .unwrap();
+    let inbox = store
+        .mailbox_by_role("alice", mail_model::MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let batch: Vec<mail_model::FetchedMessage> = (1..=100u32)
+        .map(|i| mail_model::FetchedMessage {
+            uid: i,
+            flags: mail_model::Flags {
+                seen: true,
+                ..Default::default()
+            },
+            internal_date: Some(2_000 + i as i64),
+            size: 100,
+            headers: mail_model::ParsedHeaders {
+                message_id: Some(format!("<post-{i}@x.org>")),
+                subject: Some(format!("Post {i}")),
+                ..Default::default()
+            },
+        })
+        .collect();
+    store.insert_messages("alice", inbox, &batch).unwrap();
+
+    let conn = store.read();
+    let explain = |sql: &str| -> Vec<String> {
+        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        stmt.query_map([], |row| row.get::<_, String>(3))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect()
+    };
+
+    let queries = [
+        ("body_cache_stats", "SELECT COUNT(*), COALESCE(SUM(byte_size), 0) FROM email_body"),
+        ("evict_total_bytes", "SELECT COALESCE(SUM(byte_size), 0) FROM email_body"),
+        (
+            "evict_age_preserve",
+            "SELECT b.email_id
+             FROM email_body b
+             CROSS JOIN email e ON e.id = b.email_id
+             WHERE b.last_accessed_at < 5000
+               AND e.received_at < 5000
+               AND e.is_flagged = 0
+               AND e.is_seen = 1",
+        ),
+        (
+            "evict_age_all",
+            "SELECT b.email_id
+             FROM email_body b
+             CROSS JOIN email e ON e.id = b.email_id
+             WHERE b.last_accessed_at < 5000
+               AND e.received_at < 5000",
+        ),
+        (
+            "evict_size_preserve",
+            "SELECT b.email_id, b.byte_size
+             FROM email_body b
+             CROSS JOIN email e ON e.id = b.email_id
+             WHERE e.is_flagged = 0 AND e.is_seen = 1
+             ORDER BY b.last_accessed_at ASC, e.received_at ASC",
+        ),
+        (
+            "evict_size_all",
+            "SELECT b.email_id, b.byte_size
+             FROM email_body b
+             CROSS JOIN email e ON e.id = b.email_id
+             ORDER BY b.last_accessed_at ASC, e.received_at ASC",
+        ),
+    ];
+
+    for (name, sql) in queries {
+        let plan = explain(sql);
+        let joined = plan.join("\n");
+        assert!(
+            plan.iter().any(|line| line.contains("COVERING INDEX email_body_lru")),
+            "{name} should use COVERING INDEX email_body_lru, got:\n{joined}"
+        );
+        assert!(
+            !plan.iter().any(|line| {
+                (line.contains("SCAN email_body") || line.contains("SCAN b"))
+                    && !line.contains("COVERING INDEX email_body_lru")
+            }),
+            "{name} should not table-scan email_body, got:\n{joined}"
+        );
+        assert!(
+            !plan.iter().any(|line| line == "SCAN e" || line.starts_with("SCAN e ")),
+            "{name} should not table-scan email, got:\n{joined}"
+        );
+    }
+
+    drop(conn);
+    drop(store);
+    std::fs::remove_dir_all(&fresh_dir).ok();
+}
