@@ -29,6 +29,8 @@
     <string name="channel_schedule_live_updates_description">Show flight, train, and meeting countdowns in the status bar chip</string>
     <string name="channel_progress_live_updates_name">Transfer progress live updates</string>
     <string name="channel_progress_live_updates_description">Show attachment download or send progress</string>
+    <string name="channel_digest_name">Scheduled Digest</string>
+    <string name="channel_digest_description">Quiet scheduled summaries for automated and newsletter streams</string>
 
     <!-- Push Service -->
     <string name="push_service_title">PureMail</string>
@@ -56,6 +58,11 @@
     <string name="notif_redacted_single">New email</string>
     <string name="notif_redacted_multiple">%1$d new emails</string>
     <string name="notif_reminder_title">Reminder: %1$s</string>
+    <string name="notif_action_move_to_digest">Digest</string>
+    <string name="notif_action_silence_stream">Silence</string>
+    <string name="notif_burst_summary_text">%1$d updates · %2$s</string>
+    <string name="notif_digest_title">Mail Digest · %1$s</string>
+    <string name="notif_digest_summary_text">%1$d digest messages</string>
 
     <!-- Self-Hosted Push Relay -->
     <string name="settings_push_relay_title">Push Relay (Self-Hosted)</string>

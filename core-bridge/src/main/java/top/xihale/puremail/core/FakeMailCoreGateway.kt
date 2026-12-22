@@ -54,6 +54,10 @@ class FakeMailCoreGateway(
         _events.tryEmit(event)
     }
 
+    fun seedPendingNewMail(accountId: String, messages: List<NewMessage>) {
+        pendingNewMail.getOrPut(accountId) { mutableListOf() }.addAll(messages)
+    }
+
     private fun seedDefaultData() {
         val personal = Account(
             id = "acc-1",
@@ -474,13 +478,29 @@ class FakeMailCoreGateway(
             .filter { it.threadId == threadId && (contextMailboxId == null || emailMailbox[it.id] == contextMailboxId) }
             .sortedBy { it.receivedAt }
 
-    override suspend fun checkNewMail(budgetMs: Int): List<NewMessage> =
-        pendingNewMail.values.flatten()
+    private val fakeNotificationQueue = LinkedHashMap<String, NewMessage>()
+    private val fakeStreamStates = HashMap<Pair<String, String>, StreamNotificationState>()
+    private val fakeDigestQueue = LinkedHashMap<Pair<String, String>, DigestItem>()
+
+    override suspend fun checkNewMail(budgetMs: Int): List<NewMessage> {
+        val found = pendingNewMail.values.flatten()
+        pendingNewMail.clear()
+        for (msg in found) {
+            fakeNotificationQueue[msg.email.id] = msg
+        }
+        return found
+    }
 
     override suspend fun checkNewMailForAccount(
         accountId: String,
         budgetMs: Int,
-    ): List<NewMessage> = pendingNewMail[accountId]?.toList() ?: emptyList()
+    ): List<NewMessage> {
+        val found = pendingNewMail.remove(accountId)?.toList() ?: emptyList()
+        for (msg in found) {
+            fakeNotificationQueue[msg.email.id] = msg
+        }
+        return found
+    }
 
     override suspend fun unreadInboxEmailIds(emailIds: List<String>): List<String> {
         val inboxIds = mailboxes.filter { it.role == MailboxRole.INBOX }.map { it.id }.toSet()
@@ -490,8 +510,81 @@ class FakeMailCoreGateway(
         }
     }
 
-    override suspend fun takeNewMail(accountId: String): List<NewMessage> =
-        pendingNewMail.remove(accountId)?.toList() ?: emptyList()
+    override suspend fun takeNewMail(accountId: String): List<NewMessage> {
+        val found = pendingNewMail.remove(accountId)?.toList() ?: emptyList()
+        for (msg in found) {
+            fakeNotificationQueue[msg.email.id] = msg
+        }
+        return found
+    }
+
+    override suspend fun pendingNotifications(accountId: String?): List<NewMessage> =
+        fakeNotificationQueue.values
+            .filter { accountId == null || it.email.accountId == accountId }
+            .sortedBy { it.email.receivedAt }
+
+    override suspend fun acknowledgeNotifications(emailIds: List<String>) {
+        for (id in emailIds) {
+            fakeNotificationQueue.remove(id)
+        }
+    }
+
+    override suspend fun streamNotificationState(
+        accountId: String,
+        streamKey: String,
+    ): StreamNotificationState? = fakeStreamStates[accountId to streamKey]
+
+    override suspend fun upsertStreamNotificationState(state: StreamNotificationState) {
+        fakeStreamStates[state.accountId to state.streamKey] = state
+    }
+
+    override suspend fun setStreamDeliveryMode(
+        accountId: String,
+        streamKey: String,
+        mode: StreamDeliveryMode,
+    ) {
+        val key = accountId to streamKey
+        val existing = fakeStreamStates[key]
+        fakeStreamStates[key] = existing?.copy(deliveryMode = mode) ?: StreamNotificationState(
+            accountId = accountId,
+            streamKey = streamKey,
+            deliveryMode = mode,
+        )
+    }
+
+    override suspend fun hasScheduledDigestActivity(): Boolean =
+        fakeStreamStates.values.any { it.deliveryMode == StreamDeliveryMode.SCHEDULED_DIGEST } ||
+            fakeDigestQueue.isNotEmpty()
+
+    override suspend fun enqueueDigestItem(
+        accountId: String,
+        emailId: String,
+        streamKey: String,
+        threadId: String,
+        mailboxId: String,
+        category: Category,
+        scheduledFor: Long,
+    ) {
+        val msg = fakeNotificationQueue[emailId] ?: emails[emailId]?.let {
+            NewMessage(mailboxId = mailboxId, email = it, category = category)
+        } ?: return
+        fakeDigestQueue[accountId to emailId] = DigestItem(
+            streamKey = streamKey,
+            enqueuedAt = System.currentTimeMillis(),
+            scheduledFor = scheduledFor,
+            message = msg,
+        )
+    }
+
+    override suspend fun drainDueDigestItems(nowMs: Long): List<DigestItem> {
+        val due = fakeDigestQueue.entries
+            .filter { it.value.scheduledFor <= nowMs }
+            .map { it.key to it.value }
+        for ((key, _) in due) {
+            fakeDigestQueue.remove(key)
+        }
+        return due.map { it.second }.sortedBy { it.message.email.receivedAt }
+    }
 
     override suspend fun body(emailId: String): RenderedBody =
         bodies[emailId] ?: RenderedBody(text = emails[emailId]?.preview.orEmpty())

@@ -3,7 +3,7 @@ use std::collections::HashSet;
 
 use mail_model::{
     Address, BypassSignals, Category, Error, FetchedMessage, Flags, Keyword, NewMessage,
-    RenderedBody, Result, SearchHit, StreamKey, now_millis,
+    RenderedBody, Result, SearchHit, SendingSignals, StreamKey, now_millis,
 };
 use rusqlite::{Connection, OptionalExtension, Transaction, params, params_from_iter};
 
@@ -31,7 +31,7 @@ const NEW_MAIL: &str = "FROM email e
 fn new_mail(connection: &Connection, account_id: &str) -> Result<Vec<NewMessage>> {
     let mut statement = connection
         .prepare_cached(&format!(
-            "SELECT {EMAIL_COLUMNS}, m.id, COALESCE(e.category, 0) {NEW_MAIL} ORDER BY e.received_at, e.id"
+            "SELECT {EMAIL_COLUMNS}, m.id, COALESCE(e.category, 0), COALESCE(e.signals, 0) {NEW_MAIL} ORDER BY e.received_at, e.id"
         ))
         .storage()?;
     statement
@@ -47,6 +47,7 @@ fn new_mail(connection: &Connection, account_id: &str) -> Result<Vec<NewMessage>
                 list_id,
                 stream_key,
                 bypass_signals,
+                signals: SendingSignals::from_bits(row.get(20)?),
             })
         })
         .storage()?
@@ -650,6 +651,27 @@ impl Store {
     pub fn take_new_mail(&self, account_id: &str) -> Result<Vec<NewMessage>> {
         self.write(|transaction| {
             let found = new_mail(transaction, account_id)?;
+            if !found.is_empty() {
+                let enqueued_at = now_millis();
+                let mut enqueue_stmt = transaction
+                    .prepare_cached(
+                        "INSERT OR IGNORE INTO notification_queue
+                           (account_id, email_id, mailbox_id, category, enqueued_at)
+                         VALUES (?1, ?2, ?3, ?4, ?5)",
+                    )
+                    .storage()?;
+                for message in &found {
+                    enqueue_stmt
+                        .execute(params![
+                            message.email.account_id,
+                            message.email.id,
+                            message.mailbox_id,
+                            message.category.code(),
+                            enqueued_at,
+                        ])
+                        .storage()?;
+                }
+            }
             advance_notified(transaction, account_id)?;
             Ok(found)
         })

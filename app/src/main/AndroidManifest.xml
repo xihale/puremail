@@ -148,6 +148,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".push.DigestAlarmReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".push.NotificationActionReceiver"
             android:exported="false" />
 

@@ -166,6 +166,32 @@ data class ThreadReminder(
     val reminded: Boolean = false,
 )
 
+data class SendingSignals(
+    val bulk: Boolean = false,
+    val automated: Boolean = false,
+    val marketing: Boolean = false,
+    val oneClick: Boolean = false,
+) {
+    fun hasAnyAutomatedSignal(): Boolean = bulk || automated || marketing || oneClick
+}
+
+enum class StreamDeliveryMode {
+    INSTANT,
+    BURST_COALESCED,
+    SCHEDULED_DIGEST,
+    SILENT,
+}
+
+data class StreamNotificationState(
+    val accountId: String,
+    val streamKey: String,
+    val deliveryMode: StreamDeliveryMode = StreamDeliveryMode.BURST_COALESCED,
+    val windowStartedAt: Long = 0L,
+    val lastAlertedAt: Long = 0L,
+    val burstCount: Int = 0,
+    val summaryNotificationId: Int = 0,
+)
+
 data class NewMessage(
     val mailboxId: String,
     val email: EmailSummary,
@@ -173,6 +199,7 @@ data class NewMessage(
     val listId: String? = email.listId,
     val streamKey: String? = email.streamKey,
     val bypassSignals: BypassSignals = email.bypassSignals,
+    val signals: SendingSignals = SendingSignals(),
 )
 
 data class BurstStreamSummary(
@@ -185,6 +212,13 @@ data class BurstStreamSummary(
     val messageCount: Int = threadCount,
     val latestReceivedAt: Double = 0.0,
     val windowStartAt: Double = 0.0,
+)
+
+data class DigestItem(
+    val streamKey: String,
+    val enqueuedAt: Long,
+    val scheduledFor: Long,
+    val message: NewMessage,
 )
 
 data class ThreadPage(

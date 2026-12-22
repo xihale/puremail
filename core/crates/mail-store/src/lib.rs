@@ -4,6 +4,7 @@ mod categories;
 mod correspondents;
 mod emails;
 mod mailboxes;
+mod notifications;
 mod operations;
 mod reminders;
 mod threads;
@@ -47,6 +48,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0026_ignored_uid_canonical.sql"),
     include_str!("migrations/0027_stream_key_and_list_id.sql"),
     include_str!("migrations/0028_bypass_signals.sql"),
+    include_str!("migrations/0029_notification_coalescing.sql"),
 ];
 
 pub struct Store {
