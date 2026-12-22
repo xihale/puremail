@@ -1,6 +1,8 @@
 package top.xihale.puremail.feature.settings
 
 import android.text.format.Formatter
+import android.util.Log
+import top.xihale.puremail.util.UserFacingErrorMapper
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -176,7 +178,11 @@ fun StorageSettingsScreen(
                     }
                 }
             }.getOrElse { err ->
-                err.message ?: resources.getString(R.string.storage_toast_action_failed)
+                Log.w(STORAGE_SETTINGS_TAG, "Cache action $action failed: ${err.message}", err)
+                UserFacingErrorMapper.map(
+                    err,
+                    fallbackRes = R.string.storage_toast_action_failed,
+                ).resolve(resources)
             }
             isClearing = false
             snackbarHostState.showSnackbar(message)
@@ -606,3 +612,5 @@ private fun formatPrefetchPolicy(policy: BodyPrefetchPolicy, resources: android.
         BodyPrefetchPolicy.ALWAYS -> resources.getString(R.string.storage_prefetch_always)
         BodyPrefetchPolicy.OFF -> resources.getString(R.string.storage_prefetch_off)
     }
+
+private const val STORAGE_SETTINGS_TAG = "StorageSettingsScreen"

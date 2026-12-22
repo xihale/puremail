@@ -1,6 +1,7 @@
 package top.xihale.puremail.feature.search
 
 import androidx.compose.animation.AnimatedVisibility
+import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -58,6 +59,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -864,12 +866,22 @@ private fun SearchHitRow(
 ) {
     val email = hit.email
     val isUnread = !email.isSeen
-    val senderName = remember(email.from) { primarySenderLabel(email.from) }
+    val unknownLabel = stringResource(R.string.inbox_unknown_sender)
+    val yesterdayLabel = stringResource(R.string.inbox_yesterday)
+    val is24HourSystem = DateFormat.is24HourFormat(LocalContext.current)
+    val senderName = remember(email.from, unknownLabel) {
+        primarySenderLabel(email.from, unknownLabel = unknownLabel)
+    }
     val senderEmail = remember(email.from) { primarySenderEmail(email.from) }
     val subject = email.subject?.takeIf { it.isNotBlank() } ?: stringResource(R.string.search_no_subject)
     val preview = remember(email.preview) { cleanPreviewSnippet(email.preview) }
-    val timestamp = remember(email.receivedAt, timeFormat) {
-        formatThreadTimestamp(email.receivedAt, timeFormat = timeFormat)
+    val timestamp = remember(email.receivedAt, timeFormat, is24HourSystem, yesterdayLabel) {
+        formatThreadTimestamp(
+            epochMillis = email.receivedAt,
+            timeFormat = timeFormat,
+            is24HourSystem = is24HourSystem,
+            yesterdayLabel = yesterdayLabel,
+        )
     }
     val highlightBg = MaterialTheme.colorScheme.primaryContainer
     val highlightFg = MaterialTheme.colorScheme.onPrimaryContainer

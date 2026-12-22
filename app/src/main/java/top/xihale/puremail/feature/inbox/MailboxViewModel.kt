@@ -1,5 +1,6 @@
 package top.xihale.puremail.feature.inbox
 
+import android.util.Log
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
@@ -28,6 +29,7 @@ import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.UndoEntry
 import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.data.cache.CacheManager
+import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.runSuspendCatching
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.FlowPreview
@@ -552,9 +554,15 @@ class MailboxViewModel(
                         }
                     }
                 }.onFailure { err ->
+                    Log.w(TAG, "Failed to load local page: ${err.message}", err)
+                    val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.inbox_error_load_conversations)
                     _uiState.update { state ->
                         if (scopeGeneration != expectedGeneration) return@update state
-                        state.copy(pagination = PaginationState.Idle, errorMessage = err.message)
+                        state.copy(
+                            pagination = PaginationState.Idle,
+                            errorMessage = null,
+                            errorMessageRes = mapped.messageRes,
+                        )
                     }
                 }
             } finally {
@@ -609,12 +617,18 @@ class MailboxViewModel(
                 if (scopeGeneration != expectedGeneration) return@launch
                 if (dispatchResult.isFailure) {
                     val err = dispatchResult.exceptionOrNull()
+                    if (err != null) {
+                        Log.w(TAG, "Failed to load older messages: ${err.message}", err)
+                    }
+                    val mapped = err?.let {
+                        UserFacingErrorMapper.map(it, fallbackRes = R.string.inbox_error_load_conversations)
+                    }
                     _uiState.update { state ->
                         if (scopeGeneration != expectedGeneration) return@update state
                         state.copy(
                             pagination = PaginationState.ReachedServerEnd,
-                            errorMessage = err?.message?.takeIf { it.isNotBlank() },
-                            errorMessageRes = if (err?.message.isNullOrBlank()) R.string.inbox_error_sync_failed else null,
+                            errorMessage = null,
+                            errorMessageRes = mapped?.messageRes,
                         )
                     }
                     return@launch
@@ -634,11 +648,13 @@ class MailboxViewModel(
                     .mapNotNull { id -> syncStates.value[id] as? SyncStatus.Failed }
                     .firstOrNull()
                 if (failedStatus != null) {
+                    Log.w(TAG, "Sync failed while loading older messages (${failedStatus.kind}): ${failedStatus.message}")
+                    val mapped = UserFacingErrorMapper.mapSyncFailure(failedStatus)
                     _uiState.update {
                         it.copy(
                             pagination = PaginationState.Idle,
-                            errorMessage = failedStatus.message.takeIf { msg -> msg.isNotBlank() },
-                            errorMessageRes = if (failedStatus.message.isBlank()) R.string.inbox_error_sync_failed else null,
+                            errorMessage = null,
+                            errorMessageRes = mapped.messageRes,
                         )
                     }
                     return@launch
@@ -766,12 +782,14 @@ class MailboxViewModel(
                 }
                 scheduleBodyPrefetch(flattened, expectedGeneration)
             }.onFailure { err ->
+                Log.w(TAG, "Failed to load conversations: ${err.message}", err)
+                val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.inbox_error_load_conversations)
                 _uiState.update { current ->
                     if (scopeGeneration != expectedGeneration) return@update current
                     current.copy(
                         isLoading = false,
-                        errorMessage = err.message,
-                        errorMessageRes = if (err.message == null) R.string.inbox_error_load_conversations else null,
+                        errorMessage = null,
+                        errorMessageRes = mapped.messageRes,
                     )
                 }
             }
@@ -1075,7 +1093,7 @@ class MailboxViewModel(
                     undoMessage = undoMessage,
                 )
             }.onSuccess { requestSoftReload() }
-                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+                .onFailure { err -> reportError(err, R.string.thread_error_archive) }
         }
     }
 
@@ -1092,7 +1110,7 @@ class MailboxViewModel(
                     undoMessage = undoMessage,
                 )
             }.onSuccess { requestSoftReload() }
-                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+                .onFailure { err -> reportError(err, R.string.thread_error_delete) }
         }
     }
 
@@ -1112,7 +1130,7 @@ class MailboxViewModel(
                     )
                 }
             }.onSuccess { requestSoftReload() }
-                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+                .onFailure { err -> reportError(err, R.string.error_action_failed) }
         }
     }
 
@@ -1133,7 +1151,7 @@ class MailboxViewModel(
                     )
                 }
             }.onSuccess { requestSoftReload() }
-                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+                .onFailure { err -> reportError(err, R.string.thread_error_update_flag) }
         }
     }
 
@@ -1173,7 +1191,7 @@ class MailboxViewModel(
                     undoMessage = resolvedUndoMessage,
                 )
             }.onSuccess { requestSoftReload() }
-                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+                .onFailure { err -> reportError(err, R.string.thread_error_archive) }
         }
     }
 
@@ -1193,7 +1211,7 @@ class MailboxViewModel(
                     undoMessage = resolvedUndoMessage,
                 )
             }.onSuccess { requestSoftReload() }
-                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+                .onFailure { err -> reportError(err, R.string.thread_error_delete) }
         }
     }
 
@@ -1219,7 +1237,7 @@ class MailboxViewModel(
                     undoMessage = resolvedUndoMessage,
                 )
             }.onSuccess { requestSoftReload() }
-                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+                .onFailure { err -> reportError(err, R.string.error_action_failed) }
         }
     }
 
@@ -1237,7 +1255,7 @@ class MailboxViewModel(
                     undoMessage = if (shouldFlag) "Flagged ${selected.size}" else "Unflagged ${selected.size}",
                 )
             }.onSuccess { requestSoftReload() }
-                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+                .onFailure { err -> reportError(err, R.string.thread_error_update_flag) }
         }
     }
 
@@ -1288,7 +1306,7 @@ class MailboxViewModel(
                     )
                 }
             }.onSuccess { requestSoftReload() }
-                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+                .onFailure { err -> reportError(err, R.string.thread_error_move) }
         }
     }
 
@@ -1323,7 +1341,7 @@ class MailboxViewModel(
             runSuspendCatching {
                 mailRepository.setReminder(target.latest.id, remindAtEpochMillis)
             }.onSuccess { requestSoftReload() }
-                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+                .onFailure { err -> reportError(err, R.string.thread_error_set_reminder) }
         }
     }
 
@@ -1334,8 +1352,14 @@ class MailboxViewModel(
             runSuspendCatching {
                 mailRepository.clearThreadReminders(target.threadId)
             }.onSuccess { requestSoftReload() }
-                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+                .onFailure { err -> reportError(err, R.string.thread_error_clear_reminder) }
         }
+    }
+
+    private fun reportError(err: Throwable, @StringRes fallbackRes: Int) {
+        Log.w(TAG, "Mailbox action failed: ${err.message}", err)
+        val mapped = UserFacingErrorMapper.map(err, fallbackRes = fallbackRes)
+        _uiState.update { it.copy(errorMessage = null, errorMessageRes = mapped.messageRes) }
     }
 
     fun toggleAccountCollapsed(accountId: String) {
@@ -1405,6 +1429,7 @@ class MailboxViewModel(
     }
 
     private companion object {
+        const val TAG = "MailboxViewModel"
         const val RELOAD_DEBOUNCE_MS = 80L
         const val DEFAULT_PAGE_SIZE = 50
         const val MAX_SOFT_RELOAD_LIMIT = 500

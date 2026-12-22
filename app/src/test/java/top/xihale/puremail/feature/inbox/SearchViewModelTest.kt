@@ -263,8 +263,8 @@ class SearchViewModelTest {
         advanceUntilIdle()
         assertFalse(vm.uiState.value.isSearching)
         assertTrue(vm.uiState.value.results.isEmpty())
-        assertEquals("FTS index unavailable", vm.uiState.value.errorMessage)
-        assertNull(vm.uiState.value.errorMessageResId)
+        assertNull(vm.uiState.value.errorMessage)
+        assertEquals(R.string.search_failed, vm.uiState.value.errorMessageResId)
 
         // Retry succeeds and clears error
         shouldFail = false

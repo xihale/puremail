@@ -1,6 +1,8 @@
 package top.xihale.puremail.feature.thread
 
+import android.util.Log
 import androidx.compose.animation.Crossfade
+import top.xihale.puremail.util.UserFacingErrorMapper
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -93,7 +95,11 @@ fun MessageFileScreen(
                 isLoading = false
             }
             .onFailure { err ->
-                error = err.message ?: resources.getString(R.string.thread_error_read_eml)
+                Log.w(MESSAGE_FILE_TAG, "Failed to read .eml file: ${err.message}", err)
+                error = UserFacingErrorMapper.map(
+                    err,
+                    fallbackRes = R.string.thread_error_read_eml,
+                ).resolve(resources)
                 isLoading = false
             }
     }
@@ -297,3 +303,5 @@ fun MessageFileScreen(
         }
     }
 }
+
+private const val MESSAGE_FILE_TAG = "MessageFileScreen"

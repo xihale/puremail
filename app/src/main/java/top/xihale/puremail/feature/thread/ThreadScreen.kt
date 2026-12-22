@@ -652,7 +652,7 @@ private fun MessageCard(
     isExpanded: Boolean,
     canCollapse: Boolean,
     isBodyLoading: Boolean,
-    bodyError: String? = null,
+    bodyError: Int? = null,
     allowRemoteImages: Boolean,
     isUnsubscribing: Boolean,
     isUnsubscribed: Boolean,
@@ -1206,7 +1206,7 @@ private fun MessageCard(
                         }
                     }
                     "error" -> {
-                        val errorText = bodyError.orEmpty()
+                        val errorText = stringResource(bodyError ?: R.string.thread_error_load_body)
                         if (previewText != null) {
                             Column(
                                 modifier = Modifier

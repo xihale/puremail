@@ -1,5 +1,8 @@
 package top.xihale.puremail.data.backup
 
+import androidx.compose.runtime.Immutable
+import top.xihale.puremail.util.UserFacingError
+
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.AccountConfig
 import top.xihale.puremail.core.Authentication
@@ -148,6 +151,15 @@ data class BackupPreview(
 )
 
 /**
+ * Structured per-account failure recorded during [BackupManager.importBackup].
+ */
+@Immutable
+data class BackupRestoreError(
+    val email: String,
+    val error: UserFacingError,
+)
+
+/**
  * Outcome summary returned by [BackupManager.importBackup].
  */
 data class BackupImportResult(
@@ -157,5 +169,5 @@ data class BackupImportResult(
     val settingsRestored: Boolean = true,
     val oauthAccountsNeedingReauth: List<String>,
     val oauthHints: List<OAuthAccountHint> = emptyList(),
-    val errors: List<String> = emptyList(),
+    val errors: List<BackupRestoreError> = emptyList(),
 )

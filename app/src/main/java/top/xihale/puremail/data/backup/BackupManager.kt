@@ -1,11 +1,15 @@
 package top.xihale.puremail.data.backup
 
 import top.xihale.puremail.core.Account
+import android.util.Log
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SecretStore
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.util.UserFacingError
+import top.xihale.puremail.util.UserFacingErrorMapper
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -252,7 +256,7 @@ class BackupManager(
         var skippedCount = 0
         val oauthNeedingReauth = mutableListOf<String>()
         val oauthHints = mutableListOf<OAuthAccountHint>()
-        val errors = mutableListOf<String>()
+        val errors = mutableListOf<BackupRestoreError>()
         val newPasswordAccounts = mutableListOf<Account>()
 
         for (outcome in outcomes) {
@@ -328,7 +332,13 @@ class BackupManager(
                             onFailure = { err ->
                                 AccountImportOutcome(
                                     emailKey = emailKey,
-                                    error = "${accBackup.email}: ${err.message ?: "failed to update"}",
+                                    error = BackupRestoreError(
+                                        email = accBackup.email,
+                                        error = UserFacingErrorMapper.map(
+                                            err,
+                                            fallbackRes = R.string.backup_restore_error_update,
+                                        ),
+                                    ),
                                 )
                             },
                         )
@@ -381,7 +391,13 @@ class BackupManager(
                         onFailure = { err ->
                             AccountImportOutcome(
                                 emailKey = emailKey,
-                                error = "${accBackup.email}: ${err.message ?: "failed to overwrite"}",
+                                error = BackupRestoreError(
+                                    email = accBackup.email,
+                                    error = UserFacingErrorMapper.map(
+                                        err,
+                                        fallbackRes = R.string.backup_restore_error_overwrite,
+                                    ),
+                                ),
                             )
                         },
                     )
@@ -394,7 +410,10 @@ class BackupManager(
             return AccountImportOutcome(
                 emailKey = emailKey,
                 skipped = true,
-                error = "${accBackup.email}: credentials not included in backup",
+                error = BackupRestoreError(
+                    email = accBackup.email,
+                    error = UserFacingError(R.string.backup_restore_error_missing_credentials),
+                ),
             )
         }
         return runCatching {
@@ -424,7 +443,13 @@ class BackupManager(
             onFailure = { err ->
                 AccountImportOutcome(
                     emailKey = emailKey,
-                    error = "${accBackup.email}: ${err.message ?: "failed to add account"}",
+                    error = BackupRestoreError(
+                        email = accBackup.email,
+                        error = UserFacingErrorMapper.map(
+                            err,
+                            fallbackRes = R.string.backup_restore_error_add_account,
+                        ),
+                    ),
                 )
             },
         )
@@ -438,7 +463,7 @@ class BackupManager(
         val skipped: Boolean = false,
         val oauthReauthEmail: String? = null,
         val oauthHint: OAuthAccountHint? = null,
-        val error: String? = null,
+        val error: BackupRestoreError? = null,
     )
 
     companion object {

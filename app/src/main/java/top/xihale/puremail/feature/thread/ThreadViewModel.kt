@@ -25,6 +25,7 @@ import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.push.NotificationPolicy
 import top.xihale.puremail.util.ExtractedVerificationCode
+import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.VerificationCodeExtractor
 import top.xihale.puremail.util.runSuspendCatching
 import java.io.File
@@ -77,7 +78,7 @@ data class ThreadUiState(
     val bodies: Map<String, RenderedBody> = emptyMap(),
     val bodyMeta: Map<String, PreparedBodyMeta> = emptyMap(),
     val loadingBodyIds: Set<String> = emptySet(),
-    val bodyErrors: Map<String, String> = emptyMap(),
+    val bodyErrors: Map<String, Int> = emptyMap(),
     val expandedEmailIds: Set<String> = emptySet(),
     val remoteImagesAllowedIds: Set<String> = emptySet(),
     val unsubscribedEmailIds: Set<String> = emptySet(),
@@ -176,11 +177,13 @@ class ThreadViewModel(
                     .filter { it !in initialBodies }
                     .forEach { emailId -> loadBody(emailId) }
             }.onFailure { err ->
+                Log.w(TAG, "Failed loading thread $threadId: ${err.message}", err)
+                val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.thread_error_load_conversation)
                 _uiState.update {
                     it.copy(
                         isLoading = false,
-                        errorMessage = err.message,
-                        errorMessageRes = if (err.message == null) R.string.thread_error_load_conversation else null,
+                        errorMessage = null,
+                        errorMessageRes = mapped.messageRes,
                     )
                 }
             }
@@ -261,17 +264,18 @@ class ThreadViewModel(
                 _uiState.update {
                     it.copy(
                         loadingBodyIds = it.loadingBodyIds - emailId,
-                        bodyErrors = it.bodyErrors + (emailId to ""),
+                        bodyErrors = it.bodyErrors + (emailId to R.string.thread_error_load_body),
                     )
                 }
             } catch (err: CancellationException) {
                 throw err
             } catch (err: Throwable) {
-                Log.w(TAG, "Failed loading body for emailId=$emailId: ${err.message}")
+                Log.w(TAG, "Failed loading body for emailId=$emailId: ${err.message}", err)
+                val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.thread_error_load_body)
                 _uiState.update {
                     it.copy(
                         loadingBodyIds = it.loadingBodyIds - emailId,
-                        bodyErrors = it.bodyErrors + (emailId to err.message.orEmpty()),
+                        bodyErrors = it.bodyErrors + (emailId to mapped.messageRes),
                     )
                 }
             }
@@ -283,12 +287,9 @@ class ThreadViewModel(
     }
 
     private fun emitError(err: Throwable, @StringRes fallbackResId: Int) {
-        val message = err.message
-        if (message != null) {
-            _events.tryEmit(ThreadEvent.ShowMessage(message))
-        } else {
-            _events.tryEmit(ThreadEvent.ShowMessageRes(fallbackResId))
-        }
+        Log.w(TAG, "Thread action failed: ${err.message}", err)
+        val mapped = UserFacingErrorMapper.map(err, fallbackRes = fallbackResId)
+        _events.tryEmit(ThreadEvent.ShowMessageRes(mapped.messageRes))
     }
 
     fun archive(undoMessage: String = "Conversation archived") {
@@ -450,12 +451,7 @@ class ThreadViewModel(
                 _uiState.update {
                     it.copy(sendingInviteAnswers = it.sendingInviteAnswers - emailId)
                 }
-                val message = err.message?.takeIf { it.isNotBlank() }
-                if (message != null) {
-                    _events.tryEmit(ThreadEvent.ShowMessage(message))
-                } else {
-                    _events.tryEmit(ThreadEvent.ShowMessageRes(R.string.thread_invite_reply_failed))
-                }
+                emitError(err, R.string.thread_invite_reply_failed)
             }
         }
     }
