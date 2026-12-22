@@ -1,13 +1,76 @@
 package top.xihale.puremail.push
 
+import top.xihale.puremail.core.BurstStreamSummary
+import top.xihale.puremail.core.BypassSignals
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.EmailSummary
+import top.xihale.puremail.core.NewMessage
+import top.xihale.puremail.core.Address
+import top.xihale.puremail.core.DeliveryMode
+import top.xihale.puremail.core.StreamRule
+import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.data.UserSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.xihale.puremail.core.SendingSignals
+import top.xihale.puremail.core.StreamDeliveryMode
+import top.xihale.puremail.core.StreamNotificationState
+import java.util.Calendar
+import java.util.TimeZone
 
 class NotificationPolicyTest {
+
+    private fun sampleSettings(
+        quietHoursEnabled: Boolean = false,
+        digestEnabled: Boolean = false,
+    ): UserSettings = UserSettings(
+        notificationsEnabled = true,
+        notificationCategories = Category.entries.toSet(),
+        notificationQuietHoursEnabled = quietHoursEnabled,
+        quietHoursStartHour = 22,
+        quietHoursEndHour = 7,
+        notificationBurstWindowMinutes = 15,
+        notificationDigestEnabled = digestEnabled,
+        notificationDigestHour = 8,
+        notificationDigestMinute = 0,
+        liveUpdatesEnabled = true,
+    )
+
+    private fun sampleMessage(
+        id: String = "email-1",
+        accountId: String = "acc-1",
+        fromEmail: String = "updates@example.org",
+        subject: String = "Build status #101",
+        preview: String = "Pipeline completed successfully",
+        category: Category = Category.UPDATES,
+        signals: SendingSignals = SendingSignals(automated = true),
+        listId: String? = null,
+        isFlagged: Boolean = false,
+        isAnswered: Boolean = false,
+    ): NewMessage = NewMessage(
+        mailboxId = "mb-inbox",
+        category = category,
+        email = EmailSummary(
+            id = id,
+            threadId = "th-$id",
+            accountId = accountId,
+            from = listOf(Address(name = "Automated Sender", email = fromEmail)),
+            to = emptyList(),
+            cc = emptyList(),
+            replyTo = emptyList(),
+            subject = subject,
+            preview = preview,
+            receivedAt = 1_700_000_000.0,
+            isFlagged = isFlagged,
+            isAnswered = isAnswered,
+        ),
+        signals = signals,
+        listId = listId,
+    )
 
     @Test
     fun quietHoursOvernightSpan() {
@@ -68,6 +131,52 @@ class NotificationPolicyTest {
     }
 
     @Test
+    fun shouldNotifyAccountBypassesCategorySuppressionForActiveBypassSignals() {
+        val base = UserSettings(
+            notificationsEnabled = true,
+            silencedAccountIds = setOf("acc-muted"),
+            notificationCategories = setOf(Category.PRIMARY),
+        )
+        val signals = listOf(
+            BypassSignals(otpCode = true),
+            BypassSignals(securityAlert = true),
+            BypassSignals(hasCalendar = true),
+            BypassSignals(humanCorrespondent = true),
+            BypassSignals(userRepliedOrStarred = true),
+        )
+
+        for (bypass in signals) {
+            assertTrue(
+                "Expected bypass $bypass to notify for excluded category",
+                NotificationPolicy.shouldNotifyAccount(
+                    accountId = "acc-1",
+                    category = Category.PROMOTIONS,
+                    settings = base,
+                    bypassSignals = bypass,
+                ),
+            )
+            assertFalse(
+                "Expected global mute to override bypass $bypass",
+                NotificationPolicy.shouldNotifyAccount(
+                    accountId = "acc-1",
+                    category = Category.UPDATES,
+                    settings = base.copy(notificationsEnabled = false),
+                    bypassSignals = bypass,
+                ),
+            )
+            assertFalse(
+                "Expected silenced account to override bypass $bypass",
+                NotificationPolicy.shouldNotifyAccount(
+                    accountId = "acc-muted",
+                    category = Category.UPDATES,
+                    settings = base,
+                    bypassSignals = bypass,
+                ),
+            )
+        }
+    }
+
+    @Test
     fun redactedTextAndGroupKeys() {
         assertEquals("PureMail", NotificationPolicy.redactedTitle())
         assertEquals("New email", NotificationPolicy.redactedText(1))
@@ -83,5 +192,674 @@ class NotificationPolicyTest {
         )
         assertEquals("07:00", NotificationPolicy.formatHour(7))
         assertEquals("22:00", NotificationPolicy.formatHour(22))
+    }
+
+    @Test
+    fun notificationIdBandsArePairwiseDisjointAndContainFixedIds() {
+        val bands = listOf(
+            "system_service" to NotificationPolicy.SYSTEM_SERVICE_ID_RANGE,
+            "global_summary" to NotificationPolicy.GLOBAL_SUMMARY_ID_RANGE,
+            "live_update" to NotificationPolicy.LIVE_UPDATE_ID_RANGE,
+            "account_summary" to NotificationPolicy.ACCOUNT_SUMMARY_ID_RANGE,
+            "email" to NotificationPolicy.EMAIL_ID_RANGE,
+            "stream_digest" to NotificationPolicy.STREAM_DIGEST_ID_RANGE,
+            "reminder" to NotificationPolicy.REMINDER_ID_RANGE,
+        )
+
+        for (i in bands.indices) {
+            val (nameA, rangeA) = bands[i]
+            assertTrue("$nameA band must be non-empty and positive", rangeA.first > 0 && rangeA.first <= rangeA.last)
+            for (j in i + 1 until bands.size) {
+                val (nameB, rangeB) = bands[j]
+                val overlaps = rangeA.first <= rangeB.last && rangeB.first <= rangeA.last
+                assertFalse("Bands $nameA ($rangeA) and $nameB ($rangeB) must be disjoint", overlaps)
+            }
+        }
+
+        // Existing fixed IDs stay within their declared bands
+        assertTrue(PushService.FOREGROUND_NOTIFICATION_ID in NotificationPolicy.SYSTEM_SERVICE_ID_RANGE)
+        assertTrue(PushService.STOPPED_NOTIFICATION_ID in NotificationPolicy.SYSTEM_SERVICE_ID_RANGE)
+        assertTrue(NotificationHelper.SUMMARY_NOTIFICATION_ID in NotificationPolicy.GLOBAL_SUMMARY_ID_RANGE)
+        assertTrue(NotificationHelper.OTP_LIVE_UPDATE_NOTIFICATION_ID in NotificationPolicy.LIVE_UPDATE_ID_RANGE)
+        assertTrue(NotificationHelper.REMINDER_LIVE_UPDATE_NOTIFICATION_ID in NotificationPolicy.LIVE_UPDATE_ID_RANGE)
+        assertTrue(NotificationHelper.PICKUP_LIVE_UPDATE_NOTIFICATION_ID in NotificationPolicy.LIVE_UPDATE_ID_RANGE)
+        assertTrue(NotificationHelper.SCHEDULE_LIVE_UPDATE_NOTIFICATION_ID in NotificationPolicy.LIVE_UPDATE_ID_RANGE)
+        assertTrue(NotificationHelper.PROGRESS_LIVE_UPDATE_NOTIFICATION_ID in NotificationPolicy.LIVE_UPDATE_ID_RANGE)
+    }
+
+    @Test
+    fun idAllocatorsStayWithinBandsAcrossAdversarialInputsIncludingMinValueHash() {
+        // Known Java/Kotlin strings whose String.hashCode() == Int.MIN_VALUE
+        val minValueHashInputs = listOf("polygenelubricants", "GydZG_", "DESIGNING WORKHOUSES")
+        minValueHashInputs.forEach { input ->
+            assertEquals("Expected Int.MIN_VALUE hashCode for $input", Int.MIN_VALUE, input.hashCode())
+        }
+
+        val adversarialInputs = minValueHashInputs + listOf(
+            "",
+            " ",
+            "a",
+            "0",
+            "-1",
+            "acc-1",
+            "email-1",
+            "thread-1",
+            "stream-1",
+            "🎉📧🔥",
+            "a".repeat(10_000),
+            "\u0000\uFFFF",
+        ) + (0..500).map { "item-$it-${it * 31}" }
+
+        for (input in adversarialInputs) {
+            val accountSummaryId = NotificationPolicy.summaryNotificationIdForAccount(input, groupByAccount = true)
+            assertTrue(
+                "Account summary ID $accountSummaryId out of range for '$input'",
+                accountSummaryId in NotificationPolicy.ACCOUNT_SUMMARY_ID_RANGE,
+            )
+
+            assertEquals(
+                NotificationHelper.SUMMARY_NOTIFICATION_ID,
+                NotificationPolicy.summaryNotificationIdForAccount(input, groupByAccount = false),
+            )
+
+            val emailId = NotificationPolicy.notificationIdForEmail(input)
+            assertTrue(
+                "Email ID $emailId out of range for '$input'",
+                emailId in NotificationPolicy.EMAIL_ID_RANGE,
+            )
+            assertEquals(emailId, NotificationHelper.notificationIdForEmail(input))
+
+            val streamId = NotificationPolicy.notificationIdForStream(input)
+            assertTrue(
+                "Stream ID $streamId out of range for '$input'",
+                streamId in NotificationPolicy.STREAM_DIGEST_ID_RANGE,
+            )
+
+            val reminderId = NotificationPolicy.notificationIdForReminder(input)
+            assertTrue(
+                "Reminder ID $reminderId out of range for '$input'",
+                reminderId in NotificationPolicy.REMINDER_ID_RANGE,
+            )
+            assertEquals(reminderId, NotificationHelper.notificationIdForReminder(input))
+
+    }
+    }
+    @Test
+    fun burstCoalescing_sevenAutomatedArrivalsEmitOneAudibleAndSixSilentUpdates() {
+        val settings = sampleSettings()
+        val baseTimeMs = 1_700_000_000_000L
+        var state: StreamNotificationState? = null
+        var firstSummaryId = -1
+
+        for (index in 1..7) {
+            val nowMs = baseTimeMs + (index - 1) * 120_000L // 2 minutes apart (within 15 min window)
+            val msg = sampleMessage(
+                id = "email-$index",
+                subject = "Automated status #$index",
+                listId = "Project Updates <updates.example.org>",
+            )
+            val decision = NotificationPolicy.decideNotification(
+                message = msg,
+                settings = settings,
+                streamState = state,
+                nowMs = nowMs,
+                currentHour = 14,
+            )
+            assertTrue("Expected CoalesceSummary for arrival $index", decision is NotificationDecision.CoalesceSummary)
+            val coalesce = decision as NotificationDecision.CoalesceSummary
+            assertEquals("list:updates.example.org", coalesce.streamKey)
+            assertEquals(index, coalesce.burstCount)
+            assertEquals(baseTimeMs, coalesce.windowStartedAtMs)
+
+            if (index == 1) {
+                assertTrue(coalesce.isInitialAlert)
+                assertFalse(coalesce.silent)
+                firstSummaryId = coalesce.summaryNotificationId
+            } else {
+                assertFalse(coalesce.isInitialAlert)
+                assertTrue(coalesce.silent)
+                assertEquals(firstSummaryId, coalesce.summaryNotificationId)
+            }
+
+            state = StreamNotificationState(
+                accountId = msg.email.accountId,
+                streamKey = coalesce.streamKey,
+                deliveryMode = StreamDeliveryMode.BURST_COALESCED,
+                burstCount = coalesce.burstCount,
+                windowStartedAt = coalesce.windowStartedAtMs,
+                lastAlertedAt = if (coalesce.isInitialAlert) nowMs else (state?.lastAlertedAt ?: nowMs),
+                summaryNotificationId = coalesce.summaryNotificationId,
+            )
+        }
+    }
+
+    @Test
+    fun pendingIntentRequestCodesAreUniqueAndPositiveForAdjacentIdsAndAllSlots() {
+        val sampleIds = listOf(
+            NotificationPolicy.SYSTEM_SERVICE_ID_RANGE.first,
+            NotificationPolicy.SYSTEM_SERVICE_ID_RANGE.first + 1,
+            NotificationPolicy.GLOBAL_SUMMARY_ID_RANGE.first,
+            NotificationPolicy.LIVE_UPDATE_ID_RANGE.first,
+            NotificationPolicy.LIVE_UPDATE_ID_RANGE.first + 1,
+            NotificationPolicy.LIVE_UPDATE_ID_RANGE.first + 2,
+            NotificationPolicy.LIVE_UPDATE_ID_RANGE.first + 3,
+            NotificationPolicy.LIVE_UPDATE_ID_RANGE.first + 4,
+            NotificationPolicy.ACCOUNT_SUMMARY_ID_RANGE.first,
+            NotificationPolicy.ACCOUNT_SUMMARY_ID_RANGE.last,
+            NotificationPolicy.EMAIL_ID_RANGE.first,
+            NotificationPolicy.EMAIL_ID_RANGE.first + 1,
+            NotificationPolicy.EMAIL_ID_RANGE.first + 2,
+            NotificationPolicy.EMAIL_ID_RANGE.last,
+            NotificationPolicy.STREAM_DIGEST_ID_RANGE.first,
+            NotificationPolicy.STREAM_DIGEST_ID_RANGE.last,
+            NotificationPolicy.REMINDER_ID_RANGE.first,
+            NotificationPolicy.REMINDER_ID_RANGE.last,
+        )
+
+        val seen = mutableSetOf<Int>()
+        for (notificationId in sampleIds) {
+            for (slot in 0..7) {
+                val requestCode = NotificationPolicy.pendingIntentRequestCode(notificationId, slot)
+                assertTrue(
+                    "Request code $requestCode must be positive for id=$notificationId slot=$slot",
+                    requestCode > 0,
+                )
+                assertTrue(
+                    "Duplicate request code $requestCode for id=$notificationId slot=$slot",
+                    seen.add(requestCode),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun isMailNotificationGroupMatchesOnlyMailGroups() {
+        assertTrue(NotificationPolicy.isMailNotificationGroup(NotificationHelper.GROUP_NEW_MAIL))
+        assertTrue(NotificationPolicy.isMailNotificationGroup("puremail_acc_acc1"))
+        assertFalse(NotificationPolicy.isMailNotificationGroup(null))
+        assertFalse(NotificationPolicy.isMailNotificationGroup(""))
+        assertFalse(NotificationPolicy.isMailNotificationGroup("other_group"))
+    }
+
+    @Test
+    fun streamKeyAndActiveBurstMatchingRespectsAccountMailboxAndPrimaryBypass() {
+        val email = EmailSummary(
+            id = "e1",
+            accountId = "acc-1",
+            threadId = "t1",
+            subject = "[ci] Build #101 failed",
+            receivedAt = 1_700_000_000_000.0,
+            listId = "ci.example.org",
+            streamKey = "list:ci.example.org",
+        )
+        val updateMsg = NewMessage(
+            mailboxId = "1",
+            email = email,
+            category = Category.UPDATES,
+        )
+        val primaryMsg = updateMsg.copy(category = Category.PRIMARY)
+        val burst = BurstStreamSummary(
+            accountId = "acc-1",
+            mailboxId = "1",
+            streamKey = "list:ci.example.org",
+            listId = "ci.example.org",
+            threadIds = listOf("t1", "t2", "t3"),
+            threadCount = 3,
+            messageCount = 3,
+        )
+
+        assertEquals("list:ci.example.org", NotificationPolicy.streamKeyFor(updateMsg))
+        assertEquals("ci.example.org", NotificationPolicy.listIdFor(updateMsg))
+        assertEquals(burst, NotificationPolicy.matchingActiveBurst(updateMsg, listOf(burst)))
+        assertNull(NotificationPolicy.matchingActiveBurst(primaryMsg, listOf(burst)))
+        assertNull(
+            NotificationPolicy.matchingActiveBurst(
+                updateMsg,
+                listOf(burst.copy(accountId = "acc-2")),
+            ),
+        )
+
+    }
+    @Test
+    fun burstCoalescing_resetsAfterCooldownExpires() {
+        val settings = sampleSettings()
+        val startMs = 1_700_000_000_000L
+        val msg = sampleMessage(listId = "<ci.example.org>")
+        val first = NotificationPolicy.decideNotification(
+            message = msg,
+            settings = settings,
+            streamState = null,
+            nowMs = startMs,
+            currentHour = 10,
+        ) as NotificationDecision.CoalesceSummary
+
+        val state = StreamNotificationState(
+            accountId = msg.email.accountId,
+            streamKey = first.streamKey,
+            deliveryMode = StreamDeliveryMode.BURST_COALESCED,
+            burstCount = 5,
+            windowStartedAt = startMs,
+            lastAlertedAt = startMs,
+            summaryNotificationId = first.summaryNotificationId,
+        )
+
+        val afterCooldownMs = startMs + 15 * 60_000L + 1L
+        val next = NotificationPolicy.decideNotification(
+            message = msg.copy(email = msg.email.copy(id = "email-after")),
+            settings = settings,
+            streamState = state,
+            nowMs = afterCooldownMs,
+            currentHour = 10,
+        ) as NotificationDecision.CoalesceSummary
+
+        assertEquals(1, next.burstCount)
+        assertTrue(next.isInitialAlert)
+        assertFalse(next.silent)
+        assertEquals(afterCooldownMs, next.windowStartedAtMs)
+        assertEquals(first.summaryNotificationId, next.summaryNotificationId)
+    }
+
+    @Test
+    fun urgentEscapeHatches_bypassBurstCoalescingAndDigestMode() {
+        val settings = sampleSettings(digestEnabled = true)
+        val nowMs = 1_700_000_000_000L
+        val digestState = StreamNotificationState(
+            accountId = "acc-1",
+            streamKey = "list:alerts.example.org",
+            deliveryMode = StreamDeliveryMode.SCHEDULED_DIGEST,
+            burstCount = 3,
+            windowStartedAt = nowMs - 60_000L,
+            lastAlertedAt = nowMs - 60_000L,
+            summaryNotificationId = 90_123,
+        )
+
+        // 1. OTP on API 36 -> PromotedLiveUpdate, on API 35 -> ImmediateAlert
+        val otpMsg = sampleMessage(
+            subject = "Your verification code",
+            preview = "Your verification code is 482910. Valid for 10 minutes.",
+            listId = "<alerts.example.org>",
+        )
+        val otpApi36 = NotificationPolicy.decideNotification(
+            message = otpMsg,
+            settings = settings,
+            streamState = digestState,
+            nowMs = nowMs,
+            currentHour = 14,
+            sdkInt = 36,
+        )
+        assertTrue(otpApi36 is NotificationDecision.PromotedLiveUpdate)
+        assertEquals(LiveUpdateKind.OTP, (otpApi36 as NotificationDecision.PromotedLiveUpdate).kind)
+
+        val otpApi35 = NotificationPolicy.decideNotification(
+            message = otpMsg,
+            settings = settings,
+            streamState = digestState,
+            nowMs = nowMs,
+            currentHour = 14,
+            sdkInt = 35,
+        )
+        assertTrue(otpApi35 is NotificationDecision.ImmediateAlert)
+        assertEquals(UrgentReason.LIVE_UPDATE_OTP, (otpApi35 as NotificationDecision.ImmediateAlert).urgentReason)
+
+        // 2. Pickup code -> PromotedLiveUpdate on API 36
+        val pickupMsg = sampleMessage(
+            subject = "Package arrived",
+            preview = "您的快递已到达驿站，取件码：12-3-4567，请及时领取。",
+            listId = "<alerts.example.org>",
+        )
+        val pickupDecision = NotificationPolicy.decideNotification(
+            message = pickupMsg,
+            settings = settings,
+            streamState = digestState,
+            nowMs = nowMs,
+            currentHour = 14,
+            sdkInt = 36,
+        )
+        assertTrue(pickupDecision is NotificationDecision.PromotedLiveUpdate)
+        assertEquals(LiveUpdateKind.PICKUP, (pickupDecision as NotificationDecision.PromotedLiveUpdate).kind)
+
+        // 3. Human PRIMARY without automated signals -> ImmediateAlert
+        val humanMsg = sampleMessage(
+            fromEmail = "colleague@example.org",
+            subject = "Lunch tomorrow?",
+            preview = "Are you free at noon?",
+            category = Category.PRIMARY,
+            signals = SendingSignals(),
+            listId = null,
+        )
+        val humanDecision = NotificationPolicy.decideNotification(
+            message = humanMsg,
+            settings = settings,
+            streamState = digestState,
+            nowMs = nowMs,
+            currentHour = 14,
+        )
+        assertTrue(humanDecision is NotificationDecision.ImmediateAlert)
+        assertEquals(UrgentReason.HUMAN_PRIMARY, (humanDecision as NotificationDecision.ImmediateAlert).urgentReason)
+
+        // 4. Security alert -> ImmediateAlert
+        val securityMsg = sampleMessage(
+            subject = "Security alert: New sign-in detected",
+            preview = "A new device signed into your account.",
+            listId = "<alerts.example.org>",
+        )
+        val securityDecision = NotificationPolicy.decideNotification(
+            message = securityMsg,
+            settings = settings,
+            streamState = digestState,
+            nowMs = nowMs,
+            currentHour = 14,
+        )
+        assertTrue(securityDecision is NotificationDecision.ImmediateAlert)
+        assertEquals(UrgentReason.SECURITY_ALERT, (securityDecision as NotificationDecision.ImmediateAlert).urgentReason)
+
+        // 5. Calendar invite -> ImmediateAlert
+        val calendarMsg = sampleMessage(
+            subject = "Invitation: Architecture Review @ Thu 2pm",
+            preview = "You have been invited to the following event.",
+            listId = "<alerts.example.org>",
+        )
+        val calendarDecision = NotificationPolicy.decideNotification(
+            message = calendarMsg,
+            settings = settings,
+            streamState = digestState,
+            nowMs = nowMs,
+            currentHour = 14,
+        )
+        assertTrue(calendarDecision is NotificationDecision.ImmediateAlert)
+        assertEquals(UrgentReason.CALENDAR_INVITE, (calendarDecision as NotificationDecision.ImmediateAlert).urgentReason)
+
+        // 6. Starred / replied thread -> ImmediateAlert
+        val starredMsg = sampleMessage(
+            subject = "Automated status #99",
+            preview = "All checks green",
+            listId = "<alerts.example.org>",
+            isFlagged = true,
+        )
+        val starredDecision = NotificationPolicy.decideNotification(
+            message = starredMsg,
+            settings = settings,
+            streamState = digestState,
+            nowMs = nowMs,
+            currentHour = 14,
+        )
+        assertTrue(starredDecision is NotificationDecision.ImmediateAlert)
+        assertEquals(UrgentReason.STARRED_OR_REPLIED, (starredDecision as NotificationDecision.ImmediateAlert).urgentReason)
+    }
+
+    @Test
+    fun quietHours_forcesSilentOnInitialBurstAndUrgentEscapeHatches() {
+        val settings = sampleSettings(quietHoursEnabled = true)
+        val nowMs = 1_700_000_000_000L
+
+        val burst = NotificationPolicy.decideNotification(
+            message = sampleMessage(listId = "<ci.example.org>"),
+            settings = settings,
+            streamState = null,
+            nowMs = nowMs,
+            currentHour = 23,
+        ) as NotificationDecision.CoalesceSummary
+        assertTrue(burst.isInitialAlert)
+        assertTrue(burst.silent)
+
+        val human = NotificationPolicy.decideNotification(
+            message = sampleMessage(
+                category = Category.PRIMARY,
+                signals = SendingSignals(),
+                subject = "Quick question",
+                preview = "Can you check this?",
+            ),
+            settings = settings,
+            streamState = null,
+            nowMs = nowMs,
+            currentHour = 23,
+        ) as NotificationDecision.ImmediateAlert
+        assertTrue(human.silent)
+    }
+
+    @Test
+    fun perStreamDeliveryModeOverrides_instantDigestAndSilent() {
+        val settings = sampleSettings()
+        val nowMs = 1_700_000_000_000L
+        val msg = sampleMessage(listId = "<digest.example.org>")
+
+        fun stateWith(mode: StreamDeliveryMode) = StreamNotificationState(
+            accountId = msg.email.accountId,
+            streamKey = "list:digest.example.org",
+            deliveryMode = mode,
+        )
+
+        val instant = NotificationPolicy.decideNotification(
+            message = msg,
+            settings = settings,
+            streamState = stateWith(StreamDeliveryMode.INSTANT),
+            nowMs = nowMs,
+            currentHour = 12,
+        )
+        assertTrue(instant is NotificationDecision.ImmediateAlert)
+
+        val digest = NotificationPolicy.decideNotification(
+            message = msg,
+            settings = settings,
+            streamState = stateWith(StreamDeliveryMode.SCHEDULED_DIGEST),
+            nowMs = nowMs,
+            currentHour = 12,
+            timeZone = TimeZone.getTimeZone("UTC"),
+        )
+        assertTrue(digest is NotificationDecision.EnqueueDigest)
+        assertTrue((digest as NotificationDecision.EnqueueDigest).scheduledForMs > nowMs)
+
+        val silent = NotificationPolicy.decideNotification(
+            message = msg,
+            settings = settings,
+            streamState = stateWith(StreamDeliveryMode.SILENT),
+            nowMs = nowMs,
+            currentHour = 12,
+        )
+        assertTrue(silent is NotificationDecision.SuppressSilent)
+        assertEquals("stream_silent", (silent as NotificationDecision.SuppressSilent).reason)
+    }
+
+    @Test
+    fun crossAccountIsolation_notificationIdsDifferPerAccount() {
+        val key = "list:updates.example.org"
+        val id1 = NotificationPolicy.streamSummaryNotificationId("acc-1", key)
+        val id2 = NotificationPolicy.streamSummaryNotificationId("acc-2", key)
+        assertNotEquals(id1, id2)
+        assertTrue(id1 >= 90_000)
+        assertTrue(id2 >= 90_000)
+
+        val digest1 = NotificationPolicy.digestNotificationId("acc-1")
+        val digest2 = NotificationPolicy.digestNotificationId("acc-2")
+        assertNotEquals(digest1, digest2)
+        assertTrue(digest1 >= 110_000)
+        assertTrue(digest2 >= 110_000)
+    }
+
+    @Test
+    fun streamKeyResolver_vendorAgnosticNormalization() {
+        // 1. RFC List-Id takes precedence over sender and subject
+        val listMsg = sampleMessage(
+            fromEmail = "bot-123456@mail.example.org",
+            subject = "Different subject #999",
+            listId = "Engineering Updates <eng-updates.example.org>",
+        )
+        assertEquals("list:eng-updates.example.org", StreamKeyResolver.resolve(listMsg))
+
+        // 2. Plus-addressing, dynamic local-part suffixes, and generic sending subdomains collapse cleanly
+        val msgA = sampleMessage(
+            fromEmail = "alerts+run42@notifications.example.com",
+            category = Category.UPDATES,
+            signals = SendingSignals(automated = true),
+        )
+        val msgB = sampleMessage(
+            fromEmail = "alerts-987654@mail.example.com",
+            category = Category.UPDATES,
+            signals = SendingSignals(automated = true),
+        )
+        val keyA = StreamKeyResolver.resolve(msgA)
+        val keyB = StreamKeyResolver.resolve(msgB)
+        assertEquals(keyA, keyB)
+        assertEquals("sender:alerts@example.com|updates|auto", keyA)
+
+        // 3. Optional generic subject stem strips Re:/Fwd:, bracket tags, and variable numbers
+        val stemA = StreamKeyResolver.normalizeSubjectStem("Re: [Status] Pipeline #4821 failed")
+        val stemB = StreamKeyResolver.normalizeSubjectStem("Fwd: [Alert] Pipeline #9910 failed")
+        assertEquals(stemA, stemB)
+        assertEquals("pipeline-failed", stemA)
+    }
+
+    @Test
+    fun nextDigestTriggerMillis_schedulesTodayOrRollsToTomorrow() {
+        val utc = TimeZone.getTimeZone("UTC")
+        val settings = sampleSettings(digestEnabled = true).copy(
+            notificationDigestHour = 8,
+            notificationDigestMinute = 30,
+        )
+
+        val morningBefore = Calendar.getInstance(utc).apply {
+            set(2026, Calendar.MAY, 10, 7, 15, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val triggerBefore = NotificationPolicy.nextDigestTriggerMillis(settings, morningBefore.timeInMillis, utc)
+        val calBefore = Calendar.getInstance(utc).apply { timeInMillis = triggerBefore }
+        assertEquals(10, calBefore.get(Calendar.DAY_OF_MONTH))
+        assertEquals(8, calBefore.get(Calendar.HOUR_OF_DAY))
+        assertEquals(30, calBefore.get(Calendar.MINUTE))
+
+        val morningAfter = Calendar.getInstance(utc).apply {
+            set(2026, Calendar.MAY, 10, 8, 30, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val triggerAfter = NotificationPolicy.nextDigestTriggerMillis(settings, morningAfter.timeInMillis, utc)
+        val calAfter = Calendar.getInstance(utc).apply { timeInMillis = triggerAfter }
+        assertEquals(11, calAfter.get(Calendar.DAY_OF_MONTH))
+        assertEquals(8, calAfter.get(Calendar.HOUR_OF_DAY))
+        assertEquals(30, calAfter.get(Calendar.MINUTE))
+
+    }
+    @Test
+    fun resolveDeliveryMode_followsStrictPrecedenceAndDefaultsToBurstCoalesced() {
+        val msg = NewMessage(
+            mailboxId = "mb-1",
+            category = Category.UPDATES,
+            email = EmailSummary(
+                id = "e-1",
+                threadId = "t-1",
+                accountId = "acc-1",
+                from = listOf(Address(name = "CI Bot", email = "Alerts@CI.Example.com")),
+                to = emptyList(),
+                cc = emptyList(),
+                replyTo = emptyList(),
+                subject = "Build passed",
+                preview = "All checks green",
+                receivedAt = 1000.0,
+            ),
+        )
+
+        // Default with no rules is INSTANT
+        assertEquals(
+            DeliveryMode.INSTANT,
+            NotificationPolicy.resolveDeliveryMode(msg, emptyList()),
+        )
+
+        val categoryRule = StreamRule("r-cat", "acc-1", StreamScopeKind.CATEGORY, "updates", DeliveryMode.SILENT_IN_INBOX, 1.0)
+        val domainRule = StreamRule("r-dom", "acc-1", StreamScopeKind.DOMAIN, "ci.example.com", DeliveryMode.SCHEDULED_DIGEST, 2.0)
+        val senderRule = StreamRule("r-snd", "acc-1", StreamScopeKind.SENDER, "alerts@ci.example.com", DeliveryMode.INSTANT, 3.0)
+        val streamRule = StreamRule("r-str", "acc-1", StreamScopeKind.STREAM, "stream:alerts@ci.example.com", DeliveryMode.SILENT_IN_INBOX, 4.0)
+
+        // Category alone
+        assertEquals(
+            DeliveryMode.SILENT_IN_INBOX,
+            NotificationPolicy.resolveDeliveryMode(msg, listOf(categoryRule)),
+        )
+        // Domain beats category
+        assertEquals(
+            DeliveryMode.SCHEDULED_DIGEST,
+            NotificationPolicy.resolveDeliveryMode(msg, listOf(categoryRule, domainRule)),
+        )
+        // Sender beats domain and category
+        assertEquals(
+            DeliveryMode.INSTANT,
+            NotificationPolicy.resolveDeliveryMode(msg, listOf(categoryRule, domainRule, senderRule)),
+        )
+        // Stream beats sender, domain, and category
+        assertEquals(
+            DeliveryMode.SILENT_IN_INBOX,
+            NotificationPolicy.resolveDeliveryMode(msg, listOf(categoryRule, domainRule, senderRule, streamRule)),
+        )
+    }
+
+    @Test
+    fun resolveDeliveryMode_isolatesAcrossAccountsAndPrefersPerAccountOverGlobal() {
+        val msg = NewMessage(
+            mailboxId = "mb-1",
+            category = Category.PRIMARY,
+            email = EmailSummary(
+                id = "e-2",
+                threadId = "t-2",
+                accountId = "acc-1",
+                from = listOf(Address(name = "Ops", email = "ops@example.com")),
+                to = emptyList(),
+                cc = emptyList(),
+                replyTo = emptyList(),
+                subject = "Alert",
+                preview = "CPU high",
+                receivedAt = 2000.0,
+            ),
+        )
+
+        val otherAccountRule = StreamRule("r-other", "acc-2", StreamScopeKind.SENDER, "ops@example.com", DeliveryMode.SILENT_IN_INBOX, 1.0)
+        val globalRule = StreamRule("r-global", null, StreamScopeKind.SENDER, "ops@example.com", DeliveryMode.SCHEDULED_DIGEST, 2.0)
+        val localRule = StreamRule("r-local", "acc-1", StreamScopeKind.SENDER, "ops@example.com", DeliveryMode.INSTANT, 3.0)
+
+        // Other account rule is ignored -> falls back to default INSTANT
+        assertEquals(
+            DeliveryMode.INSTANT,
+            NotificationPolicy.resolveDeliveryMode(msg, listOf(otherAccountRule)),
+        )
+        // Global rule applies when no per-account rule exists
+        assertEquals(
+            DeliveryMode.SCHEDULED_DIGEST,
+            NotificationPolicy.resolveDeliveryMode(msg, listOf(otherAccountRule, globalRule)),
+        )
+        // Per-account rule overrides global rule at the same scope
+        assertEquals(
+            DeliveryMode.INSTANT,
+            NotificationPolicy.resolveDeliveryMode(msg, listOf(otherAccountRule, globalRule, localRule)),
+        )
+    }
+
+    @Test
+    fun shouldNotifyMessage_suppressesDigestAndSilentModes() {
+        val settings = UserSettings(
+            notificationsEnabled = true,
+            notificationCategories = setOf(Category.PRIMARY),
+        )
+        val msg = NewMessage(
+            mailboxId = "mb-1",
+            category = Category.PRIMARY,
+            email = EmailSummary(
+                id = "e-3",
+                threadId = "t-3",
+                accountId = "acc-1",
+                from = listOf(Address(name = "Bot", email = "bot@example.com")),
+                to = emptyList(),
+                cc = emptyList(),
+                replyTo = emptyList(),
+                subject = "Update",
+                preview = "Body",
+                receivedAt = 3000.0,
+            ),
+        )
+
+        val digestRule = StreamRule("r-1", "acc-1", StreamScopeKind.SENDER, "bot@example.com", DeliveryMode.SCHEDULED_DIGEST, 1.0)
+        val silentRule = StreamRule("r-2", "acc-1", StreamScopeKind.SENDER, "bot@example.com", DeliveryMode.SILENT_IN_INBOX, 1.0)
+        val instantRule = StreamRule("r-3", "acc-1", StreamScopeKind.SENDER, "bot@example.com", DeliveryMode.INSTANT, 1.0)
+
+        assertTrue(NotificationPolicy.shouldNotifyMessage(msg, settings, emptyList()))
+        assertTrue(NotificationPolicy.shouldNotifyMessage(msg, settings, listOf(instantRule)))
+        assertFalse(NotificationPolicy.shouldNotifyMessage(msg, settings, listOf(digestRule)))
+        assertFalse(NotificationPolicy.shouldNotifyMessage(msg, settings, listOf(silentRule)))
     }
 }

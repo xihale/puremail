@@ -8,8 +8,10 @@ import androidx.lifecycle.viewModelScope
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.ServerConfig
 import top.xihale.puremail.core.SignInRequest
+import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.data.AccountIdentity
 import top.xihale.puremail.data.BodyPrefetchPolicy
@@ -37,6 +39,7 @@ data class SettingsUiState(
     val accounts: List<Account> = emptyList(),
     val authRequiredAccountIds: Set<String> = emptySet(),
     val syncStates: Map<String, SyncStatus> = emptyMap(),
+    val streamRules: List<StreamRule> = emptyList(),
     val isBusy: Boolean = false,
     @StringRes val statusMessageRes: Int? = null,
     val error: String? = null,
@@ -55,17 +58,23 @@ class SettingsViewModel(
     val accountAvatars: StateFlow<Map<String, String>> = mailRepository.accountAvatars
 
     val uiState: StateFlow<SettingsUiState> = combine(
-        settingsRepository.settings,
-        mailRepository.accounts,
-        mailRepository.authRequiredAccountIds,
-        mailRepository.syncStates,
+        combine(
+            settingsRepository.settings,
+            mailRepository.accounts,
+            mailRepository.authRequiredAccountIds,
+            mailRepository.syncStates,
+        ) { settings, accounts, authRequired, syncStates ->
+            BaseState(settings, accounts, authRequired, syncStates)
+        },
+        mailRepository.streamRules,
         transient,
-    ) { settings, accounts, authRequired, syncStates, tr ->
+    ) { base, streamRules, tr ->
         SettingsUiState(
-            settings = settings,
-            accounts = accounts,
-            authRequiredAccountIds = authRequired,
-            syncStates = syncStates,
+            settings = base.settings,
+            accounts = base.accounts,
+            authRequiredAccountIds = base.authRequired,
+            syncStates = base.syncStates,
+            streamRules = streamRules,
             isBusy = tr.isBusy,
             statusMessageRes = tr.statusMessageRes,
             error = tr.error,
@@ -80,8 +89,62 @@ class SettingsViewModel(
             accounts = mailRepository.accounts.value,
             authRequiredAccountIds = mailRepository.authRequiredAccountIds.value,
             syncStates = mailRepository.syncStates.value,
+            streamRules = mailRepository.streamRules.value,
         ),
     )
+
+    init {
+        refreshStreamRules()
+    }
+
+    fun refreshStreamRules() {
+        viewModelScope.launch {
+            runSuspendCatching { mailRepository.refreshStreamRules() }
+        }
+    }
+
+    fun updateStreamRuleMode(rule: StreamRule, mode: DeliveryMode) {
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.setStreamRule(
+                    accountId = rule.accountId,
+                    scopeKind = rule.scopeKind,
+                    scopeValue = rule.scopeValue,
+                    deliveryMode = mode,
+                )
+            }.onSuccess {
+                _transient.update {
+                    it.copy(statusMessageRes = R.string.settings_notifications_cadence_updated)
+                }
+            }.onFailure { err ->
+                _transient.update {
+                    it.copy(
+                        error = err.message,
+                        errorRes = if (err.message == null) R.string.thread_error_update_cadence else null,
+                    )
+                }
+            }
+        }
+    }
+
+    fun deleteStreamRule(ruleId: String) {
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.deleteStreamRule(ruleId)
+            }.onSuccess {
+                _transient.update {
+                    it.copy(statusMessageRes = R.string.settings_notifications_cadence_deleted)
+                }
+            }.onFailure { err ->
+                _transient.update {
+                    it.copy(
+                        error = err.message,
+                        errorRes = if (err.message == null) R.string.thread_error_update_cadence else null,
+                    )
+                }
+            }
+        }
+    }
 
     // --- Appearance ---
 
@@ -160,6 +223,13 @@ class SettingsViewModel(
             val current = settingsRepository.settings.value.notificationCategories
             val updated = if (category in current) current - category else current + category
             settingsRepository.setNotificationCategories(updated)
+        }
+    }
+
+    fun toggleNotificationCategorySound(category: Category) {
+        viewModelScope.launch {
+            val currentlySilent = category in settingsRepository.settings.value.silentNotificationCategories
+            settingsRepository.setNotificationCategorySilent(category, silent = !currentlySilent)
         }
     }
 
@@ -434,6 +504,13 @@ class SettingsViewModel(
     fun clearStatusAndError() {
         _transient.update { it.copy(statusMessageRes = null, error = null, errorRes = null) }
     }
+
+    private data class BaseState(
+        val settings: UserSettings,
+        val accounts: List<Account>,
+        val authRequired: Set<String>,
+        val syncStates: Map<String, SyncStatus>,
+    )
 
     private data class TransientState(
         val isBusy: Boolean = false,

@@ -17,6 +17,17 @@
     <!-- Notification Channels -->
     <string name="channel_new_mail_name">New Mail</string>
     <string name="channel_new_mail_description">Notifications for incoming email messages</string>
+    <string name="channel_new_mail_primary_name">Primary</string>
+    <string name="channel_new_mail_primary_description">Important people and actionable mail</string>
+    <string name="channel_new_mail_transactions_name">Transactions</string>
+    <string name="channel_new_mail_transactions_description">Receipts, orders, and shipping updates</string>
+    <string name="channel_new_mail_updates_name">Updates</string>
+    <string name="channel_new_mail_updates_description">Automated notices, forums, and digests</string>
+    <string name="channel_new_mail_promotions_name">Promotions</string>
+    <string name="channel_new_mail_promotions_description">Offers and marketing email</string>
+    <string name="settings_notifications_category_sound">Sound</string>
+    <string name="settings_notifications_category_silent">Silent</string>
+    <string name="settings_notifications_category_off">Off</string>
     <string name="channel_push_service_name">Background Mail Sync</string>
     <string name="channel_push_service_description">Keeps an IMAP connection open for instant mail delivery</string>
     <string name="channel_reminders_name">Reminders</string>
@@ -29,6 +40,8 @@
     <string name="channel_schedule_live_updates_description">Show flight, train, and meeting countdowns in the status bar chip</string>
     <string name="channel_progress_live_updates_name">Transfer progress live updates</string>
     <string name="channel_progress_live_updates_description">Show attachment download or send progress</string>
+    <string name="channel_digest_name">Scheduled Digest</string>
+    <string name="channel_digest_description">Quiet scheduled summaries for automated and newsletter streams</string>
 
     <!-- Push Service -->
     <string name="push_service_title">PureMail</string>
@@ -56,6 +69,11 @@
     <string name="notif_redacted_single">New email</string>
     <string name="notif_redacted_multiple">%1$d new emails</string>
     <string name="notif_reminder_title">Reminder: %1$s</string>
+    <string name="notif_action_move_to_digest">Digest</string>
+    <string name="notif_action_silence_stream">Silence</string>
+    <string name="notif_burst_summary_text">%1$d updates · %2$s</string>
+    <string name="notif_digest_title">Mail Digest · %1$s</string>
+    <string name="notif_digest_summary_text">%1$d digest messages</string>
 
     <!-- Self-Hosted Push Relay -->
     <string name="settings_push_relay_title">Push Relay (Self-Hosted)</string>
@@ -904,4 +922,67 @@
     <string name="storage_toast_cleared_temp">WebView &amp; temp files cleared</string>
     <string name="storage_toast_compacted_db">Database compacted</string>
     <string name="storage_toast_action_failed">Cache operation failed</string>
+
+    <!-- Delivery Cadence & Stream Rules -->
+    <string name="notif_action_digest_stream">Digest stream</string>
+    <string name="notif_action_mark_stream_read">Mark all read</string>
+    <string name="inbox_undo_marked_read">Marked as read</string>
+    <string name="inbox_undo_marked_read_count">Marked %1$d as read</string>
+    <string name="inbox_undo_marked_unread">Marked as unread</string>
+    <string name="inbox_undo_marked_unread_count">Marked %1$d as unread</string>
+    <string name="thread_menu_delivery_cadence">Delivery cadence</string>
+    <string name="cadence_sheet_title">Delivery cadence</string>
+    <string name="cadence_scope_stream">Stream</string>
+    <string name="cadence_scope_sender">Sender</string>
+    <string name="cadence_scope_category">Category</string>
+    <string name="cadence_scope_domain">Domain</string>
+    <string name="cadence_mode_instant_title">Instant</string>
+    <string name="cadence_mode_instant_desc">Alert immediately</string>
+    <string name="cadence_mode_burst_title">Burst</string>
+    <string name="cadence_mode_burst_desc">Merge rapid bursts</string>
+    <string name="cadence_mode_default_badge">Default</string>
+    <string name="cadence_mode_digest_title">Digest</string>
+    <string name="cadence_mode_digest_desc">Batch into digest</string>
+    <string name="cadence_mode_silent_title">Silent</string>
+    <string name="cadence_mode_silent_desc">Inbox only</string>
+    <string name="cadence_action_save">Save</string>
+    <string name="cadence_action_reset">Reset</string>
+    <string name="thread_cadence_saved">Saved</string>
+    <string name="thread_cadence_reset">Reset to default</string>
+    <string name="thread_error_update_cadence">Failed to update delivery cadence</string>
+    <string name="settings_notifications_section_cadence_rules">Delivery Cadence Rules</string>
+    <string name="settings_notifications_cadence_empty_title">No custom rules</string>
+    <string name="settings_notifications_cadence_empty_subtitle">Defaults to Instant. Adjust from any thread menu.</string>
+    <string name="settings_notifications_cadence_all_accounts">All accounts</string>
+    <string name="settings_notifications_cadence_reset">Reset</string>
+    <string name="settings_notifications_cadence_edit_title">Edit cadence</string>
+    <string name="settings_notifications_cadence_updated">Updated</string>
+    <string name="settings_notifications_cadence_deleted">Reset to default</string>
+    <!-- Virtual burst bundles & Unified Digest Reader -->
+    <string name="burst_unread_count_pill">%1$d unread</string>
+    <string name="burst_total_count_pill">%1$d threads</string>
+    <string name="burst_summary_fallback">%1$d updates</string>
+    <string name="burst_row_cd">%1$s burst, %2$d threads, %3$d unread, %4$s</string>
+    <string name="burst_digest_subtitle_unread">%1$s · %2$d unread</string>
+    <string name="burst_digest_subtitle_all_read">%1$s · %2$d threads</string>
+    <string name="burst_cd_more_options">More bundle actions</string>
+    <string name="burst_action_mark_all_read">Mark all read</string>
+    <string name="burst_action_archive">Archive</string>
+    <string name="burst_action_archive_bundle">Archive bundle</string>
+    <string name="burst_action_unbundle">Unbundle</string>
+    <string name="burst_action_cadence">Cadence</string>
+    <string name="burst_action_delivery_cadence">Cadence</string>
+    <string name="burst_digest_empty_title">All caught up</string>
+    <string name="burst_digest_empty_subtitle">No messages left</string>
+    <string name="burst_cadence_updated">Updated</string>
+    <string name="burst_cadence_sheet_title">Cadence</string>
+    <string name="burst_cadence_sheet_subtitle">%1$s</string>
+    <string name="burst_cadence_instant_title">Instant</string>
+    <string name="burst_cadence_instant_subtitle">Show individually</string>
+    <string name="burst_cadence_coalesced_title">Burst</string>
+    <string name="burst_cadence_coalesced_subtitle">Merge rapid bursts</string>
+    <string name="burst_cadence_digest_title">Digest</string>
+    <string name="burst_cadence_digest_subtitle">Batch into digest</string>
+    <string name="burst_cadence_silent_title">Silent</string>
+    <string name="burst_cadence_silent_subtitle">Inbox only</string>
 </resources>

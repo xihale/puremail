@@ -436,3 +436,142 @@ async fn a_refused_preview_fetch_is_a_server_error() {
     let result = timed(fetch_summaries_with_preview(&mut session, &[7], true)).await;
     assert!(matches!(result, Err(Error::Server(_))), "{result:?}");
 }
+
+#[test]
+fn body_structure_has_calendar_detects_calendar_parts_without_marking_inline_as_attachment() {
+    use async_imap::imap_proto::{
+        BodyContentCommon, BodyContentSinglePart, BodyStructure, ContentDisposition,
+        ContentEncoding, ContentType,
+    };
+    use std::borrow::Cow;
+
+    let single_part = || BodyContentSinglePart {
+        id: None,
+        md5: None,
+        description: None,
+        transfer_encoding: ContentEncoding::SevenBit,
+        octets: 256,
+    };
+
+    let inline_calendar = BodyStructure::Text {
+        common: BodyContentCommon {
+            ty: ContentType {
+                ty: Cow::Borrowed("TEXT"),
+                subtype: Cow::Borrowed("CALENDAR"),
+                params: Some(vec![(Cow::Borrowed("method"), Cow::Borrowed("REQUEST"))]),
+            },
+            disposition: Some(ContentDisposition {
+                ty: Cow::Borrowed("INLINE"),
+                params: None,
+            }),
+            language: None,
+            location: None,
+        },
+        other: single_part(),
+        lines: 12,
+        extension: None,
+    };
+    assert!(body_structure_has_calendar(&inline_calendar));
+    assert!(!body_structure_has_attachment(&inline_calendar));
+
+    let app_ics = BodyStructure::Basic {
+        common: BodyContentCommon {
+            ty: ContentType {
+                ty: Cow::Borrowed("APPLICATION"),
+                subtype: Cow::Borrowed("ICS"),
+                params: None,
+            },
+            disposition: None,
+            language: None,
+            location: None,
+        },
+        other: single_part(),
+        extension: None,
+    };
+    assert!(body_structure_has_calendar(&app_ics));
+
+    let octet_with_ics_disposition = BodyStructure::Basic {
+        common: BodyContentCommon {
+            ty: ContentType {
+                ty: Cow::Borrowed("APPLICATION"),
+                subtype: Cow::Borrowed("OCTET-STREAM"),
+                params: None,
+            },
+            disposition: Some(ContentDisposition {
+                ty: Cow::Borrowed("ATTACHMENT"),
+                params: Some(vec![(
+                    Cow::Borrowed("filename"),
+                    Cow::Borrowed("standup.ICS"),
+                )]),
+            }),
+            language: None,
+            location: None,
+        },
+        other: single_part(),
+        extension: None,
+    };
+    assert!(body_structure_has_calendar(&octet_with_ics_disposition));
+    assert!(body_structure_has_attachment(&octet_with_ics_disposition));
+
+    let octet_with_ics_type_param = BodyStructure::Basic {
+        common: BodyContentCommon {
+            ty: ContentType {
+                ty: Cow::Borrowed("APPLICATION"),
+                subtype: Cow::Borrowed("OCTET-STREAM"),
+                params: Some(vec![(Cow::Borrowed("name"), Cow::Borrowed("invite.ics"))]),
+            },
+            disposition: None,
+            language: None,
+            location: None,
+        },
+        other: single_part(),
+        extension: None,
+    };
+    assert!(body_structure_has_calendar(&octet_with_ics_type_param));
+
+    let plain_text = BodyStructure::Text {
+        common: BodyContentCommon {
+            ty: ContentType {
+                ty: Cow::Borrowed("TEXT"),
+                subtype: Cow::Borrowed("PLAIN"),
+                params: None,
+            },
+            disposition: None,
+            language: None,
+            location: None,
+        },
+        other: single_part(),
+        lines: 4,
+        extension: None,
+    };
+    assert!(!body_structure_has_calendar(&plain_text));
+
+    let multipart = BodyStructure::Multipart {
+        common: BodyContentCommon {
+            ty: ContentType {
+                ty: Cow::Borrowed("MULTIPART"),
+                subtype: Cow::Borrowed("ALTERNATIVE"),
+                params: None,
+            },
+            disposition: None,
+            language: None,
+            location: None,
+        },
+        bodies: vec![plain_text, inline_calendar],
+        extension: None,
+    };
+    assert!(body_structure_has_calendar(&multipart));
+    assert!(!body_structure_has_attachment(&multipart));
+}
+
+#[tokio::test]
+async fn summary_fetch_with_preview_detects_calendar_from_bodystructure() {
+    let reply = "* 1 FETCH (UID 7 FLAGS () BODYSTRUCTURE ((\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 12 1 NIL NIL NIL NIL)(\"TEXT\" \"CALENDAR\" (\"METHOD\" \"REQUEST\") NIL NIL \"7BIT\" 120 8 NIL (\"INLINE\" NIL) NIL NIL) \"ALTERNATIVE\" (\"BOUNDARY\" \"b\") NIL NIL NIL) BODY[HEADER.FIELDS (SUBJECT)] {22}\r\nSubject: Team sync\r\n\r\n PREVIEW \"Join at 10am\")\r\n{tag} OK FETCH completed\r\n";
+    let mut session = scripted_session(reply, false).await;
+    let summaries = timed(fetch_summaries_with_preview(&mut session, &[7], true))
+        .await
+        .unwrap();
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(summaries[0].has_calendar, Some(true));
+    assert_eq!(summaries[0].has_attachment, Some(false));
+}

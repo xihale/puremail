@@ -436,3 +436,152 @@ fn codes_round_trip() {
         assert_eq!(Category::from_code(category.code()), category);
     }
 }
+
+#[test]
+fn bypass_signals_bits_round_trip_and_any() {
+    assert!(!BypassSignals::default().any());
+    assert_eq!(BypassSignals::default().bits(), 0);
+    assert_eq!(
+        BypassSignals {
+            otp_code: true,
+            ..Default::default()
+        }
+        .bits(),
+        1 << 0
+    );
+    assert_eq!(
+        BypassSignals {
+            security_alert: true,
+            ..Default::default()
+        }
+        .bits(),
+        1 << 1
+    );
+    assert_eq!(
+        BypassSignals {
+            has_calendar: true,
+            ..Default::default()
+        }
+        .bits(),
+        1 << 2
+    );
+    assert_eq!(
+        BypassSignals {
+            human_correspondent: true,
+            ..Default::default()
+        }
+        .bits(),
+        1 << 3
+    );
+    assert_eq!(
+        BypassSignals {
+            user_replied_or_starred: true,
+            ..Default::default()
+        }
+        .bits(),
+        1 << 4
+    );
+    for bits in 0..32 {
+        let decoded = BypassSignals::from_bits(bits);
+        assert_eq!(decoded.bits(), bits);
+        assert_eq!(decoded.any(), bits != 0);
+    }
+}
+
+#[test]
+fn detect_bypass_signals_separates_otp_and_security_alerts_and_ignores_quotes() {
+    let otp = detect_bypass_signals(Some("482910 is your verification code"));
+    assert!(otp.otp_code);
+    assert!(!otp.security_alert);
+
+    let numeric_code = detect_bypass_signals(Some("Your PIN is 739104"));
+    assert!(numeric_code.otp_code);
+    assert!(!numeric_code.security_alert);
+
+    let alert = detect_bypass_signals(Some("Security alert: new login from another device"));
+    assert!(!alert.otp_code);
+    assert!(alert.security_alert);
+
+    let combined = detect_bypass_signals(Some("Security alert: verify your login code"));
+    assert!(combined.otp_code);
+    assert!(combined.security_alert);
+
+    let routine = detect_bypass_signals(Some("Your weekly digest is here"));
+    assert!(!routine.any());
+
+    for quoted in [
+        "Re: 482910 is your verification code",
+        "Fwd: Security alert: new login from another device",
+        "Fw: Verify your email",
+        "RE: Unusual activity detected",
+    ] {
+        let signals = detect_bypass_signals(Some(quoted));
+        assert!(
+            !signals.otp_code && !signals.security_alert,
+            "expected quoted subject to be ignored: {quoted}"
+        );
+    }
+}
+
+#[test]
+fn derive_stream_identity_follows_vendor_agnostic_priority_order() {
+    // Priority 1: RFC List-Id overrides sender address
+    let list_stream = derive_stream_identity(
+        Some("Build Pipeline <ci-builds.lists.example.org>"),
+        Some("notifications@builds.example.org"),
+        Some("CI Bot"),
+        Some("Release check passed"),
+        SendingSignals::default(),
+    )
+    .expect("List-Id should derive a stream");
+    assert_eq!(list_stream.key, "list:ci-builds.lists.example.org");
+    assert_eq!(list_stream.label, "Build Pipeline");
+
+    // Priority 2: Sender + SendingSignals / automated local-part + optional subject prefix stem
+    let automated_stream = derive_stream_identity(
+        None,
+        Some("notifications+run123@ci.example.org"),
+        Some("Pipeline Runner"),
+        Some("[staging] Deployment succeeded"),
+        SendingSignals {
+            automated: true,
+            ..SendingSignals::default()
+        },
+    )
+    .expect("Automated sender should derive a stream");
+    assert_eq!(
+        automated_stream.key,
+        "stream:notifications@ci.example.org:staging"
+    );
+    assert_eq!(automated_stream.label, "Pipeline Runner · Staging");
+
+    // Human sender with no signals returns None
+    let human_stream = derive_stream_identity(
+        None,
+        Some("alice@studio.example.org"),
+        Some("Alice"),
+        Some("Lunch tomorrow?"),
+        SendingSignals::default(),
+    );
+    assert!(human_stream.is_none());
+}
+
+#[test]
+fn burst_bypass_detects_otp_verification_and_security_alerts() {
+    assert!(is_burst_bypass_subject_or_preview(
+        Some("Your verification code is 482910"),
+        None,
+    ));
+    assert!(is_burst_bypass_subject_or_preview(
+        Some("Security alert: new login detected"),
+        None,
+    ));
+    assert!(is_burst_bypass_subject_or_preview(
+        Some("One-time passcode"),
+        Some("Use code 991204 to sign in"),
+    ));
+    assert!(!is_burst_bypass_subject_or_preview(
+        Some("Release check passed on main"),
+        Some("All 42 workflow checks succeeded in 3m 18s"),
+    ));
+}

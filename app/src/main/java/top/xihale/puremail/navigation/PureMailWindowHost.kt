@@ -30,6 +30,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.data.AppContainer
 import top.xihale.puremail.data.ThemePreference
 import top.xihale.puremail.data.UserSettings
@@ -51,6 +52,9 @@ object RouteLaunchState {
 
     @Volatile
     var pendingComposePrefill: ComposeInitialParams? = null
+
+    @Volatile
+    var pendingBurstBundle: InboxListItem.BurstBundle? = null
 }
 
 /**

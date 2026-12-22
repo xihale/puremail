@@ -44,6 +44,7 @@ fn a_summary_shows_the_preview_the_server_made() {
         text: Vec::new(),
         preview: Some("Lunch\r\n at noon?".into()),
         has_attachment: Some(false),
+        has_calendar: None,
     });
     assert_eq!(message.headers.preview.as_deref(), Some("Lunch at noon?"));
     assert_eq!(message.headers.subject.as_deref(), Some("Hi"));
@@ -348,6 +349,7 @@ impl MailboxSyncClient for FakeImap {
                 text: Vec::new(),
                 preview: Some("preview".into()),
                 has_attachment: Some(false),
+                has_calendar: None,
             })
             .collect())
     }
@@ -660,6 +662,7 @@ async fn e2e_search_unseen_failure_surfaces_gap_then_clears_on_recovery() {
         text: Vec::new(),
         preview: Some("recent".into()),
         has_attachment: Some(false),
+        has_calendar: None,
     });
     store.insert_messages("alice", inbox.id, &[seed]).unwrap();
 

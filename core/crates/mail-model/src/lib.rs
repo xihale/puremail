@@ -1,8 +1,18 @@
 mod category;
 mod proxy;
+mod stream;
 
-pub use category::{CLASSIFIER_VERSION, Category, SendingSignals, classify};
+pub use category::{
+    BypassSignals, CLASSIFIER_VERSION, Category, SendingSignals, StreamIdentity, classify,
+    derive_stream_identity, detect_bypass_signals, is_burst_bypass_subject,
+    is_burst_bypass_subject_or_preview,
+};
 pub use proxy::{HttpProxy, http_proxy_for, http_proxy_url_for, set_http_proxy};
+pub use stream::{
+    DEFAULT_BURST_THRESHOLD, DEFAULT_BURST_WINDOW_MINUTES, MAX_BURST_WINDOW_MINUTES,
+    MIN_BURST_WINDOW_MINUTES, StreamKey, extract_structural_subject_token, normalize_list_id,
+    normalize_mailing_list,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -276,6 +286,9 @@ pub struct EmailSummary {
     pub is_answered: bool,
     pub has_attachment: bool,
     pub original_sender: Option<String>,
+    pub list_id: Option<String>,
+    pub stream_key: Option<String>,
+    pub bypass_signals: BypassSignals,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -302,6 +315,7 @@ pub struct ThreadSummary {
     pub category: Category,
     pub remind_at: Option<i64>,
     pub reminded: bool,
+    pub bypass_signals: BypassSignals,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -327,12 +341,125 @@ pub struct NewMessage {
     pub mailbox_id: i64,
     pub email: EmailSummary,
     pub category: Category,
+    pub list_id: Option<String>,
+    pub stream_key: Option<String>,
+    pub bypass_signals: BypassSignals,
+    pub signals: SendingSignals,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BurstStreamSummary {
+    pub account_id: String,
+    pub mailbox_id: i64,
+    pub stream_key: String,
+    pub list_id: Option<String>,
+    pub thread_ids: Vec<i64>,
+    pub thread_count: u32,
+    pub message_count: u32,
+    pub latest_received_at: i64,
+    pub window_start_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamDeliveryMode {
+    Instant,
+    BurstCoalesced,
+    ScheduledDigest,
+    Silent,
+}
+
+impl StreamDeliveryMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StreamDeliveryMode::Instant => "INSTANT",
+            StreamDeliveryMode::BurstCoalesced => "BURST_COALESCED",
+            StreamDeliveryMode::ScheduledDigest => "SCHEDULED_DIGEST",
+            StreamDeliveryMode::Silent => "SILENT",
+        }
+    }
+
+    pub fn parse(value: &str) -> StreamDeliveryMode {
+        match value {
+            "INSTANT" => StreamDeliveryMode::Instant,
+            "SCHEDULED_DIGEST" => StreamDeliveryMode::ScheduledDigest,
+            "SILENT" => StreamDeliveryMode::Silent,
+            _ => StreamDeliveryMode::BurstCoalesced,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamNotificationState {
+    pub account_id: String,
+    pub stream_key: String,
+    pub delivery_mode: StreamDeliveryMode,
+    pub window_started_at: i64,
+    pub last_alerted_at: i64,
+    pub burst_count: u32,
+    pub summary_notification_id: i32,
+}
+
+#[derive(Debug, Clone)]
+pub struct DigestItem {
+    pub stream_key: String,
+    pub enqueued_at: i64,
+    pub scheduled_for: i64,
+    pub message: NewMessage,
 }
 
 #[derive(Debug, Clone)]
 pub struct ThreadPage {
     pub threads: Vec<ThreadSummary>,
     pub next_cursor: Option<String>,
+}
+
+pub const DEFAULT_BURST_WINDOW_MS: i64 = 30 * 60 * 1000;
+pub const DEFAULT_BURST_MIN_THREADS: u32 = 3;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BurstBundleConfig {
+    pub window_ms: i64,
+    pub min_threads: u32,
+    pub unbundled_bundle_ids: Vec<String>,
+    pub instant_stream_keys: Vec<String>,
+}
+
+impl Default for BurstBundleConfig {
+    fn default() -> Self {
+        Self {
+            window_ms: DEFAULT_BURST_WINDOW_MS,
+            min_threads: DEFAULT_BURST_MIN_THREADS,
+            unbundled_bundle_ids: Vec::new(),
+            instant_stream_keys: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum InboxListItem {
+    SingleThread {
+        thread: ThreadSummary,
+    },
+    BurstBundle {
+        bundle_id: String,
+        stream_key: String,
+        stream_label: String,
+        account_id: String,
+        mailbox_id: i64,
+        window_start: i64,
+        window_end: i64,
+        unread_count: u32,
+        total_count: u32,
+        summary_rollup: String,
+        threads: Vec<ThreadSummary>,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct InboxListPage {
+    pub items: Vec<InboxListItem>,
+    pub next_cursor: Option<String>,
+    pub raw_thread_count: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -423,9 +550,12 @@ pub struct ParsedHeaders {
     pub reply_to: Vec<Address>,
     pub date: Option<i64>,
     pub has_attachment: bool,
+    pub has_calendar: bool,
     pub preview: Option<String>,
     pub signals: SendingSignals,
     pub original_sender: Option<String>,
+    pub list_id: Option<String>,
+    pub mailing_list: Option<String>,
 }
 
 impl ParsedHeaders {
@@ -435,6 +565,30 @@ impl ParsedHeaders {
             .map(String::as_str)
             .or(self.in_reply_to.as_deref())
             .or(self.message_id.as_deref())
+    }
+
+    pub fn effective_sender(&self) -> Option<&str> {
+        self.original_sender
+            .as_deref()
+            .map(str::trim)
+            .filter(|sender| !sender.is_empty())
+            .or_else(|| {
+                self.from
+                    .first()
+                    .map(|address| address.email.trim())
+                    .filter(|sender| !sender.is_empty())
+            })
+    }
+
+    pub fn normalized_list_id(&self) -> Option<String> {
+        self.list_id
+            .as_deref()
+            .and_then(normalize_list_id)
+            .or_else(|| {
+                self.mailing_list
+                    .as_deref()
+                    .and_then(normalize_mailing_list)
+            })
     }
 }
 
@@ -528,6 +682,160 @@ pub struct BodyCacheStats {
     pub body_bytes: u64,
     pub email_count: u64,
     pub database_bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum StreamScopeKind {
+    Stream,
+    Sender,
+    Domain,
+    Category,
+}
+
+impl StreamScopeKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            StreamScopeKind::Stream => "stream",
+            StreamScopeKind::Sender => "sender",
+            StreamScopeKind::Domain => "domain",
+            StreamScopeKind::Category => "category",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<StreamScopeKind> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "stream" => Some(StreamScopeKind::Stream),
+            "sender" => Some(StreamScopeKind::Sender),
+            "domain" => Some(StreamScopeKind::Domain),
+            "category" => Some(StreamScopeKind::Category),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum DeliveryMode {
+    Instant,
+    BurstCoalesced,
+    ScheduledDigest,
+    SilentInInbox,
+}
+
+impl DeliveryMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DeliveryMode::Instant => "Instant",
+            DeliveryMode::BurstCoalesced => "BurstCoalesced",
+            DeliveryMode::ScheduledDigest => "ScheduledDigest",
+            DeliveryMode::SilentInInbox => "SilentInInbox",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<DeliveryMode> {
+        match value.trim() {
+            "Instant" | "instant" => Some(DeliveryMode::Instant),
+            "BurstCoalesced" | "burst_coalesced" => Some(DeliveryMode::BurstCoalesced),
+            "ScheduledDigest" | "scheduled_digest" => Some(DeliveryMode::ScheduledDigest),
+            "SilentInInbox" | "silent_in_inbox" => Some(DeliveryMode::SilentInInbox),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StreamRule {
+    pub id: i64,
+    pub account_id: Option<String>,
+    pub scope_kind: StreamScopeKind,
+    pub scope_value: String,
+    pub delivery_mode: DeliveryMode,
+    pub updated_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ThreadKey {
+    pub mailbox_id: i64,
+    pub thread_id: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreadRelocation {
+    pub mailbox_id: i64,
+    pub email_ids: Vec<i64>,
+    pub target_mailbox_id: Option<i64>,
+}
+
+pub fn normalize_stream_scope_value(value: &str) -> String {
+    value.trim().to_lowercase()
+}
+
+/// Resolves the effective [DeliveryMode] in strict precedence order:
+/// 1. `stream` (exact normalized stream key)
+/// 2. `sender` (exact normalized sender email)
+/// 3. `domain` (sender domain)
+/// 4. `category` (lowercase category name)
+/// 5. default `DeliveryMode::BurstCoalesced`
+///
+/// At each precedence tier, a rule scoped to `account_id` takes precedence over a
+/// global rule (`account_id: None`), while rules for other accounts are ignored.
+pub fn resolve_delivery_mode(
+    account_id: &str,
+    stream_key: Option<&str>,
+    sender_email: Option<&str>,
+    category: Category,
+    rules: &[StreamRule],
+) -> DeliveryMode {
+    let normalized_stream = stream_key
+        .map(normalize_stream_scope_value)
+        .filter(|value| !value.is_empty());
+    let normalized_sender = sender_email
+        .map(normalize_stream_scope_value)
+        .filter(|value| !value.is_empty());
+    let normalized_domain = normalized_sender
+        .as_deref()
+        .and_then(|email| email.rsplit_once('@').map(|(_, domain)| domain.to_string()))
+        .filter(|domain| !domain.is_empty());
+    let category_value = match category {
+        Category::Primary => "primary",
+        Category::Transactions => "transactions",
+        Category::Updates => "updates",
+        Category::Promotions => "promotions",
+    };
+
+    let find_match = |kind: StreamScopeKind, target: &str| -> Option<DeliveryMode> {
+        let mut global_match = None;
+        for rule in rules {
+            if rule.scope_kind != kind || rule.scope_value != target {
+                continue;
+            }
+            match rule.account_id.as_deref() {
+                Some(rule_account) if rule_account == account_id => return Some(rule.delivery_mode),
+                None => global_match = Some(rule.delivery_mode),
+                Some(_) => {}
+            }
+        }
+        global_match
+    };
+
+    if let Some(stream) = normalized_stream.as_deref()
+        && let Some(mode) = find_match(StreamScopeKind::Stream, stream)
+    {
+        return mode;
+    }
+    if let Some(sender) = normalized_sender.as_deref()
+        && let Some(mode) = find_match(StreamScopeKind::Sender, sender)
+    {
+        return mode;
+    }
+    if let Some(domain) = normalized_domain.as_deref()
+        && let Some(mode) = find_match(StreamScopeKind::Domain, domain)
+    {
+        return mode;
+    }
+    if let Some(mode) = find_match(StreamScopeKind::Category, category_value) {
+        return mode;
+    }
+    DeliveryMode::BurstCoalesced
 }
 
 pub fn now_millis() -> i64 {

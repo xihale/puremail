@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import top.xihale.puremail.ui.icons.AlarmOff
 import top.xihale.puremail.ui.icons.CalendarMonth
@@ -179,7 +178,7 @@ fun RemindSheet(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) {
+                TextButton(onClick = { showDatePicker = false }, shape = CircleShape) {
                     Text(stringResource(R.string.remind_cancel))
                 }
             },
@@ -223,7 +222,7 @@ fun RemindSheet(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showTimePicker = false }) {
+                TextButton(onClick = { showTimePicker = false }, shape = CircleShape) {
                     Text(stringResource(R.string.remind_cancel))
                 }
             },

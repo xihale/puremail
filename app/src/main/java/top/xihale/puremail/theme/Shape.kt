@@ -6,7 +6,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 
 /**
- * Material 3 Expressive corner scale aligned with `stitch_design_spec.md` §4.1.
+ * Material 3 Expressive corner scale aligned with `DESIGN.md` §4.
  */
 val OpenMailboxShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
@@ -17,7 +17,7 @@ val OpenMailboxShapes = Shapes(
 )
 
 /**
- * Spacing scale aligned with `stitch_design_spec.md` §4.2.
+ * Spacing scale aligned with `DESIGN.md` §4.
  */
 object OpenMailboxSpacing {
     val xs = 4.dp

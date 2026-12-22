@@ -30,7 +30,6 @@ import top.xihale.puremail.ui.icons.History
 import androidx.compose.material.icons.outlined.Search
 import top.xihale.puremail.ui.icons.SearchOff
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme

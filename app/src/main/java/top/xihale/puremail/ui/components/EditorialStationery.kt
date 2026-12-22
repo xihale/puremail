@@ -62,17 +62,21 @@ val StationeryIconBadgeShape: Shape = RoundedCornerShape(12.dp)
 val StationerySheetShape: Shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 
 @Composable
+private fun isLightSurface(): Boolean =
+    MaterialTheme.colorScheme.surface.luminance() >= 0.5f
+
+@Composable
 fun thingsPaperShadowElevation(): Dp =
-    if (MaterialTheme.colorScheme.surface.luminance() >= 0.5f) 1.5.dp else 0.dp
+    if (isLightSurface()) 1.5.dp else 0.dp
 
 /**
  * Things 3 paper-on-tray edge definition:
  * - Light mode: no border (`null`); crisp `#FFFFFF` paper + `1.5.dp` shadow on `#F5F6F8` tray is sufficient.
- * - Dark mode: whisper-quiet `0.5.dp` border (`alpha = 0.10f`) separating `#242932` cards from `#1B1F25` tray.
+ * - Dark / Pure Dark mode: whisper-quiet `0.5.dp` border (`alpha = 0.10f`) separating elevated cards from tray.
  */
 @Composable
 fun thingsPaperBorder(): BorderStroke? =
-    if (MaterialTheme.colorScheme.surface.luminance() >= 0.5f) {
+    if (isLightSurface()) {
         null
     } else {
         BorderStroke(
@@ -83,7 +87,7 @@ fun thingsPaperBorder(): BorderStroke? =
 
 @Composable
 fun thingsTodayYellowColor(): Color =
-    if (MaterialTheme.colorScheme.surface.luminance() >= 0.5f) {
+    if (isLightSurface()) {
         ThingsTodayYellowLight
     } else {
         ThingsTodayYellowDark
@@ -92,12 +96,12 @@ fun thingsTodayYellowColor(): Color =
 /**
  * Things 3 bottom-sheet tray container color:
  * - Light mode: airy `surface` (`#F5F6F8`) tray so paper rows read as elevated `#FFFFFF` cards.
- * - Dark / Pure Dark mode: `surfaceContainerLow` (`#242932` / `#0F1216`) so the sheet lifts softly above the backdrop
+ * - Dark / Pure Dark mode: `surfaceContainerLow` (`#242932` / `#111214`) so the sheet lifts softly above the backdrop
  *   while [thingsSheetItemContainerColor] (`surfaceContainer`) remains brighter/elevated instead of sunken.
  */
 @Composable
 fun thingsSheetContainerColor(): Color =
-    if (MaterialTheme.colorScheme.surface.luminance() >= 0.5f) {
+    if (isLightSurface()) {
         MaterialTheme.colorScheme.surface
     } else {
         MaterialTheme.colorScheme.surfaceContainerLow
@@ -182,7 +186,7 @@ fun StationeryModalBottomSheet(
 
 @Composable
 fun thingsSheetItemContainerColor(): Color =
-    if (MaterialTheme.colorScheme.surface.luminance() >= 0.5f) {
+    if (isLightSurface()) {
         MaterialTheme.colorScheme.surfaceContainerLowest
     } else {
         MaterialTheme.colorScheme.surfaceContainer
@@ -195,7 +199,7 @@ fun thingsSheetItemContainerColor(): Color =
  */
 @Composable
 fun thingsDialogContainerColor(): Color =
-    if (MaterialTheme.colorScheme.surface.luminance() >= 0.5f) {
+    if (isLightSurface()) {
         MaterialTheme.colorScheme.surfaceContainerLowest
     } else {
         MaterialTheme.colorScheme.surfaceContainerLow
@@ -209,6 +213,11 @@ fun editorialHairlineColor(subtle: Boolean = false): Color =
 fun editorialHairlineBorder(subtle: Boolean = false): BorderStroke =
     BorderStroke(width = 0.5.dp, color = editorialHairlineColor(subtle = subtle))
 
+/**
+ * Subtle `0.5.dp` hairline separator. Prefer vertical spacing or tonal container grouping
+ * (`SectionCard` / `surfaceContainer`) first; reserve hairlines for dense key-value rows
+ * where spacing alone cannot separate items cleanly.
+ */
 @Composable
 fun EditorialHairline(
     modifier: Modifier = Modifier,
@@ -279,7 +288,7 @@ fun PureMailSealBadge(
     }
 
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = StationeryFeaturedTileShape,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = thingsPaperBorder(),
         shadowElevation = thingsPaperShadowElevation(),
