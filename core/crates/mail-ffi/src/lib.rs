@@ -592,6 +592,81 @@ pub struct OutgoingAttachment {
     pub mime_type: String,
 }
 
+impl From<mail_model::OutgoingAttachment> for OutgoingAttachment {
+    fn from(attachment: mail_model::OutgoingAttachment) -> OutgoingAttachment {
+        OutgoingAttachment {
+            path: attachment.path,
+            filename: attachment.filename,
+            mime_type: attachment.mime_type,
+        }
+    }
+}
+
+impl From<mail_model::Draft> for Draft {
+    fn from(draft: mail_model::Draft) -> Draft {
+        Draft {
+            account_id: draft.account_id,
+            to: draft.to.into_iter().map(Into::into).collect(),
+            cc: draft.cc.into_iter().map(Into::into).collect(),
+            bcc: draft.bcc.into_iter().map(Into::into).collect(),
+            subject: draft.subject,
+            body_text: draft.body_text,
+            body_html: draft.body_html,
+            in_reply_to_email_id: draft.in_reply_to_email_id.map(|id| id.to_string()),
+            draft_email_id: draft.draft_email_id.map(|id| id.to_string()),
+            attachments: draft.attachments.into_iter().map(Into::into).collect(),
+            from: draft.from.map(Into::into),
+            calendar: draft.calendar,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum OutboxStatus {
+    Queued,
+    Sending,
+    Failed,
+}
+
+impl From<mail_model::OutboxStatus> for OutboxStatus {
+    fn from(status: mail_model::OutboxStatus) -> OutboxStatus {
+        match status {
+            mail_model::OutboxStatus::Queued => OutboxStatus::Queued,
+            mail_model::OutboxStatus::Sending => OutboxStatus::Sending,
+            mail_model::OutboxStatus::Failed => OutboxStatus::Failed,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OutboxMessage {
+    pub id: String,
+    pub account_id: String,
+    pub recipients: Vec<String>,
+    pub subject: String,
+    pub created_at: i64,
+    pub status: OutboxStatus,
+    pub attempts: u32,
+    pub last_error: Option<String>,
+    pub in_flight: bool,
+}
+
+impl From<mail_model::OutboxMessage> for OutboxMessage {
+    fn from(message: mail_model::OutboxMessage) -> OutboxMessage {
+        OutboxMessage {
+            id: message.id.to_string(),
+            account_id: message.account_id,
+            recipients: message.recipients,
+            subject: message.subject,
+            created_at: message.created_at,
+            status: message.status.into(),
+            attempts: message.attempts,
+            last_error: message.last_error,
+            in_flight: message.in_flight,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, uniffi::Enum)]
 pub enum Keyword {
     Seen,
@@ -845,6 +920,14 @@ pub enum CoreEvent {
         account_id: String,
         message: String,
     },
+    OutboxChanged {
+        account_id: Option<String>,
+        failed_count: u32,
+        failed_op_id: Option<String>,
+        failed_subject: Option<String>,
+        failed_recipient: Option<String>,
+        error_message: Option<String>,
+    },
     SecretChanged {
         account_id: String,
         secret: String,
@@ -878,6 +961,22 @@ impl std::fmt::Debug for CoreEvent {
                 .debug_struct("OpFailed")
                 .field("account_id", account_id)
                 .field("message", message)
+                .finish(),
+            Self::OutboxChanged {
+                account_id,
+                failed_count,
+                failed_op_id,
+                failed_subject,
+                failed_recipient,
+                error_message,
+            } => f
+                .debug_struct("OutboxChanged")
+                .field("account_id", account_id)
+                .field("failed_count", failed_count)
+                .field("failed_op_id", failed_op_id)
+                .field("failed_subject", failed_subject)
+                .field("failed_recipient", failed_recipient)
+                .field("error_message", error_message)
                 .finish(),
             Self::SecretChanged { account_id, .. } => f
                 .debug_struct("SecretChanged")
@@ -1204,6 +1303,21 @@ impl From<mail_model::CoreEvent> for CoreEvent {
             } => CoreEvent::OpFailed {
                 account_id,
                 message,
+            },
+            Event::OutboxChanged {
+                account_id,
+                failed_count,
+                failed_op_id,
+                failed_subject,
+                failed_recipient,
+                error_message,
+            } => CoreEvent::OutboxChanged {
+                account_id,
+                failed_count,
+                failed_op_id: failed_op_id.map(|id| id.to_string()),
+                failed_subject,
+                failed_recipient,
+                error_message,
             },
             Event::SecretChanged { account_id, secret } => {
                 CoreEvent::SecretChanged { account_id, secret }
@@ -2118,6 +2232,38 @@ impl MailCore {
     pub async fn send(&self, draft: Draft) -> CoreResult<()> {
         let draft = model_draft(draft)?;
         self.blocking(move |engine| engine.send(draft)).await
+    }
+
+    pub async fn list_outbox(&self, account_id: Option<String>) -> CoreResult<Vec<OutboxMessage>> {
+        self.blocking(move |engine| {
+            engine
+                .list_outbox(account_id.as_deref())
+                .map(|items| items.into_iter().map(OutboxMessage::from).collect())
+        })
+        .await
+    }
+
+    pub async fn retry_outbox_message(&self, op_id: String) -> CoreResult<()> {
+        let op_id = parse_id(&op_id)?;
+        self.blocking(move |engine| engine.retry_outbox_message(op_id))
+            .await
+    }
+
+    pub async fn cancel_outbox_message(&self, op_id: String) -> CoreResult<()> {
+        let op_id = parse_id(&op_id)?;
+        self.blocking(move |engine| engine.cancel_outbox_message(op_id))
+            .await
+    }
+
+    pub async fn edit_outbox_message(
+        &self,
+        op_id: String,
+        attachment_directory: String,
+    ) -> CoreResult<Draft> {
+        let op_id = parse_id(&op_id)?;
+        let directory = validated_directory(&attachment_directory)?;
+        self.blocking(move |engine| engine.edit_outbox_message(op_id, &directory).map(Draft::from))
+            .await
     }
 
     pub async fn save_draft(&self, draft: Draft) -> CoreResult<()> {

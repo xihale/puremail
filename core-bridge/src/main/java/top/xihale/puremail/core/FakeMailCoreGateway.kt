@@ -1359,6 +1359,116 @@ class FakeMailCoreGateway(
         }
     }
 
+    private data class FakeOutboxEntry(
+        val message: OutboxMessage,
+        val draft: Draft,
+    )
+
+    private val outboxEntries = mutableListOf<FakeOutboxEntry>()
+
+    fun enqueueFakeOutbox(
+        draft: Draft,
+        status: OutboxStatus = OutboxStatus.QUEUED,
+        lastError: String? = null,
+        inFlight: Boolean = false,
+    ): OutboxMessage {
+        val id = idCounter.incrementAndGet().toString()
+        val recipients = (draft.to + draft.cc + draft.bcc).map { it.email }
+        val message = OutboxMessage(
+            id = id,
+            accountId = draft.accountId,
+            recipients = recipients,
+            subject = draft.subject,
+            createdAt = System.currentTimeMillis(),
+            status = status,
+            attempts = if (status == OutboxStatus.FAILED) 1 else 0,
+            lastError = lastError,
+            inFlight = inFlight,
+        )
+        outboxEntries.add(FakeOutboxEntry(message = message, draft = draft))
+        val failedCount = outboxEntries.count { it.message.status == OutboxStatus.FAILED }
+        _events.tryEmit(
+            CoreEvent.OutboxChanged(
+                accountId = draft.accountId,
+                failedCount = failedCount,
+                failedOpId = if (status == OutboxStatus.FAILED) id else null,
+                failedSubject = if (status == OutboxStatus.FAILED) draft.subject else null,
+                failedRecipient = if (status == OutboxStatus.FAILED) recipients.firstOrNull() else null,
+                errorMessage = if (status == OutboxStatus.FAILED) lastError else null,
+            ),
+        )
+        return message
+    }
+
+    override suspend fun listOutbox(accountId: String?): List<OutboxMessage> =
+        outboxEntries
+            .asSequence()
+            .map { it.message }
+            .filter { accountId == null || it.accountId == accountId }
+            .sortedWith(
+                compareByDescending<OutboxMessage> { it.status == OutboxStatus.FAILED }
+                    .thenByDescending { it.createdAt },
+            )
+            .toList()
+
+    override suspend fun retryOutboxMessage(opId: String) {
+        val idx = outboxEntries.indexOfFirst { it.message.id == opId }
+        if (idx < 0) throw MailCoreException.NotFound()
+        val entry = outboxEntries[idx]
+        if (entry.message.inFlight) {
+            throw MailCoreException.InvalidInput("send is currently in progress")
+        }
+        outboxEntries[idx] = entry.copy(
+            message = entry.message.copy(
+                status = OutboxStatus.QUEUED,
+                attempts = 0,
+                lastError = null,
+            ),
+        )
+        val failedCount = outboxEntries.count { it.message.status == OutboxStatus.FAILED }
+        _events.tryEmit(
+            CoreEvent.OutboxChanged(
+                accountId = entry.message.accountId,
+                failedCount = failedCount,
+            ),
+        )
+    }
+
+    override suspend fun cancelOutboxMessage(opId: String) {
+        val idx = outboxEntries.indexOfFirst { it.message.id == opId }
+        if (idx < 0) throw MailCoreException.NotFound()
+        val entry = outboxEntries[idx]
+        if (entry.message.inFlight) {
+            throw MailCoreException.InvalidInput("send is currently in progress")
+        }
+        outboxEntries.removeAt(idx)
+        val failedCount = outboxEntries.count { it.message.status == OutboxStatus.FAILED }
+        _events.tryEmit(
+            CoreEvent.OutboxChanged(
+                accountId = entry.message.accountId,
+                failedCount = failedCount,
+            ),
+        )
+    }
+
+    override suspend fun editOutboxMessage(opId: String, attachmentDirectory: String): Draft {
+        val idx = outboxEntries.indexOfFirst { it.message.id == opId }
+        if (idx < 0) throw MailCoreException.NotFound()
+        val entry = outboxEntries[idx]
+        if (entry.message.inFlight) {
+            throw MailCoreException.InvalidInput("send is currently in progress")
+        }
+        outboxEntries.removeAt(idx)
+        val failedCount = outboxEntries.count { it.message.status == OutboxStatus.FAILED }
+        _events.tryEmit(
+            CoreEvent.OutboxChanged(
+                accountId = entry.message.accountId,
+                failedCount = failedCount,
+            ),
+        )
+        return entry.draft
+    }
+
     override suspend fun saveDraft(draft: Draft) {
         savedDrafts += draft
     }

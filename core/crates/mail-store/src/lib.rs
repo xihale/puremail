@@ -19,7 +19,7 @@ use rusqlite::{Connection, Row, Transaction};
 
 pub use emails::{MessageLocation, ReplyContext};
 pub use mailboxes::MailboxSyncState;
-pub use operations::{OperationRewrite, PendingOperation};
+pub use operations::{OperationRewrite, OutboxOperation, PendingOperation};
 
 const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0001_initial.sql"),

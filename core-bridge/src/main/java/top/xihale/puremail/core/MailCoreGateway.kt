@@ -272,6 +272,15 @@ interface MailCoreGateway {
 
     suspend fun send(draft: Draft)
 
+    suspend fun listOutbox(accountId: String? = null): List<OutboxMessage> = emptyList()
+
+    suspend fun retryOutboxMessage(opId: String) = Unit
+
+    suspend fun cancelOutboxMessage(opId: String) = Unit
+
+    suspend fun editOutboxMessage(opId: String, attachmentDirectory: String): Draft =
+        throw MailCoreException.NotFound()
+
     suspend fun saveDraft(draft: Draft)
 
     fun syncNow(accountId: String? = null)

@@ -820,14 +820,33 @@ impl Worker {
             else {
                 continue;
             };
+            let is_send = pending.kind == "send";
             let Ok(mut operation) = serde_json::from_str::<Operation>(&payload) else {
                 let store = self.store.clone();
                 run_bg_blocking(&self.bg_blocking, move || {
                     store.fail_operation(pending_id, "unreadable operation")
                 })
                 .await?;
+                if is_send {
+                    crate::emit_outbox_failed_raw(
+                        &self.store,
+                        &self.events,
+                        pending.id,
+                        self.account.id.clone(),
+                        "",
+                        &[],
+                        "unreadable operation".into(),
+                    );
+                }
                 continue;
             };
+            if is_send {
+                crate::emit_outbox_changed(
+                    &self.store,
+                    &self.events,
+                    Some(self.account.id.clone()),
+                );
+            }
             let reused = self.connection.is_some();
             let mut result = self
                 .execute(pending.id, &mut operation, &mut changed_mailboxes)
@@ -845,6 +864,13 @@ impl Worker {
                         store.complete_operation(pending_id)
                     })
                     .await?;
+                    if is_send {
+                        crate::emit_outbox_changed(
+                            &self.store,
+                            &self.events,
+                            Some(self.account.id.clone()),
+                        );
+                    }
                     completed = true;
                 }
                 Err(error @ (Error::Network(_) | Error::Auth)) => {
@@ -856,6 +882,13 @@ impl Worker {
                         store.postpone_operation(pending_id, attempts, retry_at, &detail)
                     })
                     .await?;
+                    if is_send {
+                        crate::emit_outbox_changed(
+                            &self.store,
+                            &self.events,
+                            Some(self.account.id.clone()),
+                        );
+                    }
                     return Err(error);
                 }
                 Err(error) => {
@@ -868,21 +901,45 @@ impl Worker {
                             Error::Server(_) | Error::InvalidInput(_) | Error::NotFound
                         )
                     {
-                        let detail_for_store = detail.clone();
+                        let error_text = error.to_string();
+                        let detail_for_store = error_text.clone();
                         run_bg_blocking(&self.bg_blocking, move || {
                             store.fail_operation(pending_id, &detail_for_store)
                         })
                         .await?;
                         self.events.emit(CoreEvent::OpFailed {
                             account_id: self.account.id.clone(),
-                            message: detail,
+                            message: error_text.clone(),
                         });
+                        if let Operation::Send {
+                            ref raw,
+                            ref recipients,
+                            ..
+                        } = operation
+                        {
+                            crate::emit_outbox_failed_raw(
+                                &self.store,
+                                &self.events,
+                                pending.id,
+                                self.account.id.clone(),
+                                raw,
+                                recipients,
+                                error_text,
+                            );
+                        }
                     } else {
                         let retry_at = now_millis() + operations::backoff_ms(attempts);
                         run_bg_blocking(&self.bg_blocking, move || {
                             store.postpone_operation(pending_id, attempts, retry_at, &detail)
                         })
                         .await?;
+                        if is_send {
+                            crate::emit_outbox_changed(
+                                &self.store,
+                                &self.events,
+                                Some(self.account.id.clone()),
+                            );
+                        }
                     }
                 }
             }

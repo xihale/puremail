@@ -12,6 +12,18 @@ pub struct PendingOperation {
     pub attempts: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboxOperation {
+    pub id: i64,
+    pub account_id: String,
+    pub payload: String,
+    pub attempts: u32,
+    pub in_flight: bool,
+    pub failed: bool,
+    pub last_error: Option<String>,
+    pub created_at: i64,
+}
+
 pub enum OperationRewrite {
     Replace { id: i64, payload: String },
     Remove { id: i64 },
@@ -170,26 +182,171 @@ impl Store {
         })
     }
 
-    pub fn reset_in_flight_operations(&self, account_id: Option<&str>) -> Result<()> {
+    pub fn list_outbox_operations(
+        &self,
+        account_id: Option<&str>,
+    ) -> Result<Vec<OutboxOperation>> {
+        let connection = self.read();
+        let mut statement = connection
+            .prepare_cached(
+                "SELECT id, account_id, payload, attempts, in_flight, failed, last_error, created_at
+                 FROM pending_op
+                 WHERE kind = 'send' AND (?1 IS NULL OR account_id = ?1)
+                 ORDER BY failed DESC, created_at DESC, id DESC",
+            )
+            .storage()?;
+        statement
+            .query_map([account_id], |row| {
+                Ok(OutboxOperation {
+                    id: row.get(0)?,
+                    account_id: row.get(1)?,
+                    payload: row.get(2)?,
+                    attempts: row.get(3)?,
+                    in_flight: row.get::<_, i64>(4)? != 0,
+                    failed: row.get::<_, i64>(5)? != 0,
+                    last_error: row.get(6)?,
+                    created_at: row.get(7)?,
+                })
+            })
+            .storage()?
+            .collect::<rusqlite::Result<_>>()
+            .storage()
+    }
+
+    pub fn outbox_operation(&self, id: i64) -> Result<Option<OutboxOperation>> {
+        let connection = self.read();
+        connection
+            .query_row(
+                "SELECT id, account_id, payload, attempts, in_flight, failed, last_error, created_at
+                 FROM pending_op
+                 WHERE id = ?1 AND kind = 'send'",
+                [id],
+                |row| {
+                    Ok(OutboxOperation {
+                        id: row.get(0)?,
+                        account_id: row.get(1)?,
+                        payload: row.get(2)?,
+                        attempts: row.get(3)?,
+                        in_flight: row.get::<_, i64>(4)? != 0,
+                        failed: row.get::<_, i64>(5)? != 0,
+                        last_error: row.get(6)?,
+                        created_at: row.get(7)?,
+                    })
+                },
+            )
+            .optional()
+            .storage()
+    }
+
+    pub fn failed_send_count(&self, account_id: Option<&str>) -> Result<u32> {
+        let connection = self.read();
+        let count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM pending_op
+                 WHERE kind = 'send' AND failed = 1 AND (?1 IS NULL OR account_id = ?1)",
+                [account_id],
+                |row| row.get(0),
+            )
+            .storage()?;
+        Ok(count.max(0) as u32)
+    }
+
+    pub fn retry_outbox_operation(&self, id: i64, new_payload: Option<&str>) -> Result<Option<String>> {
+        self.write(|transaction| {
+            let result = match new_payload {
+                Some(payload) => transaction
+                    .query_row(
+                        "UPDATE pending_op
+                         SET failed = 0, attempts = 0, next_retry_at = 0, last_error = NULL, payload = ?2
+                         WHERE id = ?1 AND kind = 'send' AND in_flight = 0
+                         RETURNING account_id",
+                        params![id, payload],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .storage()?,
+                None => transaction
+                    .query_row(
+                        "UPDATE pending_op
+                         SET failed = 0, attempts = 0, next_retry_at = 0, last_error = NULL
+                         WHERE id = ?1 AND kind = 'send' AND in_flight = 0
+                         RETURNING account_id",
+                        [id],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .storage()?,
+            };
+            Ok(result)
+        })
+    }
+
+    pub fn delete_outbox_operation(&self, id: i64) -> Result<Option<OutboxOperation>> {
         self.write(|transaction| {
             transaction
-                .execute(
+                .query_row(
+                    "DELETE FROM pending_op
+                     WHERE id = ?1 AND kind = 'send' AND in_flight = 0
+                     RETURNING id, account_id, payload, attempts, in_flight, failed, last_error, created_at",
+                    [id],
+                    |row| {
+                        Ok(OutboxOperation {
+                            id: row.get(0)?,
+                            account_id: row.get(1)?,
+                            payload: row.get(2)?,
+                            attempts: row.get(3)?,
+                            in_flight: row.get::<_, i64>(4)? != 0,
+                            failed: row.get::<_, i64>(5)? != 0,
+                            last_error: row.get(6)?,
+                            created_at: row.get(7)?,
+                        })
+                    },
+                )
+                .optional()
+                .storage()
+        })
+    }
+
+    pub fn reset_in_flight_operations(
+        &self,
+        account_id: Option<&str>,
+    ) -> Result<Vec<OutboxOperation>> {
+        self.write(|transaction| {
+            let mut statement = transaction
+                .prepare(
                     "UPDATE pending_op
                      SET in_flight = 0, failed = 1, last_error = 'send interrupted while in progress'
                      WHERE in_flight = 1
                        AND kind = 'send'
                        AND json_extract(payload, '$.state') = 'sending'
-                       AND (?1 IS NULL OR account_id = ?1)",
-                    [account_id],
+                       AND (?1 IS NULL OR account_id = ?1)
+                     RETURNING id, account_id, payload, attempts, in_flight, failed, last_error, created_at",
                 )
                 .storage()?;
+            let failed_sends: Vec<OutboxOperation> = statement
+                .query_map([account_id], |row| {
+                    Ok(OutboxOperation {
+                        id: row.get(0)?,
+                        account_id: row.get(1)?,
+                        payload: row.get(2)?,
+                        attempts: row.get(3)?,
+                        in_flight: row.get::<_, i64>(4)? != 0,
+                        failed: row.get::<_, i64>(5)? != 0,
+                        last_error: row.get(6)?,
+                        created_at: row.get(7)?,
+                    })
+                })
+                .storage()?
+                .collect::<rusqlite::Result<_>>()
+                .storage()?;
+            drop(statement);
             transaction
                 .execute(
                     "UPDATE pending_op SET in_flight = 0 WHERE in_flight = 1 AND (?1 IS NULL OR account_id = ?1)",
                     [account_id],
                 )
                 .storage()?;
-            Ok(())
+            Ok(failed_sends)
         })
     }
 }

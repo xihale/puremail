@@ -139,6 +139,16 @@ class NotificationHelper(private val context: Context) {
             setShowBadge(false)
         }
 
+        val sendFailuresChannel = NotificationChannel(
+            CHANNEL_SEND_FAILURES,
+            appContext.getString(R.string.channel_send_failures_name),
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = appContext.getString(R.string.channel_send_failures_description)
+            lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+            setShowBadge(true)
+        }
+
         notificationManager.createNotificationChannels(
             listOf(
                 newMailChannel,
@@ -146,6 +156,7 @@ class NotificationHelper(private val context: Context) {
                 transactionsChannel,
                 updatesChannel,
                 promotionsChannel,
+                sendFailuresChannel,
                 pushServiceChannel,
                 otpLiveUpdatesChannel,
                 pickupLiveUpdatesChannel,
@@ -1037,6 +1048,79 @@ class NotificationHelper(private val context: Context) {
         reconcileGroupSummaries()
     }
 
+    fun notifySendFailure(
+        subject: String?,
+        recipient: String?,
+        errorMessage: String?,
+        failedCount: Int = 1,
+    ) {
+        if (!hasNotificationPermission()) {
+            Log.w(TAG, "Skipping send failure notification: permission not granted")
+            return
+        }
+        ensureChannels()
+
+        val title = if (failedCount > 1) {
+            appContext.getString(R.string.notification_send_failed_title_multiple, failedCount)
+        } else {
+            appContext.getString(R.string.notification_send_failed_title)
+        }
+        val subjectText = subject?.trim()?.takeIf { it.isNotEmpty() }
+            ?: appContext.getString(R.string.outbox_no_subject)
+        val detail = buildString {
+            if (!recipient.isNullOrBlank()) {
+                append(recipient.trim())
+                append(" · ")
+            }
+            append(subjectText)
+            if (!errorMessage.isNullOrBlank()) {
+                append("\n")
+                append(errorMessage.trim())
+            }
+        }
+
+        val intent = Intent(appContext, MainActivity::class.java).apply {
+            action = ACTION_OPEN_OUTBOX
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            appContext,
+            SEND_FAILURE_NOTIFICATION_ID,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val notification = NotificationCompat.Builder(appContext, CHANNEL_SEND_FAILURES)
+            .setSmallIcon(R.drawable.ic_stat_puremail)
+            .setContentTitle(title)
+            .setContentText(
+                if (!recipient.isNullOrBlank()) {
+                    "${recipient.trim()} · $subjectText"
+                } else {
+                    subjectText
+                },
+            )
+            .setStyle(NotificationCompat.BigTextStyle().bigText(detail))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_ERROR)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(appContext).notify(SEND_FAILURE_NOTIFICATION_ID, notification)
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to post send failure notification", err)
+        }
+    }
+
+    fun cancelSendFailureNotification() {
+        runCatching {
+            notificationManager.cancel(SEND_FAILURE_NOTIFICATION_ID)
+        }
+    }
+
     fun reconcileGroupSummaries() {
         runCatching {
             val active = notificationManager.activeNotifications ?: return
@@ -1081,6 +1165,7 @@ class NotificationHelper(private val context: Context) {
         const val CHANNEL_PICKUP_LIVE_UPDATES = "pickup-live-updates"
         const val CHANNEL_SCHEDULE_LIVE_UPDATES = "schedule-live-updates"
         const val CHANNEL_DIGEST = "digest"
+        const val CHANNEL_SEND_FAILURES = "send-failures"
 
         const val GROUP_NEW_MAIL = "top.xihale.puremail.NEW_MAIL"
         const val SUMMARY_NOTIFICATION_ID = 2000
@@ -1089,6 +1174,7 @@ class NotificationHelper(private val context: Context) {
         const val PICKUP_LIVE_UPDATE_NOTIFICATION_ID = 4002
         const val SCHEDULE_LIVE_UPDATE_NOTIFICATION_ID = 4003
         const val PROGRESS_LIVE_UPDATE_NOTIFICATION_ID = 4004
+        const val SEND_FAILURE_NOTIFICATION_ID = 4005
 
         @Volatile
         private var activeOtpEmailId: String? = null
@@ -1103,6 +1189,7 @@ class NotificationHelper(private val context: Context) {
 
         const val ACTION_OPEN_THREAD = "top.xihale.puremail.ACTION_OPEN_THREAD"
         const val ACTION_REPLY_EMAIL = "top.xihale.puremail.ACTION_REPLY_EMAIL"
+        const val ACTION_OPEN_OUTBOX = "top.xihale.puremail.ACTION_OPEN_OUTBOX"
 
         const val EXTRA_THREAD_ID = "extra_thread_id"
         const val EXTRA_MAILBOX_ID = "extra_mailbox_id"

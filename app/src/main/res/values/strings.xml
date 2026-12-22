@@ -1079,4 +1079,37 @@
     <string name="thread_suspicious_link_actual">Actual: %1$s</string>
     <string name="thread_suspicious_link_open">Open anyway</string>
     <string name="thread_suspicious_link_cancel">Cancel</string>
+
+    <!-- Outbox & send failure recovery -->
+    <string name="channel_send_failures_name">Send Failures</string>
+    <string name="channel_send_failures_description">Alerts when an outgoing email cannot be delivered</string>
+    <string name="notification_send_failed_title">Message failed to send</string>
+    <string name="notification_send_failed_title_multiple">%1$d messages failed to send</string>
+    <string name="drawer_outbox">Outbox</string>
+    <string name="inbox_send_failed_banner_single">1 message failed to send</string>
+    <string name="inbox_send_failed_banner_multiple">%1$d messages failed to send</string>
+    <string name="inbox_send_failed_view_outbox">View Outbox</string>
+    <string name="compose_queued_snackbar">Sending…</string>
+    <string name="outbox_title">Outbox</string>
+    <string name="outbox_back">Back</string>
+    <string name="outbox_retry_all">Retry all</string>
+    <string name="outbox_empty_title">Outbox is clear</string>
+    <string name="outbox_empty_subtitle">Queued and failed messages will appear here</string>
+    <string name="outbox_status_failed">Failed to send</string>
+    <string name="outbox_status_sending">Sending…</string>
+    <string name="outbox_status_queued">Waiting to send</string>
+    <string name="outbox_to_prefix">To: %1$s</string>
+    <string name="outbox_unknown_recipient">Unknown recipient</string>
+    <string name="outbox_no_subject">(No subject)</string>
+    <string name="outbox_action_retry">Retry</string>
+    <string name="outbox_action_edit">Edit</string>
+    <string name="outbox_action_cancel">Cancel</string>
+    <string name="outbox_cancel_dialog_title">Cancel outgoing message?</string>
+    <string name="outbox_cancel_dialog_message">This message will be permanently removed from your Outbox and will not be sent.</string>
+    <string name="outbox_cancel_dialog_confirm">Cancel send</string>
+    <string name="outbox_cancel_dialog_keep">Keep</string>
+    <string name="outbox_snackbar_retrying">Retrying send…</string>
+    <string name="outbox_snackbar_retrying_all">Retrying all failed messages…</string>
+    <string name="outbox_snackbar_cancelled">Outgoing message cancelled</string>
+    <string name="outbox_snackbar_action_failed">Action failed</string>
 </resources>

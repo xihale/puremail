@@ -67,6 +67,7 @@ sealed interface ComposeStatus {
     data object Loading : ComposeStatus
     data object Editing : ComposeStatus
     data object Sending : ComposeStatus
+    data object Queued : ComposeStatus
     data object SavingDraft : ComposeStatus
     data object Sent : ComposeStatus
     data object DraftSaved : ComposeStatus
@@ -107,7 +108,7 @@ data class ComposeUiState(
     val isSending: Boolean get() = status is ComposeStatus.Sending
     val isSavingDraft: Boolean get() = status is ComposeStatus.SavingDraft
     val isSubmitting: Boolean get() = status is ComposeStatus.Sending || status is ComposeStatus.SavingDraft
-    val sentSuccess: Boolean get() = status is ComposeStatus.Sent
+    val sentSuccess: Boolean get() = status is ComposeStatus.Sent || status is ComposeStatus.Queued
     val draftSaved: Boolean get() = status is ComposeStatus.DraftSaved
 
     /**
@@ -593,7 +594,7 @@ class ComposeViewModel(
                 .onSuccess {
                     _uiState.update {
                         it.copy(
-                            status = ComposeStatus.Sent,
+                            status = ComposeStatus.Queued,
                             hasUnsavedChanges = false,
                         )
                     }
