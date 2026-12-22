@@ -37,7 +37,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -79,6 +78,7 @@ import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
+import top.xihale.puremail.ui.components.StationeryTextField
 
 /**
  * Accounts list settings screen showing all connected accounts, default badge,
@@ -413,12 +413,11 @@ fun AccountDetailSettingsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                     ) {
-                        OutlinedTextField(
+                        StationeryTextField(
                             value = displayName,
                             onValueChange = { displayName = it },
                             label = { Text(stringResource(R.string.account_display_name_label)) },
                             singleLine = true,
-                            shape = MaterialTheme.shapes.small,
                             modifier = Modifier.weight(1f),
                         )
                         FilledTonalButton(

@@ -19,8 +19,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -45,6 +43,7 @@ import top.xihale.puremail.R
 import top.xihale.puremail.feature.accounts.EmailProvider
 import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.ui.components.PureMailAppIconBadge
+import top.xihale.puremail.ui.components.StationeryPrimaryButton
 import top.xihale.puremail.ui.components.horizontalCutoutPadding
 import top.xihale.puremail.ui.components.isLandscapeOrientation
 import top.xihale.puremail.ui.motion.PureMailMotion
@@ -206,10 +205,8 @@ private fun OnboardingActions(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Button(
+        StationeryPrimaryButton(
             onClick = onAddAccount,
-            shape = CircleShape,
-            elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(56.dp),

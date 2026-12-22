@@ -18,7 +18,6 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -109,6 +108,7 @@ import top.xihale.puremail.core.ThreadAttachmentPreview
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.feature.thread.ThreadScreen
 import top.xihale.puremail.ui.components.PureMailLogo
+import top.xihale.puremail.ui.components.StationeryIconButton
 import top.xihale.puremail.ui.components.horizontalCutoutPadding
 import top.xihale.puremail.ui.components.isTwoPaneLayout
 import androidx.compose.runtime.rememberCoroutineScope
@@ -1546,23 +1546,21 @@ private fun ActiveFiltersBar(
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState())
             .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.xs),
-        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         FilterChip(
             selected = true,
             onClick = onEditFilters,
             label = { Text(labels.joinToString(" · ")) },
-            trailingIcon = {
-                Icon(
-                    imageVector = Icons.Outlined.Close,
-                    contentDescription = stringResource(R.string.inbox_clear_filters),
-                    modifier = Modifier
-                        .size(16.dp)
-                        .clickable(onClick = onClearFilters),
-                )
-            },
             shape = MaterialTheme.shapes.extraSmall,
+        )
+        StationeryIconButton(
+            onClick = onClearFilters,
+            imageVector = Icons.Outlined.Close,
+            contentDescription = stringResource(R.string.inbox_clear_filters),
+            iconSize = 18.dp,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

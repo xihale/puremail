@@ -71,6 +71,7 @@ import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
 import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.StationeryTextField
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import top.xihale.puremail.util.isValidEmailAddress
@@ -162,14 +163,13 @@ fun IdentitySettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    OutlinedTextField(
+                    StationeryTextField(
                         value = signatureDraft,
                         onValueChange = { signatureDraft = it },
                         label = { Text(stringResource(R.string.account_signature_label)) },
                         placeholder = { Text(stringResource(R.string.account_signature_placeholder)) },
                         minLines = 3,
                         maxLines = 8,
-                        shape = MaterialTheme.shapes.small,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Row(
@@ -449,20 +449,18 @@ fun ServersSettingsScreen(
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm)) {
-                        OutlinedTextField(
+                        StationeryTextField(
                             value = imapHost,
                             onValueChange = { imapHost = it },
                             label = { Text(stringResource(R.string.account_imap_host_label)) },
                             singleLine = true,
-                            shape = MaterialTheme.shapes.small,
                             modifier = Modifier.weight(1f),
                         )
-                        OutlinedTextField(
+                        StationeryTextField(
                             value = imapPort,
                             onValueChange = { imapPort = it.filter(Char::isDigit) },
                             label = { Text(stringResource(R.string.account_port_label)) },
                             singleLine = true,
-                            shape = MaterialTheme.shapes.small,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.width(96.dp),
                         )
@@ -488,20 +486,18 @@ fun ServersSettingsScreen(
                         color = MaterialTheme.colorScheme.primary,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm)) {
-                        OutlinedTextField(
+                        StationeryTextField(
                             value = smtpHost,
                             onValueChange = { smtpHost = it },
                             label = { Text(stringResource(R.string.account_smtp_host_label)) },
                             singleLine = true,
-                            shape = MaterialTheme.shapes.small,
                             modifier = Modifier.weight(1f),
                         )
-                        OutlinedTextField(
+                        StationeryTextField(
                             value = smtpPort,
                             onValueChange = { smtpPort = it.filter(Char::isDigit) },
                             label = { Text(stringResource(R.string.account_port_label)) },
                             singleLine = true,
-                            shape = MaterialTheme.shapes.small,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             modifier = Modifier.width(96.dp),
                         )
@@ -519,28 +515,25 @@ fun ServersSettingsScreen(
                         )
                     }
 
-                    OutlinedTextField(
+                    StationeryTextField(
                         value = username,
                         onValueChange = { username = it },
                         label = { Text(stringResource(R.string.account_username_label)) },
                         singleLine = true,
-                        shape = MaterialTheme.shapes.small,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(
+                    StationeryTextField(
                         value = smtpUsername,
                         onValueChange = { smtpUsername = it },
                         label = { Text(stringResource(R.string.account_smtp_username_optional)) },
                         singleLine = true,
-                        shape = MaterialTheme.shapes.small,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(
+                    StationeryTextField(
                         value = newPassword,
                         onValueChange = { newPassword = it },
                         label = { Text(stringResource(R.string.account_update_password_label)) },
                         singleLine = true,
-                        shape = MaterialTheme.shapes.small,
                         visualTransformation = if (passwordVisible) {
                             VisualTransformation.None
                         } else {
