@@ -1,5 +1,6 @@
 package top.xihale.puremail.theme
 
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
@@ -23,10 +24,10 @@ val ThingsTodayYellowDark = Color(0xFFFFC933)
  * `#E4E7EC` hairline, Inbox Blue `#2D7FF9`, Verified Teal `#219A8F`).
  */
 val OpenMailboxLightColorScheme = lightColorScheme(
-    primary = Color(0xFF2D7FF9),
+    primary = BrandCerulean,
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFE8F1FF),
-    onPrimaryContainer = Color(0xFF0B3D91),
+    primaryContainer = PrimaryFixedLight,
+    onPrimaryContainer = OnPrimaryFixedLight,
     secondary = Color(0xFF4B5563),
     onSecondary = Color(0xFFFFFFFF),
     secondaryContainer = Color(0xFFECEFF3),
@@ -98,7 +99,10 @@ val OpenMailboxDarkColorScheme = darkColorScheme(
     scrim = Color(0xFF000000),
 )
 
-val OpenMailboxPureDarkColorScheme = OpenMailboxDarkColorScheme.copy(
+/**
+ * Applies the canonical Pure Dark (OLED black) surface ladder to any dark [ColorScheme].
+ */
+fun ColorScheme.withPureDarkSurfaces(): ColorScheme = copy(
     background = Color(0xFF000000),
     surface = Color(0xFF000000),
     surfaceContainerLowest = Color(0xFF000000),
@@ -107,6 +111,8 @@ val OpenMailboxPureDarkColorScheme = OpenMailboxDarkColorScheme.copy(
     surfaceContainerHigh = Color(0xFF212428),
     surfaceContainerHighest = Color(0xFF2A2D32),
 )
+
+val OpenMailboxPureDarkColorScheme = OpenMailboxDarkColorScheme.withPureDarkSurfaces()
 
 /**
  * Preserved OpenMailbox multi-account dot palette (12 distinct hues).

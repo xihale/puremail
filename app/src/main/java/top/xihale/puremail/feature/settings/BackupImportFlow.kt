@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -30,6 +31,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -59,6 +61,7 @@ import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SecretStore
 import top.xihale.puremail.data.SettingsRepository
+import top.xihale.puremail.data.backup.BackupArchive
 import top.xihale.puremail.data.backup.BackupCryptoException
 import top.xihale.puremail.data.backup.BackupFileValidationResult
 import top.xihale.puremail.data.backup.BackupFileValidator
@@ -70,7 +73,6 @@ import top.xihale.puremail.data.backup.OAuthAccountHint
 import top.xihale.puremail.feature.accounts.EmailProvider
 import top.xihale.puremail.feature.accounts.launchCustomTab
 import top.xihale.puremail.theme.OpenMailboxSpacing
-import top.xihale.puremail.ui.components.EditorialHairline
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import top.xihale.puremail.ui.components.thingsDialogContainerColor
@@ -117,6 +119,7 @@ class BackupImportController internal constructor(
         internal set
     var previewHasExistingAccounts by mutableStateOf(false)
         internal set
+    internal var cachedArchive: BackupArchive? = null
     var selectedPolicy by mutableStateOf(ConflictPolicy.MERGE)
         internal set
     var isImporting by mutableStateOf(false)
@@ -149,6 +152,7 @@ class BackupImportController internal constructor(
                     importPassphrase = ""
                     importPassphraseError = null
                     previewState = null
+                    cachedArchive = null
                     showImportPassphraseDialog = true
                 }
                 is BackupFileValidationResult.InvalidExtension -> {
@@ -175,6 +179,7 @@ class BackupImportController internal constructor(
         showImportPassphraseDialog = false
         importPassphrase = ""
         importPassphraseError = null
+        cachedArchive = null
     }
 
     internal fun decryptPreview() {
@@ -186,16 +191,19 @@ class BackupImportController internal constructor(
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
                     context.contentResolver.openInputStream(uri)?.use { input ->
-                        backupManager.previewBackup(input, pass)
+                        backupManager.decryptArchive(input, pass)
                     } ?: error(resources.getString(R.string.backup_error_open_selected))
                 }
             }
             isDecrypting = false
-            outcome.onSuccess { preview ->
+            outcome.onSuccess { archive ->
+                cachedArchive = archive
+                importPassphrase = ""
                 showImportPassphraseDialog = false
                 previewHasExistingAccounts = mailRepository.accounts.value.isNotEmpty()
-                previewState = preview
+                previewState = backupManager.buildPreview(archive)
             }.onFailure { err ->
+                cachedArchive = null
                 importPassphraseError = when (err) {
                     is BackupCryptoException.InvalidPassphrase ->
                         resources.getString(R.string.backup_error_invalid_passphrase)
@@ -211,18 +219,25 @@ class BackupImportController internal constructor(
         previewState = null
         previewHasExistingAccounts = false
         importPassphrase = ""
+        cachedArchive = null
     }
 
     internal fun executeImport() {
         val uri = pendingImportUri ?: return
         val pass = importPassphrase
+        val archive = cachedArchive
+        cachedArchive = null
         isImporting = true
         scope.launch {
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        backupManager.importBackup(input, pass, selectedPolicy)
-                    } ?: error(resources.getString(R.string.backup_error_open_file))
+                    if (archive != null) {
+                        backupManager.importBackup(archive, selectedPolicy)
+                    } else {
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            backupManager.importBackup(input, pass, selectedPolicy)
+                        } ?: error(resources.getString(R.string.backup_error_open_file))
+                    }
                 }
             }
             isImporting = false
@@ -401,12 +416,17 @@ fun BackupImportDialogs(
                 }
             },
             confirmButton = {
-                TextButton(
+                Button(
+                    shape = CircleShape,
                     enabled = controller.importPassphrase.isNotEmpty() && !controller.isDecrypting,
                     onClick = controller::decryptPreview,
                 ) {
                     if (controller.isDecrypting) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
                     } else {
                         Text(stringResource(R.string.backup_decrypt_button))
                     }
@@ -414,6 +434,7 @@ fun BackupImportDialogs(
             },
             dismissButton = {
                 TextButton(
+                    shape = CircleShape,
                     enabled = !controller.isDecrypting,
                     onClick = controller::dismissPassphraseDialog,
                 ) {
@@ -474,53 +495,61 @@ fun BackupImportDialogs(
                     }
 
                     if (controller.previewHasExistingAccounts) {
-                        EditorialHairline(
-                            modifier = Modifier.padding(vertical = OpenMailboxSpacing.xs),
-                            subtle = true,
-                        )
-
-                        Text(
-                            text = stringResource(R.string.backup_conflict_handling_title),
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-
-                        val policies = listOf(
-                            Triple(
-                                ConflictPolicy.MERGE,
-                                stringResource(R.string.backup_policy_merge_label),
-                                stringResource(R.string.backup_policy_merge_desc),
-                            ),
-                            Triple(
-                                ConflictPolicy.OVERWRITE,
-                                stringResource(R.string.backup_policy_overwrite_label),
-                                stringResource(R.string.backup_policy_overwrite_desc),
-                            ),
-                        )
-                        policies.forEach { (policy, label, description) ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .selectable(
-                                        selected = controller.selectedPolicy == policy,
-                                        enabled = !controller.isImporting,
-                                        role = Role.RadioButton,
-                                        onClick = { controller.selectedPolicy = policy },
-                                    )
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                        Surface(
+                            shape = StationeryInputShape,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = OpenMailboxSpacing.xs),
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(OpenMailboxSpacing.md),
+                                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
                             ) {
-                                RadioButton(
-                                    selected = controller.selectedPolicy == policy,
-                                    onClick = null,
+                                Text(
+                                    text = stringResource(R.string.backup_conflict_handling_title),
+                                    style = MaterialTheme.typography.titleSmall,
                                 )
-                                Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(label, style = MaterialTheme.typography.bodyMedium)
-                                    Text(
-                                        description,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+
+                                val policies = listOf(
+                                    Triple(
+                                        ConflictPolicy.MERGE,
+                                        stringResource(R.string.backup_policy_merge_label),
+                                        stringResource(R.string.backup_policy_merge_desc),
+                                    ),
+                                    Triple(
+                                        ConflictPolicy.OVERWRITE,
+                                        stringResource(R.string.backup_policy_overwrite_label),
+                                        stringResource(R.string.backup_policy_overwrite_desc),
+                                    ),
+                                )
+                                policies.forEach { (policy, label, description) ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .selectable(
+                                                selected = controller.selectedPolicy == policy,
+                                                enabled = !controller.isImporting,
+                                                role = Role.RadioButton,
+                                                onClick = { controller.selectedPolicy = policy },
+                                            )
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        RadioButton(
+                                            selected = controller.selectedPolicy == policy,
+                                            onClick = null,
+                                        )
+                                        Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(label, style = MaterialTheme.typography.bodyMedium)
+                                            Text(
+                                                description,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -528,12 +557,17 @@ fun BackupImportDialogs(
                 }
             },
             confirmButton = {
-                TextButton(
+                Button(
+                    shape = CircleShape,
                     enabled = !controller.isImporting,
                     onClick = controller::executeImport,
                 ) {
                     if (controller.isImporting) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
                     } else {
                         Text(stringResource(R.string.backup_restore_button))
                     }
@@ -541,6 +575,7 @@ fun BackupImportDialogs(
             },
             dismissButton = {
                 TextButton(
+                    shape = CircleShape,
                     enabled = !controller.isImporting,
                     onClick = controller::dismissPreviewDialog,
                 ) {
@@ -622,53 +657,76 @@ internal fun ImportResultSummaryContent(
         )
 
         if (result.oauthHints.isNotEmpty()) {
-            EditorialHairline(subtle = true)
-            Text(
-                text = stringResource(R.string.backup_result_oauth_header),
-                style = MaterialTheme.typography.titleSmall,
-            )
-            result.oauthHints.forEach { hint ->
-                val authLabel = when (hint.authentication) {
-                    Authentication.GOOGLE -> stringResource(R.string.account_auth_type_google)
-                    Authentication.MICROSOFT -> stringResource(R.string.account_auth_type_microsoft)
-                    Authentication.PASSWORD -> stringResource(R.string.account_auth_type_password)
-                    Authentication.SERVER -> stringResource(R.string.account_auth_type_server)
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+            Surface(
+                shape = StationeryInputShape,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(OpenMailboxSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(hint.email, style = MaterialTheme.typography.bodyMedium)
-                        Text(
-                            text = authLabel,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                    FilledTonalButton(onClick = { onSignInOAuth(hint) }) {
-                        Icon(
-                            imageVector = Icons.Rounded.OpenInBrowser,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
-                        Text(stringResource(R.string.backup_sign_in_button))
+                    Text(
+                        text = stringResource(R.string.backup_result_oauth_header),
+                        style = MaterialTheme.typography.titleSmall,
+                    )
+                    result.oauthHints.forEach { hint ->
+                        val authLabel = when (hint.authentication) {
+                            Authentication.GOOGLE -> stringResource(R.string.account_auth_type_google)
+                            Authentication.MICROSOFT -> stringResource(R.string.account_auth_type_microsoft)
+                            Authentication.PASSWORD -> stringResource(R.string.account_auth_type_password)
+                            Authentication.SERVER -> stringResource(R.string.account_auth_type_server)
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(hint.email, style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    text = authLabel,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
+                            FilledTonalButton(
+                                shape = CircleShape,
+                                onClick = { onSignInOAuth(hint) },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.OpenInBrowser,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
+                                Text(stringResource(R.string.backup_sign_in_button))
+                            }
+                        }
                     }
                 }
             }
         }
 
         if (result.errors.isNotEmpty()) {
-            EditorialHairline(subtle = true)
-            result.errors.forEach { error ->
-                Text(
-                    text = "• $error",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
+            Surface(
+                shape = StationeryInputShape,
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.65f),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(OpenMailboxSpacing.md),
+                    verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                ) {
+                    result.errors.forEach { error ->
+                        Text(
+                            text = "• $error",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                        )
+                    }
+                }
             }
         }
 
@@ -677,11 +735,17 @@ internal fun ImportResultSummaryContent(
             horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm, Alignment.End),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                shape = CircleShape,
+                onClick = onDismiss,
+            ) {
                 Text(stringResource(R.string.backup_dismiss_button))
             }
             if (onContinueToInbox != null) {
-                Button(onClick = onContinueToInbox) {
+                Button(
+                    shape = CircleShape,
+                    onClick = onContinueToInbox,
+                ) {
                     Text(stringResource(R.string.backup_continue_to_inbox))
                 }
             }

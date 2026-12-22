@@ -326,6 +326,19 @@ func TestPersistErrorPropagatedByHandlers(t *testing.T) {
 	if len(s.users["alice"].Accounts) != 1 {
 		t.Fatalf("expected accounts to be restored after delete persist failure")
 	}
+
+	// 4. Sync accounts fails with 500 and restores previous accounts.
+	syncBody := `{"accounts":[{"id":"acc-2","email":"b@ex.com","imap_host":"imap.example.com","imap_port":993,"imap_tls":"tls","username":"b","password":"pw2"}]}`
+	req = httptest.NewRequest(http.MethodPost, "/v1/accounts/sync", bytes.NewBufferString(syncBody))
+	req.Header.Set("Authorization", "Bearer tok-alice")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 on sync accounts persist failure, got %d", rec.Code)
+	}
+	if len(s.users["alice"].Accounts) != 1 || s.users["alice"].Accounts[0].ID != "acc-1" {
+		t.Fatalf("expected previous accounts to be restored after sync persist failure, got %+v", s.users["alice"].Accounts)
+	}
 }
 
 func TestLastWakeupPruningOnTTLAndUnregister(t *testing.T) {
@@ -841,4 +854,68 @@ func TestDeviceZombiePruning(t *testing.T) {
 	if remaining != 1 || !hasLive {
 		t.Fatalf("expected only epLive to remain, got %d devices (hasLive=%v)", remaining, hasLive)
 	}
+}
+
+type countingWatcher struct {
+	starts atomic.Int32
+}
+
+func (w *countingWatcher) Watch(ctx context.Context, _ imap.AccountSpec, _ imap.WakeupHandler) error {
+	w.starts.Add(1)
+	<-ctx.Done()
+	return nil
+}
+
+func TestSyncAccountsEmailChangeKeepsWatcher(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	watcher := &countingWatcher{}
+	s := newRelayServer(ctx, parseAuthTokens("alice:tok-alice", ""), nil, imap.NewManager(watcher), &countingProvider{})
+	h := s.routes()
+
+	syncAccount := func(email, password string) {
+		t.Helper()
+		body := fmt.Sprintf(`{"accounts":[{"id":"acc-1","email":%q,"imap_host":"imap.ex.com","imap_port":993,"imap_tls":"tls","username":"user@ex.com","password":%q}]}`, email, password)
+		req := httptest.NewRequest(http.MethodPost, "/v1/accounts/sync", bytes.NewBufferString(body))
+		req.Header.Set("Authorization", "Bearer tok-alice")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 on sync, got %d (%s)", rec.Code, rec.Body.String())
+		}
+	}
+
+	waitForStarts := func(want int32) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if watcher.starts.Load() == want {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("expected watcher starts=%d, got %d", want, watcher.starts.Load())
+	}
+
+	syncAccount("old@ex.com", "pw1")
+	waitForStarts(1)
+
+	// Changing only display email should update stored account state without restarting the watcher.
+	syncAccount("new@ex.com", "pw1")
+	time.Sleep(50 * time.Millisecond)
+	if got := watcher.starts.Load(); got != 1 {
+		t.Fatalf("expected watcher not to restart on email-only change, got starts=%d", got)
+	}
+
+	s.mu.RLock()
+	gotEmail := s.users["alice"].Accounts[0].Email
+	s.mu.RUnlock()
+	if gotEmail != "new@ex.com" {
+		t.Fatalf("expected stored account email to update to new@ex.com, got %q", gotEmail)
+	}
+
+	// Changing a connection parameter should still restart the watcher.
+	syncAccount("new@ex.com", "pw2")
+	waitForStarts(2)
 }

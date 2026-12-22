@@ -33,9 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -202,9 +200,6 @@ private fun OnboardingActions(
     modifier: Modifier = Modifier,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val isLight = scheme.surface.luminance() >= 0.5f
-    val buttonBg = if (isLight) Color(0xFF14171D) else Color(0xFFF2F4F7)
-    val buttonFg = if (isLight) Color.White else Color(0xFF111419)
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -214,14 +209,10 @@ private fun OnboardingActions(
         Button(
             onClick = onAddAccount,
             shape = CircleShape,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = buttonBg,
-                contentColor = buttonFg,
-            ),
             elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(52.dp),
+                .height(56.dp),
         ) {
             Text(
                 text = stringResource(R.string.onboarding_add_account_cta),

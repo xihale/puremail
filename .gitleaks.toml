@@ -1,4 +1,37 @@
-title = "Custom gitleaks config"
+title = "PureMail gitleaks config"
 
-[allowlist]
-regexes = []
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Test fixtures with dummy keys/tokens"
+condition = "AND"
+paths = [
+  '''^app/src/test/java/top/xihale/puremail/push/PushWakeupParserTest\.kt$''',
+  '''^app/src/test/java/top/xihale/puremail/push/PushReceiversAndSyncTest\.kt$''',
+]
+regexes = [
+  '''0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef''',
+  '''fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210''',
+  '''a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2''',
+]
+
+[[allowlists]]
+description = "Historical placeholder in push-relay/.env.example"
+condition = "AND"
+paths = [
+  '''^push-relay/\.env\.example$''',
+]
+regexes = [
+  '''replace-with-64-hex-key''',
+]
+
+[[allowlists]]
+description = "Local Docker test mail server default admin credentials"
+condition = "AND"
+paths = [
+  '''^tools/mail-server/mail-server\.sh$''',
+]
+regexes = [
+  '''admin:openmailbox-admin''',
+]

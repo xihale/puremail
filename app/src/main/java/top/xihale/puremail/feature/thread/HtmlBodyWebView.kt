@@ -488,6 +488,17 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
         super.onDetachedFromWindow()
     }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        if (isInitialized && !isDestroyed && oldw > 0 && w > 0 && w != oldw) {
+            post {
+                if (!isDestroyed) {
+                    scheduleDelayedHeightChecks()
+                }
+            }
+        }
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent?): Boolean {
         if (event != null) {

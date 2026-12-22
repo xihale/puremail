@@ -17,6 +17,17 @@
     <!-- Notification Channels -->
     <string name="channel_new_mail_name">新邮件</string>
     <string name="channel_new_mail_description">收到新邮件时的通知</string>
+    <string name="channel_new_mail_primary_name">主要邮件</string>
+    <string name="channel_new_mail_primary_description">重要联系人与需要处理的邮件</string>
+    <string name="channel_new_mail_transactions_name">交易与票据</string>
+    <string name="channel_new_mail_transactions_description">账单、订单与物流通知</string>
+    <string name="channel_new_mail_updates_name">更新通知</string>
+    <string name="channel_new_mail_updates_description">自动化通知、社区动态与订阅更新</string>
+    <string name="channel_new_mail_promotions_name">推广营销</string>
+    <string name="channel_new_mail_promotions_description">促销活动与营销邮件</string>
+    <string name="settings_notifications_category_sound">响铃</string>
+    <string name="settings_notifications_category_silent">静音</string>
+    <string name="settings_notifications_category_off">已关闭</string>
     <string name="channel_push_service_name">后台邮件同步</string>
     <string name="channel_push_service_description">保持 IMAP 连接以即时接收新邮件</string>
     <string name="channel_reminders_name">提醒</string>
@@ -29,6 +40,8 @@
     <string name="channel_schedule_live_updates_description">在状态栏胶囊显示航班、高铁、会议倒计时</string>
     <string name="channel_progress_live_updates_name">传输进度实况通知</string>
     <string name="channel_progress_live_updates_description">显示附件下载或后台发信进度</string>
+    <string name="channel_digest_name">定时摘要</string>
+    <string name="channel_digest_description">自动化邮件与订阅消息的安静定时汇总</string>
 
     <!-- Push Service -->
     <string name="push_service_title">PureMail</string>
@@ -56,6 +69,11 @@
     <string name="notif_redacted_single">新邮件</string>
     <string name="notif_redacted_multiple">%1$d 封新邮件</string>
     <string name="notif_reminder_title">提醒：%1$s</string>
+    <string name="notif_action_move_to_digest">改为摘要</string>
+    <string name="notif_action_silence_stream">静音</string>
+    <string name="notif_burst_summary_text">%1$d 条更新 · %2$s</string>
+    <string name="notif_digest_title">邮件摘要 · %1$s</string>
+    <string name="notif_digest_summary_text">%1$d 封摘要邮件</string>
 
     <!-- Self-Hosted Push Relay -->
     <string name="settings_push_relay_title">自建推送中转</string>
@@ -270,6 +288,7 @@
     <string name="sync_interval_short_hour">%1$dh</string>
     <string name="sync_interval_warning_moderate">较短间隔可能增加耗电</string>
     <string name="sync_interval_warning_high">耗电显著增加，建议改用 UnifiedPush</string>
+    <string name="setup_guide_battery_friendly">低耗电</string>
     <string name="setup_guide_battery_granted">已允许后台</string>
     <string name="setup_guide_battery_needed">需忽略电池优化</string>
     <string name="setup_guide_battery_on_select">选择时申请</string>
@@ -904,4 +923,67 @@
     <string name="storage_toast_cleared_temp">已清理 WebView 与临时文件</string>
     <string name="storage_toast_compacted_db">数据库整理完成</string>
     <string name="storage_toast_action_failed">缓存操作失败</string>
+
+    <!-- 送达频率与消息流规则 -->
+    <string name="notif_action_digest_stream">归入摘要</string>
+    <string name="notif_action_mark_stream_read">全部标为已读</string>
+    <string name="inbox_undo_marked_read">已标为已读</string>
+    <string name="inbox_undo_marked_read_count">已将 %1$d 封标为已读</string>
+    <string name="inbox_undo_marked_unread">已标为未读</string>
+    <string name="inbox_undo_marked_unread_count">已将 %1$d 封标为未读</string>
+    <string name="thread_menu_delivery_cadence">送达频率</string>
+    <string name="cadence_sheet_title">送达频率</string>
+    <string name="cadence_scope_stream">消息流</string>
+    <string name="cadence_scope_sender">发件人</string>
+    <string name="cadence_scope_category">分类</string>
+    <string name="cadence_scope_domain">域名</string>
+    <string name="cadence_mode_instant_title">即时提醒</string>
+    <string name="cadence_mode_instant_desc">到达即提醒</string>
+    <string name="cadence_mode_burst_title">突发合并</string>
+    <string name="cadence_mode_burst_desc">密集时合并为一条</string>
+    <string name="cadence_mode_default_badge">默认</string>
+    <string name="cadence_mode_digest_title">定时摘要</string>
+    <string name="cadence_mode_digest_desc">按时汇总提醒</string>
+    <string name="cadence_mode_silent_title">静默收件</string>
+    <string name="cadence_mode_silent_desc">仅收件箱，不提醒</string>
+    <string name="cadence_action_save">保存</string>
+    <string name="cadence_action_reset">恢复默认</string>
+    <string name="thread_cadence_saved">已保存</string>
+    <string name="thread_cadence_reset">已恢复默认</string>
+    <string name="thread_error_update_cadence">更新送达频率失败</string>
+    <string name="settings_notifications_section_cadence_rules">送达频率规则</string>
+    <string name="settings_notifications_cadence_empty_title">暂无自定义规则</string>
+    <string name="settings_notifications_cadence_empty_subtitle">默认即时提醒，可在会话菜单中调整。</string>
+    <string name="settings_notifications_cadence_all_accounts">所有账号</string>
+    <string name="settings_notifications_cadence_reset">重置</string>
+    <string name="settings_notifications_cadence_edit_title">编辑频率</string>
+    <string name="settings_notifications_cadence_updated">已更新</string>
+    <string name="settings_notifications_cadence_deleted">已恢复默认</string>
+    <!-- Virtual burst bundles & Unified Digest Reader -->
+    <string name="burst_unread_count_pill">%1$d 未读</string>
+    <string name="burst_total_count_pill">%1$d 封</string>
+    <string name="burst_summary_fallback">共 %1$d 封</string>
+    <string name="burst_row_cd">%1$s 合并流，共 %2$d 个会话，%3$d 未读，%4$s</string>
+    <string name="burst_digest_subtitle_unread">%1$s · %2$d 未读</string>
+    <string name="burst_digest_subtitle_all_read">%1$s · 共 %2$d 封</string>
+    <string name="burst_cd_more_options">更多合并流操作</string>
+    <string name="burst_action_mark_all_read">全部已读</string>
+    <string name="burst_action_archive">归档</string>
+    <string name="burst_action_archive_bundle">归档整组</string>
+    <string name="burst_action_unbundle">拆分为单条</string>
+    <string name="burst_action_cadence">送达频率</string>
+    <string name="burst_action_delivery_cadence">送达频率</string>
+    <string name="burst_digest_empty_title">已全部处理</string>
+    <string name="burst_digest_empty_subtitle">暂无剩余邮件</string>
+    <string name="burst_cadence_updated">已更新</string>
+    <string name="burst_cadence_sheet_title">送达频率</string>
+    <string name="burst_cadence_sheet_subtitle">%1$s</string>
+    <string name="burst_cadence_instant_title">即时提醒</string>
+    <string name="burst_cadence_instant_subtitle">逐封显示</string>
+    <string name="burst_cadence_coalesced_title">突发合并</string>
+    <string name="burst_cadence_coalesced_subtitle">密集时合并为一条</string>
+    <string name="burst_cadence_digest_title">定时摘要</string>
+    <string name="burst_cadence_digest_subtitle">按时汇总</string>
+    <string name="burst_cadence_silent_title">静默收件</string>
+    <string name="burst_cadence_silent_subtitle">仅收件箱，不提醒</string>
 </resources>

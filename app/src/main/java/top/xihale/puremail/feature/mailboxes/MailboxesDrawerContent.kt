@@ -33,11 +33,12 @@ import top.xihale.puremail.ui.icons.Folder
 import top.xihale.puremail.ui.icons.Inbox
 import top.xihale.puremail.ui.icons.MarkEmailRead
 import top.xihale.puremail.ui.icons.ReportGmailerrorred
-import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Settings
 import top.xihale.puremail.ui.icons.StarOutline
 import top.xihale.puremail.ui.icons.Sync
 import top.xihale.puremail.ui.icons.WarningAmber
+import androidx.compose.material3.DrawerState
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -72,7 +73,6 @@ import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
-import top.xihale.puremail.ui.components.EditorialHairline
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.PureMailLogo
 import top.xihale.puremail.ui.components.StationeryInputShape
@@ -86,6 +86,7 @@ import top.xihale.puremail.ui.motion.PureMailMotion
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun MailboxesDrawerContent(
+    drawerState: DrawerState,
     accounts: List<Account>,
     mailboxes: List<Mailbox>,
     selectedScope: ThreadScope,
@@ -115,6 +116,7 @@ fun MailboxesDrawerContent(
     }
 
     ModalDrawerSheet(
+        drawerState = drawerState,
         modifier = modifier
             .fillMaxHeight()
             .widthIn(min = 280.dp, max = 336.dp),
@@ -155,13 +157,8 @@ fun MailboxesDrawerContent(
                     )
                 }
 
-                item(key = "divider_top", contentType = "divider") {
-                    EditorialHairline(
-                        modifier = Modifier.padding(
-                            horizontal = OpenMailboxSpacing.lg,
-                            vertical = OpenMailboxSpacing.sm,
-                        ),
-                    )
+                item(key = "space_top", contentType = "spacer") {
+                    Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
                 }
 
                 accounts.forEachIndexed { accountIndex, account ->
@@ -170,13 +167,8 @@ fun MailboxesDrawerContent(
                     val accountMailboxes = mailboxesByAccount[account.id].orEmpty()
 
                     if (accountIndex > 0) {
-                        item(key = "acc_divider_${account.id}", contentType = "divider") {
-                            EditorialHairline(
-                                modifier = Modifier.padding(
-                                    horizontal = OpenMailboxSpacing.lg,
-                                    vertical = OpenMailboxSpacing.sm,
-                                ),
-                            )
+                        item(key = "acc_space_${account.id}", contentType = "spacer") {
+                            Spacer(modifier = Modifier.height(OpenMailboxSpacing.md))
                         }
                     }
 
@@ -231,26 +223,27 @@ fun MailboxesDrawerContent(
                 }
             }
 
-            EditorialHairline(
-                modifier = Modifier.padding(horizontal = OpenMailboxSpacing.lg),
-            )
-
-            Column(
-                modifier = Modifier.padding(vertical = OpenMailboxSpacing.sm),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                DrawerRowItem(
-                    label = stringResource(R.string.drawer_add_account),
-                    icon = Icons.Outlined.Add,
-                    selected = false,
-                    onClick = onAddAccount,
-                )
-                DrawerRowItem(
-                    label = stringResource(R.string.drawer_settings),
-                    icon = Icons.Outlined.Settings,
-                    selected = false,
-                    onClick = onOpenSettings,
-                )
+                Column(
+                    modifier = Modifier.padding(vertical = OpenMailboxSpacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    DrawerRowItem(
+                        label = stringResource(R.string.drawer_add_account),
+                        icon = Icons.Outlined.Add,
+                        selected = false,
+                        onClick = onAddAccount,
+                    )
+                    DrawerRowItem(
+                        label = stringResource(R.string.drawer_settings),
+                        icon = Icons.Outlined.Settings,
+                        selected = false,
+                        onClick = onOpenSettings,
+                    )
+                }
             }
         }
     }
@@ -601,7 +594,7 @@ private fun mailboxDisplayName(mailbox: Mailbox): String = when (mailbox.role) {
 private fun mailboxIconFor(role: MailboxRole?): ImageVector = when (role) {
     MailboxRole.INBOX -> Icons.Outlined.Inbox
     MailboxRole.DRAFTS -> Icons.Outlined.Drafts
-    MailboxRole.SENT -> Icons.Outlined.Send
+    MailboxRole.SENT -> Icons.AutoMirrored.Outlined.Send
     MailboxRole.ARCHIVE -> Icons.Outlined.Archive
     MailboxRole.TRASH -> Icons.Outlined.DeleteOutline
     MailboxRole.JUNK -> Icons.Outlined.ReportGmailerrorred

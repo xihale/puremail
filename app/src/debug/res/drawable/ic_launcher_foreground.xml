@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Envelope shifted slightly upward to balance with the DEBUG pill inside the 66dp safe zone -->
+    <group android:translateY="-4">
+        <group>
+            <clip-path android:pathData="M39.79,36.06 L68.21,36.06 A8.79,8.79 0 0,1 77.0,44.85 L77.0,63.15 A8.79,8.79 0 0,1 68.21,71.94 L39.79,71.94 A8.79,8.79 0 0,1 31.0,63.15 L31.0,44.85 A8.79,8.79 0 0,1 39.79,36.06 Z" />
+
+            <!-- Translucent back glass body -->
+            <path android:pathData="M31.0,36.06 L77.0,36.06 L77.0,71.94 L31.0,71.94 Z">
+                <aapt:attr name="android:fillColor">
+                    <gradient
+                        android:startX="54"
+                        android:startY="36.06"
+                        android:endX="54"
+                        android:endY="71.94"
+                        android:type="linear">
+                        <item android:offset="0" android:color="#9EFFFFFF" />
+                        <item android:offset="1" android:color="#6BFFFFFF" />
+                    </gradient>
+                </aapt:attr>
+            </path>
+
+            <!-- Overlapping luminous front fold with soft curved valley -->
+            <path android:pathData="M29.0,42.88 L48.71,53.39 Q54.0,55.80 59.29,53.39 L79.0,42.88 L79.0,74.0 L29.0,74.0 Z">
+                <aapt:attr name="android:fillColor">
+                    <gradient
+                        android:startX="31.0"
+                        android:startY="71.94"
+                        android:endX="77.0"
+                        android:endY="42.88"
+                        android:type="linear">
+                        <item android:offset="0" android:color="#E6FFFFFF" />
+                        <item android:offset="1" android:color="#C7FFFFFF" />
+                    </gradient>
+                </aapt:attr>
+            </path>
+        </group>
+
+        <!-- Subtle frosted rim sheen along outer envelope silhouette -->
+        <path
+            android:fillColor="#00000000"
+            android:pathData="M39.79,36.81 L68.21,36.81 A8.04,8.04 0 0,1 76.25,44.85 L76.25,63.15 A8.04,8.04 0 0,1 68.21,71.19 L39.79,71.19 A8.04,8.04 0 0,1 31.75,63.15 L31.75,44.85 A8.04,8.04 0 0,1 39.79,36.81 Z"
+            android:strokeWidth="1.5">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:startX="54"
+                    android:startY="36.06"
+                    android:endX="54"
+                    android:endY="71.94"
+                    android:type="linear">
+                    <item android:offset="0" android:color="#B8FFFFFF" />
+                    <item android:offset="1" android:color="#47FFFFFF" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+
+    <!-- High-contrast DEBUG pill badge (inside 66dp circular adaptive safe zone) -->
+    <path
+        android:fillColor="#FF1F1F1F"
+        android:pathData="M35.0,62.0 L73.0,62.0 A7.0,7.0 0 0,1 80.0,69.0 A7.0,7.0 0 0,1 73.0,76.0 L35.0,76.0 A7.0,7.0 0 0,1 28.0,69.0 A7.0,7.0 0 0,1 35.0,62.0 Z"
+        android:strokeColor="#66FFFFFF"
+        android:strokeWidth="1.0" />
+
+    <!-- Geometric vector lettering: DEBUG -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M34.0,65.5 L36.5,65.5 A2.8,3.5 0 0,1 36.5,72.5 L34.0,72.5 Z M47.5,65.5 L42.5,65.5 L42.5,72.5 L47.5,72.5 M42.5,69.0 L46.5,69.0 M50.7,65.5 L53.6,65.5 A1.75,1.75 0 0,1 53.6,69.0 L50.7,69.0 M53.6,69.0 L53.9,69.0 A1.75,1.75 0 0,1 53.9,72.5 L50.7,72.5 L50.7,65.5 M59.4,65.5 L59.4,69.9 A2.5,2.6 0 0,0 64.4,69.9 L64.4,65.5 M73.8,66.6 A2.9,3.4 0 1,0 73.8,71.2 L73.8,69.3 L71.2,69.3"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.45" />
+</vector>

@@ -59,6 +59,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -87,12 +88,14 @@ import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
+import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.thingsTodayYellowColor
 import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
 import top.xihale.puremail.ui.motion.PureMailMotion
 import top.xihale.puremail.util.VerificationCodeExtractor
 import kotlin.math.abs
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 internal data class ThreadRowComputed(
     val senderName: String,
@@ -159,29 +162,12 @@ fun ThreadRow(
     onCopyVerificationCode: ((String) -> Unit)? = null,
 ) {
     val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
+    val coroutineScope = rememberCoroutineScope()
     val currentOnSwipeAction by rememberUpdatedState(onSwipeAction)
     val currentHaptics by rememberUpdatedState(haptics)
     val currentSwipeLeftAction by rememberUpdatedState(swipeLeftAction)
     val currentSwipeRightAction by rememberUpdatedState(swipeRightAction)
     val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            val action = when (value) {
-                SwipeToDismissBoxValue.EndToStart -> currentSwipeLeftAction
-                SwipeToDismissBoxValue.StartToEnd -> currentSwipeRightAction
-                SwipeToDismissBoxValue.Settled -> SwipeAction.NONE
-            }
-            if (action != SwipeAction.NONE) {
-                if (action == SwipeAction.DELETE) {
-                    currentHaptics.reject()
-                } else {
-                    currentHaptics.confirm()
-                }
-                currentOnSwipeAction(action)
-            }
-            // Reject the dismissed anchor so the row settles back to Settled and
-            // can be restored via Undo without a stale dismissed state.
-            false
-        },
         positionalThreshold = { totalDistance -> totalDistance * 0.40f },
     )
 
@@ -215,6 +201,28 @@ fun ThreadRow(
         state = dismissState,
         enableDismissFromStartToEnd = enableStartToEnd,
         enableDismissFromEndToStart = enableEndToStart,
+        onDismiss = { value ->
+            val action = when (value) {
+                SwipeToDismissBoxValue.EndToStart -> currentSwipeLeftAction
+                SwipeToDismissBoxValue.StartToEnd -> currentSwipeRightAction
+                SwipeToDismissBoxValue.Settled -> SwipeAction.NONE
+            }
+            if (action != SwipeAction.NONE) {
+                if (action == SwipeAction.DELETE) {
+                    currentHaptics.reject()
+                } else {
+                    currentHaptics.confirm()
+                }
+                currentOnSwipeAction(action)
+            }
+            if (value != SwipeToDismissBoxValue.Settled) {
+                // Reset back to Settled so the row can be restored via Undo
+                // without retaining a stale dismissed state.
+                coroutineScope.launch {
+                    dismissState.reset()
+                }
+            }
+        },
         backgroundContent = {
             val direction = dismissState.dismissDirection
             if (direction != SwipeToDismissBoxValue.Settled) {
@@ -576,7 +584,7 @@ private fun ThreadRowContent(
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun SwipeBackground(
+internal fun SwipeBackground(
     dismissState: SwipeToDismissBoxState,
     direction: SwipeToDismissBoxValue,
     startToEndAction: SwipeAction,
@@ -1092,7 +1100,7 @@ private fun AttachmentPreviewChip(
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
             Surface(
                 onClick = onClick,
-                shape = RoundedCornerShape(10.dp),
+                shape = StationeryIconBadgeShape,
                 color = MaterialTheme.colorScheme.secondaryContainer,
                 contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                 modifier = modifier,
@@ -1101,7 +1109,7 @@ private fun AttachmentPreviewChip(
         }
     } else {
         Surface(
-            shape = RoundedCornerShape(10.dp),
+            shape = StationeryIconBadgeShape,
             color = MaterialTheme.colorScheme.secondaryContainer,
             contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
             modifier = modifier,
@@ -1134,7 +1142,7 @@ private fun AttachmentOverflowPill(
         CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides Dp.Unspecified) {
             Surface(
                 onClick = onClick,
-                shape = RoundedCornerShape(10.dp),
+                shape = StationeryIconBadgeShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = modifier,
@@ -1143,7 +1151,7 @@ private fun AttachmentOverflowPill(
         }
     } else {
         Surface(
-            shape = RoundedCornerShape(10.dp),
+            shape = StationeryIconBadgeShape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = modifier,

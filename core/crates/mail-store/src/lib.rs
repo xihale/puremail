@@ -1,16 +1,19 @@
 mod accounts;
+mod bursts;
 mod categories;
 mod correspondents;
 mod emails;
 mod mailboxes;
+mod notifications;
 mod operations;
 mod reminders;
+mod stream_rules;
 mod threads;
 
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, TryLockError};
 
-use mail_model::{Address, EmailSummary, Error, Result};
+use mail_model::{Address, BypassSignals, EmailSummary, Error, Result};
 use rusqlite::{Connection, Row, Transaction};
 
 pub use emails::{MessageLocation, ReplyContext};
@@ -44,6 +47,10 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0024_sync_integrity.sql"),
     include_str!("migrations/0025_per_mailbox_flags.sql"),
     include_str!("migrations/0026_ignored_uid_canonical.sql"),
+    include_str!("migrations/0027_stream_key_and_list_id.sql"),
+    include_str!("migrations/0028_bypass_signals.sql"),
+    include_str!("migrations/0029_notification_coalescing.sql"),
+    include_str!("migrations/0030_stream_rules.sql"),
 ];
 
 pub struct Store {
@@ -173,11 +180,12 @@ impl<T> StorageResult<T> for rusqlite::Result<T> {
 
 pub(crate) const EMAIL_COLUMNS: &str = "e.id, e.account_id, e.thread_id, e.subject, e.from_json, e.to_json, \
      e.cc_json, e.preview, e.received_at, e.is_seen, e.is_flagged, e.is_answered, e.has_attachment, \
-     e.original_sender, e.reply_to_json";
+     e.original_sender, e.reply_to_json, e.list_id, e.stream_key, e.bypass_signals";
 
 pub(crate) const SCOPED_EMAIL_COLUMNS: &str = "e.id, e.account_id, e.thread_id, e.subject, e.from_json, e.to_json, \
      e.cc_json, e.preview, e.received_at, COALESCE(em.is_seen, e.is_seen), COALESCE(em.is_flagged, e.is_flagged), \
-     COALESCE(em.is_answered, e.is_answered), e.has_attachment, e.original_sender, e.reply_to_json";
+     COALESCE(em.is_answered, e.is_answered), e.has_attachment, e.original_sender, e.reply_to_json, \
+     e.list_id, e.stream_key, e.bypass_signals";
 
 pub(crate) fn email_from_row(row: &Row, offset: usize) -> rusqlite::Result<EmailSummary> {
     Ok(EmailSummary {
@@ -196,6 +204,9 @@ pub(crate) fn email_from_row(row: &Row, offset: usize) -> rusqlite::Result<Email
         is_answered: row.get(offset + 11)?,
         has_attachment: row.get(offset + 12)?,
         original_sender: row.get(offset + 13)?,
+        list_id: row.get(offset + 15)?,
+        stream_key: row.get(offset + 16)?,
+        bypass_signals: BypassSignals::from_bits(row.get(offset + 17)?),
     })
 }
 

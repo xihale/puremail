@@ -73,6 +73,29 @@ interface MailCoreGateway {
         limit: Int = 50,
     ): ThreadPage
 
+    suspend fun listActiveBursts(
+        accountId: String,
+        mailboxId: String,
+        windowMinutes: Int? = null,
+        minThreads: Int? = null,
+    ): List<BurstStreamSummary> = emptyList()
+
+    suspend fun listInboxItems(
+        scope: ThreadScope,
+        filter: ThreadFilter = ThreadFilter(),
+        category: Category? = null,
+        cursor: String? = null,
+        limit: Int = 50,
+        config: BurstBundleConfig = BurstBundleConfig(),
+    ): InboxListPage {
+        val page = listThreads(scope, filter, category, cursor, limit)
+        return InboxListPage(
+            items = page.threads.map { InboxListItem.SingleThread(it) },
+            nextCursor = page.nextCursor,
+            rawThreadCount = page.threads.size,
+        )
+    }
+
     suspend fun threadEmails(
         threadId: String,
         contextMailboxId: String? = null,
@@ -88,6 +111,37 @@ interface MailCoreGateway {
     suspend fun unreadInboxEmailIds(emailIds: List<String>): List<String>
 
     suspend fun takeNewMail(accountId: String): List<NewMessage>
+
+    suspend fun pendingNotifications(accountId: String? = null): List<NewMessage> = emptyList()
+
+    suspend fun acknowledgeNotifications(emailIds: List<String>) = Unit
+
+    suspend fun streamNotificationState(
+        accountId: String,
+        streamKey: String,
+    ): StreamNotificationState? = null
+
+    suspend fun upsertStreamNotificationState(state: StreamNotificationState) = Unit
+
+    suspend fun setStreamDeliveryMode(
+        accountId: String,
+        streamKey: String,
+        mode: StreamDeliveryMode,
+    ) = Unit
+
+    suspend fun hasScheduledDigestActivity(): Boolean = false
+
+    suspend fun enqueueDigestItem(
+        accountId: String,
+        emailId: String,
+        streamKey: String,
+        threadId: String,
+        mailboxId: String,
+        category: Category,
+        scheduledFor: Long,
+    ) = Unit
+
+    suspend fun drainDueDigestItems(nowMs: Long): List<DigestItem> = emptyList()
 
     suspend fun body(emailId: String): RenderedBody
 
@@ -142,6 +196,17 @@ interface MailCoreGateway {
         category: Category,
     )
 
+    suspend fun listStreamRules(accountId: String? = null): List<StreamRule>
+
+    suspend fun setStreamRule(
+        accountId: String? = null,
+        scopeKind: StreamScopeKind,
+        scopeValue: String,
+        deliveryMode: DeliveryMode,
+    ): StreamRule
+
+    suspend fun deleteStreamRule(ruleId: String): Boolean
+
     suspend fun setKeywords(
         emailIds: List<String>,
         add: List<Keyword> = emptyList(),
@@ -168,12 +233,24 @@ interface MailCoreGateway {
         remove: List<Keyword> = emptyList(),
     )
 
+    suspend fun setThreadsKeywords(
+        threads: List<ThreadKey>,
+        add: List<Keyword> = emptyList(),
+        remove: List<Keyword> = emptyList(),
+    ): List<String>
+
     suspend fun moveThread(
         mailboxId: String,
         threadId: String,
         destination: Destination,
         holdMs: Int = 0,
     ): Relocation
+
+    suspend fun moveThreads(
+        threads: List<ThreadKey>,
+        destination: Destination,
+        holdMs: Int = 0,
+    ): List<ThreadRelocation>
 
     suspend fun moveEmails(
         emailIds: List<String>,

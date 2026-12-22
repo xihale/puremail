@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PureMail Debug</string>
+    <string name="push_service_title">PureMail Debug</string>
+    <string name="drawer_app_name">PureMail Debug</string>
+    <string name="settings_about_app_name">PureMail Debug</string>
+    <string name="widget_inbox_label">PureMail Debug 收件箱</string>
+    <string name="qs_tile_sync_label">同步邮件 (Debug)</string>
+</resources>

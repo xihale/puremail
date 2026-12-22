@@ -7,7 +7,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
 /**
- * Material 3 Expressive typography scale aligned with `stitch_design_spec.md` §3.
+ * Material 3 Expressive typography scale aligned with `DESIGN.md` §3.
  * Uses Android system variable SansSerif (Roboto Flex on Android 14+) with high-contrast
  * display/headline weights and tabular numerals for timestamps and unread badges.
  */
