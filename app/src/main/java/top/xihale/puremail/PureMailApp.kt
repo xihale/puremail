@@ -189,24 +189,13 @@ class PureMailApp : Application(), Configuration.Provider, SingletonImageLoader.
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
             clearHtmlWebViewPool()
             ThreadRowDisplayCache.clear()
             clearPreviewSnippetCache()
             if (::container.isInitialized) {
-                @Suppress("DEPRECATION")
-                container.trimMemoryIfInitialized(clearAll = level >= ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
+                container.trimMemoryIfInitialized(clearAll = level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
             }
-        }
-    }
-
-    override fun onLowMemory() {
-        super.onLowMemory()
-        clearHtmlWebViewPool()
-        ThreadRowDisplayCache.clear()
-        clearPreviewSnippetCache()
-        if (::container.isInitialized) {
-            container.trimMemoryIfInitialized(clearAll = true)
         }
     }
 

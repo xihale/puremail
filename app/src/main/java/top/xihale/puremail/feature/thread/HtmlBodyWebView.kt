@@ -289,7 +289,6 @@ fun HtmlBodyWebView(
                         onContentHeightChanged = { heightCssPx ->
                             currentOnContentHeightChanged(heightCssPx)
                         }
-                        @Suppress("DEPRECATION")
                         settings.apply {
                             // CSP `script-src 'none'` blocks all email scripts & inline handlers;
                             // host-only `evaluateJavascript` runs in the isolated host context
@@ -298,12 +297,8 @@ fun HtmlBodyWebView(
                             allowFileAccess = false
                             allowContentAccess = false
                             domStorageEnabled = false
-                            databaseEnabled = false
-                            setGeolocationEnabled(false)
                             setSupportMultipleWindows(false)
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                safeBrowsingEnabled = true
-                            }
+                            safeBrowsingEnabled = true
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                 isAlgorithmicDarkeningAllowed = false
                             }
