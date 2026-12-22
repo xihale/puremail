@@ -318,6 +318,12 @@ pub struct ThreadSummary {
     pub bypass_signals: BypassSignals,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ThreadRef {
+    pub mailbox_id: i64,
+    pub thread_id: i64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ThreadScope {
     Unified,

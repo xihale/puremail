@@ -265,6 +265,11 @@ interface MailCoreGateway {
         holdMs: Int = 0,
     ): Relocation
 
+    suspend fun moveEmailsBatch(
+        moves: List<EmailMove>,
+        holdMs: Int = 0,
+    ): List<Relocation>
+
     suspend fun send(draft: Draft)
 
     suspend fun saveDraft(draft: Draft)

@@ -17,6 +17,7 @@ import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.core.ThreadFilter
+import top.xihale.puremail.core.ThreadPage
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.FilterCriteria

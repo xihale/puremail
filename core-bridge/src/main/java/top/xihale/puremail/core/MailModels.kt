@@ -356,6 +356,12 @@ sealed class Destination {
     data object Trash : Destination()
 }
 
+data class EmailMove(
+    val emailIds: List<String>,
+    val fromMailboxId: String,
+    val destination: Destination,
+)
+
 data class Relocation(
     val emailIds: List<String>,
     val targetMailboxId: String? = null,

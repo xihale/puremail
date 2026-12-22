@@ -1,7 +1,7 @@
 use mail_model::{Result, now_millis};
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
-use crate::{StorageResult, Store};
+use crate::{StorageResult, Store, WriteTx};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingOperation {
@@ -27,23 +27,7 @@ impl Store {
         not_before: i64,
     ) -> Result<i64> {
         self.write(|transaction| {
-            for rewrite in rewrites {
-                match rewrite {
-                    OperationRewrite::Replace { id, payload } => transaction
-                        .execute("UPDATE pending_op SET payload = ?2 WHERE id = ?1 AND in_flight = 0", params![id, payload]),
-                    OperationRewrite::Remove { id } => {
-                        transaction.execute("DELETE FROM pending_op WHERE id = ?1 AND in_flight = 0", [id])
-                    }
-                }
-                .storage()?;
-            }
-            transaction
-                .query_row(
-                    "INSERT INTO pending_op (account_id, kind, payload, created_at, next_retry_at) VALUES (?1, ?2, ?3, ?4, ?5) RETURNING id",
-                    params![account_id, kind, payload, now_millis(), not_before],
-                    |row| row.get(0),
-                )
-                .storage()
+            enqueue_operation_tx(transaction, account_id, kind, payload, rewrites, not_before)
         })
     }
 
@@ -159,22 +143,7 @@ impl Store {
         if rewrites.is_empty() {
             return Ok(());
         }
-        self.write(|transaction| {
-            for rewrite in rewrites {
-                match rewrite {
-                    OperationRewrite::Replace { id, payload } => transaction.execute(
-                        "UPDATE pending_op SET payload = ?2 WHERE id = ?1 AND in_flight = 0",
-                        params![id, payload],
-                    ),
-                    OperationRewrite::Remove { id } => transaction.execute(
-                        "DELETE FROM pending_op WHERE id = ?1 AND in_flight = 0",
-                        [id],
-                    ),
-                }
-                .storage()?;
-            }
-            Ok(())
-        })
+        self.write(|transaction| rewrite_operations_tx(transaction, rewrites))
     }
 
     pub fn update_operation_payload(&self, id: i64, payload: &str) -> Result<()> {
@@ -223,4 +192,97 @@ impl Store {
             Ok(())
         })
     }
+}
+
+impl WriteTx<'_> {
+    pub fn waiting_operations(
+        &self,
+        account_id: &str,
+        kind: &str,
+    ) -> Result<Vec<PendingOperation>> {
+        query_operations_conn(
+            self.transaction,
+            "SELECT id, account_id, kind, payload, attempts FROM pending_op
+             WHERE account_id = ?1 AND kind = ?2 AND in_flight = 0 AND failed = 0 ORDER BY id",
+            params![account_id, kind],
+        )
+    }
+
+    pub fn enqueue_operation(
+        &mut self,
+        account_id: &str,
+        kind: &str,
+        payload: &str,
+        rewrites: &[OperationRewrite],
+        not_before: i64,
+    ) -> Result<i64> {
+        enqueue_operation_tx(
+            self.transaction,
+            account_id,
+            kind,
+            payload,
+            rewrites,
+            not_before,
+        )
+    }
+
+    pub fn rewrite_operations(&mut self, rewrites: &[OperationRewrite]) -> Result<()> {
+        rewrite_operations_tx(self.transaction, rewrites)
+    }
+}
+
+fn query_operations_conn(
+    connection: &Connection,
+    sql: &str,
+    parameters: impl rusqlite::Params,
+) -> Result<Vec<PendingOperation>> {
+    let mut statement = connection.prepare_cached(sql).storage()?;
+    statement
+        .query_map(parameters, |row| {
+            Ok(PendingOperation {
+                id: row.get(0)?,
+                account_id: row.get(1)?,
+                kind: row.get(2)?,
+                payload: row.get(3)?,
+                attempts: row.get(4)?,
+            })
+        })
+        .storage()?
+        .collect::<rusqlite::Result<_>>()
+        .storage()
+}
+
+fn rewrite_operations_tx(transaction: &Transaction, rewrites: &[OperationRewrite]) -> Result<()> {
+    for rewrite in rewrites {
+        match rewrite {
+            OperationRewrite::Replace { id, payload } => transaction.execute(
+                "UPDATE pending_op SET payload = ?2 WHERE id = ?1 AND in_flight = 0",
+                params![id, payload],
+            ),
+            OperationRewrite::Remove { id } => transaction.execute(
+                "DELETE FROM pending_op WHERE id = ?1 AND in_flight = 0",
+                [id],
+            ),
+        }
+        .storage()?;
+    }
+    Ok(())
+}
+
+fn enqueue_operation_tx(
+    transaction: &Transaction,
+    account_id: &str,
+    kind: &str,
+    payload: &str,
+    rewrites: &[OperationRewrite],
+    not_before: i64,
+) -> Result<i64> {
+    rewrite_operations_tx(transaction, rewrites)?;
+    transaction
+        .query_row(
+            "INSERT INTO pending_op (account_id, kind, payload, created_at, next_retry_at) VALUES (?1, ?2, ?3, ?4, ?5) RETURNING id",
+            params![account_id, kind, payload, now_millis(), not_before],
+            |row| row.get(0),
+        )
+        .storage()
 }

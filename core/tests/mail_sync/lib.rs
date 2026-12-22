@@ -1855,3 +1855,478 @@ fn no_blocking_calls_directly_in_async_methods() {
         all_violations.join("\n")
     );
 }
+
+fn deliver_many(store: &Store, account_id: &str, mailbox_id: i64, count: u32) -> Vec<ThreadKey> {
+    let messages: Vec<FetchedMessage> = (1..=count)
+        .map(|uid| FetchedMessage {
+            uid,
+            flags: Flags::default(),
+            internal_date: Some(uid as i64 * 1_000),
+            size: 128,
+            headers: ParsedHeaders {
+                message_id: Some(format!("{account_id}-{mailbox_id}-{uid}@example.org")),
+                subject: Some(format!("Subject {uid}")),
+                from: vec![Address {
+                    name: None,
+                    email: "bob@example.org".into(),
+                }],
+                ..ParsedHeaders::default()
+            },
+        })
+        .collect();
+    store.insert_messages(account_id, mailbox_id, &messages).unwrap();
+    store
+        .list_threads(
+            ThreadScope::Mailbox(mailbox_id),
+            &ThreadFilter::default(),
+            None,
+            None,
+            count + 10,
+        )
+        .unwrap()
+        .threads
+        .into_iter()
+        .map(|thread| ThreadKey {
+            mailbox_id,
+            thread_id: thread.thread_id,
+        })
+        .collect()
+}
+
+#[test]
+fn batch_set_threads_keywords_commits_one_transaction_and_one_event_across_accounts() {
+    let fixture = Fixture::with_accounts(&["alice", "bob"]);
+    let alice_inbox = fixture
+        .engine
+        .store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let bob_inbox = fixture
+        .engine
+        .store
+        .mailbox_by_role("bob", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let mut refs = deliver_many(&fixture.engine.store, "alice", alice_inbox, 5);
+    refs.extend(deliver_many(&fixture.engine.store, "bob", bob_inbox, 5));
+
+    let events = fixture.capture_events();
+    let tx_before = fixture.engine.store.write_transaction_count();
+    let emit_before = fixture.engine.events.mailboxes_changed_emit_count();
+
+    fixture
+        .engine
+        .set_threads_keywords(&refs, &[Keyword::Seen, Keyword::Flagged], &[])
+        .unwrap();
+
+    assert_eq!(
+        fixture.engine.store.write_transaction_count() - tx_before,
+        1
+    );
+    assert_eq!(
+        fixture.engine.events.mailboxes_changed_emit_count() - emit_before,
+        1
+    );
+    wait_for(|| !events.lock().unwrap().is_empty());
+    let captured = events.lock().unwrap().clone();
+    assert_eq!(captured.len(), 1);
+    match &captured[0] {
+        CoreEvent::MailboxesChanged { mailbox_ids } => {
+            let mut expected = vec![alice_inbox, bob_inbox];
+            expected.sort_unstable();
+            assert_eq!(mailbox_ids, &expected);
+        }
+        other => panic!("unexpected event: {other:?}"),
+    }
+
+    assert_eq!(
+        fixture
+            .engine
+            .store
+            .mailbox(alice_inbox)
+            .unwrap()
+            .unread_count,
+        0
+    );
+    assert_eq!(
+        fixture.engine.store.mailbox(bob_inbox).unwrap().unread_count,
+        0
+    );
+    assert_eq!(
+        fixture
+            .engine
+            .store
+            .waiting_operations("alice", "set_keywords")
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        fixture
+            .engine
+            .store
+            .waiting_operations("bob", "set_keywords")
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn batch_move_threads_and_bulk_undo_across_multiple_accounts_use_one_transaction_and_cancel_pending_moves() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let directory =
+        std::env::temp_dir().join(format!("mail-sync-batch-undo-{}", uuid::Uuid::new_v4()));
+    let engine = Engine::open(&directory, runtime.handle().clone()).unwrap();
+    engine.store.insert_account(&account("alice")).unwrap();
+    engine.store.insert_account(&account("bob")).unwrap();
+    let remote = |name: &str, role| RemoteMailbox {
+        remote_name: name.into(),
+        name: name.into(),
+        depth: 0,
+        role: Some(role),
+        selectable: true,
+    };
+    engine
+        .store
+        .replace_mailboxes(
+            "alice",
+            &[
+                remote("INBOX", MailboxRole::Inbox),
+                remote("Archive", MailboxRole::Archive),
+                remote("Trash", MailboxRole::Trash),
+            ],
+        )
+        .unwrap();
+    // Bob intentionally has NO Archive mailbox to verify ensure_archive_mailbox runs in the same tx.
+    engine
+        .store
+        .replace_mailboxes(
+            "bob",
+            &[
+                remote("INBOX", MailboxRole::Inbox),
+                remote("Trash", MailboxRole::Trash),
+            ],
+        )
+        .unwrap();
+
+    let alice_inbox = engine
+        .store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let bob_inbox = engine
+        .store
+        .mailbox_by_role("bob", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+
+    let mut refs = deliver_many(&engine.store, "alice", alice_inbox, 4);
+    refs.extend(deliver_many(&engine.store, "bob", bob_inbox, 3));
+
+    let tx_before_move = engine.store.write_transaction_count();
+    let emit_before_move = engine.events.mailboxes_changed_emit_count();
+    let relocations = engine
+        .move_threads(&refs, Destination::Archive, Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(engine.store.write_transaction_count() - tx_before_move, 1);
+    assert_eq!(
+        engine.events.mailboxes_changed_emit_count() - emit_before_move,
+        1
+    );
+    assert_eq!(relocations.len(), refs.len());
+    assert!(
+        engine
+            .store
+            .mailbox_by_role("bob", MailboxRole::Archive)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(engine.store.mailbox(alice_inbox).unwrap().total_count, 0);
+    assert_eq!(engine.store.mailbox(bob_inbox).unwrap().total_count, 0);
+    assert_eq!(
+        engine.store.waiting_operations("alice", "move").unwrap().len(),
+        1
+    );
+    assert_eq!(
+        engine.store.waiting_operations("bob", "move").unwrap().len(),
+        1
+    );
+
+    let undo_moves: Vec<EmailMove> = refs
+        .iter()
+        .zip(&relocations)
+        .rev()
+        .map(|(thread, relocation)| EmailMove {
+            email_ids: relocation.email_ids.clone(),
+            from_mailbox_id: relocation.target_mailbox_id.unwrap(),
+            destination: Destination::Mailbox(thread.mailbox_id),
+        })
+        .collect();
+
+    let tx_before_undo = engine.store.write_transaction_count();
+    let emit_before_undo = engine.events.mailboxes_changed_emit_count();
+    engine
+        .move_emails_batch(&undo_moves, Duration::ZERO)
+        .unwrap();
+    assert_eq!(engine.store.write_transaction_count() - tx_before_undo, 1);
+    assert_eq!(
+        engine.events.mailboxes_changed_emit_count() - emit_before_undo,
+        1
+    );
+
+    assert_eq!(engine.store.mailbox(alice_inbox).unwrap().total_count, 4);
+    assert_eq!(engine.store.mailbox(bob_inbox).unwrap().total_count, 3);
+    assert!(
+        engine
+            .store
+            .waiting_operations("alice", "move")
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        engine
+            .store
+            .waiting_operations("bob", "move")
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn batch_move_threads_skips_noop_and_deletes_from_trash_in_one_transaction() {
+    let fixture = Fixture::new(STANDARD);
+    let inbox = fixture.id(MailboxRole::Inbox);
+    let trash = fixture.id(MailboxRole::Trash);
+    let inbox_refs = deliver_many(&fixture.engine.store, "alice", inbox, 2);
+    let trash_refs = deliver_many(&fixture.engine.store, "alice", trash, 2);
+
+    // No-op move: inbox -> Inbox.
+    let emit_before_noop = fixture.engine.events.mailboxes_changed_emit_count();
+    let noop = fixture
+        .engine
+        .move_threads(&inbox_refs, Destination::Inbox, Duration::ZERO)
+        .unwrap();
+    assert_eq!(noop.len(), 2);
+    assert_eq!(
+        fixture.engine.events.mailboxes_changed_emit_count() - emit_before_noop,
+        0
+    );
+    assert!(
+        fixture
+            .engine
+            .store
+            .waiting_operations("alice", "move")
+            .unwrap()
+            .is_empty()
+    );
+
+    // Permanent delete from Trash.
+    let tx_before = fixture.engine.store.write_transaction_count();
+    let emit_before = fixture.engine.events.mailboxes_changed_emit_count();
+    let deleted = fixture
+        .engine
+        .move_threads(&trash_refs, Destination::Trash, Duration::ZERO)
+        .unwrap();
+    assert_eq!(fixture.engine.store.write_transaction_count() - tx_before, 1);
+    assert_eq!(
+        fixture.engine.events.mailboxes_changed_emit_count() - emit_before,
+        1
+    );
+    assert!(deleted.iter().all(|rel| rel.target_mailbox_id.is_none()));
+    assert_eq!(fixture.engine.store.mailbox(trash).unwrap().total_count, 0);
+    assert_eq!(
+        fixture
+            .engine
+            .store
+            .waiting_operations("alice", "delete")
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn batch_operations_handle_more_than_500_emails_with_chunking() {
+    let fixture = Fixture::new(STANDARD);
+    let inbox = fixture.id(MailboxRole::Inbox);
+    let refs = deliver_many(&fixture.engine.store, "alice", inbox, 600);
+    assert_eq!(refs.len(), 600);
+
+    let tx_kw = fixture.engine.store.write_transaction_count();
+    fixture
+        .engine
+        .set_threads_keywords(&refs, &[Keyword::Seen], &[])
+        .unwrap();
+    assert_eq!(fixture.engine.store.write_transaction_count() - tx_kw, 1);
+    assert_eq!(fixture.engine.store.mailbox(inbox).unwrap().unread_count, 0);
+
+    let tx_move = fixture.engine.store.write_transaction_count();
+    let relocations = fixture
+        .engine
+        .move_threads(&refs, Destination::Archive, Duration::from_secs(5))
+        .unwrap();
+    assert_eq!(fixture.engine.store.write_transaction_count() - tx_move, 1);
+    assert_eq!(fixture.engine.store.mailbox(inbox).unwrap().total_count, 0);
+
+    let undo_moves: Vec<EmailMove> = refs
+        .iter()
+        .zip(&relocations)
+        .map(|(thread, rel)| EmailMove {
+            email_ids: rel.email_ids.clone(),
+            from_mailbox_id: rel.target_mailbox_id.unwrap(),
+            destination: Destination::Mailbox(thread.mailbox_id),
+        })
+        .collect();
+    let tx_undo = fixture.engine.store.write_transaction_count();
+    fixture
+        .engine
+        .move_emails_batch(&undo_moves, Duration::ZERO)
+        .unwrap();
+    assert_eq!(fixture.engine.store.write_transaction_count() - tx_undo, 1);
+    assert_eq!(
+        fixture.engine.store.mailbox(inbox).unwrap().total_count,
+        600
+    );
+    assert!(
+        fixture
+            .engine
+            .store
+            .waiting_operations("alice", "move")
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn benchmark_sequential_vs_batch_mutations_50_and_500_threads() {
+    for &count in &[50u32, 500u32] {
+        // --- Sequential keywords ---
+        let seq_kw_fixture = Fixture::new(STANDARD);
+        let seq_kw_inbox = seq_kw_fixture.id(MailboxRole::Inbox);
+        let seq_kw_refs = deliver_many(&seq_kw_fixture.engine.store, "alice", seq_kw_inbox, count);
+        let tx_before = seq_kw_fixture.engine.store.write_transaction_count();
+        let emit_before = seq_kw_fixture.engine.events.mailboxes_changed_emit_count();
+        let start = std::time::Instant::now();
+        for thread in &seq_kw_refs {
+            seq_kw_fixture
+                .engine
+                .set_thread_keywords(thread.mailbox_id, thread.thread_id, &[Keyword::Seen], &[])
+                .unwrap();
+        }
+        let seq_kw_ms = start.elapsed().as_secs_f64() * 1_000.0;
+        let seq_kw_tx = seq_kw_fixture.engine.store.write_transaction_count() - tx_before;
+        let seq_kw_events =
+            seq_kw_fixture.engine.events.mailboxes_changed_emit_count() - emit_before;
+
+        // --- Batch keywords ---
+        let batch_kw_fixture = Fixture::new(STANDARD);
+        let batch_kw_inbox = batch_kw_fixture.id(MailboxRole::Inbox);
+        let batch_kw_refs =
+            deliver_many(&batch_kw_fixture.engine.store, "alice", batch_kw_inbox, count);
+        let tx_before = batch_kw_fixture.engine.store.write_transaction_count();
+        let emit_before = batch_kw_fixture.engine.events.mailboxes_changed_emit_count();
+        let start = std::time::Instant::now();
+        batch_kw_fixture
+            .engine
+            .set_threads_keywords(&batch_kw_refs, &[Keyword::Seen], &[])
+            .unwrap();
+        let batch_kw_ms = start.elapsed().as_secs_f64() * 1_000.0;
+        let batch_kw_tx = batch_kw_fixture.engine.store.write_transaction_count() - tx_before;
+        let batch_kw_events =
+            batch_kw_fixture.engine.events.mailboxes_changed_emit_count() - emit_before;
+
+        // --- Sequential move + undo ---
+        let seq_mv_fixture = Fixture::new(STANDARD);
+        let seq_mv_inbox = seq_mv_fixture.id(MailboxRole::Inbox);
+        let seq_mv_refs = deliver_many(&seq_mv_fixture.engine.store, "alice", seq_mv_inbox, count);
+        let tx_before = seq_mv_fixture.engine.store.write_transaction_count();
+        let emit_before = seq_mv_fixture.engine.events.mailboxes_changed_emit_count();
+        let start = std::time::Instant::now();
+        let mut seq_rels = Vec::with_capacity(seq_mv_refs.len());
+        for thread in &seq_mv_refs {
+            let rel = seq_mv_fixture
+                .engine
+                .move_thread(
+                    thread.mailbox_id,
+                    thread.thread_id,
+                    Destination::Archive,
+                    Duration::from_secs(5),
+                )
+                .unwrap();
+            seq_rels.push((thread.mailbox_id, rel));
+        }
+        let seq_mv_ms = start.elapsed().as_secs_f64() * 1_000.0;
+        let seq_mv_tx = seq_mv_fixture.engine.store.write_transaction_count() - tx_before;
+        let seq_mv_events =
+            seq_mv_fixture.engine.events.mailboxes_changed_emit_count() - emit_before;
+
+        // --- Batch move + undo ---
+        let batch_mv_fixture = Fixture::new(STANDARD);
+        let batch_mv_inbox = batch_mv_fixture.id(MailboxRole::Inbox);
+        let batch_mv_refs =
+            deliver_many(&batch_mv_fixture.engine.store, "alice", batch_mv_inbox, count);
+        let tx_before = batch_mv_fixture.engine.store.write_transaction_count();
+        let emit_before = batch_mv_fixture.engine.events.mailboxes_changed_emit_count();
+        let start = std::time::Instant::now();
+        let batch_rels = batch_mv_fixture
+            .engine
+            .move_threads(&batch_mv_refs, Destination::Archive, Duration::from_secs(5))
+            .unwrap();
+        let batch_mv_ms = start.elapsed().as_secs_f64() * 1_000.0;
+        let batch_mv_tx = batch_mv_fixture.engine.store.write_transaction_count() - tx_before;
+        let batch_mv_events =
+            batch_mv_fixture.engine.events.mailboxes_changed_emit_count() - emit_before;
+
+        let undo_moves: Vec<EmailMove> = batch_mv_refs
+            .iter()
+            .zip(&batch_rels)
+            .rev()
+            .map(|(thread, rel)| EmailMove {
+                email_ids: rel.email_ids.clone(),
+                from_mailbox_id: rel.target_mailbox_id.unwrap(),
+                destination: Destination::Mailbox(thread.mailbox_id),
+            })
+            .collect();
+        let tx_before_undo = batch_mv_fixture.engine.store.write_transaction_count();
+        let emit_before_undo = batch_mv_fixture.engine.events.mailboxes_changed_emit_count();
+        let start_undo = std::time::Instant::now();
+        batch_mv_fixture
+            .engine
+            .move_emails_batch(&undo_moves, Duration::ZERO)
+            .unwrap();
+        let batch_undo_ms = start_undo.elapsed().as_secs_f64() * 1_000.0;
+        let batch_undo_tx =
+            batch_mv_fixture.engine.store.write_transaction_count() - tx_before_undo;
+        let batch_undo_events =
+            batch_mv_fixture.engine.events.mailboxes_changed_emit_count() - emit_before_undo;
+
+        println!(
+            "[BENCH {count} threads] keywords: seq={seq_kw_ms:.2}ms ({seq_kw_tx} tx, {seq_kw_events} events) vs batch={batch_kw_ms:.2}ms ({batch_kw_tx} tx, {batch_kw_events} events)"
+        );
+        println!(
+            "[BENCH {count} threads] move:     seq={seq_mv_ms:.2}ms ({seq_mv_tx} tx, {seq_mv_events} events) vs batch={batch_mv_ms:.2}ms ({batch_mv_tx} tx, {batch_mv_events} events)"
+        );
+        println!(
+            "[BENCH {count} threads] undo:     batch={batch_undo_ms:.2}ms ({batch_undo_tx} tx, {batch_undo_events} events)"
+        );
+
+        assert_eq!(seq_kw_tx, u64::from(count) * 2);
+        assert_eq!(seq_kw_events, u64::from(count));
+        assert_eq!(batch_kw_tx, 1);
+        assert_eq!(batch_kw_events, 1);
+
+        assert_eq!(seq_mv_tx, u64::from(count) * 2);
+        assert_eq!(seq_mv_events, u64::from(count));
+        assert_eq!(batch_mv_tx, 1);
+        assert_eq!(batch_mv_events, 1);
+
+        assert_eq!(batch_undo_tx, 1);
+        assert_eq!(batch_undo_events, 1);
+    }
+}

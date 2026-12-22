@@ -16,6 +16,7 @@ import top.xihale.puremail.core.CoreEvent
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.Draft
+import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.InboxListPage
 import top.xihale.puremail.core.Keyword
@@ -772,24 +773,27 @@ class MailRepository(
         val keys = threads.map { ThreadKey(mailboxId = it.mailboxId, threadId = it.threadId) }
         val relocations = gateway.moveThreads(keys, destination, holdMs)
         notifyEmailsHandled(relocations.flatMap { it.emailIds }.distinct())
-        val reversible = relocations.filter { rel ->
-            rel.targetMailboxId != null && rel.emailIds.isNotEmpty()
-        }
-        if (reversible.isNotEmpty()) {
+        val undoMoves = threads.zip(relocations)
+            .asReversed()
+            .mapNotNull { (thread, rel) ->
+                val targetId = rel.targetMailboxId
+                if (targetId != null && rel.emailIds.isNotEmpty() && targetId != thread.mailboxId) {
+                    EmailMove(
+                        emailIds = rel.emailIds,
+                        fromMailboxId = targetId,
+                        destination = Destination.Mailbox(thread.mailboxId),
+                    )
+                } else {
+                    null
+                }
+            }
+        if (undoMoves.isNotEmpty()) {
             undoManager.enqueue(
                 message = undoMessage,
                 holdMs = holdMs.toLong(),
             ) {
                 withContext(ioDispatcher) {
-                    reversible.asReversed().forEach { rel ->
-                        val targetId = rel.targetMailboxId ?: return@forEach
-                        gateway.moveEmails(
-                            emailIds = rel.emailIds,
-                            fromMailboxId = targetId,
-                            destination = Destination.Mailbox(rel.mailboxId),
-                            holdMs = 0,
-                        )
-                    }
+                    gateway.moveEmailsBatch(moves = undoMoves, holdMs = 0)
                 }
             }
         }

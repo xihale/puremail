@@ -15,6 +15,7 @@ import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.DigestItem
 import top.xihale.puremail.core.Draft
+import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.Keyword
@@ -523,6 +524,11 @@ internal class LazyMailCoreGateway(
         destination: Destination,
         holdMs: Int,
     ): Relocation = awaitGateway().moveEmails(emailIds, fromMailboxId, destination, holdMs)
+
+    override suspend fun moveEmailsBatch(
+        moves: List<EmailMove>,
+        holdMs: Int,
+    ): List<Relocation> = awaitGateway().moveEmailsBatch(moves, holdMs)
 
     override suspend fun send(draft: Draft) =
         awaitGateway().send(draft)

@@ -723,6 +723,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_move_emails(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_move_emails_batch(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_move_thread(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_move_threads(
@@ -897,6 +899,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_list_threads(`ptr`: Long,`scope`
 external fun uniffi_mail_ffi_fn_method_mailcore_load_older(`ptr`: Long,`mailboxId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_move_emails(`ptr`: Long,`emailIds`: RustBuffer.ByValue,`fromMailboxId`: RustBuffer.ByValue,`destination`: RustBuffer.ByValue,`holdMs`: Int,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_move_emails_batch(`ptr`: Long,`moves`: RustBuffer.ByValue,`holdMs`: Int,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_move_thread(`ptr`: Long,`mailboxId`: RustBuffer.ByValue,`threadId`: RustBuffer.ByValue,`destination`: RustBuffer.ByValue,`holdMs`: Int,
 ): Long
@@ -1190,6 +1194,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_move_emails() != 42480) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_move_emails_batch() != 5778) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_move_thread() != 39353) {
@@ -2231,6 +2238,8 @@ public interface MailCoreInterface {
     
     suspend fun `moveEmails`(`emailIds`: List<kotlin.String>, `fromMailboxId`: kotlin.String, `destination`: Destination, `holdMs`: kotlin.UInt): Relocation
     
+    suspend fun `moveEmailsBatch`(`moves`: List<EmailMove>, `holdMs`: kotlin.UInt): List<Relocation>
+    
     suspend fun `moveThread`(`mailboxId`: kotlin.String, `threadId`: kotlin.String, `destination`: Destination, `holdMs`: kotlin.UInt): Relocation
     
     suspend fun `moveThreads`(`threads`: List<ThreadKey>, `destination`: Destination, `holdMs`: kotlin.UInt): List<ThreadRelocation>
@@ -2967,6 +2976,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
         { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterTypeRelocation.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `moveEmailsBatch`(`moves`: List<EmailMove>, `holdMs`: kotlin.UInt) : List<Relocation> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_move_emails_batch(
+                uniffiHandle,
+                FfiConverterSequenceTypeEmailMove.lower(`moves`),FfiConverterUInt.lower(`holdMs`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeRelocation.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
     )
@@ -4446,6 +4476,49 @@ public object FfiConverterTypeDraft: FfiConverterRustBuffer<Draft> {
             FfiConverterSequenceTypeOutgoingAttachment.write(value.`attachments`, buf)
             FfiConverterOptionalTypeAddress.write(value.`from`, buf)
             FfiConverterOptionalString.write(value.`calendar`, buf)
+    }
+}
+
+
+
+data class EmailMove (
+    var `emailIds`: List<kotlin.String>
+    , 
+    var `fromMailboxId`: kotlin.String
+    , 
+    var `destination`: Destination
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeEmailMove: FfiConverterRustBuffer<EmailMove> {
+    override fun read(buf: ByteBuffer): EmailMove {
+        return EmailMove(
+            FfiConverterSequenceString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterTypeDestination.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: EmailMove) = (
+            FfiConverterSequenceString.allocationSize(value.`emailIds`) +
+            FfiConverterString.allocationSize(value.`fromMailboxId`) +
+            FfiConverterTypeDestination.allocationSize(value.`destination`)
+    )
+
+    override fun write(value: EmailMove, buf: ByteBuffer) {
+            FfiConverterSequenceString.write(value.`emailIds`, buf)
+            FfiConverterString.write(value.`fromMailboxId`, buf)
+            FfiConverterTypeDestination.write(value.`destination`, buf)
     }
 }
 
@@ -7463,6 +7536,34 @@ public object FfiConverterSequenceTypeDigestItem: FfiConverterRustBuffer<List<Di
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeEmailMove: FfiConverterRustBuffer<List<EmailMove>> {
+    override fun read(buf: ByteBuffer): List<EmailMove> {
+        val len = buf.getInt()
+        return List<EmailMove>(len) {
+            FfiConverterTypeEmailMove.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<EmailMove>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeEmailMove.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<EmailMove>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeEmailMove.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeEmailSummary: FfiConverterRustBuffer<List<EmailSummary>> {
     override fun read(buf: ByteBuffer): List<EmailSummary> {
         val len = buf.getInt()
@@ -7565,6 +7666,34 @@ public object FfiConverterSequenceTypeOutgoingAttachment: FfiConverterRustBuffer
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeOutgoingAttachment.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeRelocation: FfiConverterRustBuffer<List<Relocation>> {
+    override fun read(buf: ByteBuffer): List<Relocation> {
+        val len = buf.getInt()
+        return List<Relocation>(len) {
+            FfiConverterTypeRelocation.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<Relocation>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeRelocation.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<Relocation>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeRelocation.write(it, buf)
         }
     }
 }
