@@ -184,8 +184,10 @@ class SearchViewModel(
             }.onSuccess { remote ->
                 recordRecentQuery(raw)
                 _uiState.update { state ->
+                    val knownIds = state.results.mapTo(HashSet()) { it.email.id }
+                    val merged = state.results + remote.hits.filter { it.email.id !in knownIds }
                     state.copy(
-                        results = remote.hits,
+                        results = merged,
                         isSearchingRemote = false,
                         remoteSearchDone = true,
                         remoteFetchedCount = remote.fetchedCount,
