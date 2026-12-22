@@ -154,8 +154,7 @@ type authEntry struct {
 }
 
 type relayServer struct {
-	tokens         map[string]string // token -> userID
-	authEntries    []authEntry       // precomputed token byte slices for zero-alloc constant-time auth
+	authEntries    []authEntry // precomputed token byte slices for zero-alloc constant-time auth
 	allowUnauth    bool
 	store          *store.EncryptedStore
 	saveState      func(store.PersistentState) error // optional test hook; defaults to store.Save
@@ -287,7 +286,6 @@ func newRelayServer(
 		})
 	}
 	return &relayServer{
-		tokens:         tokens,
 		authEntries:    authEntries,
 		store:          encStore,
 		watchers:       watchers,
@@ -749,7 +747,6 @@ func (s *relayServer) syncWatchersForUser(userID string, accounts []store.Accoun
 	for _, acc := range accounts {
 		specs = append(specs, imap.AccountSpec{
 			AccountID: acc.ID,
-			Email:     acc.Email,
 			Host:      acc.IMAPHost,
 			Port:      acc.IMAPPort,
 			TLSMode:   acc.IMAPTLS,
