@@ -1,6 +1,6 @@
 # Local mail servers in Docker, for development and integration tests.
 # TLS certificates are signed by the local CA in tools/mail-server/.certificates/ca.pem:
-# build the core with `yarn core:ios:dev` or `yarn core:android:dev` (--test-ca) to trust it.
+# build the core with `./tools/build-core-android.sh --test-ca` to trust it.
 # From the Android emulator, the host is 10.0.2.2.
 
 mail := "tools/mail-server/mail-server.sh"
