@@ -56,6 +56,22 @@ To build debug and release APKs:
 ./gradlew assembleDebug assembleRelease testDebugUnitTest
 ```
 
+Notes:
+- JVM unit tests and debug APK builds use the committed UniFFI Kotlin bindings in
+  `core-bridge/src/main/java/uniffi/mail_ffi/mail_ffi.kt` and do not require Android NDK
+  cross-compilation (`tools/build-core-android.sh`), because `core-bridge/src/main/jniLibs/` is
+  gitignored.
+- Do not invoke `*Release*` Gradle tasks in CI or unsigned environments; `app/build.gradle.kts`
+  fails release tasks when signing secrets are not configured.
+- In memory-constrained environments (such as GitHub-hosted runners), override the default heaps
+  from `gradle.properties`:
+
+```bash
+./gradlew :core-bridge:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug \
+  -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
+  -Pkotlin.daemon.jvmargs="-Xmx2048m -XX:+UseParallelGC"
+```
+
 ### Go (`push-relay/`)
 
 ```bash

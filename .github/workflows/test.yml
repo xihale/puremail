@@ -2,10 +2,13 @@ name: Test
 
 on:
   pull_request:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
 
 concurrency:
   group: test-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -37,14 +40,59 @@ jobs:
       - name: Run tests
         run: cargo test --workspace --locked
 
+  android:
+    name: Android Unit Tests & Debug Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      - name: Run unit tests and assemble debug APK
+        run: |
+          ./gradlew :core-bridge:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug \
+            -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
+            -Pkotlin.daemon.jvmargs="-Xmx2048m -XX:+UseParallelGC"
+
+  push-relay:
+    name: Push Relay Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: push-relay
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: push-relay/go.mod
+          cache: true
+          cache-dependency-path: push-relay/go.sum
+
+      - name: Run tests
+        run: go test -race ./...
+
   push-relay-docker:
     name: Push Relay Docker Build
     runs-on: ubuntu-latest
     permissions:
       contents: read
+
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Build push-relay image
         run: docker build -t puremail-push-relay:ci ./push-relay
