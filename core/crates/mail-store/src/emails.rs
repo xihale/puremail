@@ -1639,7 +1639,7 @@ impl Store {
                 let sql = if preserve_flagged_and_unread {
                     "SELECT b.email_id
                      FROM email_body b
-                     JOIN email e ON e.id = b.email_id
+                     CROSS JOIN email e ON e.id = b.email_id
                      WHERE b.last_accessed_at < ?1
                        AND e.received_at < ?1
                        AND e.is_flagged = 0
@@ -1647,7 +1647,7 @@ impl Store {
                 } else {
                     "SELECT b.email_id
                      FROM email_body b
-                     JOIN email e ON e.id = b.email_id
+                     CROSS JOIN email e ON e.id = b.email_id
                      WHERE b.last_accessed_at < ?1
                        AND e.received_at < ?1"
                 };
@@ -1660,21 +1660,7 @@ impl Store {
                 evicted_ids.extend(ids);
             }
 
-            if !evicted_ids.is_empty() {
-                for id in &evicted_ids {
-                    transaction
-                        .prepare_cached("DELETE FROM email_body WHERE email_id = ?1")
-                        .storage()?
-                        .execute([*id])
-                        .storage()?;
-                    transaction
-                        .prepare_cached("UPDATE email SET body_state = 0 WHERE id = ?1")
-                        .storage()?
-                        .execute([*id])
-                        .storage()?;
-                }
-            }
-
+            delete_evicted_bodies(transaction, &evicted_ids)?;
             let mut removed = evicted_ids.len() as u64;
 
             if let Some(limit) = max_bytes {
@@ -1689,38 +1675,32 @@ impl Store {
                     let sql = if preserve_flagged_and_unread {
                         "SELECT b.email_id, b.byte_size
                          FROM email_body b
-                         JOIN email e ON e.id = b.email_id
+                         CROSS JOIN email e ON e.id = b.email_id
                          WHERE e.is_flagged = 0 AND e.is_seen = 1
                          ORDER BY b.last_accessed_at ASC, e.received_at ASC"
                     } else {
                         "SELECT b.email_id, b.byte_size
                          FROM email_body b
-                         JOIN email e ON e.id = b.email_id
+                         CROSS JOIN email e ON e.id = b.email_id
                          ORDER BY b.last_accessed_at ASC, e.received_at ASC"
                     };
-                    let mut stmt = transaction.prepare_cached(sql).storage()?;
-                    let candidates: Vec<(i64, i64)> = stmt
-                        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
-                        .storage()?
-                        .collect::<rusqlite::Result<_>>()
-                        .storage()?;
-                    for (email_id, size) in candidates {
-                        if total_bytes.max(0) as u64 <= limit {
-                            break;
+                    let mut size_evicted_ids: Vec<i64> = Vec::new();
+                    {
+                        let mut stmt = transaction.prepare_cached(sql).storage()?;
+                        let mut rows = stmt
+                            .query_map([], |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)))
+                            .storage()?;
+                        while total_bytes.max(0) as u64 > limit {
+                            let Some(row) = rows.next() else {
+                                break;
+                            };
+                            let (email_id, size) = row.storage()?;
+                            size_evicted_ids.push(email_id);
+                            total_bytes = total_bytes.saturating_sub(size.max(0));
                         }
-                        transaction
-                            .prepare_cached("DELETE FROM email_body WHERE email_id = ?1")
-                            .storage()?
-                            .execute([email_id])
-                            .storage()?;
-                        transaction
-                            .prepare_cached("UPDATE email SET body_state = 0 WHERE id = ?1")
-                            .storage()?
-                            .execute([email_id])
-                            .storage()?;
-                        total_bytes = total_bytes.saturating_sub(size.max(0));
-                        removed += 1;
                     }
+                    delete_evicted_bodies(transaction, &size_evicted_ids)?;
+                    removed += size_evicted_ids.len() as u64;
                 }
             }
 
@@ -1756,4 +1736,30 @@ impl Store {
             .storage()?;
         Ok(page_count.max(0).saturating_mul(page_size.max(0)) as u64)
     }
+}
+
+const EVICT_BATCH_SIZE: usize = 500;
+
+fn delete_evicted_bodies(transaction: &Transaction, email_ids: &[i64]) -> Result<()> {
+    if email_ids.is_empty() {
+        return Ok(());
+    }
+    for chunk in email_ids.chunks(EVICT_BATCH_SIZE) {
+        let id_list = placeholders(chunk.len());
+        transaction
+            .prepare(&format!(
+                "DELETE FROM email_body WHERE email_id IN ({id_list})"
+            ))
+            .storage()?
+            .execute(params_from_iter(chunk.iter()))
+            .storage()?;
+        transaction
+            .prepare(&format!(
+                "UPDATE email SET body_state = 0 WHERE id IN ({id_list})"
+            ))
+            .storage()?
+            .execute(params_from_iter(chunk.iter()))
+            .storage()?;
+    }
+    Ok(())
 }

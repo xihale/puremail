@@ -51,6 +51,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0028_bypass_signals.sql"),
     include_str!("migrations/0029_notification_coalescing.sql"),
     include_str!("migrations/0030_stream_rules.sql"),
+    include_str!("migrations/0031_body_cache_covering_index.sql"),
 ];
 
 pub struct Store {
