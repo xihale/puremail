@@ -355,6 +355,8 @@ pub struct StreamNotificationState {
     pub last_alerted_at: i64,
     pub burst_count: u32,
     pub summary_notification_id: i32,
+    pub recent_subjects: Vec<String>,
+    pub burst_email_ids: Vec<String>,
 }
 
 impl From<mail_model::StreamNotificationState> for StreamNotificationState {
@@ -367,6 +369,12 @@ impl From<mail_model::StreamNotificationState> for StreamNotificationState {
             last_alerted_at: state.last_alerted_at,
             burst_count: state.burst_count,
             summary_notification_id: state.summary_notification_id,
+            recent_subjects: state.recent_subjects,
+            burst_email_ids: state
+                .burst_email_ids
+                .into_iter()
+                .map(|id| id.to_string())
+                .collect(),
         }
     }
 }
@@ -381,6 +389,12 @@ impl From<StreamNotificationState> for mail_model::StreamNotificationState {
             last_alerted_at: state.last_alerted_at,
             burst_count: state.burst_count,
             summary_notification_id: state.summary_notification_id,
+            recent_subjects: state.recent_subjects,
+            burst_email_ids: state
+                .burst_email_ids
+                .into_iter()
+                .filter_map(|id| id.parse::<i64>().ok())
+                .collect(),
         }
     }
 }
@@ -1834,6 +1848,24 @@ impl MailCore {
         })
     }
 
+    pub async fn get_burst_bundle(
+        &self,
+        account_id: String,
+        mailbox_id: String,
+        stream_key: String,
+        bundle_id: String,
+        config: BurstBundleConfig,
+    ) -> CoreResult<Option<InboxListItem>> {
+        let mailbox_id = parse_id(&mailbox_id)?;
+        let config = mail_model::BurstBundleConfig::from(config);
+        let item = self
+            .blocking(move |engine| {
+                engine.get_burst_bundle(&account_id, mailbox_id, &stream_key, &bundle_id, &config)
+            })
+            .await?;
+        Ok(item.map(Into::into))
+    }
+
     pub async fn thread_emails(
         &self,
         thread_id: String,
@@ -1931,6 +1963,21 @@ impl MailCore {
             engine.set_stream_delivery_mode(&account_id, &stream_key, model_mode)
         })
         .await
+    }
+
+    pub async fn resolve_stale_stream_summary_ids(
+        &self,
+        handled_email_ids: Vec<String>,
+    ) -> CoreResult<Vec<i32>> {
+        let ids: Vec<i64> = handled_email_ids
+            .into_iter()
+            .filter_map(|id| id.parse::<i64>().ok())
+            .collect();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.blocking(move |engine| engine.resolve_stale_stream_summary_ids(&ids))
+            .await
     }
 
     pub async fn has_scheduled_digest_activity(&self) -> CoreResult<bool> {

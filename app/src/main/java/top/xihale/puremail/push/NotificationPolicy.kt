@@ -91,6 +91,8 @@ object NotificationPolicy {
     const val ACTION_SLOT_ARCHIVE: Int = 2
     const val ACTION_SLOT_INLINE_REPLY: Int = 3
     const val ACTION_SLOT_COPY_CODE: Int = 4
+    const val ACTION_SLOT_STREAM_TO_DIGEST: Int = 5
+    const val ACTION_SLOT_STREAM_TO_SILENT: Int = 6
 
     const val ACCOUNT_GROUP_PREFIX: String = "puremail_acc_"
 
@@ -658,6 +660,12 @@ object NotificationPolicy {
     fun formatHour(hour: Int): String {
         val normalized = hour.coerceIn(0, 23)
         return "%02d:00".format(normalized)
+    }
+
+    fun formatTime(hour: Int, minute: Int): String {
+        val normalizedHour = hour.coerceIn(0, 23)
+        val normalizedMinute = minute.coerceIn(0, 59)
+        return "%02d:%02d".format(normalizedHour, normalizedMinute)
     }
 
     fun streamKeyFor(message: NewMessage): String? =

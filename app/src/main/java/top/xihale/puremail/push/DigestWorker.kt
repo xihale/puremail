@@ -12,9 +12,14 @@ import androidx.work.WorkManager
 import androidx.work.WorkRequest
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import top.xihale.puremail.PureMailApp
+import top.xihale.puremail.core.DigestItem
+import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.util.runSuspendCatching
+import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
 /**
@@ -30,6 +35,9 @@ class DigestWorker(
         val app = applicationContext as? PureMailApp ?: return Result.failure()
         val container = app.container
         return runSuspendCatching {
+            withTimeoutOrNull(SETTINGS_LOAD_TIMEOUT_MS) {
+                container.settingsRepository.isLoaded.first { it }
+            }
             val settings = container.settingsRepository.settings.value
             if (!settings.notificationsEnabled) {
                 DigestAlarmReceiver.cancel(applicationContext)
@@ -37,28 +45,46 @@ class DigestWorker(
                 return Result.success()
             }
 
+            val nowMs = System.currentTimeMillis()
+            val currentHour = Calendar.getInstance().apply { timeInMillis = nowMs }
+                .get(Calendar.HOUR_OF_DAY)
+            val hasPermission = container.notificationHelper.hasNotificationPermission()
+            if (shouldDeferDrain(hasPermission = hasPermission, settings = settings, currentHour = currentHour)) {
+                Log.i(
+                    TAG,
+                    "work=$id deferring digest drain (hasPermission=$hasPermission, quietHours=${NotificationPolicy.isSilentNow(settings, currentHour)})",
+                )
+                val keepScheduled = settings.notificationDigestEnabled ||
+                    container.mailRepository.hasScheduledDigestActivity()
+                if (keepScheduled) {
+                    DigestAlarmReceiver.scheduleNext(applicationContext, settings, nowMs)
+                }
+                return Result.success()
+            }
+
             if (!container.mailRepository.isBooted.value) {
                 container.mailRepository.boot(prefetchUi = false)
             }
 
-            val nowMs = System.currentTimeMillis()
             val dueItems = container.mailRepository.drainDueDigestItems(nowMs)
             Log.i(TAG, "work=$id drained ${dueItems.size} due digest item(s)")
 
             if (dueItems.isNotEmpty()) {
-                withContext(NonCancellable) {
-                    val accounts = container.mailRepository.accounts.value.ifEmpty {
-                        container.mailRepository.gateway.listAccounts()
-                    }
-                    val accountsById = accounts.associateBy { it.id }
-                    val groupedByAccount = dueItems.groupBy { it.message.email.accountId }
-                    for ((accountId, items) in groupedByAccount) {
-                        container.notificationHelper.postDigestSummaryNotification(
-                            accountId = accountId,
-                            account = accountsById[accountId],
-                            items = items,
-                            settings = settings,
-                        )
+                val groupedByAccount = filterDeliverableDigestItems(dueItems, settings)
+                if (groupedByAccount.isNotEmpty()) {
+                    withContext(NonCancellable) {
+                        val accounts = container.mailRepository.accounts.value.ifEmpty {
+                            container.mailRepository.gateway.listAccounts()
+                        }
+                        val accountsById = accounts.associateBy { it.id }
+                        for ((accountId, items) in groupedByAccount) {
+                            container.notificationHelper.postDigestSummaryNotification(
+                                accountId = accountId,
+                                account = accountsById[accountId],
+                                items = items,
+                                settings = settings,
+                            )
+                        }
                     }
                 }
             }
@@ -80,9 +106,24 @@ class DigestWorker(
 
     companion object {
         private const val TAG = "DigestWorker"
+        private const val SETTINGS_LOAD_TIMEOUT_MS = 5_000L
         const val ONE_TIME_WORK_NAME = "puremail_digest_drain"
         const val PERIODIC_WORK_NAME = "puremail_digest_periodic_fallback"
         private const val FALLBACK_INTERVAL_HOURS = 6L
+
+        internal fun shouldDeferDrain(
+            hasPermission: Boolean,
+            settings: UserSettings,
+            currentHour: Int,
+        ): Boolean = !hasPermission || NotificationPolicy.isSilentNow(settings, currentHour)
+
+        internal fun filterDeliverableDigestItems(
+            items: List<DigestItem>,
+            settings: UserSettings,
+        ): Map<String, List<DigestItem>> =
+            items
+                .filterNot { it.message.email.accountId in settings.silencedAccountIds }
+                .groupBy { it.message.email.accountId }
 
         fun enqueueImmediate(context: Context) {
             val request = OneTimeWorkRequestBuilder<DigestWorker>()

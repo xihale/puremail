@@ -1210,12 +1210,24 @@ class MailboxViewModel(
         action: SwipeAction,
         archiveUndoMessage: String = "${bundle.threadCount} archived",
         deleteUndoMessage: String = "${bundle.threadCount} moved to Trash",
+        markReadUndoMessage: ((Boolean, Int) -> String)? = null,
+        flagUndoMessage: ((Boolean, Int) -> String)? = null,
     ) {
         when (action) {
             SwipeAction.ARCHIVE -> archiveBundle(bundle, undoMessage = archiveUndoMessage)
             SwipeAction.DELETE -> deleteBundle(bundle, undoMessage = deleteUndoMessage)
-            SwipeAction.MARK_READ -> markBundleRead(bundle, markRead = bundle.unreadCount > 0)
-            SwipeAction.FLAG -> toggleBundleFlag(bundle)
+            SwipeAction.MARK_READ -> {
+                val markRead = bundle.unreadCount > 0
+                markBundleRead(
+                    bundle = bundle,
+                    markRead = markRead,
+                    undoMessage = markReadUndoMessage?.invoke(markRead, bundle.threads.size),
+                )
+            }
+            SwipeAction.FLAG -> toggleBundleFlag(
+                bundle = bundle,
+                undoMessage = flagUndoMessage,
+            )
             SwipeAction.REMIND -> bundle.threads.firstOrNull()?.let(::openRemindSheet)
             SwipeAction.NONE -> Unit
         }
@@ -1261,14 +1273,25 @@ class MailboxViewModel(
         }
     }
 
-    fun markBundleRead(bundle: InboxListItem.BurstBundle, markRead: Boolean = true) {
+    fun markBundleRead(
+        bundle: InboxListItem.BurstBundle,
+        markRead: Boolean = true,
+        undoMessage: String? = null,
+    ) {
         if (bundle.threads.isEmpty()) return
+        val resolvedUndoMessage = undoMessage ?: when {
+            markRead && bundle.threads.size == 1 -> "Marked as read"
+            markRead -> "${bundle.threads.size} marked as read"
+            bundle.threads.size == 1 -> "Marked as unread"
+            else -> "${bundle.threads.size} marked as unread"
+        }
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.setThreadsKeywords(
+                mailRepository.setThreadsKeywordsWithUndo(
                     threads = bundle.threads,
                     add = if (markRead) listOf(Keyword.SEEN) else emptyList(),
                     remove = if (markRead) emptyList() else listOf(Keyword.SEEN),
+                    undoMessage = resolvedUndoMessage,
                 )
             }.onSuccess {
                 updateThreadsLocally(bundle.threads.mapTo(HashSet()) { it.key }) { t ->
@@ -1280,15 +1303,21 @@ class MailboxViewModel(
         }
     }
 
-    fun toggleBundleFlag(bundle: InboxListItem.BurstBundle) {
+    fun toggleBundleFlag(
+        bundle: InboxListItem.BurstBundle,
+        undoMessage: ((Boolean, Int) -> String)? = null,
+    ) {
         if (bundle.threads.isEmpty()) return
         val shouldFlag = bundle.threads.any { !it.isFlagged }
+        val resolvedUndoMessage = undoMessage?.invoke(shouldFlag, bundle.threads.size)
+            ?: if (shouldFlag) "Flagged ${bundle.threads.size}" else "Unflagged ${bundle.threads.size}"
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.setThreadsKeywords(
+                mailRepository.setThreadsKeywordsWithUndo(
                     threads = bundle.threads,
                     add = if (shouldFlag) listOf(Keyword.FLAGGED) else emptyList(),
                     remove = if (shouldFlag) emptyList() else listOf(Keyword.FLAGGED),
+                    undoMessage = resolvedUndoMessage,
                 )
             }.onSuccess {
                 updateThreadsLocally(bundle.threads.mapTo(HashSet()) { it.key }) { t ->

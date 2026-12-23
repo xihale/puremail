@@ -405,6 +405,8 @@ pub struct StreamNotificationState {
     pub last_alerted_at: i64,
     pub burst_count: u32,
     pub summary_notification_id: i32,
+    pub recent_subjects: Vec<String>,
+    pub burst_email_ids: Vec<i64>,
 }
 
 #[derive(Debug, Clone)]

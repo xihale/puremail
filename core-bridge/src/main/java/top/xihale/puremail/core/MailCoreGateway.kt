@@ -114,6 +114,14 @@ interface MailCoreGateway {
         )
     }
 
+    suspend fun getBurstBundle(
+        accountId: String,
+        mailboxId: String,
+        streamKey: String,
+        bundleId: String,
+        config: BurstBundleConfig = BurstBundleConfig(),
+    ): InboxListItem.BurstBundle? = null
+
     suspend fun threadEmails(
         threadId: String,
         contextMailboxId: String? = null,
@@ -146,6 +154,8 @@ interface MailCoreGateway {
         streamKey: String,
         mode: StreamDeliveryMode,
     ) = Unit
+
+    suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> = emptyList()
 
     suspend fun hasScheduledDigestActivity(): Boolean = false
 
