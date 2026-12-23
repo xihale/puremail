@@ -1057,6 +1057,154 @@ class MailRepositoryTest {
     }
 
     @Test
+    fun `setThreadsKeywords batches into one FFI call, dismisses notifications on SEEN without threadEmails, and skips undo`() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val setThreadsKeywordsCalls = AtomicInteger(0)
+        val setThreadKeywordsCalls = AtomicInteger(0)
+        val threadEmailsCalls = AtomicInteger(0)
+        val countingGateway = object : MailCoreGateway by delegate {
+            override suspend fun setThreadsKeywords(
+                threads: List<ThreadKey>,
+                add: List<Keyword>,
+                remove: List<Keyword>,
+            ): List<String> {
+                setThreadsKeywordsCalls.incrementAndGet()
+                return delegate.setThreadsKeywords(threads, add, remove)
+            }
+
+            override suspend fun setThreadKeywords(
+                mailboxId: String,
+                threadId: String,
+                add: List<Keyword>,
+                remove: List<Keyword>,
+            ) {
+                setThreadKeywordsCalls.incrementAndGet()
+                delegate.setThreadKeywords(mailboxId, threadId, add, remove)
+            }
+
+            override suspend fun threadEmails(
+                threadId: String,
+                contextMailboxId: String?,
+            ): List<top.xihale.puremail.core.EmailSummary> {
+                threadEmailsCalls.incrementAndGet()
+                return delegate.threadEmails(threadId, contextMailboxId)
+            }
+        }
+
+        val handledBatches = mutableListOf<List<String>>()
+        val undo = UndoManager(backgroundScope)
+        val repo = MailRepository(
+            gateway = countingGateway,
+            secretStore = InMemorySecretStore(mapOf("acc-1" to "s1", "acc-2" to "s2")),
+            settingsRepository = InMemorySettingsRepository(),
+            undoManager = undo,
+            scope = backgroundScope,
+            onEmailsHandled = { ids -> handledBatches.add(ids.toList()) },
+        )
+        repo.boot()
+        runCurrent()
+
+        val inboxThreads = repo.listThreads(ThreadScope.Mailbox("1")).threads.take(2)
+        assertEquals(2, inboxThreads.size)
+        // Ensure both threads are unread before testing batch mark-read
+        delegate.setThreadsKeywords(
+            threads = inboxThreads.map { ThreadKey(it.mailboxId, it.threadId) },
+            remove = listOf(Keyword.SEEN),
+        )
+        setThreadsKeywordsCalls.set(0)
+        setThreadKeywordsCalls.set(0)
+        threadEmailsCalls.set(0)
+
+        val changedIds = repo.setThreadsKeywords(
+            threads = inboxThreads,
+            add = listOf(Keyword.SEEN),
+        )
+        assertTrue(changedIds.isNotEmpty())
+        assertEquals(1, setThreadsKeywordsCalls.get())
+        assertEquals(0, setThreadKeywordsCalls.get())
+        assertEquals(0, threadEmailsCalls.get())
+        assertEquals(listOf(changedIds), handledBatches)
+        assertNull(undo.activeEntry.value)
+
+        // Calling again when all are already read produces no changed IDs and does not fire onEmailsHandled
+        handledBatches.clear()
+        val secondChangedIds = repo.setThreadsKeywords(
+            threads = inboxThreads,
+            add = listOf(Keyword.SEEN),
+        )
+        assertTrue(secondChangedIds.isEmpty())
+        assertTrue(handledBatches.isEmpty())
+
+        // Removing SEEN or adding FLAGGED does not fire onEmailsHandled
+        repo.setThreadsKeywords(threads = inboxThreads, remove = listOf(Keyword.SEEN))
+        repo.setThreadsKeywords(threads = inboxThreads, add = listOf(Keyword.FLAGGED))
+        assertTrue(handledBatches.isEmpty())
+
+        // Empty thread list is a no-op
+        val callsBeforeEmpty = setThreadsKeywordsCalls.get()
+        assertTrue(repo.setThreadsKeywords(emptyList(), add = listOf(Keyword.SEEN)).isEmpty())
+        assertEquals(callsBeforeEmpty, setThreadsKeywordsCalls.get())
+    }
+
+    @Test
+    fun `setThreadsKeywordsWithUndo invokes onEmailsHandled on SEEN without extra threadEmails queries`() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val setThreadsKeywordsCalls = AtomicInteger(0)
+        val threadEmailsCalls = AtomicInteger(0)
+        val countingGateway = object : MailCoreGateway by delegate {
+            override suspend fun setThreadsKeywords(
+                threads: List<ThreadKey>,
+                add: List<Keyword>,
+                remove: List<Keyword>,
+            ): List<String> {
+                setThreadsKeywordsCalls.incrementAndGet()
+                return delegate.setThreadsKeywords(threads, add, remove)
+            }
+
+            override suspend fun threadEmails(
+                threadId: String,
+                contextMailboxId: String?,
+            ): List<top.xihale.puremail.core.EmailSummary> {
+                threadEmailsCalls.incrementAndGet()
+                return delegate.threadEmails(threadId, contextMailboxId)
+            }
+        }
+
+        val handledBatches = mutableListOf<List<String>>()
+        val undo = UndoManager(backgroundScope)
+        val repo = MailRepository(
+            gateway = countingGateway,
+            secretStore = InMemorySecretStore(mapOf("acc-1" to "s1", "acc-2" to "s2")),
+            settingsRepository = InMemorySettingsRepository(),
+            undoManager = undo,
+            scope = backgroundScope,
+            onEmailsHandled = { ids -> handledBatches.add(ids.toList()) },
+        )
+        repo.boot()
+        runCurrent()
+
+        val inboxThreads = repo.listThreads(ThreadScope.Mailbox("1")).threads.take(2)
+        assertEquals(2, inboxThreads.size)
+        delegate.setThreadsKeywords(
+            threads = inboxThreads.map { ThreadKey(it.mailboxId, it.threadId) },
+            remove = listOf(Keyword.SEEN),
+        )
+        setThreadsKeywordsCalls.set(0)
+        threadEmailsCalls.set(0)
+
+        val changedIds = repo.setThreadsKeywordsWithUndo(
+            threads = inboxThreads,
+            add = listOf(Keyword.SEEN),
+            undoMessage = "2 marked as read",
+        )
+        assertTrue(changedIds.isNotEmpty())
+        assertEquals(1, setThreadsKeywordsCalls.get())
+        assertEquals(0, threadEmailsCalls.get())
+        assertEquals(listOf(changedIds), handledBatches)
+        assertNotNull(undo.activeEntry.value)
+    }
+
+    @Test
     fun `boot with prefetchUi true prefetches inboxPages once with settings and skips listThreads`() = runTest {
         val delegate = FakeMailCoreGateway(seedSampleData = true)
         val listThreadsCalls = AtomicInteger(0)
