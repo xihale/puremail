@@ -1320,6 +1320,82 @@ class MailboxViewModel(
         }
     }
 
+    suspend fun createMailbox(
+        accountId: String,
+        name: String,
+        parentMailboxId: String? = null,
+    ): Result<Mailbox> = runSuspendCatching {
+        mailRepository.createMailbox(
+            accountId = accountId,
+            name = name,
+            parentMailboxId = parentMailboxId,
+        )
+    }
+
+    suspend fun renameMailbox(
+        mailboxId: String,
+        newName: String,
+    ): Result<Mailbox> = runSuspendCatching {
+        mailRepository.renameMailbox(
+            mailboxId = mailboxId,
+            newName = newName,
+        )
+    }
+
+    suspend fun deleteMailbox(mailboxId: String): Result<Unit> {
+        val result = runSuspendCatching {
+            mailRepository.deleteMailbox(mailboxId)
+        }
+        if (result.isSuccess) {
+            val currentScope = _uiState.value.scope
+            val remainingIds = mailboxes.value.mapTo(HashSet()) { it.id }
+            if (currentScope is ThreadScope.Mailbox &&
+                (currentScope.mailboxId == mailboxId || currentScope.mailboxId !in remainingIds)
+            ) {
+                selectScope(ThreadScope.Unified)
+            } else {
+                requestSoftReload()
+            }
+        }
+        return result
+    }
+
+    suspend fun createMailboxAndMoveTargets(
+        accountId: String,
+        name: String,
+        parentMailboxId: String? = null,
+        undoMessage: ((Mailbox, Int) -> String)? = null,
+    ): Result<Mailbox> {
+        val targets = (_uiState.value.activeSheet as? MailboxSheet.Move)?.threads.orEmpty()
+        val createdResult = createMailbox(
+            accountId = accountId,
+            name = name,
+            parentMailboxId = parentMailboxId,
+        )
+        val created = createdResult.getOrElse { return Result.failure(it) }
+        _uiState.update { it.copy(activeSheet = null, selectedThreadKeys = emptySet()) }
+        if (targets.isNotEmpty()) {
+            val destination = Destination.Mailbox(created.id)
+            val resolvedUndoMessage = undoMessage?.invoke(created, targets.size)
+            runSuspendCatching {
+                if (resolvedUndoMessage != null) {
+                    mailRepository.moveThreadsWithUndo(
+                        threads = targets,
+                        destination = destination,
+                        undoMessage = resolvedUndoMessage,
+                    )
+                } else {
+                    mailRepository.moveThreadsWithUndo(
+                        threads = targets,
+                        destination = destination,
+                    )
+                }
+            }.onSuccess { requestSoftReload() }
+                .onFailure { err -> reportError(err, R.string.thread_error_move) }
+        }
+        return Result.success(created)
+    }
+
     // --- Filters, Reminders, Drawer, Undo ---
 
     fun openFiltersSheet() = _uiState.update { it.copy(activeSheet = MailboxSheet.Filters) }

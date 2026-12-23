@@ -404,6 +404,95 @@ class FakeMailCoreGateway(
         return if (accountId == null) mailboxes.toList() else mailboxes.filter { it.accountId == accountId }
     }
 
+    override suspend fun createMailbox(
+        accountId: String,
+        name: String,
+        parentMailboxId: String?,
+    ): Mailbox {
+        if (accounts.none { it.id == accountId }) {
+            throw MailCoreException.NotFound()
+        }
+        val trimmed = name.trim()
+        if (trimmed.isEmpty() || trimmed.any { it.isISOControl() } || trimmed.contains('/')) {
+            throw MailCoreException.InvalidInput("invalid folder name")
+        }
+        val parent = parentMailboxId?.let { pid ->
+            mailboxes.firstOrNull { it.id == pid && it.accountId == accountId }
+                ?: throw MailCoreException.NotFound()
+        }
+        val duplicate = mailboxes.any {
+            it.accountId == accountId &&
+                it.parentId == parent?.id &&
+                it.name.equals(trimmed, ignoreCase = true)
+        }
+        if (duplicate) {
+            throw MailCoreException.Server("ALREADYEXISTS: Mailbox already exists")
+        }
+        val nextId = ((mailboxes.mapNotNull { it.id.toLongOrNull() }.maxOrNull() ?: 100L) + 1L).toString()
+        val created = Mailbox(
+            id = nextId,
+            accountId = accountId,
+            name = trimmed,
+            depth = (parent?.depth ?: -1) + 1,
+            parentId = parent?.id,
+            role = null,
+            selectable = true,
+            totalCount = 0,
+            unreadCount = 0,
+        )
+        mailboxes += created
+        _events.tryEmit(CoreEvent.AccountsChanged)
+        _events.tryEmit(CoreEvent.MailboxesChanged(listOf(created.id)))
+        return created
+    }
+
+    override suspend fun renameMailbox(
+        mailboxId: String,
+        newName: String,
+    ): Mailbox {
+        val index = mailboxes.indexOfFirst { it.id == mailboxId }
+        if (index < 0) throw MailCoreException.NotFound()
+        val existing = mailboxes[index]
+        if (existing.role != null) {
+            throw MailCoreException.InvalidInput("system folders cannot be renamed")
+        }
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty() || trimmed.any { it.isISOControl() } || trimmed.contains('/')) {
+            throw MailCoreException.InvalidInput("invalid folder name")
+        }
+        val duplicate = mailboxes.any {
+            it.id != existing.id &&
+                it.accountId == existing.accountId &&
+                it.parentId == existing.parentId &&
+                it.name.equals(trimmed, ignoreCase = true)
+        }
+        if (duplicate) {
+            throw MailCoreException.Server("ALREADYEXISTS: Mailbox already exists")
+        }
+        val updated = existing.copy(name = trimmed)
+        mailboxes[index] = updated
+        _events.tryEmit(CoreEvent.AccountsChanged)
+        _events.tryEmit(CoreEvent.MailboxesChanged(listOf(updated.id)))
+        return updated
+    }
+
+    override suspend fun deleteMailbox(mailboxId: String) {
+        val index = mailboxes.indexOfFirst { it.id == mailboxId }
+        if (index < 0) throw MailCoreException.NotFound()
+        val existing = mailboxes[index]
+        if (existing.role != null) {
+            throw MailCoreException.InvalidInput("system folders cannot be deleted")
+        }
+        mailboxes.removeAt(index)
+        val removedEmailIds = emailMailbox.filterValues { it == mailboxId }.keys.toList()
+        removedEmailIds.forEach { emailId ->
+            emailMailbox.remove(emailId)
+            emails.remove(emailId)
+        }
+        _events.tryEmit(CoreEvent.AccountsChanged)
+        _events.tryEmit(CoreEvent.MailboxesChanged(listOf(mailboxId)))
+    }
+
     override suspend fun listThreads(
         scope: ThreadScope,
         filter: ThreadFilter,

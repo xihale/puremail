@@ -65,6 +65,19 @@ interface MailCoreGateway {
 
     suspend fun listMailboxes(accountId: String? = null): List<Mailbox>
 
+    suspend fun createMailbox(
+        accountId: String,
+        name: String,
+        parentMailboxId: String? = null,
+    ): Mailbox
+
+    suspend fun renameMailbox(
+        mailboxId: String,
+        newName: String,
+    ): Mailbox
+
+    suspend fun deleteMailbox(mailboxId: String)
+
     suspend fun listThreads(
         scope: ThreadScope,
         filter: ThreadFilter = ThreadFilter(),

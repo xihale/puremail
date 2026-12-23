@@ -943,6 +943,74 @@ impl Engine {
         self.store.list_mailboxes(account_id)
     }
 
+    pub async fn create_mailbox(
+        &self,
+        account_id: &str,
+        name: &str,
+        parent_mailbox_id: Option<i64>,
+    ) -> Result<Mailbox> {
+        proto_imap::validate_folder_leaf_name(name, None)?;
+        let (reply, response) = oneshot::channel();
+        {
+            let accounts = self.accounts();
+            let handle = accounts.get(account_id).ok_or(Error::NotFound)?;
+            handle
+                .commands
+                .send(Command::CreateMailbox {
+                    name: name.to_owned(),
+                    parent_mailbox_id,
+                    reply,
+                })
+                .map_err(|_| Error::Cancelled)?;
+        }
+        response.await.map_err(|_| Error::Cancelled)?
+    }
+
+    pub async fn rename_mailbox(&self, mailbox_id: i64, new_name: &str) -> Result<Mailbox> {
+        proto_imap::validate_folder_leaf_name(new_name, None)?;
+        let store = self.store.clone();
+        let mailbox = run_blocking(move || store.mailbox(mailbox_id)).await?;
+        if mailbox.role.is_some() {
+            return Err(Error::InvalidInput(
+                "system folders cannot be renamed".into(),
+            ));
+        }
+        let (reply, response) = oneshot::channel();
+        {
+            let accounts = self.accounts();
+            let handle = accounts.get(&mailbox.account_id).ok_or(Error::NotFound)?;
+            handle
+                .commands
+                .send(Command::RenameMailbox {
+                    mailbox_id,
+                    new_name: new_name.to_owned(),
+                    reply,
+                })
+                .map_err(|_| Error::Cancelled)?;
+        }
+        response.await.map_err(|_| Error::Cancelled)?
+    }
+
+    pub async fn delete_mailbox(&self, mailbox_id: i64) -> Result<()> {
+        let store = self.store.clone();
+        let mailbox = run_blocking(move || store.mailbox(mailbox_id)).await?;
+        if mailbox.role.is_some() {
+            return Err(Error::InvalidInput(
+                "system folders cannot be deleted".into(),
+            ));
+        }
+        let (reply, response) = oneshot::channel();
+        {
+            let accounts = self.accounts();
+            let handle = accounts.get(&mailbox.account_id).ok_or(Error::NotFound)?;
+            handle
+                .commands
+                .send(Command::DeleteMailbox { mailbox_id, reply })
+                .map_err(|_| Error::Cancelled)?;
+        }
+        response.await.map_err(|_| Error::Cancelled)?
+    }
+
     pub fn list_threads(
         &self,
         scope: ThreadScope,

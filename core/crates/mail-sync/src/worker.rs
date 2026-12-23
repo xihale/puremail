@@ -6,10 +6,14 @@ use std::time::{Duration, Instant};
 
 use mail_model::{
     Account, Attachment, Authentication, CoreEvent, Credential, Error, FetchedMessage, Mailbox,
-    MailboxRole, ParsedSearchQuery, RenderedBody, Result, SyncErrorKind, SyncStatus, now_millis,
+    MailboxRole, ParsedSearchQuery, RemoteMailbox, RenderedBody, Result, SyncErrorKind, SyncStatus,
+    now_millis,
 };
 use mail_store::{MailboxSyncState, Store};
-use proto_imap::{BodyPart, FetchedSummary, FlagUpdate, ImapConnection, MailboxStatus, uid_set};
+use proto_imap::{
+    BodyPart, FetchedSummary, FlagUpdate, ImapConnection, MailboxStatus, encode_utf7_imap, uid_set,
+    validate_folder_leaf_name,
+};
 use tokio::sync::{Semaphore, mpsc, oneshot};
 
 use crate::credentials::{self, TokenCache};
@@ -64,6 +68,20 @@ pub enum Command {
         mailbox_ids: Vec<i64>,
         max_per_mailbox: usize,
         reply: oneshot::Sender<Result<u32>>,
+    },
+    CreateMailbox {
+        name: String,
+        parent_mailbox_id: Option<i64>,
+        reply: oneshot::Sender<Result<Mailbox>>,
+    },
+    RenameMailbox {
+        mailbox_id: i64,
+        new_name: String,
+        reply: oneshot::Sender<Result<Mailbox>>,
+    },
+    DeleteMailbox {
+        mailbox_id: i64,
+        reply: oneshot::Sender<Result<()>>,
     },
 }
 
@@ -324,6 +342,59 @@ impl Worker {
                 }
                 let _ = reply.send(result);
             }
+            Command::CreateMailbox {
+                name,
+                parent_mailbox_id,
+                reply,
+            } => {
+                if reply.is_closed() {
+                    return;
+                }
+                let reused = self.connection.is_some();
+                let mut result = self.create_mailbox(&name, parent_mailbox_id).await;
+                if reused && !reply.is_closed() && retry_on_new_connection(&result) {
+                    self.connection = None;
+                    result = self.create_mailbox(&name, parent_mailbox_id).await;
+                }
+                if let Err(error) = &result {
+                    self.forget_connection_on(error);
+                }
+                let _ = reply.send(result);
+            }
+            Command::RenameMailbox {
+                mailbox_id,
+                new_name,
+                reply,
+            } => {
+                if reply.is_closed() {
+                    return;
+                }
+                let reused = self.connection.is_some();
+                let mut result = self.rename_mailbox(mailbox_id, &new_name).await;
+                if reused && !reply.is_closed() && retry_on_new_connection(&result) {
+                    self.connection = None;
+                    result = self.rename_mailbox(mailbox_id, &new_name).await;
+                }
+                if let Err(error) = &result {
+                    self.forget_connection_on(error);
+                }
+                let _ = reply.send(result);
+            }
+            Command::DeleteMailbox { mailbox_id, reply } => {
+                if reply.is_closed() {
+                    return;
+                }
+                let reused = self.connection.is_some();
+                let mut result = self.delete_mailbox(mailbox_id).await;
+                if reused && !reply.is_closed() && retry_on_new_connection(&result) {
+                    self.connection = None;
+                    result = self.delete_mailbox(mailbox_id).await;
+                }
+                if let Err(error) = &result {
+                    self.forget_connection_on(error);
+                }
+                let _ = reply.send(result);
+            }
             other => self.deferred.push_back(other),
         }
     }
@@ -344,7 +415,10 @@ impl Worker {
                 command @ (Command::FetchBody { .. }
                 | Command::SaveAttachment { .. }
                 | Command::SaveSource { .. }
-                | Command::SearchRemote { .. }) => self.handle_urgent(command).await,
+                | Command::SearchRemote { .. }
+                | Command::CreateMailbox { .. }
+                | Command::RenameMailbox { .. }
+                | Command::DeleteMailbox { .. }) => self.handle_urgent(command).await,
                 other => self.deferred.push_back(other),
             }
         }
@@ -531,6 +605,143 @@ impl Worker {
         if changed {
             self.events.emit(CoreEvent::AccountsChanged);
         }
+        Ok(())
+    }
+
+    async fn create_mailbox(
+        &mut self,
+        name: &str,
+        parent_mailbox_id: Option<i64>,
+    ) -> Result<Mailbox> {
+        let trimmed = name.trim();
+        validate_folder_leaf_name(trimmed, None)?;
+        let parent = if let Some(parent_id) = parent_mailbox_id {
+            let store = self.store.clone();
+            let account_id = self.account.id.clone();
+            let parent = run_blocking(move || store.mailbox(parent_id)).await?;
+            if parent.account_id != account_id {
+                return Err(Error::InvalidInput(
+                    "parent folder belongs to a different account".into(),
+                ));
+            }
+            Some(parent)
+        } else {
+            None
+        };
+
+        let encoded_leaf = encode_utf7_imap(trimmed);
+        let parent_remote = parent.as_ref().map(|p| p.remote_name.clone());
+        let trimmed_owned = trimmed.to_owned();
+        let remote_name = self
+            .with_imap(None, async |connection| {
+                let delimiter = connection.hierarchy_delimiter().await?;
+                validate_folder_leaf_name(&trimmed_owned, Some(&delimiter))?;
+                let remote_name = match &parent_remote {
+                    Some(prefix) => format!("{prefix}{delimiter}{encoded_leaf}"),
+                    None => encoded_leaf,
+                };
+                connection.create_mailbox(&remote_name).await?;
+                Ok(remote_name)
+            })
+            .await?;
+
+        let depth = parent.as_ref().map_or(0, |p| p.depth.saturating_add(1));
+        let remote = RemoteMailbox {
+            remote_name,
+            name: trimmed.to_owned(),
+            depth,
+            role: None,
+            selectable: true,
+        };
+        let store = self.store.clone();
+        let account_id = self.account.id.clone();
+        let created = run_blocking(move || store.insert_mailbox(&account_id, &remote)).await?;
+        self.events.emit(CoreEvent::AccountsChanged);
+        self.events.mailboxes_changed([created.id]);
+        Ok(created)
+    }
+
+    async fn rename_mailbox(&mut self, mailbox_id: i64, new_name: &str) -> Result<Mailbox> {
+        let trimmed = new_name.trim();
+        validate_folder_leaf_name(trimmed, None)?;
+        let store = self.store.clone();
+        let account_id = self.account.id.clone();
+        let existing = run_blocking(move || store.mailbox(mailbox_id)).await?;
+        if existing.account_id != account_id {
+            return Err(Error::InvalidInput(
+                "folder belongs to a different account".into(),
+            ));
+        }
+        if existing.role.is_some() {
+            return Err(Error::InvalidInput(
+                "system folders cannot be renamed".into(),
+            ));
+        }
+
+        let encoded_leaf = encode_utf7_imap(trimmed);
+        let old_remote = existing.remote_name.clone();
+        let trimmed_owned = trimmed.to_owned();
+        let (new_remote_name, delimiter) = self
+            .with_imap(None, async |connection| {
+                let delimiter = connection.hierarchy_delimiter().await?;
+                validate_folder_leaf_name(&trimmed_owned, Some(&delimiter))?;
+                let new_remote_name = match old_remote.rsplit_once(&delimiter) {
+                    Some((prefix, _)) => format!("{prefix}{delimiter}{encoded_leaf}"),
+                    None => encoded_leaf,
+                };
+                if new_remote_name != old_remote {
+                    connection
+                        .rename_mailbox(&old_remote, &new_remote_name)
+                        .await?;
+                }
+                Ok((new_remote_name, delimiter))
+            })
+            .await?;
+
+        let store = self.store.clone();
+        let new_name_owned = trimmed.to_owned();
+        let depth = existing.depth;
+        let updated = run_blocking(move || {
+            store.rename_mailbox(
+                mailbox_id,
+                &new_remote_name,
+                &new_name_owned,
+                depth,
+                &delimiter,
+            )
+        })
+        .await?;
+        self.events.emit(CoreEvent::AccountsChanged);
+        self.events.mailboxes_changed([updated.id]);
+        Ok(updated)
+    }
+
+    async fn delete_mailbox(&mut self, mailbox_id: i64) -> Result<()> {
+        let store = self.store.clone();
+        let account_id = self.account.id.clone();
+        let existing = run_blocking(move || store.mailbox(mailbox_id)).await?;
+        if existing.account_id != account_id {
+            return Err(Error::InvalidInput(
+                "folder belongs to a different account".into(),
+            ));
+        }
+        if existing.role.is_some() {
+            return Err(Error::InvalidInput(
+                "system folders cannot be deleted".into(),
+            ));
+        }
+
+        let remote_name = existing.remote_name.clone();
+        self.with_imap(None, async |connection| {
+            connection.delete_mailbox(&remote_name).await
+        })
+        .await?;
+
+        let store = self.store.clone();
+        let deleted_ids = run_blocking(move || store.delete_mailbox(mailbox_id)).await?;
+        self.active_mailboxes.retain(|id| !deleted_ids.contains(id));
+        self.events.emit(CoreEvent::AccountsChanged);
+        self.events.mailboxes_changed(deleted_ids);
         Ok(())
     }
 

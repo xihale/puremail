@@ -171,6 +171,25 @@ class NativeMailCoreGateway private constructor(
     override suspend fun listMailboxes(accountId: String?): List<Mailbox> =
         withIo { core.listMailboxes(accountId).map { it.toDomain() } }
 
+    override suspend fun createMailbox(
+        accountId: String,
+        name: String,
+        parentMailboxId: String?,
+    ): Mailbox = withIo {
+        core.createMailbox(accountId, name, parentMailboxId).toDomain()
+    }
+
+    override suspend fun renameMailbox(
+        mailboxId: String,
+        newName: String,
+    ): Mailbox = withIo {
+        core.renameMailbox(mailboxId, newName).toDomain()
+    }
+
+    override suspend fun deleteMailbox(mailboxId: String) = withIo {
+        core.deleteMailbox(mailboxId)
+    }
+
     override suspend fun listThreads(
         scope: ThreadScope,
         filter: ThreadFilter,

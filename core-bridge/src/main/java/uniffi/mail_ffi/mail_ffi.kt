@@ -697,7 +697,11 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_compact_database(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_create_mailbox(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_delete_draft(
+    ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_delete_mailbox(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_delete_stream_rule(
     ): Int
@@ -758,6 +762,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_mail_ffi_checksum_method_mailcore_remove_account(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_rename_account(
+    ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_rename_mailbox(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_retry_outbox_message(
     ): Int
@@ -884,7 +890,11 @@ external fun uniffi_mail_ffi_fn_method_mailcore_clear_thread_reminders(`ptr`: Lo
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_compact_database(`ptr`: Long,
 ): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_create_mailbox(`ptr`: Long,`accountId`: RustBuffer.ByValue,`name`: RustBuffer.ByValue,`parentMailboxId`: RustBuffer.ByValue,
+): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_delete_draft(`ptr`: Long,`accountId`: RustBuffer.ByValue,`emailId`: RustBuffer.ByValue,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_delete_mailbox(`ptr`: Long,`mailboxId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_delete_stream_rule(`ptr`: Long,`ruleId`: RustBuffer.ByValue,
 ): Long
@@ -945,6 +955,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_reauthorize(`ptr`: Long,`account
 external fun uniffi_mail_ffi_fn_method_mailcore_remove_account(`ptr`: Long,`accountId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_rename_account(`ptr`: Long,`accountId`: RustBuffer.ByValue,`displayName`: RustBuffer.ByValue,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_rename_mailbox(`ptr`: Long,`mailboxId`: RustBuffer.ByValue,`newName`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_retry_outbox_message(`ptr`: Long,`opId`: RustBuffer.ByValue,
 ): Long
@@ -1177,7 +1189,13 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_compact_database() != 39464) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_create_mailbox() != 54915) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_delete_draft() != 14656) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_delete_mailbox() != 62946) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_delete_stream_rule() != 3913) {
@@ -1268,6 +1286,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_rename_account() != 10980) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_rename_mailbox() != 51662) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_retry_outbox_message() != 3551) {
@@ -2247,7 +2268,11 @@ public interface MailCoreInterface {
     
     suspend fun `compactDatabase`(): kotlin.ULong
     
+    suspend fun `createMailbox`(`accountId`: kotlin.String, `name`: kotlin.String, `parentMailboxId`: kotlin.String?): Mailbox
+    
     suspend fun `deleteDraft`(`accountId`: kotlin.String, `emailId`: kotlin.String)
+    
+    suspend fun `deleteMailbox`(`mailboxId`: kotlin.String)
     
     suspend fun `deleteStreamRule`(`ruleId`: kotlin.String): kotlin.Boolean
     
@@ -2308,6 +2333,8 @@ public interface MailCoreInterface {
     suspend fun `removeAccount`(`accountId`: kotlin.String)
     
     suspend fun `renameAccount`(`accountId`: kotlin.String, `displayName`: kotlin.String)
+    
+    suspend fun `renameMailbox`(`mailboxId`: kotlin.String, `newName`: kotlin.String): Mailbox
     
     suspend fun `retryOutboxMessage`(`opId`: kotlin.String)
     
@@ -2755,12 +2782,55 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `createMailbox`(`accountId`: kotlin.String, `name`: kotlin.String, `parentMailboxId`: kotlin.String?) : Mailbox {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_create_mailbox(
+                uniffiHandle,
+                FfiConverterString.lower(`accountId`),FfiConverterString.lower(`name`),FfiConverterOptionalString.lower(`parentMailboxId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeMailbox.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `deleteDraft`(`accountId`: kotlin.String, `emailId`: kotlin.String) {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
             UniffiLib.uniffi_mail_ffi_fn_method_mailcore_delete_draft(
                 uniffiHandle,
                 FfiConverterString.lower(`accountId`),FfiConverterString.lower(`emailId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `deleteMailbox`(`mailboxId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_delete_mailbox(
+                uniffiHandle,
+                FfiConverterString.lower(`mailboxId`),
             )
         },
         { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_void(future, callback, continuation) },
@@ -3387,6 +3457,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
         // lift function
         { Unit },
         
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `renameMailbox`(`mailboxId`: kotlin.String, `newName`: kotlin.String) : Mailbox {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_rename_mailbox(
+                uniffiHandle,
+                FfiConverterString.lower(`mailboxId`),FfiConverterString.lower(`newName`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeMailbox.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
     )
@@ -6451,7 +6542,7 @@ public object FfiConverterTypeCoreEvent : FfiConverterRustBuffer<CoreEvent>{
             8 -> CoreEvent.NewMail(
                 FfiConverterString.read(buf),
                 )
-            8 -> CoreEvent.DraftSaved(
+            9 -> CoreEvent.DraftSaved(
                 FfiConverterString.read(buf),
                 FfiConverterString.read(buf),
                 )
@@ -6583,7 +6674,7 @@ public object FfiConverterTypeCoreEvent : FfiConverterRustBuffer<CoreEvent>{
                 Unit
             }
             is CoreEvent.DraftSaved -> {
-                buf.putInt(8)
+                buf.putInt(9)
                 FfiConverterString.write(value.`accountId`, buf)
                 FfiConverterString.write(value.`emailId`, buf)
                 Unit

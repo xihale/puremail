@@ -1140,4 +1140,28 @@
     <plurals name="storage_summary_memory_hint">
         <item quantity="other">内存缓存：%1$d 个文件夹视图 · %2$d 封正文（%3$s）</item>
     </plurals>
+
+    <!-- Folder CRUD -->
+    <string name="folder_new_action">新建文件夹</string>
+    <string name="folder_rename_action">重命名</string>
+    <string name="folder_delete_action">删除</string>
+    <string name="folder_action_create">创建</string>
+    <string name="folder_action_create_and_move">创建并移动</string>
+    <string name="folder_cd_options">%1$s 的文件夹选项</string>
+    <string name="folder_dialog_create_title">新建文件夹</string>
+    <string name="folder_dialog_rename_title">重命名文件夹</string>
+    <string name="folder_dialog_delete_title">删除文件夹？</string>
+    <string name="folder_dialog_delete_message">删除“%1$s”将从邮件服务器永久移除该文件夹及其中的所有邮件，且无法撤销。</string>
+    <string name="folder_field_name_label">文件夹名称</string>
+    <string name="folder_field_name_placeholder">例如：收据</string>
+    <string name="folder_field_parent_label">位置</string>
+    <string name="folder_parent_top_level">顶层</string>
+    <string name="folder_error_blank">请输入文件夹名称。</string>
+    <string name="folder_error_invalid_chars">文件夹名称不能包含路径分隔符或控制字符。</string>
+    <string name="folder_error_duplicate">同名文件夹已存在，请换一个名称。</string>
+    <string name="folder_error_non_empty">该文件夹非空或仍包含子文件夹，请先移出或删除其中的内容。</string>
+    <string name="folder_error_offline">当前似乎处于离线状态，请检查网络后重试。</string>
+    <string name="folder_error_auth">账号登录已过期，请重新连接账号后再试。</string>
+    <string name="folder_error_system_protected">系统文件夹不可重命名或删除。</string>
+    <string name="folder_error_generic">无法在服务器上更新文件夹，请重试。</string>
 </resources>

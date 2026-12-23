@@ -188,6 +188,125 @@ impl Store {
         self.write(|transaction| ensure_archive_mailbox_tx(transaction, account_id))
     }
 
+    pub fn insert_mailbox(
+        &self,
+        account_id: &str,
+        remote_mailbox: &RemoteMailbox,
+    ) -> Result<Mailbox> {
+        self.write(|transaction| {
+            transaction
+                .execute(
+                    "INSERT INTO mailbox (account_id, remote_name, name, depth, role, selectable)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                     ON CONFLICT (account_id, remote_name) DO UPDATE SET
+                       name = excluded.name,
+                       depth = excluded.depth,
+                       role = excluded.role,
+                       selectable = excluded.selectable",
+                    params![
+                        account_id,
+                        remote_mailbox.remote_name,
+                        remote_mailbox.name,
+                        remote_mailbox.depth,
+                        remote_mailbox.role.map(MailboxRole::as_str),
+                        remote_mailbox.selectable,
+                    ],
+                )
+                .storage()?;
+            transaction
+                .query_row(
+                    &format!(
+                        "SELECT {MAILBOX_COLUMNS} FROM mailbox m
+                         WHERE m.account_id = ?1 AND m.remote_name = ?2"
+                    ),
+                    params![account_id, remote_mailbox.remote_name],
+                    mailbox_from_row,
+                )
+                .storage()
+        })
+    }
+
+    pub fn rename_mailbox(
+        &self,
+        mailbox_id: i64,
+        new_remote_name: &str,
+        new_name: &str,
+        new_depth: u32,
+        delimiter: &str,
+    ) -> Result<Mailbox> {
+        self.write(|transaction| {
+            let existing = mailbox_conn(transaction, mailbox_id)?;
+            if existing.role.is_some() {
+                return Err(Error::InvalidInput(
+                    "system folders cannot be renamed".into(),
+                ));
+            }
+            if existing.remote_name == new_remote_name && existing.name == new_name {
+                return Ok(existing);
+            }
+            transaction
+                .execute(
+                    "UPDATE mailbox SET remote_name = ?2, name = ?3, depth = ?4 WHERE id = ?1",
+                    params![mailbox_id, new_remote_name, new_name, new_depth],
+                )
+                .storage()?;
+            if !delimiter.is_empty() && existing.remote_name != new_remote_name {
+                let old_prefix = format!("{}{}", existing.remote_name, delimiter);
+                let new_prefix = format!("{}{}", new_remote_name, delimiter);
+                let mut stmt = transaction
+                    .prepare_cached(
+                        "SELECT id, remote_name, depth FROM mailbox
+                         WHERE account_id = ?1 AND id != ?2",
+                    )
+                    .storage()?;
+                let children: Vec<(i64, String, u32)> = stmt
+                    .query_map(params![existing.account_id, mailbox_id], |row| {
+                        Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+                    })
+                    .storage()?
+                    .collect::<rusqlite::Result<_>>()
+                    .storage()?;
+                drop(stmt);
+                let depth_delta = i64::from(new_depth) - i64::from(existing.depth);
+                for (child_id, child_remote, child_depth) in children {
+                    if let Some(suffix) = child_remote.strip_prefix(&old_prefix) {
+                        let updated_remote = format!("{new_prefix}{suffix}");
+                        let updated_depth = (i64::from(child_depth) + depth_delta).max(0) as u32;
+                        transaction
+                            .execute(
+                                "UPDATE mailbox SET remote_name = ?2, depth = ?3 WHERE id = ?1",
+                                params![child_id, updated_remote, updated_depth],
+                            )
+                            .storage()?;
+                    }
+                }
+            }
+            mailbox_conn(transaction, mailbox_id)
+        })
+    }
+
+    pub fn delete_mailbox(&self, mailbox_id: i64) -> Result<Vec<i64>> {
+        self.write(|transaction| {
+            let existing = mailbox_conn(transaction, mailbox_id)?;
+            if existing.role.is_some() {
+                return Err(Error::InvalidInput(
+                    "system folders cannot be deleted".into(),
+                ));
+            }
+            transaction
+                .execute("DELETE FROM mailbox WHERE id = ?1", [mailbox_id])
+                .storage()?;
+            transaction
+                .execute(
+                    "DELETE FROM email WHERE account_id = ?1
+                       AND id NOT IN (SELECT email_id FROM email_mailbox)",
+                    [&existing.account_id],
+                )
+                .storage()?;
+            Ok(vec![mailbox_id])
+        })
+    }
+
     pub fn mailbox_sync_state(&self, mailbox_id: i64) -> Result<MailboxSyncState> {
         let connection = self.read();
         mailbox_sync_state_conn(&connection, mailbox_id)

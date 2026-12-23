@@ -1173,4 +1173,28 @@
         <item quantity="one">Memory cache: %1$d folder view · %2$d bodies (%3$s)</item>
         <item quantity="other">Memory cache: %1$d folder views · %2$d bodies (%3$s)</item>
     </plurals>
+
+    <!-- Folder CRUD -->
+    <string name="folder_new_action">New folder</string>
+    <string name="folder_rename_action">Rename</string>
+    <string name="folder_delete_action">Delete</string>
+    <string name="folder_action_create">Create</string>
+    <string name="folder_action_create_and_move">Create &amp; move</string>
+    <string name="folder_cd_options">Folder options for %1$s</string>
+    <string name="folder_dialog_create_title">New folder</string>
+    <string name="folder_dialog_rename_title">Rename folder</string>
+    <string name="folder_dialog_delete_title">Delete folder?</string>
+    <string name="folder_dialog_delete_message">Deleting \"%1$s\" removes the folder and all messages inside it from your mail server. This cannot be undone.</string>
+    <string name="folder_field_name_label">Folder name</string>
+    <string name="folder_field_name_placeholder">e.g. Receipts</string>
+    <string name="folder_field_parent_label">Location</string>
+    <string name="folder_parent_top_level">Top level</string>
+    <string name="folder_error_blank">Enter a folder name.</string>
+    <string name="folder_error_invalid_chars">Folder name cannot contain separator or control characters.</string>
+    <string name="folder_error_duplicate">A folder with this name already exists. Choose a different name.</string>
+    <string name="folder_error_non_empty">This folder isn\'t empty or still has subfolders. Move or remove its contents first.</string>
+    <string name="folder_error_offline">You appear to be offline. Check your connection and try again.</string>
+    <string name="folder_error_auth">Account sign-in expired. Reconnect your account and try again.</string>
+    <string name="folder_error_system_protected">System folders cannot be renamed or deleted.</string>
+    <string name="folder_error_generic">Could not update folder on the server. Try again.</string>
 </resources>
