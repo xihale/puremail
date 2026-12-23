@@ -138,6 +138,16 @@
     <string name="compose_discard_draft_dialog_title">丢弃草稿？</string>
     <string name="compose_discard_draft_dialog_message">此草稿将被永久删除。</string>
     <string name="compose_keep_editing">继续编辑</string>
+    <string name="compose_invalid_recipient_close_title">收件人地址未完成</string>
+    <string name="compose_invalid_recipient_close_message">“%1$s”不是完整的邮箱地址。你可以返回修改、移除该地址后保存草稿，或丢弃草稿。</string>
+    <string name="compose_invalid_recipients_close_message">有未填写完整的邮箱地址。你可以返回修改、移除无效地址后保存草稿，或丢弃草稿。</string>
+    <string name="compose_fix_address">修改地址</string>
+    <string name="compose_save_without_invalid">移除并保存</string>
+    <string name="compose_save_failed_close_title">无法保存草稿</string>
+    <string name="compose_save_failed_close_message">暂时无法保存你的草稿。你可以继续编辑，或丢弃更改。</string>
+    <string name="compose_local_draft_recovery_title">恢复本地草稿</string>
+    <string name="compose_local_draft_resume">继续编辑</string>
+    <string name="compose_local_draft_no_subject">（无主题）</string>
     <string name="compose_status_saving">正在保存…</string>
     <string name="compose_status_saved">已保存</string>
     <string name="compose_status_saved_locally">已保存在本地</string>

@@ -24,6 +24,7 @@ import top.xihale.puremail.core.ThreadPage
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.FilterCriteria
+import top.xihale.puremail.data.LocalFallbackDraft
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.SwipeAction
@@ -150,6 +151,7 @@ class MailboxViewModel(
     val authRequiredAccountIds: StateFlow<Set<String>> = mailRepository.authRequiredAccountIds
     val settings: StateFlow<UserSettings> = settingsRepository.settings
     val activeUndo: StateFlow<UndoEntry?> = mailRepository.undoManager.activeEntry
+    val localFallbackDrafts: StateFlow<List<LocalFallbackDraft>> = mailRepository.localFallbackDrafts
 
     val showCategories: StateFlow<Boolean> = combine(
         _uiState.map { it.scope }.distinctUntilChanged(),
@@ -1902,6 +1904,19 @@ class MailboxViewModel(
 
     fun clearError() {
         _uiState.update { it.copy(errorMessage = null, errorMessageRes = null) }
+    }
+
+    fun discardLocalFallbackDraft(localDraftId: String) {
+        val entry = mailRepository.localFallbackDrafts.value.firstOrNull { it.id == localDraftId }
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.deleteLocalFallbackDraft(
+                    localDraftId = localDraftId,
+                    accountId = entry?.accountId,
+                    draftEmailId = entry?.draftEmailId,
+                )
+            }
+        }
     }
 
     private fun selectedThreads(): List<ThreadSummary> {

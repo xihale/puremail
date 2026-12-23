@@ -189,10 +189,15 @@ fun ComposeScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val accountAvatars by viewModel.accountAvatars.collectAsStateWithLifecycle()
+    val localFallbackDrafts by viewModel.localFallbackDrafts.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var showDiscardDialog by remember { mutableStateOf(false) }
+    var closeBlockReason by remember { mutableStateOf<ComposeCloseBlockReason?>(null) }
+    var invalidRecipientsForDialog by remember { mutableStateOf<List<String>>(emptyList()) }
+    var isClosing by remember { mutableStateOf(false) }
+    var dismissedRecoveryBanner by remember { mutableStateOf(false) }
     var showLinkDialog by remember { mutableStateOf(false) }
     var linkDraftLabel by remember { mutableStateOf("") }
     var linkDraftUrl by remember { mutableStateOf("https://") }
@@ -235,24 +240,29 @@ fun ComposeScreen(
     }
 
     val handleClose: () -> Unit = {
-        when {
-            state.isSending -> Unit
-            state.hasUnsavedChanges -> {
-                viewModel.onScreenStop()
-                onNavigateBack()
-            }
-            else -> {
-                onNavigateBack()
+        if (!state.isSending && !isClosing) {
+            isClosing = true
+            scope.launch {
+                val result = viewModel.prepareToClose()
+                isClosing = false
+                when (result) {
+                    ComposeCloseResult.ReadyToClose -> onNavigateBack()
+                    is ComposeCloseResult.Blocked -> {
+                        closeBlockReason = result.reason
+                        invalidRecipientsForDialog = result.invalidRecipients
+                    }
+                }
             }
         }
     }
 
-    // Only intercept system Back when an in-flight send is active or a dialog is open;
-    // clean and autosaved drafts participate directly in native predictive back animations.
+    // Preserve native predictive back gestures whenever there are no unsaved edits,
+    // pending recipient inputs, or active send/save operations.
     BackHandler(
         enabled = !showDiscardDialog &&
             !showLinkDialog &&
-            (state.isSending || state.shouldConfirmDiscard),
+            closeBlockReason == null &&
+            (state.isSending || isClosing || state.isSavingDraft || state.shouldConfirmDiscard),
     ) {
         handleClose()
     }
@@ -333,6 +343,106 @@ fun ComposeScreen(
         )
     }
 
+    when (closeBlockReason) {
+        ComposeCloseBlockReason.INVALID_PENDING_RECIPIENT -> {
+            val message = if (invalidRecipientsForDialog.size == 1) {
+                stringResource(
+                    R.string.compose_invalid_recipient_close_message,
+                    invalidRecipientsForDialog.first(),
+                )
+            } else {
+                stringResource(R.string.compose_invalid_recipients_close_message)
+            }
+            AlertDialog(
+                onDismissRequest = { closeBlockReason = null },
+                shape = MaterialTheme.shapes.extraLarge,
+                containerColor = thingsDialogContainerColor(),
+                title = {
+                    Text(
+                        text = stringResource(R.string.compose_invalid_recipient_close_title),
+                        style = MaterialTheme.typography.headlineSmall,
+                    )
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            FilledTonalButton(
+                                onClick = {
+                                    closeBlockReason = null
+                                    if (!isClosing) {
+                                        isClosing = true
+                                        scope.launch {
+                                            val result = viewModel.prepareToClose(
+                                                discardInvalidPendingRecipients = true,
+                                            )
+                                            isClosing = false
+                                            when (result) {
+                                                ComposeCloseResult.ReadyToClose -> onNavigateBack()
+                                                is ComposeCloseResult.Blocked -> {
+                                                    closeBlockReason = result.reason
+                                                    invalidRecipientsForDialog = result.invalidRecipients
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                shape = CircleShape,
+                            ) {
+                                Text(stringResource(R.string.compose_save_without_invalid))
+                            }
+                            TextButton(
+                                onClick = {
+                                    closeBlockReason = null
+                                    viewModel.discardDraft()
+                                },
+                                shape = CircleShape,
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.compose_discard_draft),
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { closeBlockReason = null },
+                        shape = CircleShape,
+                    ) {
+                        Text(stringResource(R.string.compose_fix_address))
+                    }
+                },
+            )
+        }
+        ComposeCloseBlockReason.PERSISTENCE_FAILED -> {
+            ConfirmDialog(
+                title = stringResource(R.string.compose_save_failed_close_title),
+                message = stringResource(R.string.compose_save_failed_close_message),
+                confirmLabel = stringResource(R.string.compose_discard_draft),
+                dismissLabel = stringResource(R.string.compose_keep_editing),
+                icon = Icons.Rounded.ErrorOutline,
+                isDestructive = true,
+                onConfirm = {
+                    closeBlockReason = null
+                    viewModel.discardDraft()
+                },
+                onDismiss = {
+                    closeBlockReason = null
+                },
+            )
+        }
+        null -> Unit
+    }
+
     val topTitle = when (state.mode) {
         ComposeMode.NEW -> stringResource(R.string.compose_title_new)
         ComposeMode.REPLY -> stringResource(R.string.compose_title_reply)
@@ -371,7 +481,7 @@ fun ComposeScreen(
                 navigationIcon = {
                     IconButton(
                         onClick = handleClose,
-                        enabled = !state.isSubmitting,
+                        enabled = !state.isSubmitting && !isClosing,
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
@@ -514,6 +624,92 @@ fun ComposeScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = OpenMailboxSpacing.sm),
         ) {
+            // Local fallback draft recovery banner when opening a blank new compose
+            val recoverableLocalDraft = remember(
+                localFallbackDrafts,
+                state.mode,
+                state.selectedAccountId,
+                state.hasContentOrDraft,
+                dismissedRecoveryBanner,
+            ) {
+                if (dismissedRecoveryBanner || state.mode != ComposeMode.NEW || state.hasContentOrDraft) {
+                    null
+                } else {
+                    localFallbackDrafts.firstOrNull { draft ->
+                        state.selectedAccountId == null || draft.accountId == state.selectedAccountId
+                    } ?: localFallbackDrafts.firstOrNull()
+                }
+            }
+            AnimatedVisibility(
+                visible = recoverableLocalDraft != null,
+                enter = PureMailMotion.expandEnter(),
+                exit = PureMailMotion.shrinkExit(),
+            ) {
+                val draft = recoverableLocalDraft
+                if (draft != null) {
+                    Surface(
+                        shape = StationeryInputShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = OpenMailboxSpacing.sm),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(
+                                horizontal = OpenMailboxSpacing.md,
+                                vertical = OpenMailboxSpacing.sm,
+                            ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.compose_local_draft_recovery_title),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = draft.subject.ifBlank {
+                                        draft.body.trim().lineSequence().firstOrNull()?.take(60)
+                                            ?: stringResource(R.string.compose_local_draft_no_subject)
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            TextButton(
+                                onClick = { viewModel.resumeLocalFallbackDraft(draft.id) },
+                            ) {
+                                Text(stringResource(R.string.compose_local_draft_resume))
+                            }
+                            TextButton(
+                                onClick = { viewModel.discardLocalFallbackDraft(draft.id) },
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.compose_discard),
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                            IconButton(
+                                onClick = { dismissedRecoveryBanner = true },
+                                modifier = Modifier.size(24.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.compose_close),
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Inline error banner (only when present)
             val resolvedError = when {
                 state.errorResId != null && state.errorArg != null ->
