@@ -2,18 +2,28 @@ package top.xihale.puremail.push
 
 import android.content.Intent
 import androidx.work.ListenableWorker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.DigestItem
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.NewMessage
 import top.xihale.puremail.core.StreamDeliveryMode
+import top.xihale.puremail.core.ThreadScope
+import top.xihale.puremail.data.InMemorySecretStore
+import top.xihale.puremail.data.InMemorySettingsRepository
+import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.data.UndoManager
 import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.feature.inbox.hydrateDigestMemberThreads
+import top.xihale.puremail.navigation.buildDigestBundleId
 
 class PushReceiversAndSyncTest {
 
@@ -452,5 +462,148 @@ class PushReceiversAndSyncTest {
                 streamEmailIds = emptyArray(),
             ),
         )
+    }
+
+    @Test
+    fun digestWorker_defersDrainWhenPermissionMissingOrQuietHoursActive() {
+        val quietSettings = UserSettings(
+            notificationsEnabled = true,
+            notificationQuietHoursEnabled = true,
+            quietHoursStartHour = 22,
+            quietHoursEndHour = 7,
+        )
+        // Missing permission always defers regardless of hour
+        assertTrue(DigestWorker.shouldDeferDrain(hasPermission = false, settings = quietSettings, currentHour = 10))
+        // Quiet hours active defers even when permission is granted
+        assertTrue(DigestWorker.shouldDeferDrain(hasPermission = true, settings = quietSettings, currentHour = 23))
+        assertTrue(DigestWorker.shouldDeferDrain(hasPermission = true, settings = quietSettings, currentHour = 3))
+        // Outside quiet hours with permission proceeds
+        assertFalse(DigestWorker.shouldDeferDrain(hasPermission = true, settings = quietSettings, currentHour = 9))
+        // Quiet hours disabled with permission proceeds at any hour
+        assertFalse(
+            DigestWorker.shouldDeferDrain(
+                hasPermission = true,
+                settings = quietSettings.copy(notificationQuietHoursEnabled = false),
+                currentHour = 23,
+            ),
+        )
+    }
+
+    @Test
+    fun digestWorker_filtersSilencedAccountsFromDeliverableDigestItems() {
+        fun sampleDigestItem(accountId: String, emailId: String, threadId: String): DigestItem = DigestItem(
+            streamKey = "list:news.example.org",
+            enqueuedAt = 500L,
+            scheduledFor = 1_000L,
+            message = NewMessage(
+                mailboxId = "mb-$accountId",
+                category = Category.UPDATES,
+                email = EmailSummary(
+                    id = emailId,
+                    threadId = threadId,
+                    accountId = accountId,
+                    from = emptyList(),
+                    to = emptyList(),
+                    cc = emptyList(),
+                    replyTo = emptyList(),
+                    subject = "Digest $emailId",
+                    preview = "Preview",
+                    receivedAt = 1_000.0,
+                ),
+            ),
+        )
+
+        val items = listOf(
+            sampleDigestItem("acc-active", "e-1", "t-1"),
+            sampleDigestItem("acc-muted", "e-2", "t-2"),
+            sampleDigestItem("acc-active", "e-3", "t-3"),
+        )
+        val settings = UserSettings(
+            notificationsEnabled = true,
+            silencedAccountIds = setOf("acc-muted"),
+        )
+
+        val deliverable = DigestWorker.filterDeliverableDigestItems(items, settings)
+        assertEquals(setOf("acc-active"), deliverable.keys)
+        assertEquals(listOf("e-1", "e-3"), deliverable["acc-active"]?.map { it.message.email.id })
+    }
+
+    @Test
+    fun bootReceiver_supportsBootPackageReplaceTimezoneAndTimeChangeActions() {
+        assertTrue(BootReceiver.isSupportedAction(Intent.ACTION_BOOT_COMPLETED))
+        assertTrue(BootReceiver.isSupportedAction(Intent.ACTION_MY_PACKAGE_REPLACED))
+        assertTrue(BootReceiver.isSupportedAction(Intent.ACTION_TIMEZONE_CHANGED))
+        assertTrue(BootReceiver.isSupportedAction(Intent.ACTION_TIME_CHANGED))
+        assertFalse(BootReceiver.isSupportedAction(Intent.ACTION_BATTERY_LOW))
+        assertFalse(BootReceiver.isSupportedAction(null))
+
+        assertTrue(BootReceiver.isTimeChangeAction(Intent.ACTION_TIMEZONE_CHANGED))
+        assertTrue(BootReceiver.isTimeChangeAction(Intent.ACTION_TIME_CHANGED))
+        assertFalse(BootReceiver.isTimeChangeAction(Intent.ACTION_BOOT_COMPLETED))
+        assertFalse(BootReceiver.isTimeChangeAction(Intent.ACTION_MY_PACKAGE_REPLACED))
+    }
+
+    @Test
+    fun notificationHelper_boundedThreadIdsDeduplicatesTrimsAndCapsToLimit() {
+        val raw = buildList {
+            add("  ")
+            add("")
+            add("th-1")
+            add(" th-1 ")
+            for (i in 1..80) {
+                add("th-$i")
+            }
+        }
+        val bounded = NotificationHelper.boundedThreadIds(raw)
+        assertEquals(NotificationHelper.MAX_DIGEST_INTENT_THREAD_IDS, bounded.size)
+        assertEquals("th-1", bounded.first())
+        assertEquals("th-50", bounded.last())
+        assertEquals(bounded.size, bounded.toSet().size)
+    }
+
+    @Test
+    fun notificationPolicy_formatTimeClampsAndZeroPads() {
+        assertEquals("08:05", NotificationPolicy.formatTime(8, 5))
+        assertEquals("00:00", NotificationPolicy.formatTime(-3, -10))
+        assertEquals("23:59", NotificationPolicy.formatTime(29, 99))
+    }
+
+    @Test
+    fun digestMemberThreads_hydratesFromMailboxAndFallsBackToUnifiedOnColdStart() = runBlocking {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        val scope = CoroutineScope(SupervisorJob())
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(scope), scope)
+        repo.boot()
+
+        val unified = repo.listThreads(scope = ThreadScope.Unified, limit = 50).threads
+        assertTrue(unified.size >= 2)
+        val first = unified[0]
+        val second = unified[1]
+
+        // Hydrate using explicit mailboxId
+        val fromMailbox = hydrateDigestMemberThreads(
+            mailRepository = repo,
+            accountId = first.accountId,
+            mailboxId = first.mailboxId,
+            memberThreadIds = setOf(first.threadId),
+        )
+        assertEquals(listOf(first.threadId), fromMailbox.map { it.threadId })
+
+        // Hydrate with blank mailboxId (cold-start fallback to Unified / account mailboxes)
+        val fromFallback = hydrateDigestMemberThreads(
+            mailRepository = repo,
+            accountId = "",
+            mailboxId = "",
+            memberThreadIds = setOf(first.threadId, second.threadId),
+        )
+        assertEquals(setOf(first.threadId, second.threadId), fromFallback.map { it.threadId }.toSet())
+
+        val bundleId = buildDigestBundleId(
+            accountId = first.accountId,
+            streamKey = "list:news.example.org",
+            threadIds = listOf(first.threadId, second.threadId),
+        )
+        assertTrue(bundleId.startsWith("notif_digest:list:news.example.org:"))
     }
 }

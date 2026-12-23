@@ -1776,6 +1776,25 @@ impl MailCore {
         })
     }
 
+    pub async fn unread_categories(
+        &self,
+        scope: ThreadScope,
+        filter: ThreadFilter,
+    ) -> CoreResult<Vec<Category>> {
+        let filter = mail_model::ThreadFilter::try_from(filter)?;
+        let scope = match scope {
+            ThreadScope::Unified => mail_model::ThreadScope::Unified,
+            ThreadScope::Mailbox { mailbox_id } => {
+                mail_model::ThreadScope::Mailbox(parse_id(&mailbox_id)?)
+            }
+            ThreadScope::Snoozed => mail_model::ThreadScope::Snoozed,
+        };
+        Ok(convert_all(
+            self.blocking(move |engine| engine.unread_categories(scope, &filter))
+                .await?,
+        ))
+    }
+
     pub async fn list_active_bursts(
         &self,
         account_id: String,

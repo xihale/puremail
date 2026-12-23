@@ -29,7 +29,7 @@ class NotificationRouter internal constructor(
     private val settingsRepository: SettingsRepository,
     private val hasNotificationPermission: () -> Boolean,
     private val postRoutedMessage: (NewMessage, Account?, UserSettings, Boolean) -> Boolean,
-    private val postCoalescedStream: (NewMessage, Account?, UserSettings, NotificationDecision.CoalesceSummary, List<String>) -> Unit,
+    private val postCoalescedStream: (NewMessage, Account?, UserSettings, NotificationDecision.CoalesceSummary, List<String>, List<String>) -> Unit,
     private val scheduleDigest: (UserSettings) -> Unit,
     private val nowMsProvider: () -> Long = { System.currentTimeMillis() },
 ) {
@@ -50,13 +50,14 @@ class NotificationRouter internal constructor(
                 silent = silent,
             )
         },
-        postCoalescedStream = { message, account, settings, decision, recentLines ->
+        postCoalescedStream = { message, account, settings, decision, recentLines, recentThreadIds ->
             notificationHelper.postCoalescedStreamSummaryNotification(
                 message = message,
                 account = account,
                 settings = settings,
                 decision = decision,
                 recentLines = recentLines,
+                recentThreadIds = recentThreadIds,
             )
         },
         scheduleDigest = { settings ->
@@ -65,6 +66,7 @@ class NotificationRouter internal constructor(
     )
 
     private val routingMutex = Mutex()
+    private val recentBurstThreadIds = LinkedHashMap<Pair<String, String>, ArrayDeque<String>>()
 
     suspend fun processPendingNotifications(accountId: String? = null) {
         routingMutex.withLock {
@@ -153,12 +155,19 @@ class NotificationRouter internal constructor(
                                 burstEmailIds = burstEmailIds,
                             )
                             mailRepository.upsertStreamNotificationState(updatedState)
+                            val recentThreadIds = recordRecentThreadId(
+                                accountId = msgAccountId,
+                                streamKey = decision.streamKey,
+                                threadId = message.email.threadId,
+                                reset = decision.isInitialAlert,
+                            )
                             postCoalescedStream(
                                 message,
                                 accountsById[msgAccountId],
                                 settings,
                                 decision,
                                 recentLines,
+                                recentThreadIds,
                             )
                         }
                         is NotificationDecision.EnqueueDigest -> {
@@ -195,9 +204,39 @@ class NotificationRouter internal constructor(
         }
     }
 
+    private fun recordRecentThreadId(
+        accountId: String,
+        streamKey: String,
+        threadId: String,
+        reset: Boolean,
+    ): List<String> {
+        val key = accountId to streamKey
+        val deque = if (reset) {
+            ArrayDeque<String>().also { recentBurstThreadIds[key] = it }
+        } else {
+            recentBurstThreadIds.getOrPut(key) { ArrayDeque() }
+        }
+        val normalized = threadId.trim()
+        if (normalized.isNotEmpty()) {
+            deque.remove(normalized)
+            deque.addFirst(normalized)
+            while (deque.size > NotificationHelper.MAX_DIGEST_INTENT_THREAD_IDS) {
+                deque.removeLast()
+            }
+        }
+        if (recentBurstThreadIds.size > MAX_CACHED_STREAMS) {
+            val oldestKey = recentBurstThreadIds.keys.firstOrNull()
+            if (oldestKey != null && oldestKey != key) {
+                recentBurstThreadIds.remove(oldestKey)
+            }
+        }
+        return deque.toList()
+    }
+
     companion object {
         private const val TAG = "NotificationRouter"
         internal const val MAX_RECENT_SUBJECTS = 6
+        private const val MAX_CACHED_STREAMS = 64
 
         internal fun updateRecentSubjects(
             existing: List<String>,

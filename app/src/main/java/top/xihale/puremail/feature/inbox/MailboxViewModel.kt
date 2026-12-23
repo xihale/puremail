@@ -307,9 +307,6 @@ class MailboxViewModel(
                 refreshUnreadCategoriesAsync(
                     scope = initialScope,
                     filter = initialFilter,
-                    currentCategory = initialCategory,
-                    currentThreads = flattened,
-                    currentNextCursor = cachedInitial.nextCursor,
                     expectedGeneration = scopeGeneration,
                 )
             }
@@ -874,8 +871,6 @@ class MailboxViewModel(
             result.onSuccess { page ->
                 if (scopeGeneration != expectedGeneration) return
                 val headThreads = flattenDisplayItems(page.items)
-                var unreadCheckThreads = headThreads
-                var unreadCheckNextCursor = page.nextCursor
                 _uiState.update { current ->
                     if (scopeGeneration != expectedGeneration ||
                         current.scope != targetScope ||
@@ -933,8 +928,6 @@ class MailboxViewModel(
                         hasLoadedAdditionalPages = false
                         lastObservedCursor = page.nextCursor
                     }
-                    unreadCheckThreads = mergedThreads
-                    unreadCheckNextCursor = mergedNextCursor
                     val validKeys = mergedThreads.mapTo(HashSet()) { it.key }
                     current.copy(
                         displayItems = mergedItems,
@@ -951,9 +944,6 @@ class MailboxViewModel(
                     refreshUnreadCategoriesAsync(
                         scope = targetScope,
                         filter = filter,
-                        currentCategory = category,
-                        currentThreads = unreadCheckThreads,
-                        currentNextCursor = unreadCheckNextCursor,
                         expectedGeneration = expectedGeneration,
                     )
                 } else {
@@ -990,9 +980,6 @@ class MailboxViewModel(
     private fun refreshUnreadCategoriesAsync(
         scope: ThreadScope,
         filter: ThreadFilter,
-        currentCategory: Category,
-        currentThreads: List<ThreadSummary>,
-        currentNextCursor: String?,
         expectedGeneration: Long,
     ) {
         unreadCategoriesJob?.cancel()
@@ -1001,9 +988,6 @@ class MailboxViewModel(
                 computeUnreadCategories(
                     scope = scope,
                     filter = filter,
-                    currentCategory = currentCategory,
-                    currentThreads = currentThreads,
-                    currentNextCursor = currentNextCursor,
                 )
             }.getOrNull() ?: return@launch
             if (scopeGeneration != expectedGeneration) return@launch
@@ -1022,9 +1006,6 @@ class MailboxViewModel(
     private suspend fun computeUnreadCategories(
         scope: ThreadScope,
         filter: ThreadFilter,
-        currentCategory: Category,
-        currentThreads: List<ThreadSummary>,
-        currentNextCursor: String?,
     ): Set<Category> {
         if (!isInboxScope(scope)) return emptySet()
 
@@ -1038,45 +1019,10 @@ class MailboxViewModel(
             return cachedUnreadCategories
         }
 
-        val unread = mutableSetOf<Category>()
-        val categoriesToCheck = mutableListOf<Category>()
-
-        // Reuse the already-fetched page for the active category whenever conclusive.
-        val currentHasUnread = if (filter.unread) {
-            currentThreads.isNotEmpty()
-        } else {
-            currentThreads.any { it.unreadCount > 0 }
-        }
-        val currentConclusive = currentHasUnread || filter.unread || currentNextCursor == null
-        if (currentHasUnread) {
-            unread.add(currentCategory)
-        }
-
-        for (cat in Category.entries) {
-            if (cat == currentCategory && currentConclusive) continue
-            categoriesToCheck.add(cat)
-        }
-
-        if (categoriesToCheck.isNotEmpty()) {
-            val unreadFilter = filter.copy(unread = true)
-            coroutineScope {
-                categoriesToCheck.map { cat ->
-                    async {
-                        val page = runSuspendCatching {
-                            mailRepository.listThreads(
-                                scope = scope,
-                                filter = unreadFilter,
-                                category = cat,
-                                limit = 1,
-                            )
-                        }.getOrNull()
-                        if (page != null && page.threads.isNotEmpty()) cat else null
-                    }
-                }.awaitAll().filterNotNullTo(unread)
-            }
-        }
-
-        val result = unread.toSet()
+        val result = mailRepository.unreadCategories(
+            scope = scope,
+            filter = filter,
+        )
         cachedUnreadKey = cacheKey
         cachedUnreadCategories = result
         return result

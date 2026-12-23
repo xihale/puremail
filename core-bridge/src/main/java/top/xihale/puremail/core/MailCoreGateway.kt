@@ -86,6 +86,11 @@ interface MailCoreGateway {
         limit: Int = 50,
     ): ThreadPage
 
+    suspend fun unreadCategories(
+        scope: ThreadScope,
+        filter: ThreadFilter = ThreadFilter(),
+    ): List<Category>
+
     suspend fun listActiveBursts(
         accountId: String,
         mailboxId: String,

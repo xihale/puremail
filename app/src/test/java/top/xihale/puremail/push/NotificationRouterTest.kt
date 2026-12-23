@@ -68,7 +68,7 @@ class NotificationRouterTest {
             settingsRepository = settingsRepo,
             hasNotificationPermission = { true },
             postRoutedMessage = { _, _, _, _ -> false },
-            postCoalescedStream = { _, _, _, decision, recentLines ->
+            postCoalescedStream = { _, _, _, decision, recentLines, _ ->
                 postedBursts += decision to recentLines
             },
             scheduleDigest = {},
