@@ -188,6 +188,14 @@ class BurstDigestActionsTest {
             ) {
                 throw MailCoreException.Network("network: connection reset")
             }
+
+            override suspend fun setThreadsKeywords(
+                threads: List<ThreadKey>,
+                add: List<Keyword>,
+                remove: List<Keyword>,
+            ): List<String> {
+                throw MailCoreException.Network("network: connection reset")
+            }
         }
         val repo = MailRepository(
             failingGateway,

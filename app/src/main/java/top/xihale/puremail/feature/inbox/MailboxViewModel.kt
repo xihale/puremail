@@ -80,7 +80,10 @@ sealed interface MailboxSheet {
 sealed interface InboxSyncBannerState {
     data object None : InboxSyncBannerState
     data class AuthRequired(val accountId: String) : InboxSyncBannerState
-    data class SyncError(val accountId: String, val message: String) : InboxSyncBannerState
+    data class SyncError(
+        val accountId: String,
+        @param:StringRes val messageRes: Int,
+    ) : InboxSyncBannerState
     data object Offline : InboxSyncBannerState
 }
 
@@ -184,12 +187,12 @@ class MailboxViewModel(
         }
         val failedEntry = scopedAccountIds.firstNotNullOfOrNull { id ->
             val failed = states[id] as? SyncStatus.Failed ?: return@firstNotNullOfOrNull null
-            id to failed.message
+            id to UserFacingErrorMapper.mapSyncFailure(failed).messageRes
         }
         if (failedEntry != null) {
             return@combine InboxSyncBannerState.SyncError(
                 accountId = failedEntry.first,
-                message = failedEntry.second,
+                messageRes = failedEntry.second,
             )
         }
         if (scopedAccountIds.isNotEmpty() && scopedAccountIds.all { states[it] is SyncStatus.Offline }) {
@@ -421,12 +424,19 @@ class MailboxViewModel(
                 runSuspendCatching { mailRepository.surfaceDueReminders() }
                 val syncResult = runSuspendCatching { mailRepository.syncNowOrThrow(accountId) }
                 if (syncResult.isFailure) {
+                    val err = syncResult.exceptionOrNull()
+                    val mapped = err?.let {
+                        UserFacingErrorMapper.map(it, fallbackRes = R.string.inbox_error_sync_failed)
+                    }
+                    Log.w(
+                        TAG,
+                        "Manual refresh failed: ${mapped?.diagnosticDetail ?: UserFacingErrorMapper.sanitizeDiagnostic(err?.message)}",
+                    )
                     if (scopeGeneration == expectedGeneration) {
-                        val errMsg = syncResult.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
                         _uiState.update {
                             it.copy(
-                                errorMessage = errMsg,
-                                errorMessageRes = if (errMsg == null) R.string.inbox_error_sync_failed else null,
+                                errorMessage = null,
+                                errorMessageRes = mapped?.messageRes ?: R.string.inbox_error_sync_failed,
                             )
                         }
                     }
@@ -444,11 +454,15 @@ class MailboxViewModel(
                         .mapNotNull { id -> syncStates.value[id] as? SyncStatus.Failed }
                         .firstOrNull()
                     if (failedStatus != null) {
-                        val errMsg = failedStatus.message.takeIf { it.isNotBlank() }
+                        val mapped = UserFacingErrorMapper.mapSyncFailure(failedStatus)
+                        Log.w(
+                            TAG,
+                            "Manual refresh sync failed (${failedStatus.kind}): ${mapped.diagnosticDetail ?: UserFacingErrorMapper.sanitizeDiagnostic(failedStatus.message)}",
+                        )
                         _uiState.update {
                             it.copy(
-                                errorMessage = errMsg,
-                                errorMessageRes = if (errMsg == null) R.string.inbox_error_sync_failed else null,
+                                errorMessage = null,
+                                errorMessageRes = mapped.messageRes,
                             )
                         }
                     }
@@ -1003,7 +1017,7 @@ class MailboxViewModel(
                     undoMessage = undoMessage,
                 )
             }.onSuccess { requestSoftReload() }
-                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+                .onFailure { err -> reportError(err, R.string.thread_error_archive) }
         }
     }
 
@@ -1020,7 +1034,7 @@ class MailboxViewModel(
                     undoMessage = undoMessage,
                 )
             }.onSuccess { requestSoftReload() }
-                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+                .onFailure { err -> reportError(err, R.string.thread_error_delete) }
         }
     }
 
@@ -1028,16 +1042,13 @@ class MailboxViewModel(
         if (bundle.threads.isEmpty()) return
         viewModelScope.launch {
             runSuspendCatching {
-                bundle.threads.forEach { thread ->
-                    mailRepository.setThreadKeywords(
-                        mailboxId = thread.mailboxId,
-                        threadId = thread.threadId,
-                        add = if (markRead) listOf(Keyword.SEEN) else emptyList(),
-                        remove = if (markRead) emptyList() else listOf(Keyword.SEEN),
-                    )
-                }
+                mailRepository.setThreadsKeywords(
+                    threads = bundle.threads,
+                    add = if (markRead) listOf(Keyword.SEEN) else emptyList(),
+                    remove = if (markRead) emptyList() else listOf(Keyword.SEEN),
+                )
             }.onSuccess { requestSoftReload() }
-                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+                .onFailure { err -> reportError(err, R.string.error_action_failed) }
         }
     }
 
@@ -1046,16 +1057,13 @@ class MailboxViewModel(
         val shouldFlag = bundle.threads.any { !it.isFlagged }
         viewModelScope.launch {
             runSuspendCatching {
-                bundle.threads.forEach { thread ->
-                    mailRepository.setThreadKeywords(
-                        mailboxId = thread.mailboxId,
-                        threadId = thread.threadId,
-                        add = if (shouldFlag) listOf(Keyword.FLAGGED) else emptyList(),
-                        remove = if (shouldFlag) emptyList() else listOf(Keyword.FLAGGED),
-                    )
-                }
+                mailRepository.setThreadsKeywords(
+                    threads = bundle.threads,
+                    add = if (shouldFlag) listOf(Keyword.FLAGGED) else emptyList(),
+                    remove = if (shouldFlag) emptyList() else listOf(Keyword.FLAGGED),
+                )
             }.onSuccess { requestSoftReload() }
-                .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
+                .onFailure { err -> reportError(err, R.string.thread_error_update_flag) }
         }
     }
 
@@ -1317,10 +1325,18 @@ class MailboxViewModel(
         }
     }
 
-    fun batchToggleFlag() {
+    fun batchToggleFlag(
+        undoMessage: ((Boolean, Int) -> String)? = null,
+    ) {
         val selected = selectedThreads()
         if (selected.isEmpty()) return
         val shouldFlag = selected.any { !it.isFlagged }
+        val resolvedUndoMessage = undoMessage?.invoke(shouldFlag, selected.size) ?: when {
+            shouldFlag && selected.size == 1 -> "Flagged"
+            shouldFlag -> "Flagged ${selected.size}"
+            selected.size == 1 -> "Unflagged"
+            else -> "Unflagged ${selected.size}"
+        }
         clearSelection()
         viewModelScope.launch {
             runSuspendCatching {
@@ -1328,7 +1344,7 @@ class MailboxViewModel(
                     threads = selected,
                     add = if (shouldFlag) listOf(Keyword.FLAGGED) else emptyList(),
                     remove = if (shouldFlag) emptyList() else listOf(Keyword.FLAGGED),
-                    undoMessage = if (shouldFlag) "Flagged ${selected.size}" else "Unflagged ${selected.size}",
+                    undoMessage = resolvedUndoMessage,
                 )
             }.onSuccess { requestSoftReload() }
                 .onFailure { err -> reportError(err, R.string.thread_error_update_flag) }
@@ -1535,8 +1551,11 @@ class MailboxViewModel(
     }
 
     private fun reportError(err: Throwable, @StringRes fallbackRes: Int) {
-        Log.w(TAG, "Mailbox action failed: ${err.message}", err)
         val mapped = UserFacingErrorMapper.map(err, fallbackRes = fallbackRes)
+        Log.w(
+            TAG,
+            "Mailbox action failed: ${mapped.diagnosticDetail ?: UserFacingErrorMapper.sanitizeDiagnostic(err.message)}",
+        )
         _uiState.update { it.copy(errorMessage = null, errorMessageRes = mapped.messageRes) }
     }
 

@@ -279,6 +279,7 @@ fun PureMailNavHost(
                 mode = params.mode.name,
                 accountId = params.accountId,
                 replyToEmailId = params.replyToEmailId,
+                draftEmailId = params.draftEmailId,
                 threadId = params.threadId,
                 mailboxId = params.mailboxId,
                 mailtoUri = params.mailtoUri,

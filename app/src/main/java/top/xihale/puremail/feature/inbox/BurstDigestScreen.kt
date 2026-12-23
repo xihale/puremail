@@ -62,6 +62,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import top.xihale.puremail.R
@@ -101,6 +104,45 @@ import top.xihale.puremail.util.UserFacingError
 import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.runSuspendCatching
 
+internal const val BURST_DIGEST_RELOAD_DEBOUNCE_MS = 80L
+
+@OptIn(FlowPreview::class)
+internal suspend fun collectBurstDigestMemberChanges(
+    mailRepository: MailRepository,
+    mailboxId: String,
+    memberThreadIds: Set<String>,
+    debounceMs: Long = BURST_DIGEST_RELOAD_DEBOUNCE_MS,
+    onMembersUpdated: (List<ThreadSummary>) -> Unit,
+) {
+    mailRepository.mailboxChanges
+        .filter { changed -> changed.isEmpty() || mailboxId in changed }
+        .debounce(debounceMs)
+        .collectLatest {
+            if (memberThreadIds.isEmpty()) return@collectLatest
+            val page = runSuspendCatching {
+                mailRepository.listThreads(
+                    scope = ThreadScope.Mailbox(mailboxId),
+                    limit = maxOf(100, memberThreadIds.size * 4),
+                )
+            }.getOrNull() ?: return@collectLatest
+            onMembersUpdated(page.threads.filter { it.threadId in memberThreadIds })
+        }
+}
+
+internal suspend fun markBurstDigestAllRead(
+    mailRepository: MailRepository,
+    memberThreads: List<ThreadSummary>,
+): Result<List<ThreadSummary>> {
+    val targets = memberThreads.filter { it.unreadCount > 0 }.ifEmpty { memberThreads }
+    return runSuspendCatching {
+        mailRepository.setThreadsKeywords(
+            threads = targets,
+            add = listOf(Keyword.SEEN),
+        )
+        memberThreads.map { it.copy(unreadCount = 0) }
+    }
+}
+
 /**
  * Dedicated Unified Digest Reader for a virtual burst bundle.
  * Adapts the Things 3 × PureMail paper-on-tray surface hierarchy:
@@ -134,20 +176,12 @@ fun BurstDigestScreen(
 
     // Keep member thread state fresh when returning from reading an individual thread or after actions.
     LaunchedEffect(bundle.bundleId, bundle.mailboxId) {
-        suspend fun refreshMembers() {
-            if (memberThreadIds.isEmpty()) return
-            val page = runSuspendCatching {
-                mailRepository.listThreads(
-                    scope = ThreadScope.Mailbox(bundle.mailboxId),
-                    limit = maxOf(100, memberThreadIds.size * 4),
-                )
-            }.getOrNull() ?: return
-            val updated = page.threads.filter { it.threadId in memberThreadIds }
-            memberThreads = updated
-        }
-        mailRepository.mailboxChanges
-            .filter { changed -> changed.isEmpty() || bundle.mailboxId in changed }
-            .collect { refreshMembers() }
+        collectBurstDigestMemberChanges(
+            mailRepository = mailRepository,
+            mailboxId = bundle.mailboxId,
+            memberThreadIds = memberThreadIds,
+            onMembersUpdated = { updated -> memberThreads = updated },
+        )
     }
 
     val unreadCount = remember(memberThreads) { memberThreads.count { it.unreadCount > 0 } }
@@ -522,20 +556,11 @@ internal object BurstDigestActions {
         onConfirmHaptic: () -> Unit,
         onUpdateThreads: (List<ThreadSummary>) -> Unit,
     ): BurstDigestActionOutcome {
-        val targets = memberThreads.filter { it.unreadCount > 0 }.ifEmpty { memberThreads }
-        if (targets.isEmpty()) return BurstDigestActionOutcome.Success(confirmed = false)
-        return runSuspendCatching {
-            targets.forEach { thread ->
-                mailRepository.setThreadKeywords(
-                    mailboxId = thread.mailboxId,
-                    threadId = thread.threadId,
-                    add = listOf(Keyword.SEEN),
-                )
-            }
-        }.fold(
-            onSuccess = {
+        if (memberThreads.isEmpty()) return BurstDigestActionOutcome.Success(confirmed = false)
+        return markBurstDigestAllRead(mailRepository, memberThreads).fold(
+            onSuccess = { updated ->
                 onConfirmHaptic()
-                onUpdateThreads(memberThreads.map { it.copy(unreadCount = 0) })
+                onUpdateThreads(updated)
                 BurstDigestActionOutcome.Success()
             },
             onFailure = { err ->

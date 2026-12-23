@@ -1008,12 +1008,17 @@
     <string name="inbox_undo_marked_read_count">已将 %1$d 封标为已读</string>
     <string name="inbox_undo_marked_unread">已标为未读</string>
     <string name="inbox_undo_marked_unread_count">已将 %1$d 封标为未读</string>
+    <string name="inbox_undo_flagged">已标星</string>
+    <string name="inbox_undo_unflagged">已取消标星</string>
     <string name="thread_menu_delivery_cadence">送达频率</string>
     <string name="cadence_sheet_title">送达频率</string>
     <string name="cadence_scope_stream">消息流</string>
     <string name="cadence_scope_sender">发件人</string>
     <string name="cadence_scope_category">分类</string>
     <string name="cadence_scope_domain">域名</string>
+    <string name="cadence_scope_value_list">列表：%1$s</string>
+    <string name="cadence_scope_value_sender_topic">%1$s（%2$s）</string>
+    <string name="cadence_scope_unknown_sender">未知发件人</string>
     <string name="cadence_mode_instant_title">即时提醒</string>
     <string name="cadence_mode_instant_desc">到达即提醒</string>
     <string name="cadence_mode_burst_title">突发合并</string>
@@ -1132,6 +1137,8 @@
     <string name="outbox_snackbar_retrying_all">正在重试所有失败邮件…</string>
     <string name="outbox_snackbar_cancelled">已取消发送</string>
     <string name="outbox_snackbar_action_failed">操作失败</string>
+    <string name="outbox_error_send_interrupted">发送过程中断，请点击重试。</string>
+    <string name="outbox_error_send_failed">无法发送此邮件，请重试。</string>
     <plurals name="account_switcher_cd_unread">
         <item quantity="other">%1$d 封未读</item>
     </plurals>
@@ -1179,6 +1186,12 @@
     </plurals>
     <plurals name="inbox_undo_archived_count">
         <item quantity="other">已归档 %1$d 封会话</item>
+    </plurals>
+    <plurals name="inbox_undo_flagged_count">
+        <item quantity="other">已标星 %1$d 封会话</item>
+    </plurals>
+    <plurals name="inbox_undo_unflagged_count">
+        <item quantity="other">已取消 %1$d 封会话的标星</item>
     </plurals>
     <plurals name="inbox_undo_moved_count">
         <item quantity="other">已移动 %1$d 封会话</item>

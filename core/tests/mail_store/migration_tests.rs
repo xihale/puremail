@@ -489,3 +489,151 @@ fn migration_0031_body_cache_covering_index_uses_covering_plan() {
     drop(store);
     std::fs::remove_dir_all(&fresh_dir).ok();
 }
+
+#[test]
+fn migration_0034_splits_pending_op_raw_into_blob_and_cascades_on_delete() {
+    let directory = std::env::temp_dir().join(format!("mail-store-mig34-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("mail.db");
+    let _ = std::fs::remove_file(&path);
+
+    let send_raw = "From: a@x.org\r\nTo: b@x.org\r\nSubject: Big Send\r\n\r\nPayload-Send";
+    let sent_raw = "From: a@x.org\r\nTo: b@x.org\r\nSubject: Big Sent\r\n\r\nPayload-Sent";
+    let draft_raw = "From: a@x.org\r\nSubject: Big Draft\r\n\r\nPayload-Draft";
+    {
+        let connection = Connection::open(&path).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..35]).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO account (id, email, display_name, username, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, color, created_at)
+                 VALUES ('a', 'a@x.org', 'A', 'a', 'h', 993, 'tls', 'h', 465, 'tls', 0, 0);",
+            )
+            .unwrap();
+        let send_payload = serde_json::json!({
+            "kind": "send",
+            "raw": send_raw,
+            "envelope_from": "a@x.org",
+            "recipients": ["b@x.org"],
+            "state": "sending"
+        })
+        .to_string();
+        let sent_payload = serde_json::json!({
+            "kind": "append_sent",
+            "raw": sent_raw
+        })
+        .to_string();
+        let draft_payload = serde_json::json!({
+            "kind": "append_draft",
+            "raw": draft_raw,
+            "message_id": "draft@x.org",
+            "replaces_email_id": 42
+        })
+        .to_string();
+        let move_payload = serde_json::json!({
+            "kind": "move",
+            "sources": [],
+            "target_mailbox_id": 1
+        })
+        .to_string();
+        connection
+            .execute(
+                "INSERT INTO pending_op (id, account_id, kind, payload, in_flight, created_at) VALUES (1, 'a', 'send', ?1, 1, 100)",
+                [send_payload],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO pending_op (id, account_id, kind, payload, created_at) VALUES (2, 'a', 'append_sent', ?1, 101)",
+                [sent_payload],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO pending_op (id, account_id, kind, payload, created_at) VALUES (3, 'a', 'append_draft', ?1, 102)",
+                [draft_payload],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO pending_op (id, account_id, kind, payload, created_at) VALUES (4, 'a', 'move', ?1, 103)",
+                [move_payload],
+            )
+            .unwrap();
+    }
+
+    let store = Store::open(&path).unwrap();
+
+    // Verify raw bytes moved into pending_op_blob and stripped from pending_op.payload.
+    assert_eq!(
+        store.operation_blob(1).unwrap().as_deref(),
+        Some(send_raw.as_bytes())
+    );
+    assert_eq!(
+        store.operation_blob(2).unwrap().as_deref(),
+        Some(sent_raw.as_bytes())
+    );
+    assert_eq!(
+        store.operation_blob(3).unwrap().as_deref(),
+        Some(draft_raw.as_bytes())
+    );
+    assert_eq!(store.operation_blob(4).unwrap(), None);
+
+    let outbox = store.list_outbox_operations(Some("a")).unwrap();
+    assert_eq!(outbox.len(), 1);
+    assert!(!outbox[0].payload.contains("Payload-Send"));
+    assert!(!outbox[0].payload.contains("\"raw\""));
+
+    // Verify reset_in_flight_operations and retry_outbox_operation keep pending_op_blob intact.
+    let interrupted = store.reset_in_flight_operations(Some("a")).unwrap();
+    assert_eq!(interrupted.len(), 1);
+    assert!(interrupted[0].failed);
+    assert_eq!(
+        store.operation_blob(1).unwrap().as_deref(),
+        Some(send_raw.as_bytes())
+    );
+
+    store.retry_outbox_operation(1, None).unwrap();
+    let retried = store.outbox_operation(1).unwrap().unwrap();
+    assert!(!retried.failed);
+    let parsed: serde_json::Value = serde_json::from_str(&retried.payload).unwrap();
+    assert_eq!(parsed["state"], "queued");
+    assert_eq!(
+        store.operation_blob(1).unwrap().as_deref(),
+        Some(send_raw.as_bytes())
+    );
+
+    // Verify ON DELETE CASCADE for complete_operation, rewrite_operations, delete_outbox_operation.
+    store.complete_operation(2).unwrap();
+    assert_eq!(store.operation_blob(2).unwrap(), None);
+
+    store
+        .rewrite_operations(&[OperationRewrite::Remove { id: 3 }])
+        .unwrap();
+    assert_eq!(store.operation_blob(3).unwrap(), None);
+
+    let (taken, blob) = store.take_outbox_operation_with_blob(1).unwrap().unwrap();
+    assert_eq!(taken.id, 1);
+    assert_eq!(blob.as_deref(), Some(send_raw.as_bytes()));
+    assert_eq!(store.operation_blob(1).unwrap(), None);
+
+    // Verify ON DELETE CASCADE when deleting an account.
+    let op_id = store
+        .enqueue_operation_with_blob(
+            "a",
+            "send",
+            r#"{"kind":"send","state":"queued"}"#,
+            b"raw-x",
+            &[],
+            0,
+        )
+        .unwrap();
+    assert_eq!(
+        store.operation_blob(op_id).unwrap().as_deref(),
+        Some(b"raw-x".as_slice())
+    );
+    store.delete_account("a").unwrap();
+    assert_eq!(store.operation_blob(op_id).unwrap(), None);
+
+    drop(store);
+    std::fs::remove_dir_all(&directory).ok();
+}

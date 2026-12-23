@@ -1008,12 +1008,17 @@
     <string name="inbox_undo_marked_read_count">Marked %1$d as read</string>
     <string name="inbox_undo_marked_unread">Marked as unread</string>
     <string name="inbox_undo_marked_unread_count">Marked %1$d as unread</string>
+    <string name="inbox_undo_flagged">Flagged</string>
+    <string name="inbox_undo_unflagged">Unflagged</string>
     <string name="thread_menu_delivery_cadence">Delivery cadence</string>
     <string name="cadence_sheet_title">Delivery cadence</string>
     <string name="cadence_scope_stream">Stream</string>
     <string name="cadence_scope_sender">Sender</string>
     <string name="cadence_scope_category">Category</string>
     <string name="cadence_scope_domain">Domain</string>
+    <string name="cadence_scope_value_list">List: %1$s</string>
+    <string name="cadence_scope_value_sender_topic">%1$s (%2$s)</string>
+    <string name="cadence_scope_unknown_sender">Unknown sender</string>
     <string name="cadence_mode_instant_title">Instant</string>
     <string name="cadence_mode_instant_desc">Alert immediately</string>
     <string name="cadence_mode_burst_title">Burst</string>
@@ -1132,6 +1137,8 @@
     <string name="outbox_snackbar_retrying_all">Retrying all failed messages…</string>
     <string name="outbox_snackbar_cancelled">Outgoing message cancelled</string>
     <string name="outbox_snackbar_action_failed">Action failed</string>
+    <string name="outbox_error_send_interrupted">Sending was interrupted before completion. Tap Retry to send again.</string>
+    <string name="outbox_error_send_failed">Couldn\'t send this message. Please try again.</string>
     <plurals name="account_switcher_cd_unread">
         <item quantity="one">%1$d unread</item>
         <item quantity="other">%1$d unread</item>
@@ -1195,6 +1202,14 @@
     <plurals name="inbox_undo_archived_count">
         <item quantity="one">%1$d archived</item>
         <item quantity="other">%1$d archived</item>
+    </plurals>
+    <plurals name="inbox_undo_flagged_count">
+        <item quantity="one">Flagged %1$d conversation</item>
+        <item quantity="other">Flagged %1$d conversations</item>
+    </plurals>
+    <plurals name="inbox_undo_unflagged_count">
+        <item quantity="one">Unflagged %1$d conversation</item>
+        <item quantity="other">Unflagged %1$d conversations</item>
     </plurals>
     <plurals name="inbox_undo_moved_count">
         <item quantity="one">%1$d moved</item>
