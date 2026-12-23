@@ -50,6 +50,7 @@ import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.core.UnsubscribeOutcome
 import top.xihale.puremail.push.PushRelayClient
 import top.xihale.puremail.push.PushRelayResult
+import top.xihale.puremail.ui.components.StreamScopeFormatter
 import top.xihale.puremail.util.runSuspendCatching
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -786,6 +787,37 @@ class MailRepository(
     suspend fun threadEmails(threadId: String, contextMailboxId: String? = null): List<EmailSummary> =
         withContext(ioDispatcher) { gateway.threadEmails(threadId, contextMailboxId) }
 
+    fun cachedThreadCategory(mailboxId: String, threadId: String): Category? =
+        memoryCache.findThreadCategory(mailboxId, threadId)
+
+    suspend fun threadCategoryOrNull(mailboxId: String, threadId: String): Category? {
+        memoryCache.findThreadCategory(mailboxId, threadId)?.let { return it }
+        return withContext(ioDispatcher) {
+            runSuspendCatching {
+                gateway.listThreads(
+                    scope = ThreadScope.Mailbox(mailboxId),
+                    filter = ThreadFilter(
+                        unread = true,
+                        flagged = true,
+                        keepThreadIds = listOf(threadId),
+                    ),
+                    category = null,
+                    cursor = null,
+                    limit = 50,
+                ).threads.firstOrNull { it.threadId == threadId }?.category
+            }.getOrNull()
+        }
+    }
+
+    suspend fun threadCategory(
+        mailboxId: String,
+        threadId: String,
+        fallbackStreamKey: String? = null,
+    ): Category =
+        threadCategoryOrNull(mailboxId, threadId)
+            ?: StreamScopeFormatter.parseCategoryFromStreamKey(fallbackStreamKey)
+            ?: Category.PRIMARY
+
     fun cachedBody(emailId: String): RenderedBody? = memoryCache.getBody(emailId)
 
     suspend fun body(emailId: String): RenderedBody {
@@ -1038,7 +1070,10 @@ class MailRepository(
     }
 
     suspend fun setSenderCategory(sender: String, category: Category) =
-        withContext(ioDispatcher) { gateway.setSenderCategory(sender, category) }
+        withContext(ioDispatcher) {
+            gateway.setSenderCategory(sender, category)
+            memoryCache.invalidateThreadPages(emptySet())
+        }
 
     // --- Stream Delivery Cadence Rules ---
 
