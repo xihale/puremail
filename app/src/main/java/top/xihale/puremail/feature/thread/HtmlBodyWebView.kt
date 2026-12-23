@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -263,17 +262,18 @@ fun HtmlBodyWebView(
         }
     }
 
-    val webViewContent: @Composable (Modifier) -> Unit = { viewModifier ->
-        Box(
-            modifier = viewModifier
+    val horizontalPadding = if (isOriginalMode) 0.dp else 16.dp
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = horizontalPadding)
+            .background(containerBgColor),
+    ) {
+        AndroidView(
+            modifier = Modifier
                 .fillMaxWidth()
-                .background(containerBgColor),
-        ) {
-            AndroidView(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(contentHeightDp)
-                    .graphicsLayer { alpha = contentAlphaState.value },
+                .height(contentHeightDp)
+                .graphicsLayer { alpha = contentAlphaState.value },
                 factory = { ctx ->
                     HtmlWebViewPool.acquire(ctx).apply {
                         webViewRef = this
@@ -399,8 +399,8 @@ fun HtmlBodyWebView(
                     }
                 },
                 update = { webView ->
+                    webView.setBackgroundColor(webViewBgColorArgb)
                     if (wrappedHtml != null && webView.tag != renderKey) {
-                        webView.setBackgroundColor(webViewBgColorArgb)
                         webView.settings.apply {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                 isAlgorithmicDarkeningAllowed = false
@@ -425,25 +425,6 @@ fun HtmlBodyWebView(
                     HtmlWebViewPool.release(webView)
                 },
             )
-        }
-    }
-
-    if (isOriginalMode) {
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            color = Color.White,
-            modifier = modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-        ) {
-            webViewContent(Modifier.fillMaxWidth())
-        }
-    } else {
-        webViewContent(
-            modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp),
-        )
     }
 
     val suspiciousLink = pendingSuspiciousLink
@@ -683,6 +664,7 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
         pendingRecheckAfterScroll = false
         tag = null
         webViewClient = BLANK_WEB_VIEW_CLIENT
+        setBackgroundColor(AndroidColor.TRANSPARENT)
         stopLoading()
         loadUrl("about:blank")
         clearHistory()
