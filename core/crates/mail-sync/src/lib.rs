@@ -39,7 +39,6 @@ const IDLE_RENEWAL: Duration = Duration::from_secs(14 * 60);
 const IDLE_BACKOFF_SECS: [u64; 5] = [15, 30, 60, 300, 900];
 const UNSUBSCRIBE_TIMEOUT: Duration = Duration::from_secs(15);
 const STALLED_WORKER_TIMEOUT_MS: i64 = 20 * 60 * 1000;
-const REMOTE_SEARCH_MAX_PER_MAILBOX: usize = 50;
 pub(crate) const BACKGROUND_BLOCKING_PERMITS: usize = 4;
 const BODY_TOUCH_FLUSH_INTERVAL: Duration = Duration::from_millis(500);
 
@@ -1084,7 +1083,7 @@ impl Engine {
         mailbox_ids: &[i64],
     ) -> Result<RemoteSearchResult> {
         let parsed = ParsedSearchQuery::parse(query);
-        if parsed.is_empty() {
+        if parsed.is_empty() || limit == 0 {
             return Ok(RemoteSearchResult {
                 hits: Vec::new(),
                 fetched_count: 0,
@@ -1127,7 +1126,7 @@ impl Engine {
                         .send(Command::SearchRemote {
                             query: query.to_owned(),
                             mailbox_ids: mailbox_ids.to_vec(),
-                            max_per_mailbox: REMOTE_SEARCH_MAX_PER_MAILBOX,
+                            max_total: limit as usize,
                             reply: tx,
                         })
                         .is_ok();
