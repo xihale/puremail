@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use mail_model::{Error, Mailbox, MailboxRole, RemoteMailbox, Result};
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
@@ -322,6 +322,20 @@ impl Store {
     pub fn mailbox_sync_state(&self, mailbox_id: i64) -> Result<MailboxSyncState> {
         let connection = self.read();
         mailbox_sync_state_conn(&connection, mailbox_id)
+    }
+
+    pub fn synced_mailbox_ids(&self, account_id: &str) -> Result<HashSet<i64>> {
+        let connection = self.read();
+        let mut statement = connection
+            .prepare_cached(
+                "SELECT id FROM mailbox WHERE account_id = ?1 AND synced_at IS NOT NULL",
+            )
+            .storage()?;
+        statement
+            .query_map([account_id], |row| row.get(0))
+            .storage()?
+            .collect::<rusqlite::Result<_>>()
+            .storage()
     }
 
     pub fn save_mailbox_sync_state(&self, mailbox_id: i64, state: &MailboxSyncState) -> Result<()> {
