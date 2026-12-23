@@ -997,6 +997,20 @@ class MailRepository(
         }
     }
 
+    suspend fun setThreadsKeywords(
+        threads: List<ThreadSummary>,
+        add: List<Keyword> = emptyList(),
+        remove: List<Keyword> = emptyList(),
+    ): List<String> = withContext(ioDispatcher) {
+        if (threads.isEmpty()) return@withContext emptyList()
+        val keys = threads.map { ThreadKey(mailboxId = it.mailboxId, threadId = it.threadId) }
+        val changedEmailIds = gateway.setThreadsKeywords(keys, add, remove)
+        if (Keyword.SEEN in add) {
+            notifyEmailsHandled(changedEmailIds)
+        }
+        changedEmailIds
+    }
+
     suspend fun setThreadsKeywordsWithUndo(
         threads: List<ThreadSummary>,
         add: List<Keyword> = emptyList(),
@@ -1007,6 +1021,9 @@ class MailRepository(
         if (threads.isEmpty()) return@withContext emptyList()
         val keys = threads.map { ThreadKey(mailboxId = it.mailboxId, threadId = it.threadId) }
         val changedEmailIds = gateway.setThreadsKeywords(keys, add, remove)
+        if (Keyword.SEEN in add) {
+            notifyEmailsHandled(changedEmailIds)
+        }
         if (changedEmailIds.isNotEmpty()) {
             undoManager.enqueue(
                 message = undoMessage,
