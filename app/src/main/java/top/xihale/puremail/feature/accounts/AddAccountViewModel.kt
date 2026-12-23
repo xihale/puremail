@@ -223,6 +223,7 @@ class AddAccountViewModel(
         _uiState.update {
             it.copy(
                 email = value,
+                discoveredOAuthIssuer = null,
                 error = null,
                 errorText = null,
                 isOAuthError = false,
@@ -260,6 +261,7 @@ class AddAccountViewModel(
         _uiState.update {
             it.copy(
                 imapHost = value,
+                discoveredOAuthIssuer = null,
                 error = null,
                 errorText = null,
                 isOAuthError = false,
@@ -559,7 +561,7 @@ class AddAccountViewModel(
                 _uiState.update {
                     it.copy(
                         activeOp = null,
-                        discoveredOAuthIssuer = issuer ?: it.discoveredOAuthIssuer,
+                        discoveredOAuthIssuer = issuer,
                         connectionTestMessage = message,
                         connectionTestText = localizedMessage,
                     )
