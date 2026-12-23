@@ -327,7 +327,7 @@ class ComposeViewModel(
             val draftKnownSizes = mutableMapOf<String, Long>()
             var initialError: ErrorInfo? = null
 
-            if (initialParams.mode == ComposeMode.EDIT_DRAFT && draftEmailId != null) {
+            if (!initialParams.restoreExactPrefill && initialParams.mode == ComposeMode.EDIT_DRAFT && draftEmailId != null) {
                 val threadEmails = if (initialParams.threadId != null) {
                     runSuspendCatching {
                         mailRepository.threadEmails(initialParams.threadId, initialParams.mailboxId)
@@ -500,7 +500,11 @@ class ComposeViewModel(
                 attachmentSizes = loadedAttachmentSizes,
                 inReplyToEmailId = inReplyToId,
                 draftEmailId = draftEmailId,
-                draftSaveStatus = if (isEditDraft && draftEmailId != null) DraftSaveStatus.SAVED else DraftSaveStatus.IDLE,
+                draftSaveStatus = if (isEditDraft && draftEmailId != null && !initialParams.restoreExactPrefill) {
+                    DraftSaveStatus.SAVED
+                } else {
+                    DraftSaveStatus.IDLE
+                },
                 error = initialAttachmentError?.message ?: initialError?.message ?: _uiState.value.error,
                 errorResId = initialAttachmentError?.resId ?: initialError?.resId ?: _uiState.value.errorResId,
                 errorArg = initialAttachmentError?.arg ?: initialError?.arg ?: _uiState.value.errorArg,
@@ -508,7 +512,7 @@ class ComposeViewModel(
                 status = ComposeStatus.Editing,
             )
             _uiState.value = nextState
-            if (isEditDraft && draftEmailId != null) {
+            if (isEditDraft && draftEmailId != null && !initialParams.restoreExactPrefill) {
                 lastSavedFingerprint = computeFingerprint(nextState)
             }
             persistState(nextState)
@@ -1083,42 +1087,46 @@ class ComposeViewModel(
             return
         }
 
-        val draft = buildDraft(state, accountId)
         val undoDelaySeconds = settingsRepository.settings.value.undoSendDelaySeconds
         _uiState.update { it.copy(status = ComposeStatus.Sending, error = null, errorResId = null, errorArg = null) }
         if (undoDelaySeconds > 0) {
-            val restoreParams = snapshotToInitialParams(state, accountId)
             operationScope.launch(start = CoroutineStart.UNDISPATCHED) {
-                runSuspendCatching {
-                    mailRepository.sendWithUndo(
-                        draft = draft,
-                        holdMs = undoDelaySeconds * 1_000L,
-                        onUndo = { onUndoSend(restoreParams) },
-                    )
+                saveMutex.withLock {
+                    val lockedState = _uiState.value
+                    val lockedDraft = buildDraft(lockedState, accountId)
+                    val restoreParams = snapshotToInitialParams(lockedState, accountId)
+                    runSuspendCatching {
+                        mailRepository.sendWithUndo(
+                            draft = lockedDraft,
+                            holdMs = undoDelaySeconds * 1_000L,
+                            onUndo = { onUndoSend(restoreParams) },
+                        )
+                    }
+                        .onSuccess {
+                            clearSavedState()
+                            _uiState.update {
+                                it.copy(
+                                    status = ComposeStatus.Sent,
+                                    hasUnsavedChanges = false,
+                                )
+                            }
+                        }
+                        .onFailure { err ->
+                            val info = friendlyError(err, R.string.compose_error_send_failed, "Failed to send message.")
+                            _uiState.update {
+                                it.copy(
+                                    status = ComposeStatus.Editing,
+                                    error = info.message,
+                                    errorResId = info.resId,
+                                    errorArg = info.arg,
+                                )
+                            }
+                        }
                 }
-                    .onSuccess {
-                        clearSavedState()
-                        _uiState.update {
-                            it.copy(
-                                status = ComposeStatus.Sent,
-                                hasUnsavedChanges = false,
-                            )
-                        }
-                    }
-                    .onFailure { err ->
-                        val info = friendlyError(err, R.string.compose_error_send_failed, "Failed to send message.")
-                        _uiState.update {
-                            it.copy(
-                                status = ComposeStatus.Editing,
-                                error = info.message,
-                                errorResId = info.resId,
-                                errorArg = info.arg,
-                            )
-                        }
-                    }
             }
             return
         }
+        val draft = buildDraft(state, accountId)
         operationScope.launch(start = CoroutineStart.UNDISPATCHED) {
             saveMutex.withLock {
                 runSuspendCatching { mailRepository.send(draft) }
@@ -1151,6 +1159,7 @@ class ComposeViewModel(
             mode = state.mode,
             accountId = accountId,
             replyToEmailId = state.inReplyToEmailId ?: initialParams.replyToEmailId,
+            draftEmailId = state.draftEmailId,
             threadId = initialParams.threadId,
             mailboxId = initialParams.mailboxId,
             prefillTo = state.to.map(::formatAddressForPrefill),
