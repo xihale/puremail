@@ -201,6 +201,7 @@ fun MailboxScreen(
     onAddAccount: () -> Unit,
     onReconnectAccount: (accountId: String) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenHelpDiagnostics: () -> Unit = {},
     onOpenOutbox: () -> Unit = {},
     onReply: ((threadId: String, mailboxId: String, emailId: String, replyAll: Boolean) -> Unit)? = null,
     onForward: ((threadId: String, mailboxId: String, emailId: String) -> Unit)? = null,
@@ -372,6 +373,10 @@ fun MailboxScreen(
                 onOpenSettings = {
                     coroutineScope.launch { drawerState.close() }
                     onOpenSettings()
+                },
+                onOpenHelpDiagnostics = {
+                    coroutineScope.launch { drawerState.close() }
+                    onOpenHelpDiagnostics()
                 },
                 outboxCount = outboxMessages.size,
                 failedSendCount = failedSendCount,
@@ -1341,6 +1346,7 @@ private fun MailboxDrawerHost(
     onReconnectAccount: (String) -> Unit,
     onAddAccount: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenHelpDiagnostics: () -> Unit = {},
     outboxCount: Int = 0,
     failedSendCount: Int = 0,
     onOpenOutbox: (() -> Unit)? = null,
@@ -1362,6 +1368,7 @@ private fun MailboxDrawerHost(
         onReconnectAccount = onReconnectAccount,
         onAddAccount = onAddAccount,
         onOpenSettings = onOpenSettings,
+        onOpenHelpDiagnostics = onOpenHelpDiagnostics,
         onSyncAll = viewModel::syncAll,
         outboxCount = outboxCount,
         failedSendCount = failedSendCount,

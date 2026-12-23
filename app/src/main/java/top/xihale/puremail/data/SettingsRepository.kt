@@ -159,6 +159,8 @@ data class UserSettings(
     val streamCadences: Map<String, StreamDeliveryCadence> = emptyMap(),
     // Search History (local only, capped at 12)
     val recentSearchQueries: List<String> = emptyList(),
+    // Diagnostics
+    val debugLoggingEnabled: Boolean = false,
 )
 
 interface SettingsRepository {
@@ -360,6 +362,10 @@ interface SettingsRepository {
         update { it.copy(bodyCacheRetentionDays = days.coerceAtLeast(0)) }
     suspend fun setBodyPrefetchPolicy(policy: BodyPrefetchPolicy) =
         update { it.copy(bodyPrefetchPolicy = policy) }
+
+    // Diagnostics
+    suspend fun setDebugLoggingEnabled(enabled: Boolean) =
+        update { it.copy(debugLoggingEnabled = enabled) }
 
     suspend fun resetAll() = update { UserSettings() }
 

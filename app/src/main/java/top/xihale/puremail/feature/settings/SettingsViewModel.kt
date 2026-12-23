@@ -309,6 +309,12 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setHapticsEnabled(enabled) }
     }
 
+    // --- Diagnostics ---
+
+    fun setDebugLoggingEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setDebugLoggingEnabled(enabled) }
+    }
+
     // --- Accounts, Identity & Servers ---
 
     fun setDefaultAccountId(accountId: String?) {

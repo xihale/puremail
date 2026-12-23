@@ -10,6 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import top.xihale.puremail.ui.icons.HelpOutline
 import top.xihale.puremail.ui.icons.AccessibilityNew
 import androidx.compose.material.icons.rounded.AccountCircle
 import top.xihale.puremail.ui.icons.Backup
@@ -71,6 +72,7 @@ fun SettingsScreen(
     onOpenSecurity: () -> Unit = {},
     onOpenStorage: () -> Unit = {},
     onOpenPushRelay: () -> Unit = {},
+    onOpenHelpDiagnostics: () -> Unit = {},
     viewModel: SettingsViewModel = viewModel(
         factory = SettingsViewModel.factory(mailRepository, settingsRepository),
     ),
@@ -220,7 +222,7 @@ fun SettingsScreen(
 
             SectionHeader(stringResource(R.string.settings_section_system))
             SectionCard(
-                itemCount = 4,
+                itemCount = 5,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
@@ -250,6 +252,13 @@ fun SettingsScreen(
                         icon = Icons.Rounded.Backup,
                         showIconBadge = true,
                         onClick = onOpenBackup,
+                    )
+                    3 -> SectionItem(
+                        title = stringResource(R.string.settings_help_diagnostics_title),
+                        subtitle = stringResource(R.string.settings_help_diagnostics_subtitle),
+                        icon = Icons.AutoMirrored.Rounded.HelpOutline,
+                        showIconBadge = true,
+                        onClick = onOpenHelpDiagnostics,
                     )
                     else -> SectionItem(
                         title = stringResource(R.string.settings_about_title),

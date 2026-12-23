@@ -36,7 +36,11 @@ import top.xihale.puremail.core.ServerEndpoint
 import top.xihale.puremail.core.SignInRequest
 import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
+import top.xihale.puremail.core.SyncErrorKind
 import top.xihale.puremail.core.SyncStatus
+import top.xihale.puremail.data.diagnostics.DiagnosticCategory
+import top.xihale.puremail.data.diagnostics.DiagnosticLevel
+import top.xihale.puremail.data.diagnostics.DiagnosticLogStore
 import top.xihale.puremail.core.ThreadFilter
 import top.xihale.puremail.core.ThreadKey
 import top.xihale.puremail.core.ThreadPage
@@ -111,6 +115,7 @@ class MailRepository(
     private val onEmailsHandled: ((Collection<String>) -> Unit)? = null,
     private val onSendFailureAlert: ((SendFailureAlert) -> Unit)? = null,
     private val onSendFailuresCleared: (() -> Unit)? = null,
+    private val diagnosticLogStore: DiagnosticLogStore? = null,
 ) {
     internal val applicationScope: CoroutineScope
         get() = scope
@@ -285,6 +290,11 @@ class MailRepository(
 
                     _isBooted.value = true
                     _bootState.value = BootState.Ready
+                    diagnosticLogStore?.record(
+                        category = DiagnosticCategory.APP,
+                        level = DiagnosticLevel.DEBUG,
+                        message = "Mail core booted (${ordered.size} accounts)",
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -293,6 +303,11 @@ class MailRepository(
                 _bootState.value = BootState.Failed(
                     message = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName,
                     cause = e,
+                )
+                diagnosticLogStore?.record(
+                    category = DiagnosticCategory.APP,
+                    level = DiagnosticLevel.ERROR,
+                    message = "Mail core boot failed: ${e.message ?: e.javaClass.simpleName}",
                 )
                 throw e
             }
@@ -344,11 +359,49 @@ class MailRepository(
             }
             is CoreEvent.SyncState -> {
                 val status = event.status
-                if (status is SyncStatus.Failed) {
-                    Log.w(
-                        TAG,
-                        "Sync failed for account=${event.accountId} kind=${status.kind}: ${status.message}",
-                    )
+                val accountIndex = accountIndexFor(event.accountId)
+                when (status) {
+                    is SyncStatus.Failed -> {
+                        Log.w(
+                            TAG,
+                            "Sync failed for account=${event.accountId} kind=${status.kind}: ${status.message}",
+                        )
+                        val category = when (status.kind) {
+                            SyncErrorKind.NETWORK -> DiagnosticCategory.NETWORK
+                            SyncErrorKind.AUTH -> DiagnosticCategory.AUTH
+                            SyncErrorKind.SERVER -> DiagnosticCategory.SYNC
+                        }
+                        diagnosticLogStore?.record(
+                            category = category,
+                            level = DiagnosticLevel.ERROR,
+                            message = "Sync failed (${status.kind.name}): ${status.message}",
+                            accountIndex = accountIndex,
+                        )
+                    }
+                    is SyncStatus.Offline -> {
+                        diagnosticLogStore?.record(
+                            category = DiagnosticCategory.NETWORK,
+                            level = DiagnosticLevel.WARN,
+                            message = "Sync offline",
+                            accountIndex = accountIndex,
+                        )
+                    }
+                    is SyncStatus.Syncing -> {
+                        diagnosticLogStore?.record(
+                            category = DiagnosticCategory.SYNC,
+                            level = DiagnosticLevel.DEBUG,
+                            message = "Sync started",
+                            accountIndex = accountIndex,
+                        )
+                    }
+                    is SyncStatus.Idle -> {
+                        diagnosticLogStore?.record(
+                            category = DiagnosticCategory.SYNC,
+                            level = DiagnosticLevel.DEBUG,
+                            message = "Sync completed",
+                            accountIndex = accountIndex,
+                        )
+                    }
                 }
                 _syncStates.update { current ->
                     if (current[event.accountId] == status) current
@@ -357,6 +410,12 @@ class MailRepository(
             }
             is CoreEvent.AuthRequired -> {
                 Log.w(TAG, "Auth required for account=${event.accountId}")
+                diagnosticLogStore?.record(
+                    category = DiagnosticCategory.AUTH,
+                    level = DiagnosticLevel.WARN,
+                    message = "Authentication required",
+                    accountIndex = accountIndexFor(event.accountId),
+                )
                 _authRequiredAccountIds.update { current ->
                     if (event.accountId in current) current else current + event.accountId
                 }
@@ -365,12 +424,24 @@ class MailRepository(
                 withContext(ioDispatcher) {
                     secretStore.putAccountSecret(event.accountId, event.secret)
                 }
+                diagnosticLogStore?.record(
+                    category = DiagnosticCategory.AUTH,
+                    level = DiagnosticLevel.DEBUG,
+                    message = "Account credentials updated",
+                    accountIndex = accountIndexFor(event.accountId),
+                )
                 _authRequiredAccountIds.update { current ->
                     if (event.accountId !in current) current else current - event.accountId
                 }
             }
             is CoreEvent.OpFailed -> {
                 Log.w(TAG, "OpFailed: ${event.message}")
+                diagnosticLogStore?.record(
+                    category = DiagnosticCategory.SYNC,
+                    level = DiagnosticLevel.ERROR,
+                    message = "Operation failed: ${event.message}",
+                    accountIndex = accountIndexFor(event.accountId),
+                )
                 _lastError.tryEmit(event.message)
             }
             is CoreEvent.OutboxChanged -> {
@@ -379,6 +450,12 @@ class MailRepository(
                 }
                 updateOutboxSnapshot(updatedOutbox)
                 if (event.failedOpId != null) {
+                    diagnosticLogStore?.record(
+                        category = DiagnosticCategory.SYNC,
+                        level = DiagnosticLevel.ERROR,
+                        message = "Outgoing send failed: ${event.errorMessage ?: "unknown error"}",
+                        accountIndex = event.accountId?.let(::accountIndexFor),
+                    )
                     val count = maxOf(event.failedCount, _failedSendCount.value, 1)
                     onSendFailureAlert?.invoke(
                         SendFailureAlert(
@@ -1216,6 +1293,11 @@ class MailRepository(
         } else {
             setBackgroundWatch(enabled)
         }
+    }
+
+    private fun accountIndexFor(accountId: String): Int? {
+        val idx = _accounts.value.indexOfFirst { it.id == accountId }
+        return if (idx >= 0) idx + 1 else null
     }
 
     private fun defaultMoveUndoMessage(destination: Destination): String = when (destination) {
