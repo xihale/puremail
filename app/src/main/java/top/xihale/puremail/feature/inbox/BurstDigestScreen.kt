@@ -332,7 +332,11 @@ fun BurstDigestScreen(
     val onUnbundle: () -> Unit = {
         haptics.segmentTick()
         coroutineScope.launch {
-            settingsRepository.unbundleBurst(bundleId)
+            settingsRepository.unbundleBurst(
+                accountId = accountId,
+                mailboxId = mailboxId,
+                streamKey = streamKey,
+            )
             onBack()
         }
     }

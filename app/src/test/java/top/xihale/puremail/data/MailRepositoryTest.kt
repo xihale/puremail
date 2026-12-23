@@ -595,8 +595,14 @@ class MailRepositoryTest {
     @Test
     fun `defaultBurstBundleConfig derives instantStreamKeys strictly from STREAM INSTANT rules`() = runTest {
         val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val unbundleRecord = UnbundledStreamRecord(
+            accountId = "acc-1",
+            mailboxId = "1",
+            streamKey = "stream:unbundled",
+            expiresAt = System.currentTimeMillis() + SettingsRepository.DEFAULT_UNBUNDLE_TTL_MS,
+        )
         val settings = InMemorySettingsRepository(
-            initial = UserSettings(unbundledBundleIds = setOf("bundle-1")),
+            initial = UserSettings(unbundledStreams = mapOf(unbundleRecord.key to unbundleRecord)),
         )
         val undo = UndoManager(backgroundScope)
         val repo = MailRepository(gateway, InMemorySecretStore(), settings, undo, backgroundScope)
@@ -613,7 +619,7 @@ class MailRepositoryTest {
         repo.setStreamRule("acc-1", StreamScopeKind.DOMAIN, "example.com", DeliveryMode.INSTANT)
 
         val config = repo.defaultBurstBundleConfig()
-        assertEquals(listOf("bundle-1"), config.unbundledBundleIds)
+        assertEquals(listOf(unbundleRecord.key), config.unbundledBundleIds)
         assertEquals(listOf("stream:ci-alerts"), config.instantStreamKeys)
     }
 
@@ -1156,6 +1162,67 @@ class MailRepositoryTest {
     }
 
     @Test
+    fun `boot prefetches listInboxItems into inboxPages and MailboxViewModel consumes it without redundant query`() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            val listInboxItemsCalls = AtomicInteger(0)
+            val countingGateway = object : MailCoreGateway by delegate {
+                override suspend fun listInboxItems(
+                    scope: ThreadScope,
+                    filter: ThreadFilter,
+                    category: top.xihale.puremail.core.Category?,
+                    cursor: String?,
+                    limit: Int,
+                    config: top.xihale.puremail.core.BurstBundleConfig,
+                ): top.xihale.puremail.core.InboxListPage {
+                    listInboxItemsCalls.incrementAndGet()
+                    return delegate.listInboxItems(scope, filter, category, cursor, limit, config)
+                }
+            }
+            val secrets = InMemorySecretStore(mapOf("acc-1" to "s1", "acc-2" to "s2"))
+            val settings = InMemorySettingsRepository()
+            val undo = UndoManager(backgroundScope)
+            val repo = MailRepository(countingGateway, secrets, settings, undo, backgroundScope)
+
+            repo.boot(prefetchUi = true)
+            runCurrent()
+
+            assertEquals(1, listInboxItemsCalls.get())
+            val initialConfig = repo.defaultBurstBundleConfig()
+            val cached = repo.getCachedInboxListPage(
+                scope = ThreadScope.Unified,
+                filter = ThreadFilter(),
+                category = top.xihale.puremail.core.Category.PRIMARY,
+                burstConfig = initialConfig,
+            )
+            assertNotNull(cached)
+
+            // MailboxViewModel.init consumes the prefetched inboxPages entry without another listInboxItems call
+            val vm = top.xihale.puremail.feature.inbox.MailboxViewModel(
+                mailRepository = repo,
+                settingsRepository = settings,
+                initialScope = ThreadScope.Unified,
+            )
+            runCurrent()
+
+            assertEquals(1, listInboxItemsCalls.get())
+            assertFalse(vm.uiState.value.isLoading)
+            assertEquals(cached!!.rawThreadCount, vm.uiState.value.rawThreadCount)
+
+            // Unbundling a stream invalidates previously cached inboxPages in MailRepository
+            settings.unbundleBurst("acc-1", "1", "list:builds.example.org")
+            runCurrent()
+            assertNull(
+                repo.getCachedInboxListPage(
+                    scope = ThreadScope.Unified,
+                    filter = ThreadFilter(),
+                    category = top.xihale.puremail.core.Category.PRIMARY,
+                    burstConfig = initialConfig,
+                ),
+            )
+        }
+
+    @Test
     fun `setThreadsKeywordsWithUndo and handled mutations dismiss coalesced stream notifications only when burst is clear`() = runTest {
         val gateway = FakeMailCoreGateway(seedSampleData = true)
         val handledEmailBatches = mutableListOf<List<String>>()
@@ -1466,12 +1533,18 @@ class MailRepositoryTest {
                 return delegate.listInboxItems(scope, filter, category, cursor, limit, config)
             }
         }
+        val unbundleRecord = UnbundledStreamRecord(
+            accountId = "acc-1",
+            mailboxId = "1",
+            streamKey = "stream:unbundled",
+            expiresAt = System.currentTimeMillis() + SettingsRepository.DEFAULT_UNBUNDLE_TTL_MS,
+        )
         val settings = InMemorySettingsRepository(
             UserSettings(
                 categoriesEnabled = true,
                 filterEnabled = true,
                 filterCriteria = FilterCriteria(unread = true),
-                unbundledBundleIds = setOf("bundle-1"),
+                unbundledStreams = mapOf(unbundleRecord.key to unbundleRecord),
                 streamCadences = mapOf(
                     "stream-instant" to StreamDeliveryCadence.INSTANT,
                     "stream-digest" to StreamDeliveryCadence.SCHEDULED_DIGEST,
@@ -1491,7 +1564,7 @@ class MailRepositoryTest {
 
         val expectedFilter = ThreadFilter(unread = true)
         val expectedConfig = BurstBundleConfig(
-            unbundledBundleIds = listOf("bundle-1"),
+            unbundledBundleIds = listOf(unbundleRecord.key),
             instantStreamKeys = listOf("stream-instant"),
         )
         assertEquals(1, listInboxItemsCalls.get())
@@ -1504,7 +1577,12 @@ class MailRepositoryTest {
         assertEquals(expectedConfig, repo.defaultBurstBundleConfig())
 
         val cached = repo.memoryCache.getInboxListPage(
-            ThreadPageCacheKey(ThreadScope.Unified, expectedFilter, Category.PRIMARY),
+            ThreadPageCacheKey(
+                scope = ThreadScope.Unified,
+                filter = expectedFilter,
+                category = Category.PRIMARY,
+                burstConfigFingerprint = expectedConfig.cacheFingerprint(),
+            ),
         )
         assertNotNull(cached)
         assertEquals(cached, repo.getCachedInboxListPage(ThreadScope.Unified, expectedFilter, Category.PRIMARY))

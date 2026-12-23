@@ -5,6 +5,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.xihale.puremail.core.BurstBundleConfig
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.InboxListPage
 import top.xihale.puremail.core.RenderedBody
@@ -102,5 +103,46 @@ class MemoryMailCacheTest {
         } finally {
             tempRoot.deleteRecursively()
         }
+    }
+
+    @Test
+    fun inboxPageCacheKeysOnBurstConfigFingerprintAndInvalidatesIndependently() {
+        val cache = MemoryMailCache(maxThreadPages = 8)
+        val defaultConfig = BurstBundleConfig()
+        val unbundledConfig = BurstBundleConfig(
+            unbundledBundleIds = listOf("burst:acc-1:1:list:ci.example.org"),
+        )
+        val reorderedConfig = BurstBundleConfig(
+            unbundledBundleIds = listOf("burst:acc-1:1:list:b", "burst:acc-1:1:list:a"),
+        )
+        val sameOrderInsensitive = BurstBundleConfig(
+            unbundledBundleIds = listOf("burst:acc-1:1:list:a", "burst:acc-1:1:list:b"),
+        )
+        assertEquals(reorderedConfig.cacheFingerprint(), sameOrderInsensitive.cacheFingerprint())
+
+        val keyDefault = ThreadPageCacheKey(
+            scope = ThreadScope.Unified,
+            filter = ThreadFilter(),
+            category = Category.UPDATES,
+            burstConfigFingerprint = defaultConfig.cacheFingerprint(),
+        )
+        val keyUnbundled = ThreadPageCacheKey(
+            scope = ThreadScope.Unified,
+            filter = ThreadFilter(),
+            category = Category.UPDATES,
+            burstConfigFingerprint = unbundledConfig.cacheFingerprint(),
+        )
+        val inboxPage = InboxListPage(items = emptyList(), nextCursor = null, rawThreadCount = 0)
+        val body = RenderedBody(text = "hello")
+
+        cache.putInboxListPage(keyDefault, inboxPage)
+        cache.putBody("email-1", body)
+
+        assertNotNull(cache.getInboxListPage(keyDefault))
+        assertNull(cache.getInboxListPage(keyUnbundled))
+
+        cache.invalidateInboxPages()
+        assertNull(cache.getInboxListPage(keyDefault))
+        assertNotNull(cache.getBody("email-1"))
     }
 }

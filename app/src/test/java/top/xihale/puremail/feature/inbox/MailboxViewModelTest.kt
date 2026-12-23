@@ -1514,8 +1514,8 @@ class MailboxViewModelTest {
         advanceUntilIdle()
         assertEquals(100, vm.uiState.value.threads.size)
 
-        // Changing unbundledBundleIds must reset to a fresh 50-thread head page
-        vm.unbundleBurst("burst:acc-1:1:list:builds:100")
+        // Changing unbundledStreams must reset to a fresh 50-thread head page
+        vm.unbundleBurst("acc-1", "1", "list:builds")
         advanceUntilIdle()
         assertEquals(50, vm.uiState.value.threads.size)
 

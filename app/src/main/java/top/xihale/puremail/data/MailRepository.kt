@@ -71,6 +71,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
@@ -191,6 +192,7 @@ class MailRepository(
 
     private val bootMutex = Mutex()
     private var eventJob: Job? = null
+    private var burstSettingsJob: Job? = null
     private var mailboxRefreshJob: Job? = null
     private val mailboxRefreshLock = Any()
     private var pendingMailboxRefresh: PendingMailboxRefresh? = null
@@ -225,6 +227,17 @@ class MailRepository(
                     if (eventJob?.isActive != true) {
                         eventJob = scope.launch(ioDispatcher) {
                             gateway.events.collect { event -> handleCoreEvent(event) }
+                        }
+                    }
+                    if (burstSettingsJob?.isActive != true) {
+                        burstSettingsJob = scope.launch(ioDispatcher) {
+                            settingsRepository.settings
+                                .map { it.unbundledStreams to it.streamCadences }
+                                .distinctUntilChanged()
+                                .drop(1)
+                                .collect {
+                                    memoryCache.invalidateInboxPages()
+                                }
                         }
                     }
                     val ordered = coroutineScope {
@@ -284,7 +297,15 @@ class MailRepository(
                                         limit = INITIAL_PREFETCH_LIMIT,
                                         config = burstConfig,
                                     )
-                                    Triple(filter, category, page)
+                                    Pair(
+                                        ThreadPageCacheKey(
+                                            scope = ThreadScope.Unified,
+                                            filter = filter,
+                                            category = category,
+                                            burstConfigFingerprint = burstConfig.cacheFingerprint(),
+                                        ),
+                                        page,
+                                    )
                                 }.getOrNull()
                             }
                         } else {
@@ -297,11 +318,8 @@ class MailRepository(
                         _snoozedCount.value = snoozedDeferred.await()
                         val prefetched = initialPageDeferred?.await()
                         if (prefetched != null) {
-                            val (filter, category, page) = prefetched
-                            memoryCache.putInboxListPage(
-                                ThreadPageCacheKey(ThreadScope.Unified, filter, category),
-                                page,
-                            )
+                            val (cacheKey, page) = prefetched
+                            memoryCache.putInboxListPage(cacheKey, page)
                         }
                         orderedAccounts
                     }
@@ -745,7 +763,15 @@ class MailRepository(
         scope: ThreadScope,
         filter: ThreadFilter = ThreadFilter(),
         category: Category? = null,
-    ): InboxListPage? = memoryCache.getInboxListPage(ThreadPageCacheKey(scope, filter, category))
+        burstConfig: BurstBundleConfig = defaultBurstBundleConfig(),
+    ): InboxListPage? = memoryCache.getInboxListPage(
+        ThreadPageCacheKey(
+            scope = scope,
+            filter = filter,
+            category = category,
+            burstConfigFingerprint = burstConfig.cacheFingerprint(),
+        ),
+    )
 
     suspend fun listThreads(
         scope: ThreadScope,
@@ -788,7 +814,15 @@ class MailRepository(
     ): InboxListPage = withContext(ioDispatcher) {
         val page = gateway.listInboxItems(scope, filter, category, cursor, limit, burstConfig)
         if (cursor == null && limit >= 20) {
-            memoryCache.putInboxListPage(ThreadPageCacheKey(scope, filter, category), page)
+            memoryCache.putInboxListPage(
+                ThreadPageCacheKey(
+                    scope = scope,
+                    filter = filter,
+                    category = category,
+                    burstConfigFingerprint = burstConfig.cacheFingerprint(),
+                ),
+                page,
+            )
         }
         page
     }
@@ -805,7 +839,7 @@ class MailRepository(
             .distinct()
             .toList()
         return BurstBundleConfig(
-            unbundledBundleIds = settings.unbundledBundleIds.toList(),
+            unbundledBundleIds = settings.activeUnbundledStreamKeys(settingsRepository.nowMs()),
             instantStreamKeys = instantStreams,
         )
     }
@@ -837,17 +871,9 @@ class MailRepository(
             .filter { changed -> changed.isEmpty() || mailboxId in changed }
             .map { Unit }
             .onStart { emit(Unit) }
-        val configFlow = settingsRepository.settings
-            .map { current ->
-                BurstBundleConfig(
-                    unbundledBundleIds = current.unbundledBundleIds.toList(),
-                    instantStreamKeys = current.streamCadences
-                        .filterValues { it == StreamDeliveryCadence.INSTANT }
-                        .keys
-                        .toList(),
-                )
-            }
-            .distinctUntilChanged()
+        val configFlow = combine(settingsRepository.settings, _streamRules) { settings, _ ->
+            burstBundleConfigFrom(settings)
+        }.distinctUntilChanged()
         return combine(mailboxTriggers, configFlow) { _, config -> config }
             .mapLatest { config ->
                 runSuspendCatching {

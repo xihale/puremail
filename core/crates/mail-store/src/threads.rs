@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use mail_model::{
     BurstBundleConfig, BypassSignals, Category, EmailSummary, InboxListItem, InboxListPage, Result,
     SendingSignals, ThreadAttachmentPreview, ThreadFilter, ThreadPage, ThreadScope, ThreadSummary,
-    derive_stream_identity, is_burst_bypass_subject_or_preview,
+    derive_stream_identity, is_burst_bypass_subject_or_preview, stream_unbundle_key,
 };
 use rusqlite::{ToSql, Transaction, params, params_from_iter};
 use serde::Deserialize;
@@ -970,11 +970,12 @@ impl Store {
             if cluster.indices.len() < min_threads {
                 continue;
             }
-            let bundle_id = format!(
-                "burst:{}:{}:{}:{}",
-                cluster.account_id, cluster.mailbox_id, cluster.stream_key, cluster.window_start
-            );
-            if unbundled_ids.contains(bundle_id.as_str()) {
+            let unbundle_key =
+                stream_unbundle_key(&cluster.account_id, cluster.mailbox_id, &cluster.stream_key);
+            let bundle_id = format!("{unbundle_key}:{}", cluster.window_start);
+            if unbundled_ids.contains(unbundle_key.as_str())
+                || unbundled_ids.contains(bundle_id.as_str())
+            {
                 continue;
             }
             let anchor = cluster.indices[0];
