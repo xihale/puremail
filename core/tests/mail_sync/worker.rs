@@ -83,6 +83,7 @@ async fn smtp_send_marks_sent_before_append_so_retries_do_not_duplicate() {
         raw: "From: alice@example.com\r\nSubject: Hi\r\n\r\nBody".into(),
         envelope_from: "alice@example.com".into(),
         recipients: vec!["bob@example.com".into()],
+        subject: Some("Hi".into()),
         state: operations::SendState::Queued,
     };
     operations::enqueue(&store, "alice", &op).unwrap();
@@ -90,6 +91,7 @@ async fn smtp_send_marks_sent_before_append_so_retries_do_not_duplicate() {
     let op_id = pending[0].id;
     let payload = store.begin_operation(op_id).unwrap().unwrap();
     let mut operation: Operation = serde_json::from_str(&payload).unwrap();
+    let raw_bytes = operations::load_raw(&store, op_id, "").unwrap();
 
     let smtp_calls = AtomicUsize::new(0);
     let append_calls = AtomicUsize::new(0);
@@ -97,6 +99,7 @@ async fn smtp_send_marks_sent_before_append_so_retries_do_not_duplicate() {
         &store,
         op_id,
         &mut operation,
+        &raw_bytes,
         async |_, _, _| {
             // State must already be persisted as Sending before SMTP runs.
             let stored = store.due_operations("alice", i64::MAX).unwrap();
@@ -140,6 +143,7 @@ async fn smtp_send_marks_sent_before_append_so_retries_do_not_duplicate() {
         &store,
         op_id,
         &mut resumed,
+        &raw_bytes,
         async |_, _, _| {
             smtp_calls.fetch_add(1, Ordering::SeqCst);
             Ok(false)
@@ -165,6 +169,7 @@ fn crash_while_smtp_sending_does_not_requeue_duplicate_send() {
         raw: "Subject: Hi\r\n\r\nBody".into(),
         envelope_from: "alice@example.com".into(),
         recipients: vec!["bob@example.com".into()],
+        subject: Some("Hi".into()),
         state: operations::SendState::Sending,
     };
     operations::enqueue(&store, "alice", &op).unwrap();
@@ -230,6 +235,7 @@ struct FakeMailbox {
     uid_next: u32,
     highest_modseq: Option<u64>,
     messages: BTreeMap<u32, FakeMsg>,
+    modseqs: BTreeMap<u32, u64>,
     override_unseen: Option<u32>,
 }
 
@@ -238,6 +244,10 @@ struct FakeImap {
     fail_search_unseen: bool,
     mailboxes: BTreeMap<String, FakeMailbox>,
     fetched_summary_uids: Vec<u32>,
+    fetch_flags_calls: Vec<(String, Option<u64>)>,
+    yield_urgent_calls: usize,
+    flag_yield_trace: Vec<&'static str>,
+    older_uid_checked_at: HashMap<i64, i64>,
     searched_mailboxes: Vec<String>,
     search_since_calls: usize,
     search_unseen_calls: usize,
@@ -252,6 +262,10 @@ impl FakeImap {
             fail_search_unseen: false,
             mailboxes: BTreeMap::new(),
             fetched_summary_uids: Vec::new(),
+            fetch_flags_calls: Vec::new(),
+            yield_urgent_calls: 0,
+            flag_yield_trace: Vec::new(),
+            older_uid_checked_at: HashMap::new(),
             searched_mailboxes: Vec::new(),
             search_since_calls: 0,
             search_unseen_calls: 0,
@@ -388,14 +402,22 @@ impl MailboxSyncClient for FakeImap {
         &mut self,
         remote_name: &str,
         set: &str,
-        _changed_since: Option<u64>,
+        changed_since: Option<u64>,
     ) -> Result<Vec<FlagUpdate>> {
+        self.fetch_flags_calls.push((set.to_owned(), changed_since));
+        self.flag_yield_trace.push("fetch_flags");
         let mb = &self.mailboxes[remote_name];
         let wanted = parse_uid_set(set);
         Ok(mb
             .messages
             .values()
             .filter(|m| set == "1:*" || wanted.contains(&m.uid))
+            .filter(|m| match changed_since {
+                Some(since) if !mb.modseqs.is_empty() => {
+                    mb.modseqs.get(&m.uid).is_some_and(|&ms| ms > since)
+                }
+                _ => true,
+            })
             .map(|m| FlagUpdate {
                 uid: m.uid,
                 flags: m.flags,
@@ -409,6 +431,19 @@ impl MailboxSyncClient for FakeImap {
         uids: &[u32],
     ) -> Result<Vec<(u32, bool)>> {
         Ok(uids.iter().map(|uid| (*uid, false)).collect())
+    }
+
+    async fn yield_urgent(&mut self) {
+        self.yield_urgent_calls += 1;
+        self.flag_yield_trace.push("yield_urgent");
+    }
+
+    fn older_uid_checked_at(&self, mailbox_id: i64) -> Option<i64> {
+        self.older_uid_checked_at.get(&mailbox_id).copied()
+    }
+
+    fn record_older_uid_checked(&mut self, mailbox_id: i64, at: i64) {
+        self.older_uid_checked_at.insert(mailbox_id, at);
     }
 }
 
@@ -2283,6 +2318,416 @@ async fn locate_on_server_groups_by_mailbox_batches_searches_and_preserves_dupli
             (sent.id, sent_email_id, Some(77)),
         ]
     );
+}
+
+fn seed_cached_mailbox_with_older_uids(
+    store: &Arc<Store>,
+    mailbox: &Mailbox,
+    older_count: u32,
+    recent_count: u32,
+    extra_unfetched_older: u32,
+    now: i64,
+    highest_modseq: Option<u64>,
+) -> FakeMailbox {
+    let mut mb = FakeMailbox {
+        uid_validity: 1,
+        uid_next: 2001 + recent_count,
+        highest_modseq,
+        ..Default::default()
+    };
+    let mut local_messages = Vec::with_capacity((older_count + recent_count) as usize);
+    for uid in 1..=older_count {
+        let received_at = now - 60 * ONE_DAY_MS;
+        mb.messages.insert(
+            uid,
+            FakeMsg {
+                uid,
+                message_id: "old@x",
+                received_at,
+                flags: mail_model::Flags::default(),
+            },
+        );
+        mb.modseqs.insert(uid, 50);
+        local_messages.push(fetched_message(FetchedSummary {
+            uid,
+            flags: mail_model::Flags::default(),
+            internal_date: Some(received_at),
+            size: 64,
+            header: format!("Message-ID: <old-{uid}@x>\r\nSubject: Old {uid}\r\n\r\n").into_bytes(),
+            text: Vec::new(),
+            preview: None,
+            has_attachment: Some(false),
+            has_calendar: None,
+        }));
+    }
+    // Optional unfetched older messages on the server (so server_total > local_uids.len()).
+    for offset in 0..extra_unfetched_older {
+        let uid = older_count + 1 + offset;
+        let received_at = now - 60 * ONE_DAY_MS;
+        mb.messages.insert(
+            uid,
+            FakeMsg {
+                uid,
+                message_id: "unfetched@x",
+                received_at,
+                flags: mail_model::Flags {
+                    seen: true,
+                    ..Default::default()
+                },
+            },
+        );
+        mb.modseqs.insert(uid, 50);
+    }
+    for offset in 0..recent_count {
+        let uid = 2001 + offset;
+        let received_at = now - ONE_DAY_MS;
+        mb.messages.insert(
+            uid,
+            FakeMsg {
+                uid,
+                message_id: "recent@x",
+                received_at,
+                flags: mail_model::Flags::default(),
+            },
+        );
+        mb.modseqs.insert(uid, 50);
+        local_messages.push(fetched_message(FetchedSummary {
+            uid,
+            flags: mail_model::Flags::default(),
+            internal_date: Some(received_at),
+            size: 64,
+            header: format!("Message-ID: <recent-{uid}@x>\r\nSubject: Recent {uid}\r\n\r\n")
+                .into_bytes(),
+            text: Vec::new(),
+            preview: None,
+            has_attachment: Some(false),
+            has_calendar: None,
+        }));
+    }
+    store
+        .insert_messages("alice", mailbox.id, &local_messages)
+        .unwrap();
+    let total = mb.messages.len() as u32;
+    store
+        .set_mailbox_counts(mailbox.id, total, older_count + recent_count)
+        .unwrap();
+    store
+        .save_mailbox_sync_state(
+            mailbox.id,
+            &MailboxSyncState {
+                uidvalidity: Some(1),
+                uidnext: Some(mb.uid_next),
+                highest_modseq,
+                sync_since: Some(now - 30 * ONE_DAY_MS),
+                synced_at: Some(now - 60_000),
+            },
+        )
+        .unwrap();
+    mb
+}
+
+#[tokio::test]
+async fn condstore_incremental_sync_uses_single_changedsince_delta_for_1500_older_uids_and_applies_flags_and_deleted()
+ {
+    let (store, events, _, sent) = setup_fake_sync();
+    let now = now_millis();
+    let mut imap = FakeImap::new();
+    imap.condstore = true;
+    let mut mb = seed_cached_mailbox_with_older_uids(&store, &sent, 1500, 5, 0, now, Some(100));
+
+    // Modify one older UID's flags, mark another older UID \Deleted, and mark one recent UID seen.
+    // All other 1,498 older UIDs remain at modseq 50 and will be omitted by CHANGEDSINCE 100.
+    mb.messages.get_mut(&10).unwrap().flags.seen = true;
+    mb.messages.get_mut(&10).unwrap().flags.flagged = true;
+    mb.modseqs.insert(10, 101);
+    mb.messages.get_mut(&750).unwrap().flags.deleted = true;
+    mb.modseqs.insert(750, 101);
+    mb.messages.get_mut(&2001).unwrap().flags.seen = true;
+    mb.modseqs.insert(2001, 101);
+    mb.highest_modseq = Some(101);
+    imap.mailboxes.insert("Sent".into(), mb);
+
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, false, None)
+            .await
+            .unwrap()
+    );
+
+    // Zero per-chunk fetch_flags(..., None) calls; only the single 1:* CHANGEDSINCE 100 delta.
+    assert_eq!(imap.fetch_flags_calls, vec![("1:*".into(), Some(100))]);
+
+    let local_uids: HashSet<u32> = store.local_uids(sent.id).unwrap().into_iter().collect();
+    // UID 750 (\Deleted) was removed; all 1,499 remaining older UIDs + 5 recent UIDs remain intact.
+    assert!(!local_uids.contains(&750));
+    assert!(local_uids.contains(&1));
+    assert!(local_uids.contains(&10));
+    assert!(local_uids.contains(&1500));
+    assert_eq!(local_uids.len(), 1504);
+
+    // Verify flag changes on older UID 10 and recent UID 2001 were applied.
+    let threads = store
+        .list_threads(
+            mail_model::ThreadScope::Mailbox(sent.id),
+            &mail_model::ThreadFilter::default(),
+            None,
+            None,
+            2000,
+        )
+        .unwrap()
+        .threads;
+    let email_10 = threads
+        .iter()
+        .find(|t| t.latest.subject.as_deref() == Some("Old 10"))
+        .unwrap();
+    assert!(email_10.latest.is_seen);
+    assert!(email_10.latest.is_flagged);
+    let email_2001 = threads
+        .iter()
+        .find(|t| t.latest.subject.as_deref() == Some("Recent 2001"))
+        .unwrap();
+    assert!(email_2001.latest.is_seen);
+    // Unchanged older UID 1 remains unseen and unflagged.
+    let email_1 = threads
+        .iter()
+        .find(|t| t.latest.subject.as_deref() == Some("Old 1"))
+        .unwrap();
+    assert!(!email_1.latest.is_seen);
+    assert!(!email_1.latest.is_flagged);
+}
+
+#[tokio::test]
+async fn condstore_incremental_sync_round_trips_stay_constant_regardless_of_older_uid_count() {
+    let run_with_older_count = |older_count: u32| async move {
+        let (store, events, _, sent) = setup_fake_sync();
+        let now = now_millis();
+        let mut imap = FakeImap::new();
+        imap.condstore = true;
+        let mut mb =
+            seed_cached_mailbox_with_older_uids(&store, &sent, older_count, 5, 0, now, Some(100));
+        mb.messages.get_mut(&2001).unwrap().flags.seen = true;
+        mb.modseqs.insert(2001, 101);
+        mb.highest_modseq = Some(101);
+        imap.mailboxes.insert("Sent".into(), mb);
+
+        assert!(
+            sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, false, None)
+                .await
+                .unwrap()
+        );
+        (
+            imap.status_calls,
+            imap.select_calls,
+            imap.search_since_calls,
+            imap.fetch_flags_calls.len(),
+            imap.fetch_flags_calls
+                .iter()
+                .filter(|(_, cs)| cs.is_none())
+                .count(),
+        )
+    };
+
+    let small = run_with_older_count(100).await;
+    let large = run_with_older_count(1500).await;
+    assert_eq!(small, (1, 1, 1, 1, 0));
+    assert_eq!(large, (1, 1, 1, 1, 0));
+}
+
+#[tokio::test]
+async fn condstore_older_uid_reconciliation_triggers_on_force_count_drop_and_periodic_interval() {
+    let now = now_millis();
+
+    // Case A: force == true with 1,500 older UIDs triggers 3-chunk reconciliation, removes vanished
+    // UID 42, and yields to urgent commands after every 500-UID chunk.
+    {
+        let (store, events, _, sent) = setup_fake_sync();
+        let mut imap = FakeImap::new();
+        imap.condstore = true;
+        let mut mb = seed_cached_mailbox_with_older_uids(&store, &sent, 1500, 5, 0, now, Some(100));
+        // Vanish older UID 42 while adding a new recent UID 2006 so total stays 1505.
+        mb.messages.remove(&42);
+        mb.messages.insert(
+            2006,
+            FakeMsg {
+                uid: 2006,
+                message_id: "new-2006@x",
+                received_at: now - ONE_DAY_MS,
+                flags: mail_model::Flags::default(),
+            },
+        );
+        mb.uid_next = 2007;
+        mb.highest_modseq = Some(101);
+        imap.mailboxes.insert("Sent".into(), mb);
+
+        assert!(
+            sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, true, None)
+                .await
+                .unwrap()
+        );
+        let local_uids: HashSet<u32> = store.local_uids(sent.id).unwrap().into_iter().collect();
+        assert!(!local_uids.contains(&42));
+        assert!(local_uids.contains(&2006));
+        let unconditioned: Vec<_> = imap
+            .fetch_flags_calls
+            .iter()
+            .filter(|(_, cs)| cs.is_none())
+            .collect();
+        assert_eq!(unconditioned.len(), 3);
+        // First 6 trace entries are the 3 older-UID chunks, each followed by yield_urgent.
+        assert_eq!(
+            &imap.flag_yield_trace[..6],
+            &[
+                "fetch_flags",
+                "yield_urgent",
+                "fetch_flags",
+                "yield_urgent",
+                "fetch_flags",
+                "yield_urgent",
+            ]
+        );
+    }
+
+    // Case B: drop in server_total relative to previous_total (even while local_uids.len() <= server_total)
+    // triggers reconciliation and removes vanished older UID 42.
+    {
+        let (store, events, _, sent) = setup_fake_sync();
+        let mut imap = FakeImap::new();
+        imap.condstore = true;
+        // 100 local older + 50 unfetched older + 5 recent => previous_total = 155, local_count = 105.
+        let mut mb = seed_cached_mailbox_with_older_uids(&store, &sent, 100, 5, 50, now, Some(100));
+        // Vanish older UID 42 -> server_total drops to 154 (still > local_count 105).
+        mb.messages.remove(&42);
+        mb.highest_modseq = Some(101);
+        imap.mailboxes.insert("Sent".into(), mb);
+
+        assert!(
+            sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, false, None)
+                .await
+                .unwrap()
+        );
+        let local_uids: HashSet<u32> = store.local_uids(sent.id).unwrap().into_iter().collect();
+        assert!(!local_uids.contains(&42));
+        assert_eq!(
+            imap.fetch_flags_calls
+                .iter()
+                .filter(|(_, cs)| cs.is_none())
+                .count(),
+            1
+        );
+    }
+
+    // Case C: elapsed periodic interval triggers chunked reconciliation, removes vanished older UID 42,
+    // and records the check so the next incremental sync skips unconditioned scans.
+    {
+        let (store, events, _, sent) = setup_fake_sync();
+        let mut imap = FakeImap::new();
+        imap.condstore = true;
+        let mut mb = seed_cached_mailbox_with_older_uids(&store, &sent, 1500, 5, 0, now, Some(100));
+        // Vanish older UID 42 while adding new UID 2006 so counts stay equal.
+        mb.messages.remove(&42);
+        mb.messages.insert(
+            2006,
+            FakeMsg {
+                uid: 2006,
+                message_id: "new-2006@x",
+                received_at: now - ONE_DAY_MS,
+                flags: mail_model::Flags::default(),
+            },
+        );
+        mb.uid_next = 2007;
+        mb.highest_modseq = Some(101);
+        imap.mailboxes.insert("Sent".into(), mb);
+        imap.older_uid_checked_at
+            .insert(sent.id, now - OLDER_UID_RECONCILE_INTERVAL_MS - 1_000);
+
+        assert!(
+            sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, false, None)
+                .await
+                .unwrap()
+        );
+        let local_uids: HashSet<u32> = store.local_uids(sent.id).unwrap().into_iter().collect();
+        assert!(!local_uids.contains(&42));
+        assert_eq!(
+            imap.fetch_flags_calls
+                .iter()
+                .filter(|(_, cs)| cs.is_none())
+                .count(),
+            3
+        );
+
+        // Next incremental sync before interval elapses issues zero unconditioned fetch_flags calls.
+        imap.fetch_flags_calls.clear();
+        let mb = imap.mailboxes.get_mut("Sent").unwrap();
+        mb.messages.get_mut(&2001).unwrap().flags.seen = true;
+        mb.modseqs.insert(2001, 102);
+        mb.highest_modseq = Some(102);
+        assert!(
+            sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, false, None)
+                .await
+                .unwrap()
+        );
+        assert_eq!(imap.fetch_flags_calls, vec![("1:*".into(), Some(101))]);
+    }
+}
+
+#[tokio::test]
+async fn non_condstore_unifies_older_and_known_uids_and_yields_urgent_after_each_chunk() {
+    let (store, events, _, sent) = setup_fake_sync();
+    let now = now_millis();
+    let mut imap = FakeImap::new();
+    imap.condstore = false;
+    // 700 older + 300 recent = 1,000 cached UIDs:
+    // Separate scans would require ceil(700/500) + ceil(300/500) = 3 fetch_flags calls;
+    // the unified pass packs them into exactly ceil(1000/500) = 2 chunks.
+    let mut mb = seed_cached_mailbox_with_older_uids(&store, &sent, 700, 300, 0, now, None);
+
+    // Expunge older UID 15, mark older UID 30 and known UID 2020 \Deleted,
+    // and update flags on older UID 50 and known UID 2010.
+    mb.messages.remove(&15);
+    mb.messages.get_mut(&30).unwrap().flags.deleted = true;
+    mb.messages.get_mut(&50).unwrap().flags.flagged = true;
+    mb.messages.get_mut(&2010).unwrap().flags.seen = true;
+    mb.messages.get_mut(&2020).unwrap().flags.deleted = true;
+    imap.mailboxes.insert("Sent".into(), mb);
+
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, true, None)
+            .await
+            .unwrap()
+    );
+
+    assert_eq!(imap.fetch_flags_calls.len(), 2);
+    assert!(imap.fetch_flags_calls.iter().all(|(_, cs)| cs.is_none()));
+    assert_eq!(
+        imap.flag_yield_trace,
+        vec!["fetch_flags", "yield_urgent", "fetch_flags", "yield_urgent",]
+    );
+
+    let local_uids: HashSet<u32> = store.local_uids(sent.id).unwrap().into_iter().collect();
+    assert!(!local_uids.contains(&15));
+    assert!(!local_uids.contains(&30));
+    assert!(!local_uids.contains(&2020));
+    assert_eq!(local_uids.len(), 997);
+
+    let threads = store
+        .list_threads(
+            mail_model::ThreadScope::Mailbox(sent.id),
+            &mail_model::ThreadFilter::default(),
+            None,
+            None,
+            1500,
+        )
+        .unwrap()
+        .threads;
+    let email_50 = threads
+        .iter()
+        .find(|t| t.latest.subject.as_deref() == Some("Old 50"))
+        .unwrap();
+    assert!(email_50.latest.is_flagged);
+    let email_2010 = threads
+        .iter()
+        .find(|t| t.latest.subject.as_deref() == Some("Recent 2010"))
+        .unwrap();
+    assert!(email_2010.latest.is_seen);
 }
 
 #[test]
