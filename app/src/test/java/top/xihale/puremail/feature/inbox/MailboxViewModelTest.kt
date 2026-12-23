@@ -6,7 +6,9 @@ import top.xihale.puremail.core.CoreEvent
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.FakeMailCoreGateway
+import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.Keyword
+import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.SyncErrorKind
@@ -252,20 +254,22 @@ class MailboxViewModelTest {
         val vm = MailboxViewModel(repo, settings)
         advanceUntilIdle()
 
-        // 1. Direct exception from syncNow surfaces in errorMessage.
+        // 1. Direct exception from syncNow surfaces as mapped errorMessageRes without raw text.
         vm.refresh()
         advanceUntilIdle()
         assertFalse(vm.uiState.value.isRefreshing)
-        assertEquals("Could not reach mail server", vm.uiState.value.errorMessage)
+        assertNull(vm.uiState.value.errorMessage)
+        assertEquals(R.string.inbox_error_sync_failed, vm.uiState.value.errorMessageRes)
 
         vm.clearError()
 
-        // 2. SyncStatus.Failed emitted after sync cycle surfaces in errorMessage.
+        // 2. SyncStatus.Failed emitted after sync cycle surfaces as mapped errorMessageRes.
         shouldThrowOnSync = false
         vm.refresh()
         advanceUntilIdle()
         assertFalse(vm.uiState.value.isRefreshing)
-        assertEquals("IMAP connection timed out", vm.uiState.value.errorMessage)
+        assertNull(vm.uiState.value.errorMessage)
+        assertEquals(R.string.error_network, vm.uiState.value.errorMessageRes)
     }
 
     @Test
@@ -314,7 +318,7 @@ class MailboxViewModelTest {
         )
         runCurrent()
         assertEquals(
-            InboxSyncBannerState.SyncError(firstAccountId, "Server unreachable"),
+            InboxSyncBannerState.SyncError(firstAccountId, R.string.error_network),
             vm.inboxSyncBannerState.value,
         )
         assertTrue(vm.hasDrawerAttention.value)
@@ -333,7 +337,7 @@ class MailboxViewModelTest {
         vm.selectScope(ThreadScope.Mailbox(firstAccountMailboxId))
         advanceUntilIdle()
         assertEquals(
-            InboxSyncBannerState.SyncError(firstAccountId, "Server unreachable"),
+            InboxSyncBannerState.SyncError(firstAccountId, R.string.error_network),
             vm.inboxSyncBannerState.value,
         )
         assertTrue(vm.hasDrawerAttention.value)
@@ -565,34 +569,35 @@ class MailboxViewModelTest {
         advanceUntilIdle()
 
         assertFalse(vm.uiState.value.isRefreshing)
-        assertEquals("IMAP connection timed out", vm.uiState.value.errorMessage)
-        assertNull(vm.uiState.value.errorMessageRes)
+        assertNull(vm.uiState.value.errorMessage)
+        assertEquals(R.string.inbox_error_sync_failed, vm.uiState.value.errorMessageRes)
         assertTrue(vm.uiState.value.threads.isNotEmpty())
 
         // Error remains until explicitly dismissed or retried successfully
         vm.clearError()
         assertNull(vm.uiState.value.errorMessage)
+        assertNull(vm.uiState.value.errorMessageRes)
 
-        // Blank exception message falls back to localized sync failed resource
-        val blankFailGateway = object : MailCoreGateway by delegate {
+        // Domain exception from syncNow maps to its localized domain error resource
+        val networkFailGateway = object : MailCoreGateway by delegate {
             override fun syncNow(accountId: String?) {
-                throw RuntimeException("")
+                throw MailCoreException.Network("tcp reset")
             }
         }
-        val blankRepo = MailRepository(
-            gateway = blankFailGateway,
+        val networkRepo = MailRepository(
+            gateway = networkFailGateway,
             secretStore = InMemorySecretStore(),
             settingsRepository = settings,
             undoManager = UndoManager(scope = backgroundScope),
             scope = backgroundScope,
         )
-        blankRepo.boot()
-        val blankVm = MailboxViewModel(blankRepo, settings)
+        networkRepo.boot()
+        val networkVm = MailboxViewModel(networkRepo, settings)
         advanceUntilIdle()
-        blankVm.refresh()
+        networkVm.refresh()
         advanceUntilIdle()
-        assertNull(blankVm.uiState.value.errorMessage)
-        assertEquals(R.string.inbox_error_sync_failed, blankVm.uiState.value.errorMessageRes)
+        assertNull(networkVm.uiState.value.errorMessage)
+        assertEquals(R.string.error_network, networkVm.uiState.value.errorMessageRes)
 
         // Subsequent successful retry clears error
         failSync = false
@@ -634,8 +639,8 @@ class MailboxViewModelTest {
         advanceUntilIdle()
 
         assertFalse(vm.uiState.value.isRefreshing)
-        assertEquals("Server rejected login", vm.uiState.value.errorMessage)
-        assertNull(vm.uiState.value.errorMessageRes)
+        assertNull(vm.uiState.value.errorMessage)
+        assertEquals(R.string.error_auth, vm.uiState.value.errorMessageRes)
 
         failSync = false
         vm.refresh()
@@ -925,6 +930,112 @@ class MailboxViewModelTest {
         assertNull(vm.uiState.value.activeSheet)
         assertTrue(vm.uiState.value.selectedThreadKeys.isEmpty())
         assertTrue(vm.mailboxes.value.any { it.id == created.id && it.name == "Receipts" })
+    }
+
+    @Test
+    fun burstBundleFailuresEmitMappedResourceIdsWithoutRawErrorMessage() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        var failureToThrow: Throwable = IllegalStateException("raw backend failure")
+        val failingGateway = object : MailCoreGateway by delegate {
+            override suspend fun moveThreads(
+                threads: List<ThreadKey>,
+                destination: Destination,
+                holdMs: Int,
+            ): List<ThreadRelocation> {
+                throw failureToThrow
+            }
+
+            override suspend fun setThreadKeywords(
+                mailboxId: String,
+                threadId: String,
+                add: List<Keyword>,
+                remove: List<Keyword>,
+            ) {
+                throw failureToThrow
+            }
+        }
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = failingGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot()
+
+        val vm = MailboxViewModel(repo, settings)
+        advanceUntilIdle()
+        val threads = vm.uiState.value.threads.take(2)
+        assertTrue(threads.size == 2)
+        val bundle = InboxListItem.BurstBundle(
+            bundleId = "bundle-1",
+            streamKey = "stream-1",
+            streamLabel = "Build Bot",
+            accountId = threads.first().accountId,
+            mailboxId = threads.first().mailboxId,
+            windowStart = threads.last().latest.receivedAt,
+            windowEnd = threads.first().latest.receivedAt,
+            unreadCount = 1,
+            totalCount = threads.size,
+            summaryRollup = "Build completed",
+            threads = threads,
+        )
+
+        // Unknown exceptions map to action-specific fallback resource IDs
+        vm.archiveBundle(bundle)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.errorMessage)
+        assertEquals(R.string.thread_error_archive, vm.uiState.value.errorMessageRes)
+
+        vm.deleteBundle(bundle)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.errorMessage)
+        assertEquals(R.string.thread_error_delete, vm.uiState.value.errorMessageRes)
+
+        vm.markBundleRead(bundle, markRead = true)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.errorMessage)
+        assertEquals(R.string.error_action_failed, vm.uiState.value.errorMessageRes)
+
+        vm.toggleBundleFlag(bundle)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.errorMessage)
+        assertEquals(R.string.thread_error_update_flag, vm.uiState.value.errorMessageRes)
+
+        // Domain exceptions map to their domain resource IDs
+        failureToThrow = MailCoreException.Network("connection reset")
+        vm.archiveBundle(bundle)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.errorMessage)
+        assertEquals(R.string.error_network, vm.uiState.value.errorMessageRes)
+    }
+
+    @Test
+    fun batchToggleFlagUsesLocalizedUndoFormatterForFlagAndUnflag() = runTest {
+        val (_, settings, repo) = createEnv(backgroundScope)
+        repo.boot()
+
+        val vm = MailboxViewModel(repo, settings)
+        advanceUntilIdle()
+
+        val unflaggedThreads = vm.uiState.value.threads.filter { !it.isFlagged }.take(2)
+        assertTrue(unflaggedThreads.isNotEmpty())
+        unflaggedThreads.forEach { vm.toggleSelection(it.key) }
+
+        vm.batchToggleFlag { shouldFlag, count ->
+            if (shouldFlag) "已标星 $count 封会话" else "已取消 $count 封会话的标星"
+        }
+        advanceUntilIdle()
+        assertEquals("已标星 ${unflaggedThreads.size} 封会话", vm.activeUndo.value?.message)
+
+        // Now select the newly flagged threads and unflag them
+        unflaggedThreads.forEach { vm.toggleSelection(it.key) }
+        vm.batchToggleFlag { shouldFlag, count ->
+            if (shouldFlag) "已标星 $count 封会话" else "已取消 $count 封会话的标星"
+        }
+        advanceUntilIdle()
+        assertEquals("已取消 ${unflaggedThreads.size} 封会话的标星", vm.activeUndo.value?.message)
     }
 
     @Test

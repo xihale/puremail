@@ -1,5 +1,6 @@
 package top.xihale.puremail.feature.outbox
 
+import android.util.Log
 import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -20,11 +21,11 @@ import top.xihale.puremail.core.OutboxStatus
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.runSuspendCatching
 
 data class OutboxSnackbarEvent(
-    @StringRes val messageResId: Int,
-    val detail: String? = null,
+    @param:StringRes val messageResId: Int,
 )
 
 class OutboxViewModel(
@@ -57,9 +58,7 @@ class OutboxViewModel(
                     _snackbarEvents.tryEmit(OutboxSnackbarEvent(R.string.outbox_snackbar_retrying))
                 }
                 .onFailure { err ->
-                    _snackbarEvents.tryEmit(
-                        OutboxSnackbarEvent(R.string.outbox_snackbar_action_failed, err.message),
-                    )
+                    reportActionFailure("retry", err)
                 }
             setBusy(opId, false)
         }
@@ -73,16 +72,23 @@ class OutboxViewModel(
 
         viewModelScope.launch {
             targets.forEach { setBusy(it, true) }
-            var anyFailed = false
+            var firstError: Throwable? = null
             for (opId in targets) {
                 runSuspendCatching { mailRepository.retryOutboxMessage(opId) }
-                    .onFailure { anyFailed = true }
+                    .onFailure { err ->
+                        if (firstError == null) firstError = err
+                        Log.w(
+                            TAG,
+                            "Outbox retryAll failed for $opId: ${UserFacingErrorMapper.sanitizeDiagnostic(err.message)}",
+                        )
+                    }
                 setBusy(opId, false)
             }
+            val failedRes = firstError?.let { err ->
+                UserFacingErrorMapper.map(err, fallbackRes = R.string.outbox_snackbar_action_failed).messageRes
+            }
             _snackbarEvents.tryEmit(
-                OutboxSnackbarEvent(
-                    if (anyFailed) R.string.outbox_snackbar_action_failed else R.string.outbox_snackbar_retrying_all,
-                ),
+                OutboxSnackbarEvent(failedRes ?: R.string.outbox_snackbar_retrying_all),
             )
         }
     }
@@ -96,9 +102,7 @@ class OutboxViewModel(
                     _snackbarEvents.tryEmit(OutboxSnackbarEvent(R.string.outbox_snackbar_cancelled))
                 }
                 .onFailure { err ->
-                    _snackbarEvents.tryEmit(
-                        OutboxSnackbarEvent(R.string.outbox_snackbar_action_failed, err.message),
-                    )
+                    reportActionFailure("cancel", err)
                 }
             setBusy(opId, false)
         }
@@ -115,11 +119,18 @@ class OutboxViewModel(
                 }
                 .onFailure { err ->
                     setBusy(opId, false)
-                    _snackbarEvents.tryEmit(
-                        OutboxSnackbarEvent(R.string.outbox_snackbar_action_failed, err.message),
-                    )
+                    reportActionFailure("edit", err)
                 }
         }
+    }
+
+    private fun reportActionFailure(action: String, err: Throwable) {
+        val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.outbox_snackbar_action_failed)
+        Log.w(
+            TAG,
+            "Outbox $action failed: ${mapped.diagnosticDetail ?: UserFacingErrorMapper.sanitizeDiagnostic(err.message)}",
+        )
+        _snackbarEvents.tryEmit(OutboxSnackbarEvent(mapped.messageRes))
     }
 
     private fun setBusy(opId: String, busy: Boolean) {
@@ -136,5 +147,9 @@ class OutboxViewModel(
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return OutboxViewModel(mailRepository, settingsRepository) as T
         }
+    }
+
+    private companion object {
+        const val TAG = "OutboxViewModel"
     }
 }
