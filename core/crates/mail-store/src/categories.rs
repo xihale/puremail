@@ -22,6 +22,13 @@ pub(crate) const THREAD_BYPASS_SIGNALS: &str = "(
      | (CASE WHEN SUM((e.bypass_signals & 8) != 0) > 0 THEN 8 ELSE 0 END)
      | (CASE WHEN SUM(em.is_flagged) > 0 OR SUM(em.is_answered) > 0 THEN 16 ELSE 0 END))";
 
+const SET_SENDER_CATEGORY_UPDATE_SQL: &str = "UPDATE email SET category = ?2
+ WHERE lower(COALESCE(NULLIF(trim(original_sender), ''), sender)) = ?1
+ RETURNING thread_id";
+
+const MAILBOX_IDS_FOR_THREAD_SQL: &str =
+    "SELECT mailbox_id FROM mailbox_thread WHERE thread_id = ?1";
+
 fn domain(address: &str) -> Option<&str> {
     address.rsplit_once('@').map(|(_, domain)| domain)
 }
@@ -338,35 +345,30 @@ impl Store {
                     params![sender, category.code()],
                 )
                 .storage()?;
-            transaction
-                .execute(
-                    "UPDATE email SET category = ?2
-                     WHERE lower(COALESCE(NULLIF(trim(original_sender), ''), sender)) = ?1",
-                    params![sender, category.code()],
-                )
-                .storage()?;
             let thread_ids: HashSet<i64> = transaction
-                .prepare(
-                    "SELECT DISTINCT thread_id FROM email
-                     WHERE lower(COALESCE(NULLIF(trim(original_sender), ''), sender)) = ?1",
-                )
+                .prepare_cached(SET_SENDER_CATEGORY_UPDATE_SQL)
                 .storage()?
-                .query_map([&sender], |row| row.get(0))
+                .query_map(params![sender, category.code()], |row| row.get(0))
                 .storage()?
                 .collect::<rusqlite::Result<_>>()
                 .storage()?;
+            if thread_ids.is_empty() {
+                return Ok(Vec::new());
+            }
             refresh_threads(transaction, &thread_ids)?;
-            transaction
-                .prepare(
-                    "SELECT DISTINCT mt.mailbox_id FROM mailbox_thread mt
-                     JOIN email e ON e.thread_id = mt.thread_id
-                     WHERE lower(COALESCE(NULLIF(trim(e.original_sender), ''), e.sender)) = ?1",
-                )
-                .storage()?
-                .query_map([&sender], |row| row.get(0))
-                .storage()?
-                .collect::<rusqlite::Result<_>>()
-                .storage()
+            let mut mailbox_lookup = transaction
+                .prepare_cached(MAILBOX_IDS_FOR_THREAD_SQL)
+                .storage()?;
+            let mut mailbox_ids = HashSet::new();
+            for thread_id in &thread_ids {
+                let rows = mailbox_lookup
+                    .query_map([thread_id], |row| row.get::<_, i64>(0))
+                    .storage()?;
+                for mailbox_id in rows {
+                    mailbox_ids.insert(mailbox_id.storage()?);
+                }
+            }
+            Ok(mailbox_ids.into_iter().collect())
         })
     }
 }

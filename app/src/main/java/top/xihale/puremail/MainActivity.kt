@@ -40,8 +40,11 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.xihale.puremail.core.OutgoingAttachment
@@ -49,6 +52,7 @@ import top.xihale.puremail.data.BootState
 import top.xihale.puremail.feature.compose.ComposeAttachmentStaging
 import top.xihale.puremail.feature.compose.ComposeInitialParams
 import top.xihale.puremail.feature.compose.ComposeMode
+import top.xihale.puremail.feature.compose.MAX_COMPOSE_ATTACHMENT_BYTES
 import top.xihale.puremail.navigation.AppLaunchAction
 import top.xihale.puremail.navigation.PureMailNavHost
 import top.xihale.puremail.navigation.PureMailWindowHost
@@ -62,6 +66,7 @@ import java.util.UUID
 class MainActivity : FragmentActivity() {
 
     private val pendingAction = MutableStateFlow<AppLaunchAction?>(null)
+    private var pendingExternalUriJob: Job? = null
 
     private val app get() = application as PureMailApp
     private val container get() = app.container
@@ -232,7 +237,8 @@ class MainActivity : FragmentActivity() {
                         )
                     }
                     intent.type == "message/rfc822" || uri.path?.endsWith(".eml", ignoreCase = true) == true -> {
-                        lifecycleScope.launch {
+                        if (!IncomingIntentUriValidator.isAllowedUri(this, uri)) return
+                        launchAfterAppUnlock {
                             val localPath = withContext(Dispatchers.IO) { copyUriToTempFile(uri, "shared.eml") }
                             if (localPath != null) {
                                 pendingAction.value = AppLaunchAction.OpenMessageFile(localPath)
@@ -261,9 +267,9 @@ class MainActivity : FragmentActivity() {
             IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
         } else {
             listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
-        }
+        }.filter { IncomingIntentUriValidator.isAllowedUri(this, it) }
 
-        lifecycleScope.launch {
+        launchAfterAppUnlock {
             val attachments = withContext(Dispatchers.IO) {
                 uris.mapNotNull(::copyUriToOutgoingAttachment)
             }
@@ -281,41 +287,78 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun launchAfterAppUnlock(block: suspend () -> Unit) {
+        pendingExternalUriJob?.cancel()
+        pendingExternalUriJob = lifecycleScope.launch {
+            awaitExternalIntentUnlocked()
+            block()
+        }
+    }
+
+    private suspend fun awaitExternalIntentUnlocked() {
+        val settingsRepository = container.settingsRepository
+        val appLockManager = container.appLockManager
+        if (settingsRepository.isLoaded.value) {
+            val settings = settingsRepository.settings.value
+            appLockManager.onAppForegrounded(
+                enabled = settings.appLockEnabled,
+                timeoutSeconds = settings.appLockTimeoutSeconds,
+            )
+        }
+        combine(
+            settingsRepository.isLoaded,
+            settingsRepository.settings,
+            appLockManager.isLocked,
+        ) { loaded, settings, locked ->
+            !shouldDeferExternalIntentUriProcessing(
+                settingsLoaded = loaded,
+                appLockEnabled = settings.appLockEnabled,
+                isLocked = locked,
+            )
+        }.first { it }
+    }
+
     private fun copyUriToOutgoingAttachment(uri: Uri): OutgoingAttachment? {
-        val mimeType = contentResolver.getType(uri) ?: "application/octet-stream"
+        if (!IncomingIntentUriValidator.isAllowedUri(this, uri)) return null
+        val mimeType = runCatching { contentResolver.getType(uri) }.getOrNull() ?: "application/octet-stream"
         val filename = resolveDisplayName(uri) ?: "attachment"
         val path = copyUriToTempFile(uri, filename) ?: return null
         return OutgoingAttachment(path = path, filename = filename, mimeType = mimeType)
     }
 
     private fun copyUriToTempFile(uri: Uri, fallbackName: String): String? {
+        if (!IncomingIntentUriValidator.isAllowedUri(this, uri)) return null
         val rawName = resolveDisplayName(uri) ?: fallbackName
         val safeName = File(rawName).name.takeIf { it.isNotBlank() && it != "." && it != ".." } ?: "shared_file"
         val dir = ComposeAttachmentStaging.sharedDir(this)
         val target = File(dir, "${UUID.randomUUID()}_$safeName")
-        return runCatching {
-            contentResolver.openInputStream(uri)?.use { input ->
-                target.outputStream().use { output -> input.copyTo(output) }
-            } ?: return null
-            target.absolutePath
-        }.getOrNull()
+        val copied = IncomingIntentUriValidator.copyValidatedUriToTempFile(
+            context = this,
+            uri = uri,
+            target = target,
+            maxBytes = MAX_COMPOSE_ATTACHMENT_BYTES,
+        )
+        return if (copied) target.absolutePath else null
     }
 
     private fun resolveDisplayName(uri: Uri): String? {
-        return contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (idx >= 0) {
-                    cursor.getString(idx)
-                        ?.let { File(it).name }
-                        ?.takeIf { it.isNotBlank() && it != "." && it != ".." }
+        if (!IncomingIntentUriValidator.isAllowedUri(this, uri)) return null
+        return runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        cursor.getString(idx)
+                            ?.let { File(it).name }
+                            ?.takeIf { it.isNotBlank() && it != "." && it != ".." }
+                    } else {
+                        null
+                    }
                 } else {
                     null
                 }
-            } else {
-                null
             }
-        }
+        }.getOrNull()
     }
 
     companion object {

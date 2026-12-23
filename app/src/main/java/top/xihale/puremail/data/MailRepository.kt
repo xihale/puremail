@@ -50,6 +50,7 @@ import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.core.UnsubscribeOutcome
 import top.xihale.puremail.push.PushRelayClient
 import top.xihale.puremail.push.PushRelayResult
+import top.xihale.puremail.ui.components.StreamScopeFormatter
 import top.xihale.puremail.util.runSuspendCatching
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -251,13 +252,15 @@ class MailRepository(
                                     ThreadFilter()
                                 }
                                 val category = if (currentSettings.categoriesEnabled) Category.PRIMARY else null
+                                val burstConfig = burstBundleConfigFrom(currentSettings)
                                 runSuspendCatching {
-                                    val page = gateway.listThreads(
+                                    val page = gateway.listInboxItems(
                                         scope = ThreadScope.Unified,
                                         filter = filter,
                                         category = category,
                                         cursor = null,
                                         limit = INITIAL_PREFETCH_LIMIT,
+                                        config = burstConfig,
                                     )
                                     Triple(filter, category, page)
                                 }.getOrNull()
@@ -273,7 +276,7 @@ class MailRepository(
                         val prefetched = initialPageDeferred?.await()
                         if (prefetched != null) {
                             val (filter, category, page) = prefetched
-                            memoryCache.putThreadPage(
+                            memoryCache.putInboxListPage(
                                 ThreadPageCacheKey(ThreadScope.Unified, filter, category),
                                 page,
                             )
@@ -716,12 +719,6 @@ class MailRepository(
 
     // --- Mailbox & Thread Queries ---
 
-    fun getCachedThreadPage(
-        scope: ThreadScope,
-        filter: ThreadFilter = ThreadFilter(),
-        category: Category? = null,
-    ): ThreadPage? = memoryCache.getThreadPage(ThreadPageCacheKey(scope, filter, category))
-
     fun getCachedInboxListPage(
         scope: ThreadScope,
         filter: ThreadFilter = ThreadFilter(),
@@ -735,11 +732,7 @@ class MailRepository(
         cursor: String? = null,
         limit: Int = 50,
     ): ThreadPage = withContext(ioDispatcher) {
-        val page = gateway.listThreads(scope, filter, category, cursor, limit)
-        if (cursor == null && limit >= 20) {
-            memoryCache.putThreadPage(ThreadPageCacheKey(scope, filter, category), page)
-        }
-        page
+        gateway.listThreads(scope, filter, category, cursor, limit)
     }
 
     suspend fun listActiveBursts(
@@ -771,20 +764,53 @@ class MailRepository(
         page
     }
 
-    fun defaultBurstBundleConfig(): BurstBundleConfig {
-        val current = settingsRepository.settings.value
-        val instantStreams = current.streamCadences
+    fun defaultBurstBundleConfig(): BurstBundleConfig =
+        burstBundleConfigFrom(settingsRepository.settings.value)
+
+    private fun burstBundleConfigFrom(settings: UserSettings): BurstBundleConfig {
+        val instantStreams = settings.streamCadences
             .filterValues { it == StreamDeliveryCadence.INSTANT }
             .keys
             .toList()
         return BurstBundleConfig(
-            unbundledBundleIds = current.unbundledBundleIds.toList(),
+            unbundledBundleIds = settings.unbundledBundleIds.toList(),
             instantStreamKeys = instantStreams,
         )
     }
 
     suspend fun threadEmails(threadId: String, contextMailboxId: String? = null): List<EmailSummary> =
         withContext(ioDispatcher) { gateway.threadEmails(threadId, contextMailboxId) }
+
+    fun cachedThreadCategory(mailboxId: String, threadId: String): Category? =
+        memoryCache.findThreadCategory(mailboxId, threadId)
+
+    suspend fun threadCategoryOrNull(mailboxId: String, threadId: String): Category? {
+        memoryCache.findThreadCategory(mailboxId, threadId)?.let { return it }
+        return withContext(ioDispatcher) {
+            runSuspendCatching {
+                gateway.listThreads(
+                    scope = ThreadScope.Mailbox(mailboxId),
+                    filter = ThreadFilter(
+                        unread = true,
+                        flagged = true,
+                        keepThreadIds = listOf(threadId),
+                    ),
+                    category = null,
+                    cursor = null,
+                    limit = 50,
+                ).threads.firstOrNull { it.threadId == threadId }?.category
+            }.getOrNull()
+        }
+    }
+
+    suspend fun threadCategory(
+        mailboxId: String,
+        threadId: String,
+        fallbackStreamKey: String? = null,
+    ): Category =
+        threadCategoryOrNull(mailboxId, threadId)
+            ?: StreamScopeFormatter.parseCategoryFromStreamKey(fallbackStreamKey)
+            ?: Category.PRIMARY
 
     fun cachedBody(emailId: String): RenderedBody? = memoryCache.getBody(emailId)
 
@@ -997,6 +1023,20 @@ class MailRepository(
         }
     }
 
+    suspend fun setThreadsKeywords(
+        threads: List<ThreadSummary>,
+        add: List<Keyword> = emptyList(),
+        remove: List<Keyword> = emptyList(),
+    ): List<String> = withContext(ioDispatcher) {
+        if (threads.isEmpty()) return@withContext emptyList()
+        val keys = threads.map { ThreadKey(mailboxId = it.mailboxId, threadId = it.threadId) }
+        val changedEmailIds = gateway.setThreadsKeywords(keys, add, remove)
+        if (Keyword.SEEN in add) {
+            notifyEmailsHandled(changedEmailIds)
+        }
+        changedEmailIds
+    }
+
     suspend fun setThreadsKeywordsWithUndo(
         threads: List<ThreadSummary>,
         add: List<Keyword> = emptyList(),
@@ -1007,6 +1047,9 @@ class MailRepository(
         if (threads.isEmpty()) return@withContext emptyList()
         val keys = threads.map { ThreadKey(mailboxId = it.mailboxId, threadId = it.threadId) }
         val changedEmailIds = gateway.setThreadsKeywords(keys, add, remove)
+        if (Keyword.SEEN in add) {
+            notifyEmailsHandled(changedEmailIds)
+        }
         if (changedEmailIds.isNotEmpty()) {
             undoManager.enqueue(
                 message = undoMessage,
@@ -1038,7 +1081,10 @@ class MailRepository(
     }
 
     suspend fun setSenderCategory(sender: String, category: Category) =
-        withContext(ioDispatcher) { gateway.setSenderCategory(sender, category) }
+        withContext(ioDispatcher) {
+            gateway.setSenderCategory(sender, category)
+            memoryCache.invalidateThreadPages(emptySet())
+        }
 
     // --- Stream Delivery Cadence Rules ---
 
