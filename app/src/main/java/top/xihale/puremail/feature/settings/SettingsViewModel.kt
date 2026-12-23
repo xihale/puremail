@@ -260,6 +260,18 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setQuietHoursEndHour(hour) }
     }
 
+    fun setNotificationDigestEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setNotificationDigestEnabled(enabled) }
+    }
+
+    fun setNotificationDigestTime(hour: Int, minute: Int) {
+        viewModelScope.launch { settingsRepository.setNotificationDigestTime(hour, minute) }
+    }
+
+    fun setNotificationBurstWindowMinutes(minutes: Int) {
+        viewModelScope.launch { settingsRepository.setNotificationBurstWindowMinutes(minutes) }
+    }
+
     fun setNotificationGroupByAccount(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setNotificationGroupByAccount(enabled) }
     }

@@ -149,7 +149,7 @@ internal suspend fun markBurstDigestAllRead(
  * calm header, horizontal action pills (Mark all read, Archive, Unbundle, Delivery cadence),
  * and a segmented [SectionCard] listing every underlying thread.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
 @Composable
 fun BurstDigestScreen(
     bundle: InboxListItem.BurstBundle,
@@ -159,6 +159,7 @@ fun BurstDigestScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     showBackButton: Boolean = true,
+    initialMemberThreadIds: List<String> = emptyList(),
 ) {
     val settings by settingsRepository.settings.collectAsStateWithLifecycle()
     val streamRules by mailRepository.streamRules.collectAsStateWithLifecycle()
@@ -167,29 +168,57 @@ fun BurstDigestScreen(
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val memberThreadIds = remember(bundle.bundleId, bundle.threads) {
-        bundle.threads.mapTo(LinkedHashSet()) { it.threadId }
+    val memberThreadIds = remember(bundle.bundleId, bundle.threads, initialMemberThreadIds) {
+        LinkedHashSet<String>().apply {
+            bundle.threads.forEach { add(it.threadId) }
+            initialMemberThreadIds.forEach { id ->
+                val normalized = id.trim()
+                if (normalized.isNotEmpty()) add(normalized)
+            }
+        }
     }
     var memberThreads by remember(bundle.bundleId) { mutableStateOf(bundle.threads) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showCadenceSheet by remember { mutableStateOf(false) }
+    val hasStreamControls = bundle.streamKey.isNotBlank()
 
-    // Keep member thread state fresh when returning from reading an individual thread or after actions.
-    LaunchedEffect(bundle.bundleId, bundle.mailboxId) {
-        collectBurstDigestMemberChanges(
-            mailRepository = mailRepository,
-            mailboxId = bundle.mailboxId,
-            memberThreadIds = memberThreadIds,
-            onMembersUpdated = { updated -> memberThreads = updated },
-        )
+    // Hydrate member threads on cold start and keep state fresh when returning from reading a thread.
+    LaunchedEffect(bundle.bundleId, bundle.accountId, bundle.mailboxId, memberThreadIds) {
+        suspend fun refreshMembers() {
+            if (memberThreadIds.isEmpty()) return
+            val updated = hydrateDigestMemberThreads(
+                mailRepository = mailRepository,
+                accountId = bundle.accountId,
+                mailboxId = bundle.mailboxId,
+                memberThreadIds = memberThreadIds,
+            )
+            memberThreads = updated
+        }
+        if (memberThreads.isEmpty() && memberThreadIds.isNotEmpty()) {
+            refreshMembers()
+        }
+        mailRepository.mailboxChanges
+            .filter { changed -> changed.isEmpty() || bundle.mailboxId.isBlank() || bundle.mailboxId in changed }
+            .debounce(BURST_DIGEST_RELOAD_DEBOUNCE_MS)
+            .collectLatest { refreshMembers() }
     }
 
     val unreadCount = remember(memberThreads) { memberThreads.count { it.unreadCount > 0 } }
+    val effectiveWindowStart = remember(bundle.windowStart, memberThreads) {
+        bundle.windowStart.takeIf { it > 0.0 }
+            ?: memberThreads.minOfOrNull { it.lastReceivedAt }
+            ?: 0.0
+    }
+    val effectiveWindowEnd = remember(bundle.windowEnd, effectiveWindowStart, memberThreads) {
+        bundle.windowEnd.takeIf { it > 0.0 }
+            ?: memberThreads.maxOfOrNull { it.lastReceivedAt }
+            ?: effectiveWindowStart
+    }
     val yesterdayLabel = stringResource(R.string.inbox_yesterday)
-    val windowText = remember(bundle.windowStart, bundle.windowEnd, settings.timeFormat, yesterdayLabel) {
+    val windowText = remember(effectiveWindowStart, effectiveWindowEnd, settings.timeFormat, yesterdayLabel) {
         formatTimeWindow(
-            windowStartMillis = bundle.windowStart,
-            windowEndMillis = bundle.windowEnd,
+            windowStartMillis = effectiveWindowStart,
+            windowEndMillis = effectiveWindowEnd,
             timeFormat = settings.timeFormat,
             yesterdayLabel = yesterdayLabel,
         )
@@ -394,26 +423,28 @@ fun BurstDigestScreen(
                                     onArchiveBundle()
                                 },
                             )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.burst_action_unbundle)) },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Restore, contentDescription = null)
-                                },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    onUnbundle()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.burst_action_delivery_cadence)) },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Tune, contentDescription = null)
-                                },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    openCadenceSheet()
-                                },
-                            )
+                            if (hasStreamControls) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.burst_action_unbundle)) },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Restore, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onUnbundle()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.burst_action_delivery_cadence)) },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Tune, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        openCadenceSheet()
+                                    },
+                                )
+                            }
                         }
                     }
                 },
@@ -450,21 +481,23 @@ fun BurstDigestScreen(
                         emphasized = false,
                         onClick = onArchiveBundle,
                     )
-                    DigestActionPill(
-                        label = stringResource(R.string.burst_action_unbundle),
-                        icon = Icons.Rounded.Restore,
-                        emphasized = false,
-                        onClick = onUnbundle,
-                    )
-                    DigestActionPill(
-                        label = stringResource(R.string.burst_action_cadence),
-                        icon = Icons.Rounded.Tune,
-                        emphasized = false,
-                        onClick = {
-                            haptics.segmentTick()
-                            openCadenceSheet()
-                        },
-                    )
+                    if (hasStreamControls) {
+                        DigestActionPill(
+                            label = stringResource(R.string.burst_action_unbundle),
+                            icon = Icons.Rounded.Restore,
+                            emphasized = false,
+                            onClick = onUnbundle,
+                        )
+                        DigestActionPill(
+                            label = stringResource(R.string.burst_action_cadence),
+                            icon = Icons.Rounded.Tune,
+                            emphasized = false,
+                            onClick = {
+                                haptics.segmentTick()
+                                openCadenceSheet()
+                            },
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
             }
@@ -504,7 +537,7 @@ fun BurstDigestScreen(
         }
     }
 
-    if (showCadenceSheet) {
+    if (showCadenceSheet && hasStreamControls) {
         val currentCadence = remember(bundle.accountId, bundle.streamKey, streamRules) {
             resolveBurstDigestCadence(
                 accountId = bundle.accountId,
@@ -936,6 +969,69 @@ fun DeliveryCadenceSheet(
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.md))
         }
     }
+}
+
+internal suspend fun hydrateDigestMemberThreads(
+    mailRepository: MailRepository,
+    accountId: String,
+    mailboxId: String,
+    memberThreadIds: Set<String>,
+): List<ThreadSummary> {
+    if (memberThreadIds.isEmpty()) return emptyList()
+    val limit = maxOf(100, memberThreadIds.size * 4)
+    val byThreadId = LinkedHashMap<String, ThreadSummary>()
+
+    if (mailboxId.isNotBlank()) {
+        val page = runSuspendCatching {
+            mailRepository.listThreads(
+                scope = ThreadScope.Mailbox(mailboxId),
+                limit = limit,
+            )
+        }.getOrNull()
+        page?.threads?.forEach { thread ->
+            if (thread.threadId in memberThreadIds && (accountId.isBlank() || thread.accountId == accountId)) {
+                byThreadId.putIfAbsent(thread.threadId, thread)
+            }
+        }
+    }
+
+    if (byThreadId.size < memberThreadIds.size) {
+        val unifiedPage = runSuspendCatching {
+            mailRepository.listThreads(
+                scope = ThreadScope.Unified,
+                limit = limit,
+            )
+        }.getOrNull()
+        unifiedPage?.threads?.forEach { thread ->
+            if (thread.threadId in memberThreadIds && (accountId.isBlank() || thread.accountId == accountId)) {
+                byThreadId.putIfAbsent(thread.threadId, thread)
+            }
+        }
+    }
+
+    if (byThreadId.size < memberThreadIds.size && accountId.isNotBlank()) {
+        val extraMailboxes = mailRepository.mailboxes.value
+            .asSequence()
+            .filter { it.accountId == accountId && it.id != mailboxId }
+            .map { it.id }
+            .toList()
+        for (otherMailboxId in extraMailboxes) {
+            if (byThreadId.size >= memberThreadIds.size) break
+            val page = runSuspendCatching {
+                mailRepository.listThreads(
+                    scope = ThreadScope.Mailbox(otherMailboxId),
+                    limit = limit,
+                )
+            }.getOrNull() ?: continue
+            page.threads.forEach { thread ->
+                if (thread.threadId in memberThreadIds && thread.accountId == accountId) {
+                    byThreadId.putIfAbsent(thread.threadId, thread)
+                }
+            }
+        }
+    }
+
+    return byThreadId.values.sortedByDescending { it.lastReceivedAt }
 }
 
 private data class CadenceOptionUi(

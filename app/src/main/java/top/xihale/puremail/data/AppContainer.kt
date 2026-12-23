@@ -48,6 +48,7 @@ import top.xihale.puremail.push.NotificationHelper
 import top.xihale.puremail.push.NotificationRouter
 import top.xihale.puremail.push.SyncScheduler
 import top.xihale.puremail.security.AppLockManager
+import top.xihale.puremail.util.runSuspendCatching
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -84,7 +85,7 @@ interface AppContainer {
     val diagnosticLogStore: DiagnosticLogStore
 
     suspend fun setInstantPushEnabled(enabled: Boolean)
-    fun reconcileBackgroundSync(settings: UserSettings = settingsRepository.settings.value)
+    suspend fun reconcileBackgroundSync(settings: UserSettings = settingsRepository.settings.value)
     fun trimMemoryIfInitialized(clearAll: Boolean = false)
 }
 
@@ -162,7 +163,11 @@ class DefaultAppContainer(context: Context) : AppContainer {
             undoManager = undoManager,
             scope = applicationScope,
             accountAvatarRepository = accountAvatarRepository,
-            onSyncReconcileRequested = { reconcileBackgroundSync() },
+            onSyncReconcileRequested = {
+                applicationScope.launch(Dispatchers.IO) {
+                    runSuspendCatching { reconcileBackgroundSync() }
+                }
+            },
             onBeforeUnlock = { systemProxyObserver.start() },
             onEmailsHandled = { ids -> notificationHelper.cancelEmailNotifications(ids) },
             onSendFailureAlert = { alert ->
@@ -212,10 +217,16 @@ class DefaultAppContainer(context: Context) : AppContainer {
         mailRepository.setInstantPushEnabled(enabled)
     }
 
-    override fun reconcileBackgroundSync(settings: UserSettings) {
+    override suspend fun reconcileBackgroundSync(settings: UserSettings) {
+        val hasDigestStreams = if (settings.notificationsEnabled && !settings.notificationDigestEnabled) {
+            runSuspendCatching { mailRepository.hasScheduledDigestActivity() }.getOrDefault(false)
+        } else {
+            false
+        }
         syncScheduler.reconcile(
             settings = settings,
             mailRepository = mailRepository,
+            hasDigestStreams = hasDigestStreams,
         )
     }
 
