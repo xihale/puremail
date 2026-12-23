@@ -205,6 +205,16 @@ class NativeMailCoreGateway private constructor(
         ).toDomain()
     }
 
+    override suspend fun unreadCategories(
+        scope: ThreadScope,
+        filter: ThreadFilter,
+    ): List<Category> = withIo {
+        core.unreadCategories(
+            scope = scope.toFfi(),
+            filter = filter.toFfi(),
+        ).map { it.toDomain() }
+    }
+
     override suspend fun listActiveBursts(
         accountId: String,
         mailboxId: String,
@@ -235,6 +245,22 @@ class NativeMailCoreGateway private constructor(
             limit = limit.toUInt(),
             config = config.toFfi(),
         ).toDomain()
+    }
+
+    override suspend fun getBurstBundle(
+        accountId: String,
+        mailboxId: String,
+        streamKey: String,
+        bundleId: String,
+        config: BurstBundleConfig,
+    ): InboxListItem.BurstBundle? = withIo {
+        core.getBurstBundle(
+            accountId = accountId,
+            mailboxId = mailboxId,
+            streamKey = streamKey,
+            bundleId = bundleId,
+            config = config.toFfi(),
+        )?.toDomain() as? InboxListItem.BurstBundle
     }
 
     override suspend fun threadEmails(
@@ -275,6 +301,8 @@ class NativeMailCoreGateway private constructor(
     override suspend fun upsertStreamNotificationState(state: StreamNotificationState) =
         withIo { core.upsertStreamNotificationState(state.toFfi()) }
 
+    override suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> =
+        withIo { core.resolveStaleStreamSummaryIds(handledEmailIds) }
     override suspend fun hasScheduledDigestActivity(): Boolean =
         withIo { core.hasScheduledDigestActivity() }
 
@@ -751,6 +779,8 @@ private fun FfiStreamNotificationState.toDomain(): StreamNotificationState = Str
     lastAlertedAt = lastAlertedAt,
     burstCount = burstCount.toInt(),
     summaryNotificationId = summaryNotificationId,
+    recentSubjects = recentSubjects,
+    burstEmailIds = burstEmailIds,
 )
 
 private fun StreamNotificationState.toFfi(): FfiStreamNotificationState = FfiStreamNotificationState(
@@ -760,6 +790,8 @@ private fun StreamNotificationState.toFfi(): FfiStreamNotificationState = FfiStr
     lastAlertedAt = lastAlertedAt,
     burstCount = burstCount.coerceAtLeast(0).toUInt(),
     summaryNotificationId = summaryNotificationId,
+    recentSubjects = recentSubjects,
+    burstEmailIds = burstEmailIds,
 )
 
 private fun FfiNewMessage.toDomain(): NewMessage = NewMessage(

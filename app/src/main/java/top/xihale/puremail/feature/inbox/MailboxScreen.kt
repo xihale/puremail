@@ -108,6 +108,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import top.xihale.puremail.core.Attachment
 import top.xihale.puremail.core.InboxListItem
@@ -146,6 +147,7 @@ import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.data.FilterCriteria
+import top.xihale.puremail.data.LocalFallbackDraft
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.feature.filters.FiltersSheet
@@ -185,10 +187,67 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
-private sealed interface DetailPaneTarget {
+internal sealed interface DetailPaneTarget {
     data class Thread(val threadId: String, val mailboxId: String) : DetailPaneTarget
-    data class Burst(val bundle: InboxListItem.BurstBundle) : DetailPaneTarget
+    data class Burst(
+        val accountId: String,
+        val mailboxId: String,
+        val streamKey: String,
+        val bundleId: String,
+        val streamLabel: String = "",
+        val windowStart: Double = 0.0,
+        val windowEnd: Double = 0.0,
+    ) : DetailPaneTarget
 }
+
+internal val DetailPaneTargetSaver: Saver<DetailPaneTarget?, List<String>> = Saver(
+    save = { target ->
+        when (target) {
+            null -> emptyList()
+            is DetailPaneTarget.Thread -> listOf(
+                "thread",
+                target.threadId,
+                target.mailboxId,
+            )
+            is DetailPaneTarget.Burst -> listOf(
+                "burst",
+                target.accountId,
+                target.mailboxId,
+                target.streamKey,
+                target.bundleId,
+                target.streamLabel,
+                target.windowStart.toString(),
+                target.windowEnd.toString(),
+            )
+        }
+    },
+    restore = { saved ->
+        when (saved.firstOrNull()) {
+            "thread" -> if (saved.size >= 3) {
+                DetailPaneTarget.Thread(
+                    threadId = saved[1],
+                    mailboxId = saved[2],
+                )
+            } else {
+                null
+            }
+            "burst" -> if (saved.size >= 5) {
+                DetailPaneTarget.Burst(
+                    accountId = saved[1],
+                    mailboxId = saved[2],
+                    streamKey = saved[3],
+                    bundleId = saved[4],
+                    streamLabel = saved.getOrElse(5) { "" },
+                    windowStart = saved.getOrNull(6)?.toDoubleOrNull() ?: 0.0,
+                    windowEnd = saved.getOrNull(7)?.toDoubleOrNull() ?: 0.0,
+                )
+            } else {
+                null
+            }
+            else -> null
+        }
+    },
+)
 
 /**
  * Primary Mailbox / Unified Inbox screen with ModalNavigationDrawer,
@@ -208,6 +267,7 @@ fun MailboxScreen(
     onOpenSearch: (mailboxId: String?) -> Unit,
     onOpenCompose: (accountId: String?) -> Unit,
     onEditDraft: ((draftEmailId: String, accountId: String, threadId: String, mailboxId: String) -> Unit)? = null,
+    onEditLocalDraft: ((LocalFallbackDraft) -> Unit)? = null,
     onAddAccount: () -> Unit,
     onReconnectAccount: (accountId: String) -> Unit,
     onOpenSettings: () -> Unit,
@@ -236,6 +296,7 @@ fun MailboxScreen(
     val snoozedCount by viewModel.snoozedCount.collectAsStateWithLifecycle()
     val outboxMessages by mailRepository.outboxMessages.collectAsStateWithLifecycle()
     val failedSendCount by mailRepository.failedSendCount.collectAsStateWithLifecycle()
+    val localFallbackDrafts by viewModel.localFallbackDrafts.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -260,7 +321,9 @@ fun MailboxScreen(
     val selectionBackProgress = remember { Animatable(0f) }
     val selectionCancelSpec = PureMailMotion.noBounceSpatialSpec<Float>()
     val isTwoPane = isTwoPaneLayout() && onReply != null && onForward != null && onOpenAttachment != null
-    var selectedDetailTarget by remember { mutableStateOf<DetailPaneTarget?>(null) }
+    var selectedDetailTarget by rememberSaveable(stateSaver = DetailPaneTargetSaver) {
+        mutableStateOf<DetailPaneTarget?>(null)
+    }
     var lastSelectedThreadIndex by remember { mutableIntStateOf(-1) }
     var lastAutoAdvancedFromTarget by remember { mutableStateOf<DetailPaneTarget.Thread?>(null) }
     var attachmentSheetThread by remember { mutableStateOf<ThreadSummary?>(null) }
@@ -294,11 +357,37 @@ fun MailboxScreen(
         }
     }
 
+    var hasUserScrolled by remember(uiState.scope, uiState.selectedCategory) {
+        mutableStateOf(false)
+    }
+
+    LaunchedEffect(
+        listState.isScrollInProgress,
+        listState.firstVisibleItemIndex,
+        listState.firstVisibleItemScrollOffset,
+        listState.canScrollBackward,
+    ) {
+        if (!hasUserScrolled &&
+            (listState.firstVisibleItemIndex > 0 ||
+                listState.firstVisibleItemScrollOffset > 0 ||
+                listState.canScrollBackward)
+        ) {
+            hasUserScrolled = true
+        }
+    }
+
     val shouldLoadMore by remember {
         derivedStateOf {
-            val total = listState.layoutInfo.totalItemsCount
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            total > 0 && lastVisible >= total - 5
+            val layoutInfo = listState.layoutInfo
+            shouldTriggerLoadMore(
+                totalItemsCount = layoutInfo.totalItemsCount,
+                lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index,
+                firstVisibleIndex = listState.firstVisibleItemIndex,
+                firstVisibleScrollOffset = listState.firstVisibleItemScrollOffset,
+                canScrollForward = listState.canScrollForward,
+                canScrollBackward = listState.canScrollBackward,
+                hasUserScrolled = hasUserScrolled,
+            )
         }
     }
 
@@ -354,6 +443,14 @@ fun MailboxScreen(
         }
     }
     val isDraftsMailbox = currentMailbox?.role == MailboxRole.DRAFTS
+    val visibleLocalDrafts = remember(isDraftsMailbox, currentMailbox?.accountId, localFallbackDrafts) {
+        if (!isDraftsMailbox) {
+            emptyList()
+        } else {
+            val targetAccountId = currentMailbox.accountId
+            localFallbackDrafts.filter { it.accountId == targetAccountId }
+        }
+    }
     val activeAccount = remember(currentMailbox, accounts, settings.defaultAccountId) {
         currentMailbox?.let { accountById[it.accountId] }
             ?: settings.defaultAccountId?.let { accountById[it] }
@@ -873,6 +970,19 @@ fun MailboxScreen(
                                         onSelectionChange = viewModel::setSelection,
                                     ),
                             ) {
+                                if (visibleLocalDrafts.isNotEmpty()) {
+                                    itemsIndexed(
+                                        items = visibleLocalDrafts,
+                                        key = { _, draft -> "local_draft_${draft.id}" },
+                                        contentType = { _, _ -> "local_fallback_draft" },
+                                    ) { _, draft ->
+                                        LocalFallbackDraftRow(
+                                            draft = draft,
+                                            onOpen = { onEditLocalDraft?.invoke(draft) },
+                                            onDiscard = { viewModel.discardLocalFallbackDraft(draft.id) },
+                                        )
+                                    }
+                                }
                                 itemsIndexed(
                                     items = uiState.displayItems,
                                     key = { _, it -> it.listKey },
@@ -1031,7 +1141,10 @@ fun MailboxScreen(
                                                 item.threads.all { it.key in uiState.selectedThreadKeys }
                                             val activeBurst = selectedDetailTarget as? DetailPaneTarget.Burst
                                             val isActiveDetail = isTwoPane && !isSelectionMode &&
-                                                activeBurst?.bundle?.bundleId == item.bundleId
+                                                activeBurst?.bundleId == item.bundleId &&
+                                                activeBurst.mailboxId == item.mailboxId &&
+                                                activeBurst.accountId == item.accountId &&
+                                                activeBurst.streamKey == item.streamKey
                                             val dotColor = if (showAccountDot) {
                                                 accountColorById[item.accountId]
                                             } else {
@@ -1042,7 +1155,15 @@ fun MailboxScreen(
                                                     if (isSelectionMode) {
                                                         viewModel.toggleBundleSelection(item)
                                                     } else if (isTwoPane) {
-                                                        selectedDetailTarget = DetailPaneTarget.Burst(item)
+                                                        selectedDetailTarget = DetailPaneTarget.Burst(
+                                                            accountId = item.accountId,
+                                                            mailboxId = item.mailboxId,
+                                                            streamKey = item.streamKey,
+                                                            bundleId = item.bundleId,
+                                                            streamLabel = item.streamLabel,
+                                                            windowStart = item.windowStart,
+                                                            windowEnd = item.windowEnd,
+                                                        )
                                                     } else {
                                                         onOpenBurstDigest(item)
                                                     }
@@ -1066,6 +1187,22 @@ fun MailboxScreen(
                                                             item.threadCount,
                                                             item.threadCount,
                                                         ),
+                                                        markReadUndoMessage = { markRead, count ->
+                                                            when {
+                                                                markRead && count == 1 -> resources.getString(R.string.inbox_undo_marked_read)
+                                                                markRead -> resources.getString(R.string.inbox_undo_marked_read_count, count)
+                                                                count == 1 -> resources.getString(R.string.inbox_undo_marked_unread)
+                                                                else -> resources.getString(R.string.inbox_undo_marked_unread_count, count)
+                                                            }
+                                                        },
+                                                        flagUndoMessage = { flagged, count ->
+                                                            when {
+                                                                flagged && count == 1 -> resources.getString(R.string.inbox_undo_flagged)
+                                                                flagged -> resources.getString(R.string.inbox_undo_flagged_count, count)
+                                                                count == 1 -> resources.getString(R.string.inbox_undo_unflagged)
+                                                                else -> resources.getString(R.string.inbox_undo_unflagged_count, count)
+                                                            }
+                                                        },
                                                     )
                                                 }
                                             }
@@ -1118,7 +1255,13 @@ fun MailboxScreen(
                                             }
                                         }
                                     }
-                                } else if (uiState.hasReachedServerEnd && uiState.threads.isNotEmpty()) {
+                                } else if (
+                                    (uiState.hasReachedServerEnd ||
+                                        (uiState.nextCursor != null &&
+                                            !listState.canScrollForward &&
+                                            !listState.canScrollBackward)) &&
+                                    uiState.threads.isNotEmpty()
+                                ) {
                                     item(key = "load_older_manual", contentType = "load_older_manual") {
                                         Box(
                                             modifier = Modifier
@@ -1138,9 +1281,9 @@ fun MailboxScreen(
                                 }
                             }
 
-                            if ((uiState.isLoading || uiState.isRefreshing) && uiState.threads.isEmpty()) {
+                            if ((uiState.isLoading || uiState.isRefreshing) && uiState.threads.isEmpty() && visibleLocalDrafts.isEmpty()) {
                                 FullScreenExpressiveLoading(message = stringResource(R.string.inbox_loading_conversations))
-                            } else if (uiState.threads.isEmpty() && resolvedError != null) {
+                            } else if (uiState.threads.isEmpty() && visibleLocalDrafts.isEmpty() && resolvedError != null) {
                                 ErrorState(
                                     icon = Icons.Outlined.CloudOff,
                                     title = stringResource(R.string.inbox_error_title),
@@ -1149,7 +1292,7 @@ fun MailboxScreen(
                                     isRetrying = uiState.isRefreshing,
                                     modifier = Modifier.fillMaxSize(),
                                 )
-                            } else if (uiState.threads.isEmpty()) {
+                            } else if (uiState.threads.isEmpty() && visibleLocalDrafts.isEmpty()) {
                                 val onlyUnreadOrAccount = settings.filterEnabled &&
                                     settings.filterCriteria.unread &&
                                     !settings.filterCriteria.flagged &&
@@ -1425,9 +1568,15 @@ fun MailboxScreen(
                     }
 
                     is DetailPaneTarget.Burst -> {
-                        key(detail.bundle.bundleId) {
+                        key(detail.accountId, detail.mailboxId, detail.streamKey, detail.bundleId) {
                             BurstDigestScreen(
-                                bundle = detail.bundle,
+                                accountId = detail.accountId,
+                                mailboxId = detail.mailboxId,
+                                streamKey = detail.streamKey,
+                                bundleId = detail.bundleId,
+                                initialStreamLabel = detail.streamLabel,
+                                initialWindowStart = detail.windowStart,
+                                initialWindowEnd = detail.windowEnd,
                                 mailRepository = mailRepository,
                                 settingsRepository = settingsRepository,
                                 showBackButton = false,
@@ -2392,6 +2541,88 @@ private fun ThreadAttachmentsSheet(
 }
 
 @Composable
+private fun LocalFallbackDraftRow(
+    draft: LocalFallbackDraft,
+    onOpen: () -> Unit,
+    onDiscard: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val recipientsSummary = remember(draft.to, draft.cc, draft.bcc) {
+        (draft.to + draft.cc + draft.bcc).joinToString(", ") { it.name?.takeIf(String::isNotBlank) ?: it.email }
+    }
+    val previewLine = remember(draft.body, recipientsSummary) {
+        draft.body.trim().lineSequence().firstOrNull()?.take(80)?.takeIf { it.isNotBlank() }
+            ?: recipientsSummary
+    }
+    Surface(
+        onClick = onOpen,
+        shape = StationeryInputShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = thingsPaperBorder(),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = OpenMailboxSpacing.md, vertical = OpenMailboxSpacing.xs),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = OpenMailboxSpacing.md, vertical = OpenMailboxSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                ) {
+                    Text(
+                        text = stringResource(R.string.compose_status_saved_locally),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                    )
+                    if (recipientsSummary.isNotBlank()) {
+                        Text(
+                            text = "· $recipientsSummary",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Text(
+                    text = draft.subject.ifBlank { stringResource(R.string.compose_local_draft_no_subject) },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (previewLine.isNotBlank()) {
+                    Text(
+                        text = previewLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            IconButton(onClick = onDiscard) {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = stringResource(R.string.compose_discard_draft),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SheetPaperItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -2408,4 +2639,30 @@ private fun SheetPaperItem(
         modifier = modifier.fillMaxWidth(),
         content = content,
     )
+}
+
+/**
+ * Guards automatic pagination so collapsed initial pages (e.g., 50 raw threads collapsed into
+ * 5 or fewer burst bundles that fit in the viewport) do not trigger immediate over-fetch loops
+ * before the user scrolls or fills the viewport.
+ */
+internal fun shouldTriggerLoadMore(
+    totalItemsCount: Int,
+    lastVisibleIndex: Int?,
+    firstVisibleIndex: Int,
+    firstVisibleScrollOffset: Int,
+    canScrollForward: Boolean,
+    canScrollBackward: Boolean,
+    hasUserScrolled: Boolean,
+    prefetchThreshold: Int = 5,
+): Boolean {
+    if (totalItemsCount <= 0 || lastVisibleIndex == null) return false
+    val fillsViewport = canScrollForward || canScrollBackward
+    val hasScrolled = hasUserScrolled ||
+        firstVisibleIndex > 0 ||
+        firstVisibleScrollOffset > 0 ||
+        canScrollBackward
+    if (!fillsViewport || !hasScrolled) return false
+    val effectiveThreshold = prefetchThreshold.coerceAtMost((totalItemsCount - 1).coerceAtLeast(1))
+    return lastVisibleIndex >= totalItemsCount - effectiveThreshold
 }

@@ -1021,6 +1021,14 @@ impl Engine {
             .list_threads(scope, filter, category, cursor, limit)
     }
 
+    pub fn unread_categories(
+        &self,
+        scope: ThreadScope,
+        filter: &ThreadFilter,
+    ) -> Result<Vec<Category>> {
+        self.store.unread_categories(scope, filter)
+    }
+
     pub fn list_active_bursts(
         &self,
         account_id: &str,
@@ -1043,6 +1051,18 @@ impl Engine {
     ) -> Result<mail_model::InboxListPage> {
         self.store
             .list_inbox_items(scope, filter, category, cursor, limit, config)
+    }
+
+    pub fn get_burst_bundle(
+        &self,
+        account_id: &str,
+        mailbox_id: i64,
+        stream_key: &str,
+        bundle_id: &str,
+        config: &mail_model::BurstBundleConfig,
+    ) -> Result<Option<mail_model::InboxListItem>> {
+        self.store
+            .get_burst_bundle(account_id, mailbox_id, stream_key, bundle_id, config)
     }
 
     pub fn set_sender_category(&self, sender: &str, category: Category) -> Result<()> {
@@ -2187,6 +2207,10 @@ impl Engine {
         self.store.upsert_stream_notification_state(state)
     }
 
+    pub fn resolve_stale_stream_summary_ids(&self, handled_email_ids: &[i64]) -> Result<Vec<i32>> {
+        self.store
+            .resolve_stale_stream_summary_ids(handled_email_ids)
+    }
     pub fn has_scheduled_digest_activity(&self) -> Result<bool> {
         self.store.has_scheduled_digest_activity()
     }

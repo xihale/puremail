@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import top.xihale.puremail.core.BurstBundleConfig
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.ThreadFilter
 import top.xihale.puremail.push.PushTransportMode
@@ -68,6 +69,17 @@ enum class StreamDeliveryCadence {
     BURST_COALESCED,
     SCHEDULED_DIGEST,
     SILENT_IN_INBOX,
+}
+
+@Serializable
+data class UnbundledStreamRecord(
+    val accountId: String,
+    val mailboxId: String,
+    val streamKey: String,
+    val expiresAt: Long,
+) {
+    val key: String
+        get() = BurstBundleConfig.streamUnbundleKey(accountId, mailboxId, streamKey)
 }
 
 @Serializable
@@ -167,17 +179,27 @@ data class UserSettings(
     val bodyCacheRetentionDays: Int = 90,
     val bodyPrefetchPolicy: BodyPrefetchPolicy = BodyPrefetchPolicy.WIFI_ONLY,
     // Virtual Burst Bundles & Per-Stream Delivery Cadence
-    val unbundledBundleIds: Set<String> = emptySet(),
+    val unbundledStreams: Map<String, UnbundledStreamRecord> = emptyMap(),
     val streamCadences: Map<String, StreamDeliveryCadence> = emptyMap(),
     // Search History (local only, capped at 12)
     val recentSearchQueries: List<String> = emptyList(),
     // Diagnostics
     val debugLoggingEnabled: Boolean = false,
-)
+) {
+    fun activeUnbundledStreamKeys(nowMs: Long = System.currentTimeMillis()): List<String> =
+        unbundledStreams.values
+            .asSequence()
+            .filter { it.expiresAt > nowMs }
+            .map { it.key }
+            .distinct()
+            .toList()
+}
 
 interface SettingsRepository {
     val settings: StateFlow<UserSettings>
     val isLoaded: StateFlow<Boolean>
+
+    fun nowMs(): Long = System.currentTimeMillis()
 
     suspend fun update(transform: (UserSettings) -> UserSettings)
 
@@ -309,9 +331,32 @@ interface SettingsRepository {
     }
 
     // Virtual Burst Bundles & Legacy Per-Stream Delivery Cadence (migrated to SQLite StreamRule on boot)
-    suspend fun unbundleBurst(bundleId: String) = update { current ->
-        current.copy(unbundledBundleIds = current.unbundledBundleIds + bundleId)
+    suspend fun unbundleBurst(
+        accountId: String,
+        mailboxId: String,
+        streamKey: String,
+        ttlMs: Long = DEFAULT_UNBUNDLE_TTL_MS,
+    ) {
+        val now = nowMs()
+        val effectiveTtlMs = ttlMs.coerceAtLeast(1L)
+        val record = UnbundledStreamRecord(
+            accountId = accountId,
+            mailboxId = mailboxId,
+            streamKey = streamKey,
+            expiresAt = now + effectiveTtlMs,
+        )
+        update { current ->
+            val pruned = pruneUnbundledStreams(
+                records = current.unbundledStreams + (record.key to record),
+                nowMs = now,
+                maxEntries = MAX_UNBUNDLED_STREAMS,
+            )
+            current.copy(unbundledStreams = pruned)
+        }
     }
+
+    fun activeUnbundledStreamKeys(): List<String> =
+        settings.value.activeUnbundledStreamKeys(nowMs())
 
     /**
      * Clears legacy DataStore-backed per-stream cadence overrides after they have been migrated
@@ -388,6 +433,24 @@ interface SettingsRepository {
 
     companion object {
         const val MAX_RECENT_SEARCH_QUERIES: Int = 12
+        const val MAX_UNBUNDLED_STREAMS: Int = 64
+        const val DEFAULT_UNBUNDLE_TTL_MS: Long = 24L * 60L * 60L * 1000L
+
+        fun pruneUnbundledStreams(
+            records: Map<String, UnbundledStreamRecord>,
+            nowMs: Long,
+            maxEntries: Int = MAX_UNBUNDLED_STREAMS,
+        ): Map<String, UnbundledStreamRecord> {
+            if (records.isEmpty()) return emptyMap()
+            val active = records.values.filter { it.expiresAt > nowMs }
+            if (active.isEmpty()) return emptyMap()
+            val bounded = if (active.size > maxEntries) {
+                active.sortedBy { it.expiresAt }.takeLast(maxEntries)
+            } else {
+                active
+            }
+            return bounded.associateByTo(LinkedHashMap(bounded.size)) { it.key }
+        }
     }
 }
 
@@ -396,6 +459,7 @@ private val Context.settingsDataStore: DataStore<Preferences> by preferencesData
 class DataStoreSettingsRepository(
     context: Context,
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : SettingsRepository {
 
     private val dataStore = context.applicationContext.settingsDataStore
@@ -411,6 +475,8 @@ class DataStoreSettingsRepository(
     private val _isLoaded = MutableStateFlow(false)
     override val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
 
+    override fun nowMs(): Long = clock()
+
     init {
         dataStore.data
             .map { prefs -> decode(prefs[SETTINGS_JSON_KEY]) }
@@ -424,7 +490,7 @@ class DataStoreSettingsRepository(
     override suspend fun update(transform: (UserSettings) -> UserSettings) {
         dataStore.edit { prefs ->
             val current = decode(prefs[SETTINGS_JSON_KEY])
-            val next = transform(current)
+            val next = sanitizeUnbundledStreams(transform(current))
             if (next != current) {
                 prefs[SETTINGS_JSON_KEY] = json.encodeToString(next)
             }
@@ -433,7 +499,18 @@ class DataStoreSettingsRepository(
 
     private fun decode(raw: String?): UserSettings {
         if (raw.isNullOrBlank()) return UserSettings()
-        return runCatching { json.decodeFromString<UserSettings>(raw) }.getOrDefault(UserSettings())
+        val parsed = runCatching { json.decodeFromString<UserSettings>(raw) }.getOrDefault(UserSettings())
+        return sanitizeUnbundledStreams(parsed)
+    }
+
+    private fun sanitizeUnbundledStreams(settings: UserSettings): UserSettings {
+        if (settings.unbundledStreams.isEmpty()) return settings
+        val pruned = SettingsRepository.pruneUnbundledStreams(
+            records = settings.unbundledStreams,
+            nowMs = clock(),
+            maxEntries = SettingsRepository.MAX_UNBUNDLED_STREAMS,
+        )
+        return if (pruned == settings.unbundledStreams) settings else settings.copy(unbundledStreams = pruned)
     }
 
     companion object {
@@ -443,13 +520,32 @@ class DataStoreSettingsRepository(
 
 class InMemorySettingsRepository(
     initial: UserSettings = UserSettings(),
+    private val clock: () -> Long = System::currentTimeMillis,
 ) : SettingsRepository {
-    private val _settings = MutableStateFlow(initial)
+    private val _settings = MutableStateFlow(
+        initial.copy(
+            unbundledStreams = SettingsRepository.pruneUnbundledStreams(
+                records = initial.unbundledStreams,
+                nowMs = clock(),
+                maxEntries = SettingsRepository.MAX_UNBUNDLED_STREAMS,
+            ),
+        ),
+    )
     override val settings: StateFlow<UserSettings> = _settings.asStateFlow()
     private val _isLoaded = MutableStateFlow(true)
     override val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
 
+    override fun nowMs(): Long = clock()
+
     override suspend fun update(transform: (UserSettings) -> UserSettings) {
-        _settings.update(transform)
+        _settings.update { current ->
+            val next = transform(current)
+            val pruned = SettingsRepository.pruneUnbundledStreams(
+                records = next.unbundledStreams,
+                nowMs = clock(),
+                maxEntries = SettingsRepository.MAX_UNBUNDLED_STREAMS,
+            )
+            if (pruned == next.unbundledStreams) next else next.copy(unbundledStreams = pruned)
+        }
     }
 }

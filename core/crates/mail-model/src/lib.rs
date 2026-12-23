@@ -376,6 +376,8 @@ pub struct StreamNotificationState {
     pub last_alerted_at: i64,
     pub burst_count: u32,
     pub summary_notification_id: i32,
+    pub recent_subjects: Vec<String>,
+    pub burst_email_ids: Vec<i64>,
 }
 
 #[derive(Debug, Clone)]
@@ -394,6 +396,11 @@ pub struct ThreadPage {
 
 pub const DEFAULT_BURST_WINDOW_MS: i64 = 30 * 60 * 1000;
 pub const DEFAULT_BURST_MIN_THREADS: u32 = 3;
+
+/// Canonical stream-scoped unbundle key independent of mutable cluster timestamps.
+pub fn stream_unbundle_key(account_id: &str, mailbox_id: i64, stream_key: &str) -> String {
+    format!("burst:{account_id}:{mailbox_id}:{stream_key}")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BurstBundleConfig {

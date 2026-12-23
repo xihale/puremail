@@ -190,6 +190,8 @@ data class StreamNotificationState(
     val lastAlertedAt: Long = 0L,
     val burstCount: Int = 0,
     val summaryNotificationId: Int = 0,
+    val recentSubjects: List<String> = emptyList(),
+    val burstEmailIds: List<String> = emptyList(),
 )
 
 data class NewMessage(
@@ -232,9 +234,30 @@ data class BurstBundleConfig(
     val unbundledBundleIds: List<String> = emptyList(),
     val instantStreamKeys: List<String> = emptyList(),
 ) {
+    /**
+     * Order-independent canonical fingerprint used to key L1 inbox page caches so unbundling
+     * a stream or changing stream cadence never serves a stale [InboxListPage].
+     */
+    fun cacheFingerprint(): String = buildString {
+        append(windowMs.toLong())
+        append('|')
+        append(minThreads)
+        append('|')
+        if (unbundledBundleIds.isNotEmpty()) {
+            unbundledBundleIds.sorted().joinTo(this, separator = "\u001F")
+        }
+        append('|')
+        if (instantStreamKeys.isNotEmpty()) {
+            instantStreamKeys.sorted().joinTo(this, separator = "\u001F")
+        }
+    }
+
     companion object {
         const val DEFAULT_WINDOW_MS: Double = 30.0 * 60.0 * 1000.0
         const val DEFAULT_MIN_THREADS: Int = 3
+
+        fun streamUnbundleKey(accountId: String, mailboxId: String, streamKey: String): String =
+            "burst:$accountId:$mailboxId:$streamKey"
     }
 }
 

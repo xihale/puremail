@@ -639,8 +639,8 @@ fn migration_0036_splits_pending_op_raw_into_blob_and_cascades_on_delete() {
 }
 
 #[test]
-fn migration_0037_migrates_legacy_stream_notification_state_and_drops_delivery_mode() {
-    let directory = std::env::temp_dir().join(format!("mail-store-mig37-{}", std::process::id()));
+fn migration_0038_migrates_legacy_stream_notification_state_and_drops_delivery_mode() {
+    let directory = std::env::temp_dir().join(format!("mail-store-mig38-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("mail.db");
@@ -686,6 +686,8 @@ fn migration_0037_migrates_legacy_stream_notification_state_and_drops_delivery_m
             "last_alerted_at",
             "burst_count",
             "summary_notification_id",
+            "recent_subjects_json",
+            "burst_email_ids_json",
         ]
     );
     drop(conn);
@@ -698,6 +700,8 @@ fn migration_0037_migrates_legacy_stream_notification_state_and_drops_delivery_m
     assert_eq!(burst_state.last_alerted_at, 1500);
     assert_eq!(burst_state.burst_count, 4);
     assert_eq!(burst_state.summary_notification_id, 200100);
+    assert!(burst_state.recent_subjects.is_empty());
+    assert!(burst_state.burst_email_ids.is_empty());
 
     // 2. Verify non-default overrides migrated into stream_rule with canonical keys,
     //    default BURST_COALESCED was skipped, and legacy stream: rule was canonicalized.

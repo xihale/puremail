@@ -18,6 +18,7 @@ import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.EmailSummary
+import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.InboxListPage
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreGateway
@@ -59,14 +60,24 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -114,9 +125,11 @@ class MailRepository(
     private val onBeforeUnlock: (() -> Unit)? = null,
     private val pushRelayClient: PushRelayClient = PushRelayClient(),
     private val onEmailsHandled: ((Collection<String>) -> Unit)? = null,
+    private val onStreamNotificationsHandled: ((Collection<Int>) -> Unit)? = null,
     private val onSendFailureAlert: ((SendFailureAlert) -> Unit)? = null,
     private val onSendFailuresCleared: (() -> Unit)? = null,
     private val diagnosticLogStore: DiagnosticLogStore? = null,
+    private val localDraftFallbackStore: LocalDraftFallbackStore = InMemoryLocalDraftFallbackStore(),
 ) {
     internal val applicationScope: CoroutineScope
         get() = scope
@@ -178,8 +191,12 @@ class MailRepository(
     private val _draftSavedEvents = MutableSharedFlow<CoreEvent.DraftSaved>(extraBufferCapacity = 32)
     val draftSavedEvents: SharedFlow<CoreEvent.DraftSaved> = _draftSavedEvents.asSharedFlow()
 
+    val localFallbackDrafts: StateFlow<List<LocalFallbackDraft>> = localDraftFallbackStore.drafts
+
     private val bootMutex = Mutex()
+    private val drainLocalDraftsMutex = Mutex()
     private var eventJob: Job? = null
+    private var burstSettingsJob: Job? = null
     private var mailboxRefreshJob: Job? = null
     private val mailboxRefreshLock = Any()
     private var pendingMailboxRefresh: PendingMailboxRefresh? = null
@@ -216,6 +233,17 @@ class MailRepository(
                             gateway.events.collect { event -> handleCoreEvent(event) }
                         }
                     }
+                    if (burstSettingsJob?.isActive != true) {
+                        burstSettingsJob = scope.launch(ioDispatcher) {
+                            settingsRepository.settings
+                                .map { it.unbundledStreams to it.streamCadences }
+                                .distinctUntilChanged()
+                                .drop(1)
+                                .collect {
+                                    memoryCache.invalidateInboxPages()
+                                }
+                        }
+                    }
                     val ordered = coroutineScope {
                         // Overlap DataStore settings read with native core initialization and SQLite reads.
                         val settingsDeferred = async {
@@ -230,6 +258,9 @@ class MailRepository(
                         }
                         val snoozedDeferred = async {
                             runSuspendCatching { gateway.pendingReminders().size }.getOrDefault(0)
+                        }
+                        val localDraftsDeferred = async {
+                            runSuspendCatching { localDraftFallbackStore.load() }
                         }
                         val streamRulesDeferred = async {
                             runSuspendCatching { gateway.listStreamRules(accountId = null) }
@@ -273,7 +304,15 @@ class MailRepository(
                                         limit = INITIAL_PREFETCH_LIMIT,
                                         config = burstConfig,
                                     )
-                                    Triple(filter, category, page)
+                                    Pair(
+                                        ThreadPageCacheKey(
+                                            scope = ThreadScope.Unified,
+                                            filter = filter,
+                                            category = category,
+                                            burstConfigFingerprint = burstConfig.cacheFingerprint(),
+                                        ),
+                                        page,
+                                    )
                                 }.getOrNull()
                             }
                         } else {
@@ -284,13 +323,11 @@ class MailRepository(
                         updateMailboxesIfCurrent(bootGeneration, loadedMailboxes)
                         updateOutboxSnapshot(outboxDeferred.await())
                         _snoozedCount.value = snoozedDeferred.await()
+                        localDraftsDeferred.await()
                         val prefetched = initialPageDeferred?.await()
                         if (prefetched != null) {
-                            val (filter, category, page) = prefetched
-                            memoryCache.putInboxListPage(
-                                ThreadPageCacheKey(ThreadScope.Unified, filter, category),
-                                page,
-                            )
+                            val (cacheKey, page) = prefetched
+                            memoryCache.putInboxListPage(cacheKey, page)
                         }
                         orderedAccounts
                     }
@@ -348,6 +385,9 @@ class MailRepository(
         val loadedMailboxes = gateway.listMailboxes(null)
         updateMailboxesIfCurrent(refreshGeneration, loadedMailboxes)
         accountAvatarRepository?.refreshInBackground(ordered)
+        if (localDraftFallbackStore.drafts.value.isNotEmpty()) {
+            runSuspendCatching { drainLocalFallbackDrafts() }
+        }
     }
 
     private fun unlockAllAccounts(accounts: List<Account>) {
@@ -558,6 +598,11 @@ class MailRepository(
         }
         memoryCache.invalidateThreadPages(changedIds, inboxIds)
         _mailboxChanges.tryEmit(changedIds)
+        if (localDraftFallbackStore.drafts.value.isNotEmpty() &&
+            effectiveMailboxes.any { it.role == MailboxRole.DRAFTS }
+        ) {
+            runSuspendCatching { drainLocalFallbackDrafts() }
+        }
     }
 
     private fun updateMailboxesIfCurrent(
@@ -734,7 +779,15 @@ class MailRepository(
         scope: ThreadScope,
         filter: ThreadFilter = ThreadFilter(),
         category: Category? = null,
-    ): InboxListPage? = memoryCache.getInboxListPage(ThreadPageCacheKey(scope, filter, category))
+        burstConfig: BurstBundleConfig = defaultBurstBundleConfig(),
+    ): InboxListPage? = memoryCache.getInboxListPage(
+        ThreadPageCacheKey(
+            scope = scope,
+            filter = filter,
+            category = category,
+            burstConfigFingerprint = burstConfig.cacheFingerprint(),
+        ),
+    )
 
     suspend fun listThreads(
         scope: ThreadScope,
@@ -744,6 +797,13 @@ class MailRepository(
         limit: Int = 50,
     ): ThreadPage = withContext(ioDispatcher) {
         gateway.listThreads(scope, filter, category, cursor, limit)
+    }
+
+    suspend fun unreadCategories(
+        scope: ThreadScope,
+        filter: ThreadFilter = ThreadFilter(),
+    ): Set<Category> = withContext(ioDispatcher) {
+        gateway.unreadCategories(scope, filter).toSet()
     }
 
     suspend fun listActiveBursts(
@@ -770,7 +830,15 @@ class MailRepository(
     ): InboxListPage = withContext(ioDispatcher) {
         val page = gateway.listInboxItems(scope, filter, category, cursor, limit, burstConfig)
         if (cursor == null && limit >= 20) {
-            memoryCache.putInboxListPage(ThreadPageCacheKey(scope, filter, category), page)
+            memoryCache.putInboxListPage(
+                ThreadPageCacheKey(
+                    scope = scope,
+                    filter = filter,
+                    category = category,
+                    burstConfigFingerprint = burstConfig.cacheFingerprint(),
+                ),
+                page,
+            )
         }
         page
     }
@@ -784,9 +852,54 @@ class MailRepository(
     ): BurstBundleConfig {
         val instantStreams = instantStreamKeysFrom(_streamRules.value, accountId)
         return BurstBundleConfig(
-            unbundledBundleIds = settings.unbundledBundleIds.toList(),
+            unbundledBundleIds = settings.activeUnbundledStreamKeys(settingsRepository.nowMs()),
             instantStreamKeys = instantStreams,
         )
+    }
+
+    suspend fun getBurstBundle(
+        accountId: String,
+        mailboxId: String,
+        streamKey: String,
+        bundleId: String,
+        burstConfig: BurstBundleConfig = defaultBurstBundleConfig(),
+    ): InboxListItem.BurstBundle? = withContext(ioDispatcher) {
+        gateway.getBurstBundle(
+            accountId = accountId,
+            mailboxId = mailboxId,
+            streamKey = streamKey,
+            bundleId = bundleId,
+            config = burstConfig,
+        )
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeBurstBundle(
+        accountId: String,
+        mailboxId: String,
+        streamKey: String,
+        bundleId: String,
+    ): Flow<InboxListItem.BurstBundle?> {
+        val mailboxTriggers = mailboxChanges
+            .filter { changed -> changed.isEmpty() || mailboxId in changed }
+            .map { Unit }
+            .onStart { emit(Unit) }
+        val configFlow = combine(settingsRepository.settings, _streamRules) { settings, _ ->
+            burstBundleConfigFrom(settings)
+        }.distinctUntilChanged()
+        return combine(mailboxTriggers, configFlow) { _, config -> config }
+            .mapLatest { config ->
+                runSuspendCatching {
+                    gateway.getBurstBundle(
+                        accountId = accountId,
+                        mailboxId = mailboxId,
+                        streamKey = streamKey,
+                        bundleId = bundleId,
+                        config = config,
+                    )
+                }.getOrNull()
+            }
+            .flowOn(ioDispatcher)
     }
 
     suspend fun threadEmails(threadId: String, contextMailboxId: String? = null): List<EmailSummary> =
@@ -905,10 +1018,20 @@ class MailRepository(
 
     // --- Reversible Mutations & Undo ---
 
-    private fun notifyEmailsHandled(emailIds: Collection<String>) {
+    private suspend fun notifyEmailsHandled(emailIds: Collection<String>) {
         if (emailIds.isEmpty()) return
-        val callback = onEmailsHandled ?: return
-        runCatching { callback(emailIds) }
+        val uniqueIds = emailIds.distinct()
+        onEmailsHandled?.let { callback ->
+            runCatching { callback(uniqueIds) }
+        }
+        val staleStreamIds = runSuspendCatching {
+            gateway.resolveStaleStreamSummaryIds(uniqueIds)
+        }.getOrDefault(emptyList())
+        if (staleStreamIds.isNotEmpty()) {
+            onStreamNotificationsHandled?.let { callback ->
+                runCatching { callback(staleStreamIds) }
+            }
+        }
     }
 
     suspend fun moveThreadWithUndo(
@@ -1026,7 +1149,7 @@ class MailRepository(
         remove: List<Keyword> = emptyList(),
     ) = withContext(ioDispatcher) {
         gateway.setThreadKeywords(mailboxId, threadId, add, remove)
-        if (Keyword.SEEN in add && onEmailsHandled != null) {
+        if (Keyword.SEEN in add && (onEmailsHandled != null || onStreamNotificationsHandled != null)) {
             val threadEmailIds = runSuspendCatching {
                 gateway.threadEmails(threadId, mailboxId).map { it.id }
             }.getOrDefault(emptyList())
@@ -1247,10 +1370,17 @@ class MailRepository(
 
     // --- Compose, Attachments & Misc ---
 
-    suspend fun send(draft: Draft) =
+    suspend fun send(draft: Draft, localDraftId: String? = null) =
         withContext(ioDispatcher) {
             awaitSecretsUnlocked()
             gateway.send(draft)
+            runSuspendCatching {
+                localDraftFallbackStore.removeMatching(
+                    localDraftId = localDraftId,
+                    accountId = draft.accountId,
+                    draftEmailId = draft.draftEmailId,
+                )
+            }
             refreshOutboxInternal()
             _sendQueuedEvents.tryEmit(Unit)
         }
@@ -1259,18 +1389,30 @@ class MailRepository(
         draft: Draft,
         holdMs: Long = UndoManager.DEFAULT_HOLD_MS,
         undoMessage: String = DEFAULT_SENDING_UNDO_MESSAGE,
+        localDraftId: String? = null,
         onCommitted: suspend () -> Unit = {},
         onUndo: suspend () -> Unit = {},
-    ): UndoEntry = undoManager.enqueue(
-        message = undoMessage,
-        holdMs = holdMs,
-        showProgress = true,
-        onCommit = {
-            send(draft)
-            onCommitted()
-        },
-        onUndo = onUndo,
-    )
+    ): UndoEntry {
+        if (localDraftId != null || draft.draftEmailId != null) {
+            runSuspendCatching {
+                localDraftFallbackStore.removeMatching(
+                    localDraftId = localDraftId,
+                    accountId = draft.accountId,
+                    draftEmailId = draft.draftEmailId,
+                )
+            }
+        }
+        return undoManager.enqueue(
+            message = undoMessage,
+            holdMs = holdMs,
+            showProgress = true,
+            onCommit = {
+                send(draft, localDraftId = localDraftId)
+                onCommitted()
+            },
+            onUndo = onUndo,
+        )
+    }
 
     suspend fun refreshOutbox(): List<OutboxMessage> =
         withContext(ioDispatcher) { refreshOutboxInternal() }
@@ -1314,11 +1456,90 @@ class MailRepository(
         }
     }
 
-    suspend fun saveDraft(draft: Draft) =
-        withContext(ioDispatcher) { gateway.saveDraft(draft) }
+    suspend fun saveDraft(draft: Draft, localDraftId: String? = null) =
+        withContext(ioDispatcher) {
+            gateway.saveDraft(draft)
+            if (localDraftId != null || draft.draftEmailId != null) {
+                runSuspendCatching {
+                    localDraftFallbackStore.removeMatching(
+                        localDraftId = localDraftId,
+                        accountId = draft.accountId,
+                        draftEmailId = draft.draftEmailId,
+                    )
+                }
+            }
+        }
 
-    suspend fun deleteDraft(accountId: String, emailId: String) =
-        withContext(ioDispatcher) { gateway.deleteDraft(accountId, emailId) }
+    suspend fun deleteDraft(
+        accountId: String,
+        emailId: String,
+        localDraftId: String? = null,
+    ) = withContext(ioDispatcher) {
+        gateway.deleteDraft(accountId, emailId)
+        runSuspendCatching {
+            localDraftFallbackStore.removeMatching(
+                localDraftId = localDraftId,
+                accountId = accountId,
+                draftEmailId = emailId,
+            )
+        }
+    }
+
+    suspend fun saveLocalFallbackDraft(draft: LocalFallbackDraft) =
+        withContext(ioDispatcher) {
+            localDraftFallbackStore.upsert(draft)
+        }
+
+    suspend fun deleteLocalFallbackDraft(
+        localDraftId: String,
+        accountId: String? = null,
+        draftEmailId: String? = null,
+    ) = withContext(ioDispatcher) {
+        localDraftFallbackStore.removeMatching(
+            localDraftId = localDraftId,
+            accountId = accountId,
+            draftEmailId = draftEmailId,
+        )
+    }
+
+    /**
+     * Replays queued local fallback drafts through [saveDraft] and removes entries that succeed.
+     * Serialized with [drainLocalDraftsMutex] to prevent duplicate concurrent uploads, and relies
+     * on `draftEmailId` + Rust `Operation::AppendDraft` coalescing to avoid duplicate server drafts.
+     */
+    suspend fun drainLocalFallbackDrafts(accountId: String? = null): Int =
+        withContext(ioDispatcher) {
+            val loaded = localDraftFallbackStore.load()
+            if (loaded.isEmpty()) return@withContext 0
+            drainLocalDraftsMutex.withLock {
+                val candidates = localDraftFallbackStore.load().filter { draft ->
+                    accountId == null || draft.accountId == accountId
+                }
+                if (candidates.isEmpty()) return@withLock 0
+                var drainedCount = 0
+                for (entry in candidates) {
+                    // Re-verify the entry wasn't discarded or replaced while draining earlier entries.
+                    val latest = localDraftFallbackStore.drafts.value.firstOrNull { it.id == entry.id }
+                        ?: continue
+                    if (latest.updatedAtMs != entry.updatedAtMs) continue
+                    val coreDraft = latest.toCoreDraft()
+                    val result = runSuspendCatching { gateway.saveDraft(coreDraft) }
+                    result.onSuccess {
+                        runSuspendCatching {
+                            localDraftFallbackStore.removeMatching(
+                                localDraftId = latest.id,
+                                accountId = latest.accountId,
+                                draftEmailId = latest.draftEmailId,
+                            )
+                        }
+                        drainedCount++
+                    }.onFailure { err ->
+                        Log.w(TAG, "Deferred local draft replay failed (${err::class.simpleName})")
+                    }
+                }
+                drainedCount
+            }
+        }
 
     suspend fun unsubscribe(emailId: String): UnsubscribeOutcome =
         withContext(ioDispatcher) { gateway.unsubscribe(emailId) }
@@ -1473,6 +1694,9 @@ class MailRepository(
         scope.launch(ioDispatcher) {
             awaitSecretsUnlocked()
             runSuspendCatching { gateway.onForeground() }
+            if (localDraftFallbackStore.drafts.value.isNotEmpty()) {
+                runSuspendCatching { drainLocalFallbackDrafts() }
+            }
         }
     }
 

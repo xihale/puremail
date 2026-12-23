@@ -1807,8 +1807,7 @@ fn list_inbox_items_uses_dedicated_category_and_unread_indexes_without_correlate
             let plan = explain_inbox_items_query_plan(&store, scope, filter, category, cursor, 50);
             let joined = plan.join("\n");
             assert!(
-                !joined.contains("CORRELATED SCALAR SUBQUERY")
-                    && !joined.contains("SCALAR SUBQUERY"),
+                !joined.contains("CORRELATED") && !joined.contains("SCALAR SUBQUERY"),
                 "{label} (cursor={cursor:?}) must not run correlated subqueries:\n{joined}"
             );
             assert!(
@@ -1833,12 +1832,141 @@ fn list_inbox_items_uses_dedicated_category_and_unread_indexes_without_correlate
             let plan = explain_inbox_items_query_plan(&store, scope, &all, None, cursor, 50);
             let joined = plan.join("\n");
             assert!(
-                !joined.contains("CORRELATED SCALAR SUBQUERY")
-                    && !joined.contains("SCALAR SUBQUERY"),
+                !joined.contains("CORRELATED") && !joined.contains("SCALAR SUBQUERY"),
                 "{label} (cursor={cursor:?}) must not run correlated subqueries:\n{joined}"
             );
         }
     }
+}
+
+#[test]
+fn stream_unbundle_key_survives_archiving_oldest_thread_and_inserting_newer_thread() {
+    let (store, _directory, inbox, archive) = setup();
+    let base_ts: i64 = 1_765_880_000_000;
+    let initial: Vec<FetchedMessage> = (0..4)
+        .map(|i| {
+            automated_message(
+                100 + i,
+                &format!("stable-{i}@builds.example.org"),
+                ("Build Pipeline", "notifications@builds.example.org"),
+                &format!("Build #{i}"),
+                base_ts + i64::from(i) * 60_000,
+                Some("Build Pipeline <builds.lists.example.org>"),
+                false,
+            )
+        })
+        .collect();
+    store.insert_messages("alice", inbox, &initial).unwrap();
+
+    let bundled = store
+        .list_inbox_items(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            50,
+            &BurstBundleConfig::default(),
+        )
+        .unwrap();
+    assert_eq!(bundled.items.len(), 1);
+    let (account_id, mailbox_id, stream_key, oldest_email_id) = match &bundled.items[0] {
+        InboxListItem::BurstBundle {
+            account_id,
+            mailbox_id,
+            stream_key,
+            threads,
+            ..
+        } => (
+            account_id.clone(),
+            *mailbox_id,
+            stream_key.clone(),
+            threads.last().unwrap().latest.id,
+        ),
+        other => panic!("expected BurstBundle, got {other:?}"),
+    };
+
+    let stable_key = stream_unbundle_key(&account_id, mailbox_id, &stream_key);
+    let unbundle_config = BurstBundleConfig {
+        unbundled_bundle_ids: vec![stable_key],
+        ..BurstBundleConfig::default()
+    };
+
+    // Stream is expanded initially.
+    let expanded = store
+        .list_inbox_items(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            50,
+            &unbundle_config,
+        )
+        .unwrap();
+    assert_eq!(expanded.items.len(), 4);
+    assert!(
+        expanded
+            .items
+            .iter()
+            .all(|item| matches!(item, InboxListItem::SingleThread { .. }))
+    );
+
+    // Archive the oldest thread (mutating cluster window_start).
+    store
+        .move_emails(&[oldest_email_id], inbox, Some(archive))
+        .unwrap();
+    // Insert a newer thread in the same stream.
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[automated_message(
+                104,
+                "stable-4@builds.example.org",
+                ("Build Pipeline", "notifications@builds.example.org"),
+                "Build #4",
+                base_ts + 5 * 60_000,
+                Some("Build Pipeline <builds.lists.example.org>"),
+                false,
+            )],
+        )
+        .unwrap();
+
+    // Stream must stay unbundled despite window_start shifting and a new thread arriving.
+    let still_expanded = store
+        .list_inbox_items(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            50,
+            &unbundle_config,
+        )
+        .unwrap();
+    assert_eq!(still_expanded.raw_thread_count, 4);
+    assert_eq!(still_expanded.items.len(), 4);
+    assert!(
+        still_expanded
+            .items
+            .iter()
+            .all(|item| matches!(item, InboxListItem::SingleThread { .. }))
+    );
+
+    // Once unbundle entry expires (omitted from config), bundling re-enables automatically.
+    let rebundled = store
+        .list_inbox_items(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            50,
+            &BurstBundleConfig::default(),
+        )
+        .unwrap();
+    assert_eq!(rebundled.items.len(), 1);
+    assert!(matches!(
+        rebundled.items[0],
+        InboxListItem::BurstBundle { total_count: 4, .. }
+    ));
 }
 
 #[test]
@@ -2507,6 +2635,424 @@ fn benchmark_list_threads_category_and_unread_queries() {
     );
 }
 
+fn explain_unread_categories_plan(
+    store: &Store,
+    scope: ThreadScope,
+    filter: &ThreadFilter,
+) -> Vec<String> {
+    let (sql, values) = unread_categories_query(scope, filter);
+    let connection = store.read();
+    let mut stmt = connection
+        .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+        .unwrap();
+    stmt.query_map(params_from_iter(values.iter()), |row| {
+        row.get::<_, String>(3)
+    })
+    .unwrap()
+    .collect::<rusqlite::Result<Vec<_>>>()
+    .unwrap()
+}
+
+#[test]
+fn unread_categories_uses_partial_unread_indexes_without_email_joins() {
+    let (store, _directory, inbox, _) = setup();
+    seed_large_inbox(&store, inbox, 1_000, 50);
+
+    let default_filter = ThreadFilter::default();
+    let cases = [
+        (
+            "unified default",
+            ThreadScope::Unified,
+            "mailbox_thread_unified_unread",
+        ),
+        (
+            "mailbox default",
+            ThreadScope::Mailbox(inbox),
+            "mailbox_thread_mailbox_unread",
+        ),
+    ];
+
+    for (label, scope, expected_index) in cases {
+        let plan = explain_unread_categories_plan(&store, scope, &default_filter);
+        let matching_probes = plan
+            .iter()
+            .filter(|detail| {
+                detail.contains(&format!("USING INDEX {expected_index} ("))
+                    || detail.contains(&format!("USING INDEX {expected_index} "))
+                    || detail.ends_with(&format!("USING INDEX {expected_index}"))
+            })
+            .count();
+        assert_eq!(
+            matching_probes, 4,
+            "{label} expected all 4 EXISTS probes to use {expected_index}, got: {plan:?}"
+        );
+        for detail in &plan {
+            assert!(
+                !detail.contains(" email ")
+                    && !detail.contains(" email_mailbox ")
+                    && !detail.contains(" email_body "),
+                "{label} unexpectedly joined email tables: {plan:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unread_categories_matches_list_threads_across_scopes_and_filters() {
+    let (store, _directory, alice_inbox, alice_trash) = setup();
+    store.insert_account(&test_support::account("bob")).unwrap();
+    store
+        .replace_mailboxes(
+            "bob",
+            &[RemoteMailbox {
+                remote_name: "INBOX".into(),
+                name: "INBOX".into(),
+                depth: 0,
+                role: Some(MailboxRole::Inbox),
+                selectable: true,
+            }],
+        )
+        .unwrap();
+    let bob_inbox = store
+        .mailbox_by_role("bob", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+
+    let make = |uid: u32,
+                id: &str,
+                received_at: i64,
+                seen: bool,
+                flagged: bool,
+                has_attachment: bool,
+                to_email: &str,
+                cc_email: Option<&str>| {
+        let mut msg = message(uid, id, &[], received_at, seen);
+        msg.flags.flagged = flagged;
+        msg.headers.has_attachment = has_attachment;
+        msg.headers.to = vec![Address {
+            name: None,
+            email: to_email.into(),
+        }];
+        if let Some(cc) = cc_email {
+            msg.headers.cc = vec![Address {
+                name: None,
+                email: cc.into(),
+            }];
+        }
+        msg
+    };
+
+    store
+        .insert_messages(
+            "alice",
+            alice_inbox,
+            &[
+                // Primary: read + flagged, addressed to alice
+                make(
+                    1,
+                    "p1@x",
+                    1_000,
+                    true,
+                    true,
+                    false,
+                    "alice@example.com",
+                    None,
+                ),
+                // Transactions: unread + attachment, cc alice
+                make(
+                    2,
+                    "t1@x",
+                    2_000,
+                    false,
+                    false,
+                    true,
+                    "other@example.com",
+                    Some("alice@example.com"),
+                ),
+                // Updates: read, kept via keep_thread_ids
+                make(
+                    3,
+                    "u1@x",
+                    3_000,
+                    true,
+                    false,
+                    false,
+                    "other@example.com",
+                    None,
+                ),
+                // Promotions: unread, older timestamp
+                make(
+                    4,
+                    "pr1@x",
+                    500,
+                    false,
+                    false,
+                    false,
+                    "alice@example.com",
+                    None,
+                ),
+            ],
+        )
+        .unwrap();
+    store
+        .insert_messages(
+            "alice",
+            alice_trash,
+            &[make(
+                5,
+                "trash1@x",
+                4_000,
+                false,
+                false,
+                false,
+                "alice@example.com",
+                None,
+            )],
+        )
+        .unwrap();
+    store
+        .insert_messages(
+            "bob",
+            bob_inbox,
+            &[
+                // Primary: unread in bob's inbox
+                make(
+                    6,
+                    "b1@x",
+                    5_000,
+                    false,
+                    false,
+                    false,
+                    "bob@example.com",
+                    None,
+                ),
+                // Updates: unread in bob's inbox, no attachment
+                make(
+                    7,
+                    "b2@x",
+                    6_000,
+                    false,
+                    true,
+                    false,
+                    "other@example.com",
+                    None,
+                ),
+            ],
+        )
+        .unwrap();
+
+    store
+        .write(|tx| {
+            let assignments = [
+                ("Subject 1", Category::Primary.code()),
+                ("Subject 2", Category::Transactions.code()),
+                ("Subject 3", Category::Updates.code()),
+                ("Subject 4", Category::Promotions.code()),
+                ("Subject 5", Category::Promotions.code()),
+                ("Subject 6", Category::Primary.code()),
+                ("Subject 7", Category::Updates.code()),
+            ];
+            for (subject, code) in assignments {
+                tx.execute(
+                    "UPDATE mailbox_thread SET category = ?1 WHERE latest_email_id IN (SELECT id FROM email WHERE subject = ?2)",
+                    params![code, subject],
+                )
+                .storage()?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+    let kept_updates_thread_id = store
+        .list_threads(
+            ThreadScope::Mailbox(alice_inbox),
+            &ThreadFilter::default(),
+            Some(Category::Updates),
+            None,
+            10,
+        )
+        .unwrap()
+        .threads[0]
+        .thread_id;
+
+    let scopes = [
+        ThreadScope::Unified,
+        ThreadScope::Mailbox(alice_inbox),
+        ThreadScope::Mailbox(bob_inbox),
+        ThreadScope::Mailbox(alice_trash),
+    ];
+    let filters = [
+        ThreadFilter::default(),
+        ThreadFilter {
+            unread: true,
+            ..ThreadFilter::default()
+        },
+        ThreadFilter {
+            flagged: true,
+            ..ThreadFilter::default()
+        },
+        ThreadFilter {
+            to_me: true,
+            ..ThreadFilter::default()
+        },
+        ThreadFilter {
+            cc_me: true,
+            ..ThreadFilter::default()
+        },
+        ThreadFilter {
+            to_me: true,
+            cc_me: true,
+            ..ThreadFilter::default()
+        },
+        ThreadFilter {
+            with_attachment: true,
+            ..ThreadFilter::default()
+        },
+        ThreadFilter {
+            since: Some(2_000),
+            ..ThreadFilter::default()
+        },
+        ThreadFilter {
+            account_ids: vec!["alice".into()],
+            ..ThreadFilter::default()
+        },
+        ThreadFilter {
+            account_ids: vec!["bob".into()],
+            since: Some(5_500),
+            ..ThreadFilter::default()
+        },
+        ThreadFilter {
+            keep_thread_ids: vec![kept_updates_thread_id],
+            ..ThreadFilter::default()
+        },
+        ThreadFilter {
+            flagged: true,
+            to_me: true,
+            with_attachment: true,
+            since: Some(1_000),
+            account_ids: vec!["alice".into(), "bob".into()],
+            keep_thread_ids: vec![kept_updates_thread_id],
+            ..ThreadFilter::default()
+        },
+    ];
+
+    let all_categories = [
+        Category::Primary,
+        Category::Transactions,
+        Category::Updates,
+        Category::Promotions,
+    ];
+
+    for scope in scopes {
+        for filter in &filters {
+            let mut probe_filter = filter.clone();
+            probe_filter.unread = true;
+            let expected: Vec<Category> = all_categories
+                .into_iter()
+                .filter(|&category| {
+                    !store
+                        .list_threads(scope, &probe_filter, Some(category), None, 1)
+                        .unwrap()
+                        .threads
+                        .is_empty()
+                })
+                .collect();
+            let actual = store.unread_categories(scope, filter).unwrap();
+            assert_eq!(
+                actual, expected,
+                "mismatch for scope={scope:?}, filter={filter:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn benchmark_unread_categories_vs_four_list_threads_probes() {
+    let (store, _directory, inbox, _) = setup();
+    seed_large_inbox(&store, inbox, 4_000, 200);
+
+    let default_filter = ThreadFilter::default();
+    let unread_filter = unread_only();
+    let categories = [
+        Category::Primary,
+        Category::Transactions,
+        Category::Updates,
+        Category::Promotions,
+    ];
+
+    // Warm up prepared statements and SQLite page cache
+    let expected: Vec<Category> = categories
+        .into_iter()
+        .filter(|&category| {
+            !store
+                .list_threads(
+                    ThreadScope::Unified,
+                    &unread_filter,
+                    Some(category),
+                    None,
+                    1,
+                )
+                .unwrap()
+                .threads
+                .is_empty()
+        })
+        .collect();
+    let actual = store
+        .unread_categories(ThreadScope::Unified, &default_filter)
+        .unwrap();
+    assert_eq!(actual, expected);
+
+    let iterations = 50;
+    let baseline_start = std::time::Instant::now();
+    for _ in 0..iterations {
+        let mut found = Vec::new();
+        for category in categories {
+            if !store
+                .list_threads(
+                    ThreadScope::Unified,
+                    &unread_filter,
+                    Some(category),
+                    None,
+                    1,
+                )
+                .unwrap()
+                .threads
+                .is_empty()
+            {
+                found.push(category);
+            }
+        }
+        assert_eq!(found, expected);
+    }
+    let baseline_elapsed = baseline_start.elapsed();
+
+    let optimized_start = std::time::Instant::now();
+    for _ in 0..iterations {
+        let found = store
+            .unread_categories(ThreadScope::Unified, &default_filter)
+            .unwrap();
+        assert_eq!(found, expected);
+    }
+    let optimized_elapsed = optimized_start.elapsed();
+
+    eprintln!(
+        "unread_categories benchmark ({iterations} iterations, 4000 threads): \
+         4x list_threads(limit=1) = {:.2} ms ({:.3} ms/iter), \
+         unread_categories = {:.2} ms ({:.3} ms/iter), \
+         speedup = {:.2}x",
+        baseline_elapsed.as_secs_f64() * 1000.0,
+        baseline_elapsed.as_secs_f64() * 1000.0 / iterations as f64,
+        optimized_elapsed.as_secs_f64() * 1000.0,
+        optimized_elapsed.as_secs_f64() * 1000.0 / iterations as f64,
+        baseline_elapsed.as_secs_f64() / optimized_elapsed.as_secs_f64().max(f64::EPSILON),
+    );
+    assert!(
+        optimized_elapsed < baseline_elapsed,
+        "expected unread_categories ({optimized_elapsed:?}) to be faster than 4x list_threads ({baseline_elapsed:?})"
+    );
+}
+
 fn seed_large_multi_message_inbox(
     store: &Store,
     inbox: i64,
@@ -2680,4 +3226,222 @@ fn benchmark_list_inbox_items_sparse_category_multi_message() {
         measure("unified all", ThreadScope::Unified, &all, None, limit);
         measure("unified unread", ThreadScope::Unified, &unread, None, limit);
     }
+}
+
+#[test]
+fn get_burst_bundle_reloads_beyond_100_newer_threads_and_reflects_live_updates() {
+    let (store, _directory, inbox, _) = setup();
+    let base_ts: i64 = 1_765_850_000_000;
+    let mut batch = Vec::new();
+
+    // Seed an older 4-thread burst bundle
+    for i in 0..4u32 {
+        batch.push(automated_message(
+            10 + i,
+            &format!("old-burst-{i}@builds.example.org"),
+            ("Build Pipeline", "notifications@builds.example.org"),
+            &format!("Build #{i} completed"),
+            base_ts + (i as i64) * 60_000,
+            Some("Build Pipeline <builds.lists.example.org>"),
+            i == 0,
+        ));
+    }
+
+    // Seed 120 newer unrelated threads so the burst sits well beyond the newest 100 threads
+    for i in 0..120u32 {
+        batch.push(message(
+            100 + i,
+            &format!("newer-{i}@example.com"),
+            &[],
+            base_ts + 60 * 60_000 + (i as i64) * 60_000,
+            false,
+        ));
+    }
+
+    store.insert_messages("alice", inbox, &batch).unwrap();
+
+    let stream_key = "list:builds.lists.example.org";
+    let bundle_id = format!("burst:alice:{inbox}:{stream_key}:{base_ts}");
+
+    // Even though the bundle is past the first 100 threads, get_burst_bundle loads all 4 members
+    let loaded = store
+        .get_burst_bundle(
+            "alice",
+            inbox,
+            stream_key,
+            &bundle_id,
+            &BurstBundleConfig::default(),
+        )
+        .unwrap()
+        .expect("expected burst bundle beyond 100 newer threads");
+
+    match loaded {
+        InboxListItem::BurstBundle {
+            bundle_id: loaded_id,
+            stream_key: loaded_stream,
+            total_count,
+            unread_count,
+            threads,
+            ..
+        } => {
+            assert_eq!(loaded_id, bundle_id);
+            assert_eq!(loaded_stream, stream_key);
+            assert_eq!(total_count, 4);
+            assert_eq!(unread_count, 3);
+            assert_eq!(threads.len(), 4);
+        }
+        other => panic!("expected BurstBundle, got {other:?}"),
+    }
+
+    // A newly synced thread in the same burst window is included on reload
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[automated_message(
+                500,
+                "old-burst-4@builds.example.org",
+                ("Build Pipeline", "notifications@builds.example.org"),
+                "Build #4 completed",
+                base_ts + 4 * 60_000,
+                Some("Build Pipeline <builds.lists.example.org>"),
+                false,
+            )],
+        )
+        .unwrap();
+
+    let reloaded = store
+        .get_burst_bundle(
+            "alice",
+            inbox,
+            stream_key,
+            &bundle_id,
+            &BurstBundleConfig::default(),
+        )
+        .unwrap()
+        .expect("expected reloaded burst bundle with new member");
+
+    match reloaded {
+        InboxListItem::BurstBundle {
+            total_count,
+            unread_count,
+            threads,
+            ..
+        } => {
+            assert_eq!(total_count, 5);
+            assert_eq!(unread_count, 4);
+            assert_eq!(threads.len(), 5);
+        }
+        other => panic!("expected BurstBundle, got {other:?}"),
+    }
+}
+
+#[test]
+fn get_burst_bundle_respects_bypass_unbundled_and_instant_cadence() {
+    let (store, _directory, inbox, _) = setup();
+    let base_ts: i64 = 1_765_850_000_000;
+    let mut batch = Vec::new();
+    for i in 0..3u32 {
+        batch.push(automated_message(
+            10 + i,
+            &format!("ci-{i}@builds.example.org"),
+            ("Build Pipeline", "notifications@builds.example.org"),
+            &format!("Deploy #{i} finished"),
+            base_ts + (i as i64) * 60_000,
+            Some("Build Pipeline <builds.lists.example.org>"),
+            false,
+        ));
+    }
+    // Bypassed OTP message in the same stream/window must be excluded
+    batch.push(automated_message(
+        20,
+        "otp@builds.example.org",
+        ("Build Pipeline", "notifications@builds.example.org"),
+        "Your verification code is 123456",
+        base_ts + 90_000,
+        Some("Build Pipeline <builds.lists.example.org>"),
+        false,
+    ));
+    store.insert_messages("alice", inbox, &batch).unwrap();
+
+    let stream_key = "list:builds.lists.example.org";
+    let bundle_id = format!("burst:alice:{inbox}:{stream_key}:{base_ts}");
+
+    let bundle = store
+        .get_burst_bundle(
+            "alice",
+            inbox,
+            stream_key,
+            &bundle_id,
+            &BurstBundleConfig::default(),
+        )
+        .unwrap()
+        .expect("bundle should load");
+    match bundle {
+        InboxListItem::BurstBundle {
+            total_count,
+            threads,
+            ..
+        } => {
+            assert_eq!(total_count, 3);
+            assert_eq!(threads.len(), 3);
+        }
+        other => panic!("expected BurstBundle, got {other:?}"),
+    }
+
+    // Respects unbundled_bundle_ids
+    let unbundled = store
+        .get_burst_bundle(
+            "alice",
+            inbox,
+            stream_key,
+            &bundle_id,
+            &BurstBundleConfig {
+                unbundled_bundle_ids: vec![bundle_id.clone()],
+                ..BurstBundleConfig::default()
+            },
+        )
+        .unwrap();
+    assert!(unbundled.is_none());
+
+    // Respects instant_stream_keys
+    let instant = store
+        .get_burst_bundle(
+            "alice",
+            inbox,
+            stream_key,
+            &bundle_id,
+            &BurstBundleConfig {
+                instant_stream_keys: vec![stream_key.to_owned()],
+                ..BurstBundleConfig::default()
+            },
+        )
+        .unwrap();
+    assert!(instant.is_none());
+
+    // Wrong account or unknown bundle_id returns None
+    assert!(
+        store
+            .get_burst_bundle(
+                "other-account",
+                inbox,
+                stream_key,
+                &bundle_id,
+                &BurstBundleConfig::default(),
+            )
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .get_burst_bundle(
+                "alice",
+                inbox,
+                stream_key,
+                "burst:alice:1:list:builds.lists.example.org:999",
+                &BurstBundleConfig::default(),
+            )
+            .unwrap()
+            .is_none()
+    );
 }

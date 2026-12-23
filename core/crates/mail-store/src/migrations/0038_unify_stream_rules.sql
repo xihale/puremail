@@ -88,12 +88,16 @@ CREATE TABLE stream_notification_state_new (
   last_alerted_at         INTEGER NOT NULL DEFAULT 0,
   burst_count             INTEGER NOT NULL DEFAULT 0,
   summary_notification_id INTEGER NOT NULL DEFAULT 0,
+  recent_subjects_json    TEXT NOT NULL DEFAULT '[]',
+  burst_email_ids_json    TEXT NOT NULL DEFAULT '[]',
   PRIMARY KEY (account_id, stream_key)
 );
 
 INSERT INTO stream_notification_state_new
-  (account_id, stream_key, window_started_at, last_alerted_at, burst_count, summary_notification_id)
-SELECT account_id, stream_key, window_started_at, last_alerted_at, burst_count, summary_notification_id
+  (account_id, stream_key, window_started_at, last_alerted_at, burst_count, summary_notification_id,
+   recent_subjects_json, burst_email_ids_json)
+SELECT account_id, stream_key, window_started_at, last_alerted_at, burst_count, summary_notification_id,
+       recent_subjects_json, burst_email_ids_json
 FROM stream_notification_state;
 
 DROP TABLE stream_notification_state;

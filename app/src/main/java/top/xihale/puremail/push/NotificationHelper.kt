@@ -376,7 +376,11 @@ class NotificationHelper(private val context: Context) {
                 append(preview)
             }
         }
-        val categorySilent = message.category in settings.silentNotificationCategories
+        val alertConfig = buildMessageAlertConfig(
+            message = message,
+            settings = settings,
+            silent = silent,
+        )
         val channelId = when {
             promoteOtpLiveUpdate -> CHANNEL_OTP_LIVE_UPDATES
             promotePickupLiveUpdate -> CHANNEL_PICKUP_LIVE_UPDATES
@@ -391,12 +395,12 @@ class NotificationHelper(private val context: Context) {
             .setCategory(NotificationCompat.CATEGORY_EMAIL)
             .setPriority(
                 if (isPromoted) NotificationCompat.PRIORITY_HIGH
-                else if (silent || categorySilent) NotificationCompat.PRIORITY_LOW
+                else if (alertConfig.silent) NotificationCompat.PRIORITY_LOW
                 else NotificationCompat.PRIORITY_DEFAULT,
             )
             .setNumber(if (isPromoted) 1 else unreadCount)
             .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
-            .setSilent(silent || categorySilent)
+            .setSilent(alertConfig.silent)
             .setAutoCancel(true)
             .setContentIntent(openPending)
 
@@ -437,8 +441,8 @@ class NotificationHelper(private val context: Context) {
             }
             else -> builder
                 .setGroup(groupKey)
-                .setOnlyAlertOnce(true)
-                .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
+                .setOnlyAlertOnce(alertConfig.onlyAlertOnce)
+                .setGroupAlertBehavior(alertConfig.groupAlertBehavior)
         }
 
         if (account != null) {
@@ -752,6 +756,7 @@ class NotificationHelper(private val context: Context) {
         settings: UserSettings,
         decision: NotificationDecision.CoalesceSummary,
         recentLines: List<String>,
+        recentThreadIds: List<String> = listOf(message.email.threadId),
     ) {
         if (!settings.notificationsEnabled || !hasNotificationPermission()) return
         ensureChannels()
@@ -778,16 +783,32 @@ class NotificationHelper(private val context: Context) {
         }
 
         val summaryId = decision.summaryNotificationId
-        val openIntent = Intent(appContext, MainActivity::class.java).apply {
-            action = ACTION_OPEN_THREAD
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_THREAD_ID, email.threadId)
-            putExtra(EXTRA_MAILBOX_ID, message.mailboxId)
-            putExtra(EXTRA_EMAIL_ID, email.id)
-        }
+        val config = buildCoalescedStreamConfig(
+            message = message,
+            settings = settings,
+            decision = decision,
+        )
+        val threadIds = boundedThreadIds(
+            buildList {
+                add(email.threadId)
+                addAll(recentThreadIds)
+            },
+        )
+        val windowStart = decision.windowStartedAtMs.toDouble()
+        val windowEnd = maxOf(windowStart, email.receivedAt)
+        val openIntent = buildOpenDigestIntent(
+            context = appContext,
+            accountId = email.accountId,
+            mailboxId = message.mailboxId,
+            streamKey = decision.streamKey,
+            streamLabel = sender,
+            threadIds = threadIds,
+            windowStart = windowStart,
+            windowEnd = windowEnd,
+        )
         val openPending = PendingIntent.getActivity(
             appContext,
-            summaryId,
+            config.openRequestCode,
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -796,8 +817,6 @@ class NotificationHelper(private val context: Context) {
             accountId = email.accountId,
             groupByAccount = settings.notificationGroupByAccount,
         )
-        val effectiveSilent = decision.silent || !decision.isInitialAlert ||
-            message.category in settings.silentNotificationCategories
 
         val builder = NotificationCompat.Builder(appContext, channelIdForCategory(message.category))
             .setSmallIcon(R.drawable.ic_stat_puremail)
@@ -807,9 +826,9 @@ class NotificationHelper(private val context: Context) {
             .setCategory(NotificationCompat.CATEGORY_EMAIL)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setGroup(groupKey)
-            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
-            .setOnlyAlertOnce(true)
-            .setSilent(effectiveSilent)
+            .setGroupAlertBehavior(config.groupAlertBehavior)
+            .setOnlyAlertOnce(config.onlyAlertOnce)
+            .setSilent(config.silent)
             .setNumber(decision.burstCount)
             .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
             .setAutoCancel(true)
@@ -825,7 +844,7 @@ class NotificationHelper(private val context: Context) {
                 .setPublicVersion(buildPublicRedactedNotification(count = decision.burstCount))
         }
 
-        if (decision.streamKey.isNotBlank()) {
+        if (config.includeQuickActions && decision.streamKey.isNotBlank()) {
             val moveToDigestIntent = Intent(appContext, NotificationActionReceiver::class.java).apply {
                 action = NotificationActionReceiver.ACTION_STREAM_TO_DIGEST
                 putExtra(EXTRA_ACCOUNT_ID, email.accountId)
@@ -834,7 +853,7 @@ class NotificationHelper(private val context: Context) {
             }
             val moveToDigestPending = PendingIntent.getBroadcast(
                 appContext,
-                summaryId + 1,
+                config.moveToDigestRequestCode!!,
                 moveToDigestIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -847,7 +866,7 @@ class NotificationHelper(private val context: Context) {
             }
             val silenceStreamPending = PendingIntent.getBroadcast(
                 appContext,
-                summaryId + 2,
+                config.silenceStreamRequestCode!!,
                 silenceStreamIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -895,9 +914,26 @@ class NotificationHelper(private val context: Context) {
         }
 
         val digestId = NotificationPolicy.digestNotificationId(accountId)
-        val openAppIntent = Intent(appContext, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-        }
+        val distinctStreamKeys = items.mapNotNull { it.streamKey.takeIf(String::isNotBlank) }.distinct()
+        val digestStreamKey = if (distinctStreamKeys.size == 1) distinctStreamKeys.first() else ""
+        val digestMailboxId = items.firstNotNullOfOrNull { item ->
+            item.message.mailboxId.takeIf(String::isNotBlank)
+        }.orEmpty()
+        val digestThreadIds = boundedThreadIds(
+            items.map { item -> item.message.email.threadId },
+        )
+        val windowStart = items.minOfOrNull { it.message.email.receivedAt } ?: 0.0
+        val windowEnd = items.maxOfOrNull { it.message.email.receivedAt } ?: windowStart
+        val openAppIntent = buildOpenDigestIntent(
+            context = appContext,
+            accountId = accountId,
+            mailboxId = digestMailboxId,
+            streamKey = digestStreamKey,
+            streamLabel = title,
+            threadIds = digestThreadIds,
+            windowStart = windowStart,
+            windowEnd = windowEnd,
+        )
         val openAppPending = PendingIntent.getActivity(
             appContext,
             digestId,
@@ -1030,24 +1066,34 @@ class NotificationHelper(private val context: Context) {
         cancelEmailNotifications(listOf(emailId))
     }
 
-    fun cancelEmailNotifications(emailIds: Collection<String>) {
-        if (emailIds.isEmpty()) return
+    fun cancelEmailNotifications(
+        emailIds: Collection<String>,
+        streamNotificationIds: Collection<Int> = emptyList(),
+    ) {
+        val targets = resolveCancellationTargets(
+            emailIds = emailIds,
+            streamNotificationIds = streamNotificationIds,
+            activeOtpEmailId = activeOtpEmailId,
+            activePickupEmailId = activePickupEmailId,
+            activeScheduleEmailId = activeScheduleEmailId,
+        )
+        if (targets.isEmpty()) return
         for (emailId in emailIds) {
-            notificationManager.cancel(notificationIdForEmail(emailId))
-            if (activeOtpEmailId == emailId) {
-                activeOtpEmailId = null
-                notificationManager.cancel(OTP_LIVE_UPDATE_NOTIFICATION_ID)
-            }
-            if (activePickupEmailId == emailId) {
-                activePickupEmailId = null
-                notificationManager.cancel(PICKUP_LIVE_UPDATE_NOTIFICATION_ID)
-            }
-            if (activeScheduleEmailId == emailId) {
-                activeScheduleEmailId = null
-                notificationManager.cancel(SCHEDULE_LIVE_UPDATE_NOTIFICATION_ID)
-            }
+            if (activeOtpEmailId == emailId) activeOtpEmailId = null
+            if (activePickupEmailId == emailId) activePickupEmailId = null
+            if (activeScheduleEmailId == emailId) activeScheduleEmailId = null
+        }
+        for (notificationId in targets) {
+            notificationManager.cancel(notificationId)
         }
         reconcileGroupSummaries()
+    }
+
+    fun cancelStreamNotifications(streamNotificationIds: Collection<Int>) {
+        cancelEmailNotifications(
+            emailIds = emptyList(),
+            streamNotificationIds = streamNotificationIds,
+        )
     }
 
     fun notifySendFailure(
@@ -1192,8 +1238,10 @@ class NotificationHelper(private val context: Context) {
         const val ACTION_OPEN_THREAD = "top.xihale.puremail.ACTION_OPEN_THREAD"
         const val ACTION_REPLY_EMAIL = "top.xihale.puremail.ACTION_REPLY_EMAIL"
         const val ACTION_OPEN_OUTBOX = "top.xihale.puremail.ACTION_OPEN_OUTBOX"
+        const val ACTION_OPEN_DIGEST = "top.xihale.puremail.ACTION_OPEN_DIGEST"
 
         const val EXTRA_THREAD_ID = "extra_thread_id"
+        const val EXTRA_THREAD_IDS = "extra_thread_ids"
         const val EXTRA_MAILBOX_ID = "extra_mailbox_id"
         const val EXTRA_EMAIL_ID = "extra_email_id"
         const val EXTRA_ACCOUNT_ID = "extra_account_id"
@@ -1203,12 +1251,143 @@ class NotificationHelper(private val context: Context) {
         const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
         const val EXTRA_VERIFICATION_CODE = "extra_verification_code"
         const val EXTRA_STREAM_KEY = "extra_stream_key"
+        const val EXTRA_STREAM_LABEL = "extra_stream_label"
         const val EXTRA_STREAM_EMAIL_IDS = "extra_stream_email_ids"
+        const val EXTRA_WINDOW_START = "extra_window_start"
+        const val EXTRA_WINDOW_END = "extra_window_end"
+
+        const val MAX_DIGEST_INTENT_THREAD_IDS = 50
+
+        fun boundedThreadIds(
+            threadIds: Iterable<String>,
+            maxCount: Int = MAX_DIGEST_INTENT_THREAD_IDS,
+        ): ArrayList<String> {
+            val result = ArrayList<String>()
+            val seen = LinkedHashSet<String>()
+            for (rawId in threadIds) {
+                val id = rawId.trim()
+                if (id.isNotEmpty() && seen.add(id)) {
+                    result.add(id)
+                    if (result.size >= maxCount) break
+                }
+            }
+            return result
+        }
+
+        fun buildOpenDigestIntent(
+            context: Context,
+            accountId: String,
+            mailboxId: String,
+            streamKey: String,
+            streamLabel: String,
+            threadIds: List<String>,
+            windowStart: Double = 0.0,
+            windowEnd: Double = windowStart,
+        ): Intent = Intent(context, MainActivity::class.java).apply {
+            action = ACTION_OPEN_DIGEST
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_ACCOUNT_ID, accountId)
+            putExtra(EXTRA_MAILBOX_ID, mailboxId)
+            putExtra(EXTRA_STREAM_KEY, streamKey)
+            putExtra(EXTRA_STREAM_LABEL, streamLabel)
+            putStringArrayListExtra(EXTRA_THREAD_IDS, boundedThreadIds(threadIds))
+            putExtra(EXTRA_WINDOW_START, windowStart)
+            putExtra(EXTRA_WINDOW_END, windowEnd)
+        }
 
         fun notificationIdForEmail(emailId: String): Int =
             NotificationPolicy.notificationIdForEmail(emailId)
 
         fun notificationIdForReminder(threadId: String): Int =
             NotificationPolicy.notificationIdForReminder(threadId)
+
+        internal data class MessageAlertConfig(
+            val groupAlertBehavior: Int,
+            val onlyAlertOnce: Boolean,
+            val silent: Boolean,
+        )
+
+        internal data class CoalescedStreamConfig(
+            val groupAlertBehavior: Int,
+            val onlyAlertOnce: Boolean,
+            val silent: Boolean,
+            val openRequestCode: Int,
+            val moveToDigestRequestCode: Int?,
+            val silenceStreamRequestCode: Int?,
+            val includeQuickActions: Boolean,
+        )
+
+        internal fun buildMessageAlertConfig(
+            message: NewMessage,
+            settings: UserSettings,
+            silent: Boolean,
+        ): MessageAlertConfig {
+            val categorySilent = message.category in settings.silentNotificationCategories
+            return MessageAlertConfig(
+                groupAlertBehavior = NotificationCompat.GROUP_ALERT_CHILDREN,
+                onlyAlertOnce = true,
+                silent = silent || categorySilent,
+            )
+        }
+
+        internal fun buildCoalescedStreamConfig(
+            message: NewMessage,
+            settings: UserSettings,
+            decision: NotificationDecision.CoalesceSummary,
+        ): CoalescedStreamConfig {
+            val summaryId = decision.summaryNotificationId
+            val effectiveSilent = decision.silent || !decision.isInitialAlert ||
+                message.category in settings.silentNotificationCategories
+            val showQuickActions = settings.notificationShowQuickActions
+            return CoalescedStreamConfig(
+                groupAlertBehavior = NotificationCompat.GROUP_ALERT_CHILDREN,
+                onlyAlertOnce = true,
+                silent = effectiveSilent,
+                openRequestCode = NotificationPolicy.pendingIntentRequestCode(
+                    summaryId,
+                    NotificationPolicy.ACTION_SLOT_OPEN,
+                ),
+                moveToDigestRequestCode = if (showQuickActions) {
+                    NotificationPolicy.pendingIntentRequestCode(
+                        summaryId,
+                        NotificationPolicy.ACTION_SLOT_STREAM_TO_DIGEST,
+                    )
+                } else {
+                    null
+                },
+                silenceStreamRequestCode = if (showQuickActions) {
+                    NotificationPolicy.pendingIntentRequestCode(
+                        summaryId,
+                        NotificationPolicy.ACTION_SLOT_STREAM_TO_SILENT,
+                    )
+                } else {
+                    null
+                },
+                includeQuickActions = showQuickActions,
+            )
+        }
+
+        internal fun resolveCancellationTargets(
+            emailIds: Collection<String>,
+            streamNotificationIds: Collection<Int>,
+            activeOtpEmailId: String? = null,
+            activePickupEmailId: String? = null,
+            activeScheduleEmailId: String? = null,
+        ): List<Int> {
+            if (emailIds.isEmpty() && streamNotificationIds.isEmpty()) return emptyList()
+            val targets = LinkedHashSet<Int>()
+            for (emailId in emailIds) {
+                targets.add(notificationIdForEmail(emailId))
+                if (activeOtpEmailId == emailId) targets.add(OTP_LIVE_UPDATE_NOTIFICATION_ID)
+                if (activePickupEmailId == emailId) targets.add(PICKUP_LIVE_UPDATE_NOTIFICATION_ID)
+                if (activeScheduleEmailId == emailId) targets.add(SCHEDULE_LIVE_UPDATE_NOTIFICATION_ID)
+            }
+            for (summaryId in streamNotificationIds) {
+                if (summaryId in NotificationPolicy.STREAM_DIGEST_ID_RANGE) {
+                    targets.add(summaryId)
+                }
+            }
+            return targets.toList()
+        }
     }
 }

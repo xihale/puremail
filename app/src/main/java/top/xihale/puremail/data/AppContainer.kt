@@ -47,6 +47,7 @@ import top.xihale.puremail.push.NotificationHelper
 import top.xihale.puremail.push.NotificationRouter
 import top.xihale.puremail.push.SyncScheduler
 import top.xihale.puremail.security.AppLockManager
+import top.xihale.puremail.util.runSuspendCatching
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -83,7 +84,7 @@ interface AppContainer {
     val diagnosticLogStore: DiagnosticLogStore
 
     suspend fun setInstantPushEnabled(enabled: Boolean)
-    fun reconcileBackgroundSync(settings: UserSettings = settingsRepository.settings.value)
+    suspend fun reconcileBackgroundSync(settings: UserSettings = settingsRepository.settings.value)
     fun trimMemoryIfInitialized(clearAll: Boolean = false)
 }
 
@@ -152,6 +153,10 @@ class DefaultAppContainer(context: Context) : AppContainer {
     @Volatile
     private var mailRepositoryInitialized = false
 
+    private val localDraftFallbackStore: LocalDraftFallbackStore by lazy {
+        FileLocalDraftFallbackStore(File(appContext.filesDir, "draft-fallback"))
+    }
+
     override val mailRepository: MailRepository by lazy {
         mailRepositoryInitialized = true
         MailRepository(
@@ -161,9 +166,14 @@ class DefaultAppContainer(context: Context) : AppContainer {
             undoManager = undoManager,
             scope = applicationScope,
             accountAvatarRepository = accountAvatarRepository,
-            onSyncReconcileRequested = { reconcileBackgroundSync() },
+            onSyncReconcileRequested = {
+                applicationScope.launch(Dispatchers.IO) {
+                    runSuspendCatching { reconcileBackgroundSync() }
+                }
+            },
             onBeforeUnlock = { systemProxyObserver.start() },
             onEmailsHandled = { ids -> notificationHelper.cancelEmailNotifications(ids) },
+            onStreamNotificationsHandled = { summaryIds -> notificationHelper.cancelStreamNotifications(summaryIds) },
             onSendFailureAlert = { alert ->
                 notificationHelper.notifySendFailure(
                     subject = alert.subject,
@@ -174,6 +184,7 @@ class DefaultAppContainer(context: Context) : AppContainer {
             },
             onSendFailuresCleared = { notificationHelper.cancelSendFailureNotification() },
             diagnosticLogStore = diagnosticLogStore,
+            localDraftFallbackStore = localDraftFallbackStore,
         )
     }
 
@@ -211,10 +222,16 @@ class DefaultAppContainer(context: Context) : AppContainer {
         mailRepository.setInstantPushEnabled(enabled)
     }
 
-    override fun reconcileBackgroundSync(settings: UserSettings) {
+    override suspend fun reconcileBackgroundSync(settings: UserSettings) {
+        val hasDigestStreams = if (settings.notificationsEnabled && !settings.notificationDigestEnabled) {
+            runSuspendCatching { mailRepository.hasScheduledDigestActivity() }.getOrDefault(false)
+        } else {
+            false
+        }
         syncScheduler.reconcile(
             settings = settings,
             mailRepository = mailRepository,
+            hasDigestStreams = hasDigestStreams,
         )
     }
 
@@ -356,6 +373,11 @@ internal class LazyMailCoreGateway(
         limit: Int,
     ): ThreadPage = awaitGateway().listThreads(scope, filter, category, cursor, limit)
 
+    override suspend fun unreadCategories(
+        scope: ThreadScope,
+        filter: ThreadFilter,
+    ): List<Category> = awaitGateway().unreadCategories(scope, filter)
+
     override suspend fun listActiveBursts(
         accountId: String,
         mailboxId: String,
@@ -402,6 +424,8 @@ internal class LazyMailCoreGateway(
     override suspend fun upsertStreamNotificationState(state: StreamNotificationState) =
         awaitGateway().upsertStreamNotificationState(state)
 
+    override suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> =
+        awaitGateway().resolveStaleStreamSummaryIds(handledEmailIds)
     override suspend fun hasScheduledDigestActivity(): Boolean =
         awaitGateway().hasScheduledDigestActivity()
 

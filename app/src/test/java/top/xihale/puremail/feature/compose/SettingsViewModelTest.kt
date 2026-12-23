@@ -191,4 +191,35 @@ class SettingsViewModelTest {
 
         collectJob.cancel()
     }
+
+    @Test
+    fun `digest toggle, delivery time, and burst window minutes persist with bounds`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = SettingsViewModel(repo, settings)
+        vm.setNotificationDigestEnabled(true)
+        vm.setNotificationDigestTime(21, 45)
+        vm.setNotificationBurstWindowMinutes(30)
+        advanceUntilIdle()
+
+        val updated = settings.settings.value
+        assertTrue(updated.notificationDigestEnabled)
+        assertEquals(21, updated.notificationDigestHour)
+        assertEquals(45, updated.notificationDigestMinute)
+        assertEquals(30, updated.notificationBurstWindowMinutes)
+
+        // Out-of-range inputs are clamped safely
+        vm.setNotificationDigestTime(27, 90)
+        vm.setNotificationBurstWindowMinutes(999)
+        advanceUntilIdle()
+
+        val clamped = settings.settings.value
+        assertEquals(23, clamped.notificationDigestHour)
+        assertEquals(59, clamped.notificationDigestMinute)
+        assertEquals(120, clamped.notificationBurstWindowMinutes)
+    }
 }

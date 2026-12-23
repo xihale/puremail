@@ -325,6 +325,8 @@ pub struct StreamNotificationState {
     pub last_alerted_at: i64,
     pub burst_count: u32,
     pub summary_notification_id: i32,
+    pub recent_subjects: Vec<String>,
+    pub burst_email_ids: Vec<String>,
 }
 
 impl From<mail_model::StreamNotificationState> for StreamNotificationState {
@@ -336,6 +338,12 @@ impl From<mail_model::StreamNotificationState> for StreamNotificationState {
             last_alerted_at: state.last_alerted_at,
             burst_count: state.burst_count,
             summary_notification_id: state.summary_notification_id,
+            recent_subjects: state.recent_subjects,
+            burst_email_ids: state
+                .burst_email_ids
+                .into_iter()
+                .map(|id| id.to_string())
+                .collect(),
         }
     }
 }
@@ -349,6 +357,12 @@ impl From<StreamNotificationState> for mail_model::StreamNotificationState {
             last_alerted_at: state.last_alerted_at,
             burst_count: state.burst_count,
             summary_notification_id: state.summary_notification_id,
+            recent_subjects: state.recent_subjects,
+            burst_email_ids: state
+                .burst_email_ids
+                .into_iter()
+                .filter_map(|id| id.parse::<i64>().ok())
+                .collect(),
         }
     }
 }
@@ -1731,6 +1745,25 @@ impl MailCore {
         })
     }
 
+    pub async fn unread_categories(
+        &self,
+        scope: ThreadScope,
+        filter: ThreadFilter,
+    ) -> CoreResult<Vec<Category>> {
+        let filter = mail_model::ThreadFilter::try_from(filter)?;
+        let scope = match scope {
+            ThreadScope::Unified => mail_model::ThreadScope::Unified,
+            ThreadScope::Mailbox { mailbox_id } => {
+                mail_model::ThreadScope::Mailbox(parse_id(&mailbox_id)?)
+            }
+            ThreadScope::Snoozed => mail_model::ThreadScope::Snoozed,
+        };
+        Ok(convert_all(
+            self.blocking(move |engine| engine.unread_categories(scope, &filter))
+                .await?,
+        ))
+    }
+
     pub async fn list_active_bursts(
         &self,
         account_id: String,
@@ -1782,6 +1815,24 @@ impl MailCore {
             next_cursor: page.next_cursor,
             raw_thread_count: page.raw_thread_count,
         })
+    }
+
+    pub async fn get_burst_bundle(
+        &self,
+        account_id: String,
+        mailbox_id: String,
+        stream_key: String,
+        bundle_id: String,
+        config: BurstBundleConfig,
+    ) -> CoreResult<Option<InboxListItem>> {
+        let mailbox_id = parse_id(&mailbox_id)?;
+        let config = mail_model::BurstBundleConfig::from(config);
+        let item = self
+            .blocking(move |engine| {
+                engine.get_burst_bundle(&account_id, mailbox_id, &stream_key, &bundle_id, &config)
+            })
+            .await?;
+        Ok(item.map(Into::into))
     }
 
     pub async fn thread_emails(
@@ -1870,6 +1921,20 @@ impl MailCore {
             .await
     }
 
+    pub async fn resolve_stale_stream_summary_ids(
+        &self,
+        handled_email_ids: Vec<String>,
+    ) -> CoreResult<Vec<i32>> {
+        let ids: Vec<i64> = handled_email_ids
+            .into_iter()
+            .filter_map(|id| id.parse::<i64>().ok())
+            .collect();
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.blocking(move |engine| engine.resolve_stale_stream_summary_ids(&ids))
+            .await
+    }
     pub async fn has_scheduled_digest_activity(&self) -> CoreResult<bool> {
         self.blocking(|engine| engine.has_scheduled_digest_activity())
             .await

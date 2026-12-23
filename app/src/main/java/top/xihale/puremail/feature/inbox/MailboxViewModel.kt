@@ -24,6 +24,7 @@ import top.xihale.puremail.core.ThreadPage
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.FilterCriteria
+import top.xihale.puremail.data.LocalFallbackDraft
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.SwipeAction
@@ -150,6 +151,7 @@ class MailboxViewModel(
     val authRequiredAccountIds: StateFlow<Set<String>> = mailRepository.authRequiredAccountIds
     val settings: StateFlow<UserSettings> = settingsRepository.settings
     val activeUndo: StateFlow<UndoEntry?> = mailRepository.undoManager.activeEntry
+    val localFallbackDrafts: StateFlow<List<LocalFallbackDraft>> = mailRepository.localFallbackDrafts
 
     val showCategories: StateFlow<Boolean> = combine(
         _uiState.map { it.scope }.distinctUntilChanged(),
@@ -258,7 +260,7 @@ class MailboxViewModel(
                         it.filterEnabled,
                         it.filterCriteria,
                         it.categoriesEnabled,
-                        it.unbundledBundleIds,
+                        it.unbundledStreams,
                     )
                 }
                 .distinctUntilChanged()
@@ -271,7 +273,7 @@ class MailboxViewModel(
             mailRepository.streamRules
                 .drop(1)
                 .collect {
-                    loadThreads(showLoading = false)
+                    loadThreads(showLoading = false, resetToHead = true)
                 }
         }
         viewModelScope.launch {
@@ -288,6 +290,7 @@ class MailboxViewModel(
             scope = initialScope,
             filter = initialFilter,
             category = initialCategory,
+            burstConfig = initialBurstConfig,
         )
         if (cachedInitial != null) {
             val flattened = flattenDisplayItems(cachedInitial.items)
@@ -314,9 +317,6 @@ class MailboxViewModel(
                 refreshUnreadCategoriesAsync(
                     scope = initialScope,
                     filter = initialFilter,
-                    currentCategory = initialCategory,
-                    currentThreads = flattened,
-                    currentNextCursor = cachedInitial.nextCursor,
                     expectedGeneration = scopeGeneration,
                 )
             }
@@ -387,6 +387,7 @@ class MailboxViewModel(
             scope = scope,
             filter = nextFilter,
             category = nextCategory,
+            burstConfig = currentBurstConfig(),
         )
         val cachedThreads = cached?.let { flattenDisplayItems(it.items) }
         lastLoadedSnapshotKey = if (cached != null) {
@@ -591,25 +592,14 @@ class MailboxViewModel(
                         ) {
                             return@update state
                         }
-                        val existingItemKeys = state.displayItems.mapTo(HashSet()) { it.listKey }
-                        val existingThreadKeys = state.threads.mapTo(HashSet()) { it.key }
-                        val appendedItems = page.items.filter { item ->
-                            item.listKey !in existingItemKeys &&
-                                item.memberThreads.none { it.key in existingThreadKeys }
-                        }
-                        val appendedThreads = flattenDisplayItems(appendedItems)
-                        if (appendedItems.isNotEmpty()) {
+                        val mergedItems = mergeCursorPageItems(
+                            existingItems = state.displayItems,
+                            incomingItems = page.items,
+                            burstConfig = burstConfig,
+                        )
+                        val mergedThreads = flattenDisplayItems(mergedItems)
+                        if (mergedThreads.size > state.threads.size) {
                             hasLoadedAdditionalPages = true
-                        }
-                        val mergedItems = if (appendedItems.isEmpty()) {
-                            state.displayItems
-                        } else {
-                            state.displayItems + appendedItems
-                        }
-                        val mergedThreads = if (appendedThreads.isEmpty()) {
-                            state.threads
-                        } else {
-                            state.threads + appendedThreads
                         }
                         state.copy(
                             displayItems = mergedItems,
@@ -881,8 +871,6 @@ class MailboxViewModel(
             result.onSuccess { page ->
                 if (scopeGeneration != expectedGeneration) return
                 val headThreads = flattenDisplayItems(page.items)
-                var unreadCheckThreads = headThreads
-                var unreadCheckNextCursor = page.nextCursor
                 _uiState.update { current ->
                     if (scopeGeneration != expectedGeneration ||
                         current.scope != targetScope ||
@@ -940,8 +928,6 @@ class MailboxViewModel(
                         hasLoadedAdditionalPages = false
                         lastObservedCursor = page.nextCursor
                     }
-                    unreadCheckThreads = mergedThreads
-                    unreadCheckNextCursor = mergedNextCursor
                     val validKeys = mergedThreads.mapTo(HashSet()) { it.key }
                     current.copy(
                         displayItems = mergedItems,
@@ -958,9 +944,6 @@ class MailboxViewModel(
                     refreshUnreadCategoriesAsync(
                         scope = targetScope,
                         filter = filter,
-                        currentCategory = category,
-                        currentThreads = unreadCheckThreads,
-                        currentNextCursor = unreadCheckNextCursor,
                         expectedGeneration = expectedGeneration,
                     )
                 } else {
@@ -997,9 +980,6 @@ class MailboxViewModel(
     private fun refreshUnreadCategoriesAsync(
         scope: ThreadScope,
         filter: ThreadFilter,
-        currentCategory: Category,
-        currentThreads: List<ThreadSummary>,
-        currentNextCursor: String?,
         expectedGeneration: Long,
     ) {
         unreadCategoriesJob?.cancel()
@@ -1008,9 +988,6 @@ class MailboxViewModel(
                 computeUnreadCategories(
                     scope = scope,
                     filter = filter,
-                    currentCategory = currentCategory,
-                    currentThreads = currentThreads,
-                    currentNextCursor = currentNextCursor,
                 )
             }.getOrNull() ?: return@launch
             if (scopeGeneration != expectedGeneration) return@launch
@@ -1029,9 +1006,6 @@ class MailboxViewModel(
     private suspend fun computeUnreadCategories(
         scope: ThreadScope,
         filter: ThreadFilter,
-        currentCategory: Category,
-        currentThreads: List<ThreadSummary>,
-        currentNextCursor: String?,
     ): Set<Category> {
         if (!isInboxScope(scope)) return emptySet()
 
@@ -1045,45 +1019,10 @@ class MailboxViewModel(
             return cachedUnreadCategories
         }
 
-        val unread = mutableSetOf<Category>()
-        val categoriesToCheck = mutableListOf<Category>()
-
-        // Reuse the already-fetched page for the active category whenever conclusive.
-        val currentHasUnread = if (filter.unread) {
-            currentThreads.isNotEmpty()
-        } else {
-            currentThreads.any { it.unreadCount > 0 }
-        }
-        val currentConclusive = currentHasUnread || filter.unread || currentNextCursor == null
-        if (currentHasUnread) {
-            unread.add(currentCategory)
-        }
-
-        for (cat in Category.entries) {
-            if (cat == currentCategory && currentConclusive) continue
-            categoriesToCheck.add(cat)
-        }
-
-        if (categoriesToCheck.isNotEmpty()) {
-            val unreadFilter = filter.copy(unread = true)
-            coroutineScope {
-                categoriesToCheck.map { cat ->
-                    async {
-                        val page = runSuspendCatching {
-                            mailRepository.listThreads(
-                                scope = scope,
-                                filter = unreadFilter,
-                                category = cat,
-                                limit = 1,
-                            )
-                        }.getOrNull()
-                        if (page != null && page.threads.isNotEmpty()) cat else null
-                    }
-                }.awaitAll().filterNotNullTo(unread)
-            }
-        }
-
-        val result = unread.toSet()
+        val result = mailRepository.unreadCategories(
+            scope = scope,
+            filter = filter,
+        )
         cachedUnreadKey = cacheKey
         cachedUnreadCategories = result
         return result
@@ -1285,12 +1224,24 @@ class MailboxViewModel(
         action: SwipeAction,
         archiveUndoMessage: String = "${bundle.threadCount} archived",
         deleteUndoMessage: String = "${bundle.threadCount} moved to Trash",
+        markReadUndoMessage: ((Boolean, Int) -> String)? = null,
+        flagUndoMessage: ((Boolean, Int) -> String)? = null,
     ) {
         when (action) {
             SwipeAction.ARCHIVE -> archiveBundle(bundle, undoMessage = archiveUndoMessage)
             SwipeAction.DELETE -> deleteBundle(bundle, undoMessage = deleteUndoMessage)
-            SwipeAction.MARK_READ -> markBundleRead(bundle, markRead = bundle.unreadCount > 0)
-            SwipeAction.FLAG -> toggleBundleFlag(bundle)
+            SwipeAction.MARK_READ -> {
+                val markRead = bundle.unreadCount > 0
+                markBundleRead(
+                    bundle = bundle,
+                    markRead = markRead,
+                    undoMessage = markReadUndoMessage?.invoke(markRead, bundle.threads.size),
+                )
+            }
+            SwipeAction.FLAG -> toggleBundleFlag(
+                bundle = bundle,
+                undoMessage = flagUndoMessage,
+            )
             SwipeAction.REMIND -> bundle.threads.firstOrNull()?.let(::openRemindSheet)
             SwipeAction.NONE -> Unit
         }
@@ -1336,14 +1287,25 @@ class MailboxViewModel(
         }
     }
 
-    fun markBundleRead(bundle: InboxListItem.BurstBundle, markRead: Boolean = true) {
+    fun markBundleRead(
+        bundle: InboxListItem.BurstBundle,
+        markRead: Boolean = true,
+        undoMessage: String? = null,
+    ) {
         if (bundle.threads.isEmpty()) return
+        val resolvedUndoMessage = undoMessage ?: when {
+            markRead && bundle.threads.size == 1 -> "Marked as read"
+            markRead -> "${bundle.threads.size} marked as read"
+            bundle.threads.size == 1 -> "Marked as unread"
+            else -> "${bundle.threads.size} marked as unread"
+        }
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.setThreadsKeywords(
+                mailRepository.setThreadsKeywordsWithUndo(
                     threads = bundle.threads,
                     add = if (markRead) listOf(Keyword.SEEN) else emptyList(),
                     remove = if (markRead) emptyList() else listOf(Keyword.SEEN),
+                    undoMessage = resolvedUndoMessage,
                 )
             }.onSuccess {
                 updateThreadsLocally(bundle.threads.mapTo(HashSet()) { it.key }) { t ->
@@ -1355,15 +1317,21 @@ class MailboxViewModel(
         }
     }
 
-    fun toggleBundleFlag(bundle: InboxListItem.BurstBundle) {
+    fun toggleBundleFlag(
+        bundle: InboxListItem.BurstBundle,
+        undoMessage: ((Boolean, Int) -> String)? = null,
+    ) {
         if (bundle.threads.isEmpty()) return
         val shouldFlag = bundle.threads.any { !it.isFlagged }
+        val resolvedUndoMessage = undoMessage?.invoke(shouldFlag, bundle.threads.size)
+            ?: if (shouldFlag) "Flagged ${bundle.threads.size}" else "Unflagged ${bundle.threads.size}"
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.setThreadsKeywords(
+                mailRepository.setThreadsKeywordsWithUndo(
                     threads = bundle.threads,
                     add = if (shouldFlag) listOf(Keyword.FLAGGED) else emptyList(),
                     remove = if (shouldFlag) emptyList() else listOf(Keyword.FLAGGED),
+                    undoMessage = resolvedUndoMessage,
                 )
             }.onSuccess {
                 updateThreadsLocally(bundle.threads.mapTo(HashSet()) { it.key }) { t ->
@@ -1375,9 +1343,21 @@ class MailboxViewModel(
         }
     }
 
-    fun unbundleBurst(bundleId: String) {
+    fun unbundleBurst(bundle: InboxListItem.BurstBundle) {
+        unbundleBurst(
+            accountId = bundle.accountId,
+            mailboxId = bundle.mailboxId,
+            streamKey = bundle.streamKey,
+        )
+    }
+
+    fun unbundleBurst(accountId: String, mailboxId: String, streamKey: String) {
         viewModelScope.launch {
-            settingsRepository.unbundleBurst(bundleId)
+            settingsRepository.unbundleBurst(
+                accountId = accountId,
+                mailboxId = mailboxId,
+                streamKey = streamKey,
+            )
         }
     }
 
@@ -1938,6 +1918,19 @@ class MailboxViewModel(
         _uiState.update { it.copy(errorMessage = null, errorMessageRes = null) }
     }
 
+    fun discardLocalFallbackDraft(localDraftId: String) {
+        val entry = mailRepository.localFallbackDrafts.value.firstOrNull { it.id == localDraftId }
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.deleteLocalFallbackDraft(
+                    localDraftId = localDraftId,
+                    accountId = entry?.accountId,
+                    draftEmailId = entry?.draftEmailId,
+                )
+            }
+        }
+    }
+
     private fun selectedThreads(): List<ThreadSummary> {
         val keys = _uiState.value.selectedThreadKeys
         return _uiState.value.threads.filter { it.key in keys }
@@ -1981,10 +1974,11 @@ class MailboxViewModel(
             ) as T
     }
 
-    private companion object {
-        const val TAG = "MailboxViewModel"
-        const val RELOAD_DEBOUNCE_MS = 80L
+    companion object {
+        private const val TAG = "MailboxViewModel"
+        private const val RELOAD_DEBOUNCE_MS = 80L
         const val DEFAULT_PAGE_SIZE = 50
+        const val MAX_SOFT_RELOAD_LIMIT = 500
         const val MAX_EMPTY_OLDER_WINDOWS = 2
         const val OLDER_SYNC_START_TIMEOUT_MS = 600L
         const val OLDER_SYNC_FINISH_TIMEOUT_MS = 15_000L
@@ -1992,5 +1986,365 @@ class MailboxViewModel(
         const val REFRESH_SYNC_FINISH_TIMEOUT_MS = 30_000L
         const val MIN_REFRESH_INDICATOR_MS = 350L
         const val PREFETCH_TOP_THREADS = 6
+
+        /**
+         * Merges an appended cursor page into [existingItems], preserving contiguous burst
+         * clusters that straddle the page boundary (bundle+bundle, bundle+single,
+         * single+bundle, single+single).
+         */
+        internal fun mergeCursorPageItems(
+            existingItems: List<InboxListItem>,
+            incomingItems: List<InboxListItem>,
+            burstConfig: BurstBundleConfig,
+        ): List<InboxListItem> {
+            if (incomingItems.isEmpty()) return existingItems
+            if (existingItems.isEmpty()) return incomingItems
+
+            val windowMs = burstConfig.windowMs.coerceAtLeast(60_000.0)
+            val minThreads = burstConfig.minThreads.coerceAtLeast(2)
+            val unbundled = burstConfig.unbundledBundleIds.toSet()
+            val instant = burstConfig.instantStreamKeys.toSet()
+
+            val existingThreadKeys = HashSet<String>(existingItems.size * 2)
+            for (item in existingItems) {
+                when (item) {
+                    is InboxListItem.SingleThread -> existingThreadKeys.add(item.thread.key)
+                    is InboxListItem.BurstBundle -> item.threads.forEach { existingThreadKeys.add(it.key) }
+                }
+            }
+
+            // Deduplicate incoming threads against already-loaded threads before boundary merging.
+            val dedupIncoming = ArrayList<InboxListItem>(incomingItems.size)
+            for (item in incomingItems) {
+                when (item) {
+                    is InboxListItem.SingleThread -> {
+                        if (existingThreadKeys.add(item.thread.key)) {
+                            dedupIncoming.add(item)
+                        }
+                    }
+                    is InboxListItem.BurstBundle -> {
+                        val uniqueThreads = item.threads.filter { existingThreadKeys.add(it.key) }
+                        when {
+                            uniqueThreads.size >= minThreads -> dedupIncoming.add(
+                                rebuildBundle(item, uniqueThreads),
+                            )
+                            uniqueThreads.isNotEmpty() -> uniqueThreads.forEach {
+                                dedupIncoming.add(InboxListItem.SingleThread(it))
+                            }
+                        }
+                    }
+                }
+            }
+            if (dedupIncoming.isEmpty()) return existingItems
+
+            val incomingMaxTs = dedupIncoming.maxOf { itemNewestTimestamp(it) }
+            val result = existingItems.toMutableList()
+            val removedIndices = HashSet<Int>()
+
+            val activeBundles = HashMap<Triple<String, String, String>, Int>()
+            val trailingSingles = HashMap<Triple<String, String, String>, MutableList<Int>>()
+            val singleLabels = HashMap<Triple<String, String, String>, String>()
+
+            fun isStreamSuppressed(accountId: String, mailboxId: String, streamKey: String): Boolean {
+                if (streamKey in instant) return true
+                val unbundleKey = BurstBundleConfig.streamUnbundleKey(accountId, mailboxId, streamKey)
+                return unbundleKey in unbundled
+            }
+
+            for (idx in result.indices) {
+                when (val item = result[idx]) {
+                    is InboxListItem.BurstBundle -> {
+                        if (item.windowEnd - incomingMaxTs <= windowMs &&
+                            !isStreamSuppressed(item.accountId, item.mailboxId, item.streamKey)
+                        ) {
+                            val groupKey = Triple(item.accountId, item.mailboxId, item.streamKey)
+                            activeBundles[groupKey] = idx
+                        }
+                    }
+                    is InboxListItem.SingleThread -> {
+                        val thread = item.thread
+                        if (thread.lastReceivedAt - incomingMaxTs <= windowMs) {
+                            val identity = deriveEligibleStreamIdentity(thread) ?: continue
+                            val (streamKey, streamLabel) = identity
+                            if (isStreamSuppressed(thread.accountId, thread.mailboxId, streamKey)) continue
+                            val groupKey = Triple(thread.accountId, thread.mailboxId, streamKey)
+                            trailingSingles.getOrPut(groupKey) { mutableListOf() }.add(idx)
+                            singleLabels.putIfAbsent(groupKey, streamLabel)
+                        }
+                    }
+                }
+            }
+
+            fun appendRemainingThreads(
+                template: InboxListItem.BurstBundle,
+                remaining: List<ThreadSummary>,
+                groupKey: Triple<String, String, String>,
+            ) {
+                if (remaining.isEmpty()) return
+                if (remaining.size >= minThreads) {
+                    val newBundle = rebuildBundle(
+                        template = template,
+                        threads = remaining,
+                        keepBundleId = false,
+                    )
+                    val newIdx = result.size
+                    result.add(newBundle)
+                    activeBundles[groupKey] = newIdx
+                } else {
+                    for (thread in remaining) {
+                        val newIdx = result.size
+                        result.add(InboxListItem.SingleThread(thread))
+                        trailingSingles.getOrPut(groupKey) { mutableListOf() }.add(newIdx)
+                        singleLabels.putIfAbsent(groupKey, template.streamLabel)
+                    }
+                }
+            }
+
+            for (item in dedupIncoming) {
+                when (item) {
+                    is InboxListItem.BurstBundle -> {
+                        val groupKey = Triple(item.accountId, item.mailboxId, item.streamKey)
+                        if (isStreamSuppressed(item.accountId, item.mailboxId, item.streamKey)) {
+                            item.threads.forEach { result.add(InboxListItem.SingleThread(it)) }
+                            continue
+                        }
+                        val existingBundleIdx = activeBundles[groupKey]
+                        val existingBundle = existingBundleIdx?.let { result[it] as? InboxListItem.BurstBundle }
+                        if (existingBundle != null && existingBundle.windowEnd - item.windowEnd <= windowMs) {
+                            val (fitting, remaining) = item.threads.partition {
+                                existingBundle.windowEnd - it.lastReceivedAt <= windowMs
+                            }
+                            if (fitting.isNotEmpty()) {
+                                val combined = (existingBundle.threads + fitting)
+                                    .sortedByDescending { it.lastReceivedAt }
+                                result[existingBundleIdx] = rebuildBundle(existingBundle, combined)
+                                appendRemainingThreads(item, remaining, groupKey)
+                                continue
+                            }
+                        }
+
+                        val singleIndices = trailingSingles[groupKey]
+                            ?.filter { it !in removedIndices }
+                            .orEmpty()
+                        if (singleIndices.isNotEmpty()) {
+                            val anchorIdx = singleIndices.first()
+                            val anchorThread = (result[anchorIdx] as InboxListItem.SingleThread).thread
+                            if (anchorThread.lastReceivedAt - item.windowEnd <= windowMs) {
+                                val matchingSingleIndices = singleIndices.filter { idx ->
+                                    val t = (result[idx] as InboxListItem.SingleThread).thread
+                                    anchorThread.lastReceivedAt - t.lastReceivedAt <= windowMs
+                                }
+                                val (fitting, remaining) = item.threads.partition {
+                                    anchorThread.lastReceivedAt - it.lastReceivedAt <= windowMs
+                                }
+                                if (fitting.isNotEmpty()) {
+                                    val singleThreads = matchingSingleIndices.map {
+                                        (result[it] as InboxListItem.SingleThread).thread
+                                    }
+                                    val combined = (singleThreads + fitting)
+                                        .sortedByDescending { it.lastReceivedAt }
+                                    result[anchorIdx] = rebuildBundle(
+                                        template = item,
+                                        threads = combined,
+                                        keepBundleId = false,
+                                    )
+                                    matchingSingleIndices.drop(1).forEach { removedIndices.add(it) }
+                                    trailingSingles.remove(groupKey)
+                                    activeBundles[groupKey] = anchorIdx
+                                    appendRemainingThreads(item, remaining, groupKey)
+                                    continue
+                                }
+                            }
+                        }
+
+                        val newIdx = result.size
+                        result.add(item)
+                        activeBundles[groupKey] = newIdx
+                    }
+                    is InboxListItem.SingleThread -> {
+                        val thread = item.thread
+                        val identity = deriveEligibleStreamIdentity(thread)
+                        if (identity == null) {
+                            result.add(item)
+                            continue
+                        }
+                        val (streamKey, streamLabel) = identity
+                        if (isStreamSuppressed(thread.accountId, thread.mailboxId, streamKey)) {
+                            result.add(item)
+                            continue
+                        }
+                        val groupKey = Triple(thread.accountId, thread.mailboxId, streamKey)
+                        val existingBundleIdx = activeBundles[groupKey]
+                        val existingBundle = existingBundleIdx?.let { result[it] as? InboxListItem.BurstBundle }
+                        if (existingBundle != null &&
+                            existingBundle.windowEnd - thread.lastReceivedAt <= windowMs
+                        ) {
+                            val combined = (existingBundle.threads + thread)
+                                .sortedByDescending { it.lastReceivedAt }
+                            result[existingBundleIdx] = rebuildBundle(existingBundle, combined)
+                            continue
+                        }
+
+                        val existingSingles = trailingSingles[groupKey]
+                            ?.filter { it !in removedIndices }
+                            .orEmpty()
+                        val matchingSingles = if (existingSingles.isNotEmpty()) {
+                            val anchorThread = (result[existingSingles.first()] as InboxListItem.SingleThread).thread
+                            if (anchorThread.lastReceivedAt - thread.lastReceivedAt <= windowMs) {
+                                existingSingles.filter { idx ->
+                                    val t = (result[idx] as InboxListItem.SingleThread).thread
+                                    anchorThread.lastReceivedAt - t.lastReceivedAt <= windowMs
+                                }
+                            } else {
+                                emptyList()
+                            }
+                        } else {
+                            emptyList()
+                        }
+
+                        if (matchingSingles.size + 1 >= minThreads) {
+                            val anchorIdx = matchingSingles.first()
+                            val combined = (matchingSingles.map {
+                                (result[it] as InboxListItem.SingleThread).thread
+                            } + thread).sortedByDescending { it.lastReceivedAt }
+                            val windowStart = combined.minOf { it.lastReceivedAt }
+                            val windowEnd = combined.maxOf { it.lastReceivedAt }
+                            val label = singleLabels[groupKey] ?: streamLabel
+                            val unbundleKey = BurstBundleConfig.streamUnbundleKey(
+                                accountId = thread.accountId,
+                                mailboxId = thread.mailboxId,
+                                streamKey = streamKey,
+                            )
+                            result[anchorIdx] = InboxListItem.BurstBundle(
+                                bundleId = "$unbundleKey:${windowStart.toLong()}",
+                                streamKey = streamKey,
+                                streamLabel = label,
+                                accountId = thread.accountId,
+                                mailboxId = thread.mailboxId,
+                                windowStart = windowStart,
+                                windowEnd = windowEnd,
+                                unreadCount = combined.count { it.unreadCount > 0 },
+                                totalCount = combined.size,
+                                summaryRollup = buildBurstSummaryRollup(combined),
+                                threads = combined,
+                            )
+                            matchingSingles.drop(1).forEach { removedIndices.add(it) }
+                            trailingSingles.remove(groupKey)
+                            activeBundles[groupKey] = anchorIdx
+                        } else {
+                            val newIdx = result.size
+                            result.add(item)
+                            trailingSingles.getOrPut(groupKey) { mutableListOf() }.add(newIdx)
+                            singleLabels.putIfAbsent(groupKey, streamLabel)
+                        }
+                    }
+                }
+            }
+
+            if (removedIndices.isEmpty()) return result
+            return result.filterIndexed { index, _ -> index !in removedIndices }
+        }
+
+        private fun itemNewestTimestamp(item: InboxListItem): Double = when (item) {
+            is InboxListItem.SingleThread -> item.thread.lastReceivedAt
+            is InboxListItem.BurstBundle -> item.windowEnd
+        }
+
+        private fun rebuildBundle(
+            template: InboxListItem.BurstBundle,
+            threads: List<ThreadSummary>,
+            keepBundleId: Boolean = true,
+        ): InboxListItem.BurstBundle {
+            val windowStart = threads.minOf { it.lastReceivedAt }
+            val windowEnd = threads.maxOf { it.lastReceivedAt }
+            val bundleId = if (keepBundleId) {
+                template.bundleId
+            } else {
+                val prefix = BurstBundleConfig.streamUnbundleKey(
+                    accountId = template.accountId,
+                    mailboxId = template.mailboxId,
+                    streamKey = template.streamKey,
+                )
+                "$prefix:${windowStart.toLong()}"
+            }
+            return template.copy(
+                bundleId = bundleId,
+                windowStart = windowStart,
+                windowEnd = windowEnd,
+                unreadCount = threads.count { it.unreadCount > 0 },
+                totalCount = threads.size,
+                summaryRollup = buildBurstSummaryRollup(threads),
+                threads = threads,
+            )
+        }
+
+        private fun buildBurstSummaryRollup(threads: List<ThreadSummary>): String {
+            val seen = HashSet<String>()
+            val parts = ArrayList<String>(3)
+            for (thread in threads) {
+                val candidate = thread.latest.subject?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: thread.latest.preview?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: continue
+                if (seen.add(candidate.lowercase())) {
+                    parts.add(candidate)
+                    if (parts.size >= 3) break
+                }
+            }
+            return parts.joinToString(" · ")
+        }
+
+        private fun deriveEligibleStreamIdentity(thread: ThreadSummary): Pair<String, String>? {
+            val hasCalendarAttachment = thread.attachments.any { att ->
+                att.mimeType.equals("text/calendar", ignoreCase = true) ||
+                    att.mimeType.equals("application/ics", ignoreCase = true) ||
+                    att.filename.endsWith(".ics", ignoreCase = true)
+            }
+            val subjLower = (thread.latest.subject.orEmpty() + " " + thread.latest.preview.orEmpty()).lowercase()
+            val isOtpOrAlert = subjLower.contains("verification code") ||
+                subjLower.contains("security alert") ||
+                subjLower.contains("one-time") ||
+                subjLower.contains("otp") ||
+                subjLower.contains("2fa")
+            if (thread.category == Category.PRIMARY ||
+                thread.isFlagged ||
+                thread.remindAt != null ||
+                thread.reminded ||
+                thread.bypassSignals.userRepliedOrStarred ||
+                thread.latest.isAnswered ||
+                thread.bypassSignals.hasCalendar ||
+                hasCalendarAttachment ||
+                isOtpOrAlert
+            ) {
+                return null
+            }
+
+            val primaryFrom = thread.latest.from.firstOrNull()
+            val explicitKey = thread.latest.streamKey?.trim()?.takeIf { it.isNotEmpty() }
+            if (explicitKey != null) {
+                val label = primaryFrom?.name?.takeIf { it.isNotBlank() }
+                    ?: explicitKey.substringAfter(':').substringBefore('.')
+                return explicitKey to label
+            }
+            val listHeader = thread.latest.listId?.trim()?.takeIf { it.isNotEmpty() }
+            if (listHeader != null) {
+                val start = listHeader.indexOf('<')
+                val id = if (start >= 0) {
+                    listHeader.substring(start + 1).substringBefore('>').trim().lowercase()
+                } else {
+                    listHeader.lowercase()
+                }
+                val display = if (start > 0) listHeader.substring(0, start).trim().trim('"') else ""
+                val label = display.ifBlank { primaryFrom?.name?.takeIf { it.isNotBlank() } ?: id }
+                return "list:$id" to label
+            }
+            val senderEmail = (thread.latest.originalSender ?: primaryFrom?.email)?.lowercase().orEmpty()
+            if (senderEmail.contains('@')) {
+                val local = senderEmail.substringBefore('@').substringBefore('+')
+                val domain = senderEmail.substringAfter('@')
+                val label = primaryFrom?.name?.takeIf { it.isNotBlank() } ?: domain.substringBefore('.')
+                return "stream:$local@$domain" to label
+            }
+            return null
+        }
     }
 }

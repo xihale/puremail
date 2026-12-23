@@ -2,7 +2,6 @@ package top.xihale.puremail.feature.inbox
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -30,18 +28,14 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -66,6 +60,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import top.xihale.puremail.R
 import top.xihale.puremail.core.DeliveryMode
@@ -83,17 +78,18 @@ import top.xihale.puremail.feature.thread.ThreadNavQueue
 import top.xihale.puremail.feature.thread.ThreadQueueItem
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.EmptyState
+import top.xihale.puremail.ui.components.PureMailSnackbarHost
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
-import top.xihale.puremail.ui.components.StationerySheetShape
-import top.xihale.puremail.ui.components.StationeryTileShape
+import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.StationeryModalBottomSheet
+import top.xihale.puremail.ui.components.UndoSnackbarEffect
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
-import top.xihale.puremail.ui.components.thingsSheetContainerColor
 import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
 import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
+import top.xihale.puremail.ui.icons.Archive
 import top.xihale.puremail.ui.icons.Compress
-import top.xihale.puremail.ui.icons.Inbox
 import top.xihale.puremail.ui.icons.MarkEmailRead
 import top.xihale.puremail.ui.icons.NotificationsActive
 import top.xihale.puremail.ui.icons.NotificationsOff
@@ -103,6 +99,17 @@ import top.xihale.puremail.ui.icons.Tune
 import top.xihale.puremail.util.UserFacingError
 import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.runSuspendCatching
+
+private sealed interface DigestLoadState {
+    data object Loading : DigestLoadState
+    data class Loaded(val bundle: InboxListItem.BurstBundle?) : DigestLoadState
+}
+
+/**
+ * In single-pane mode ([showBackButton] = true), [BurstDigestScreen] owns undo snackbar display.
+ * In two-pane mode ([showBackButton] = false), [MailboxScreen] owns the single [UndoSnackbarEffect].
+ */
+internal fun shouldShowDigestUndoSnackbar(showBackButton: Boolean): Boolean = showBackButton
 
 internal const val BURST_DIGEST_RELOAD_DEBOUNCE_MS = 80L
 
@@ -146,19 +153,26 @@ internal suspend fun markBurstDigestAllRead(
 /**
  * Dedicated Unified Digest Reader for a virtual burst bundle.
  * Adapts the Things 3 × PureMail paper-on-tray surface hierarchy:
- * calm header, horizontal action pills (Mark all read, Archive, Unbundle, Delivery cadence),
+ * calm header with TopAppBar batch actions and overflow menu,
  * and a segmented [SectionCard] listing every underlying thread.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, FlowPreview::class)
 @Composable
 fun BurstDigestScreen(
-    bundle: InboxListItem.BurstBundle,
+    accountId: String,
+    mailboxId: String,
+    streamKey: String,
+    bundleId: String,
     mailRepository: MailRepository,
     settingsRepository: SettingsRepository,
     onOpenThread: (threadId: String, mailboxId: String, queue: ThreadNavQueue) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    initialStreamLabel: String = "",
+    initialWindowStart: Double = 0.0,
+    initialWindowEnd: Double = 0.0,
     showBackButton: Boolean = true,
+    initialMemberThreadIds: List<String> = emptyList(),
 ) {
     val settings by settingsRepository.settings.collectAsStateWithLifecycle()
     val streamRules by mailRepository.streamRules.collectAsStateWithLifecycle()
@@ -167,33 +181,47 @@ fun BurstDigestScreen(
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    LaunchedEffect(bundle.bundleId) {
+    LaunchedEffect(bundleId) {
         runSuspendCatching { mailRepository.refreshStreamRules() }
     }
 
-    val memberThreadIds = remember(bundle.bundleId, bundle.threads) {
-        bundle.threads.mapTo(LinkedHashSet()) { it.threadId }
-    }
-    var memberThreads by remember(bundle.bundleId) { mutableStateOf(bundle.threads) }
+    val loadState by remember(mailRepository, accountId, mailboxId, streamKey, bundleId) {
+        mailRepository.observeBurstBundle(
+            accountId = accountId,
+            mailboxId = mailboxId,
+            streamKey = streamKey,
+            bundleId = bundleId,
+        ).map<InboxListItem.BurstBundle?, DigestLoadState> { DigestLoadState.Loaded(it) }
+    }.collectAsStateWithLifecycle(initialValue = DigestLoadState.Loading)
+
+    val liveBundle = (loadState as? DigestLoadState.Loaded)?.bundle
+    val memberThreads = liveBundle?.threads.orEmpty()
+    val streamLabel = liveBundle?.streamLabel?.takeIf { it.isNotBlank() }
+        ?: initialStreamLabel.ifBlank { streamKey }
+    val windowStart = liveBundle?.windowStart ?: initialWindowStart
+    val windowEnd = liveBundle?.windowEnd ?: initialWindowEnd
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showCadenceSheet by remember { mutableStateOf(false) }
+    val hasStreamControls = streamKey.isNotBlank()
 
-    // Keep member thread state fresh when returning from reading an individual thread or after actions.
-    LaunchedEffect(bundle.bundleId, bundle.mailboxId) {
-        collectBurstDigestMemberChanges(
-            mailRepository = mailRepository,
-            mailboxId = bundle.mailboxId,
-            memberThreadIds = memberThreadIds,
-            onMembersUpdated = { updated -> memberThreads = updated },
-        )
-    }
+    UndoSnackbarEffect(
+        activeUndoFlow = mailRepository.undoManager.activeEntry,
+        snackbarHostState = snackbarHostState,
+        onUndo = {
+            coroutineScope.launch {
+                runSuspendCatching { mailRepository.undoManager.undo() }
+            }
+        },
+        onDismiss = { mailRepository.undoManager.dismiss() },
+        enabled = shouldShowDigestUndoSnackbar(showBackButton),
+    )
 
     val unreadCount = remember(memberThreads) { memberThreads.count { it.unreadCount > 0 } }
     val yesterdayLabel = stringResource(R.string.inbox_yesterday)
-    val windowText = remember(bundle.windowStart, bundle.windowEnd, settings.timeFormat, yesterdayLabel) {
+    val windowText = remember(windowStart, windowEnd, settings.timeFormat, yesterdayLabel) {
         formatTimeWindow(
-            windowStartMillis = bundle.windowStart,
-            windowEndMillis = bundle.windowEnd,
+            windowStartMillis = windowStart,
+            windowEndMillis = windowEnd,
             timeFormat = settings.timeFormat,
             yesterdayLabel = yesterdayLabel,
         )
@@ -224,16 +252,27 @@ fun BurstDigestScreen(
 
     lateinit var onMarkAllRead: () -> Unit
     onMarkAllRead = {
-        val snapshot = memberThreads
-        coroutineScope.launch {
-            val outcome = BurstDigestActions.markAllRead(
-                mailRepository = mailRepository,
-                memberThreads = snapshot,
-                onConfirmHaptic = { haptics.confirm() },
-                onUpdateThreads = { updated -> memberThreads = updated },
-            )
-            if (outcome is BurstDigestActionOutcome.Failure) {
-                showErrorSnackbar(outcome.error, onRetry = onMarkAllRead)
+        haptics.confirm()
+        val targets = memberThreads.filter { it.unreadCount > 0 }.ifEmpty { memberThreads }
+        if (targets.isNotEmpty()) {
+            val undoMessage = if (targets.size == 1) {
+                resources.getString(R.string.inbox_undo_marked_read)
+            } else {
+                resources.getString(R.string.inbox_undo_marked_read_count, targets.size)
+            }
+            coroutineScope.launch {
+                runSuspendCatching {
+                    mailRepository.setThreadsKeywordsWithUndo(
+                        threads = targets,
+                        add = listOf(Keyword.SEEN),
+                        undoMessage = undoMessage,
+                    )
+                }.onFailure { err ->
+                    showErrorSnackbar(
+                        UserFacingErrorMapper.map(err, fallbackRes = R.string.error_unknown),
+                        onRetry = onMarkAllRead,
+                    )
+                }
             }
         }
     }
@@ -250,32 +289,10 @@ fun BurstDigestScreen(
                     showBackButton = showBackButton,
                     onConfirmHaptic = { haptics.confirm() },
                     onBack = onBack,
-                    onClearThreads = { memberThreads = emptyList() },
+                    onClearThreads = {},
                 )
-                when (outcome) {
-                    is BurstDigestActionOutcome.Success -> {
-                        if (!showBackButton && outcome.confirmed) {
-                            val res = snackbarHostState.showSnackbar(
-                                message = archiveUndoMessage,
-                                actionLabel = undoLabel,
-                                duration = SnackbarDuration.Short,
-                            )
-                            if (res == SnackbarResult.ActionPerformed) {
-                                val undoOutcome = BurstDigestActions.undoArchive(
-                                    mailRepository = mailRepository,
-                                    previousThreads = targets,
-                                    onConfirmHaptic = { haptics.confirm() },
-                                    onRestoreThreads = { restored -> memberThreads = restored },
-                                )
-                                if (undoOutcome is BurstDigestActionOutcome.Failure) {
-                                    showErrorSnackbar(undoOutcome.error)
-                                }
-                            }
-                        }
-                    }
-                    is BurstDigestActionOutcome.Failure -> {
-                        showErrorSnackbar(outcome.error, onRetry = onArchiveBundle)
-                    }
+                if (outcome is BurstDigestActionOutcome.Failure) {
+                    showErrorSnackbar(outcome.error, onRetry = onArchiveBundle)
                 }
             }
         }
@@ -286,8 +303,8 @@ fun BurstDigestScreen(
         coroutineScope.launch {
             val outcome = BurstDigestActions.saveCadence(
                 mailRepository = mailRepository,
-                accountId = bundle.accountId,
-                streamKey = bundle.streamKey,
+                accountId = accountId,
+                streamKey = streamKey,
                 deliveryMode = mode,
                 showBackButton = showBackButton,
                 onConfirmHaptic = { haptics.confirm() },
@@ -319,7 +336,11 @@ fun BurstDigestScreen(
     val onUnbundle: () -> Unit = {
         haptics.segmentTick()
         coroutineScope.launch {
-            settingsRepository.unbundleBurst(bundle.bundleId)
+            settingsRepository.unbundleBurst(
+                accountId = accountId,
+                mailboxId = mailboxId,
+                streamKey = streamKey,
+            )
             onBack()
         }
     }
@@ -327,7 +348,7 @@ fun BurstDigestScreen(
     Scaffold(
         modifier = modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.surface,
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        snackbarHost = { PureMailSnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -347,7 +368,7 @@ fun BurstDigestScreen(
                 title = {
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
-                            text = bundle.streamLabel,
+                            text = streamLabel,
                             style = MaterialTheme.typography.titleLarge.copy(
                                 fontWeight = FontWeight.SemiBold,
                                 letterSpacing = (-0.3).sp,
@@ -367,6 +388,24 @@ fun BurstDigestScreen(
                     }
                 },
                 actions = {
+                    IconButton(
+                        onClick = onMarkAllRead,
+                        enabled = memberThreads.isNotEmpty(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MarkEmailRead,
+                            contentDescription = stringResource(R.string.burst_action_mark_all_read),
+                        )
+                    }
+                    IconButton(
+                        onClick = onArchiveBundle,
+                        enabled = memberThreads.isNotEmpty(),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Archive,
+                            contentDescription = stringResource(R.string.burst_action_archive_bundle),
+                        )
+                    }
                     Box {
                         IconButton(onClick = { showOverflowMenu = true }) {
                             Icon(
@@ -391,33 +430,35 @@ fun BurstDigestScreen(
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.burst_action_archive_bundle)) },
                                 leadingIcon = {
-                                    Icon(Icons.Rounded.Inbox, contentDescription = null)
+                                    Icon(Icons.Outlined.Archive, contentDescription = null)
                                 },
                                 onClick = {
                                     showOverflowMenu = false
                                     onArchiveBundle()
                                 },
                             )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.burst_action_unbundle)) },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Restore, contentDescription = null)
-                                },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    onUnbundle()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(stringResource(R.string.burst_action_delivery_cadence)) },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Tune, contentDescription = null)
-                                },
-                                onClick = {
-                                    showOverflowMenu = false
-                                    openCadenceSheet()
-                                },
-                            )
+                            if (hasStreamControls) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.burst_action_unbundle)) },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Restore, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onUnbundle()
+                                    },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.burst_action_delivery_cadence)) },
+                                    leadingIcon = {
+                                        Icon(Icons.Rounded.Tune, contentDescription = null)
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        openCadenceSheet()
+                                    },
+                                )
+                            }
                         }
                     }
                 },
@@ -428,52 +469,9 @@ fun BurstDigestScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentPadding = PaddingValues(bottom = 32.dp),
+            contentPadding = PaddingValues(top = OpenMailboxSpacing.sm, bottom = 32.dp),
         ) {
-            item(key = "digest_actions", contentType = "digest_actions") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(
-                            horizontal = OpenMailboxSpacing.lg,
-                            vertical = OpenMailboxSpacing.sm,
-                        ),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    DigestActionPill(
-                        label = stringResource(R.string.burst_action_mark_all_read),
-                        icon = Icons.Rounded.MarkEmailRead,
-                        emphasized = unreadCount > 0,
-                        onClick = onMarkAllRead,
-                    )
-                    DigestActionPill(
-                        label = stringResource(R.string.burst_action_archive),
-                        icon = Icons.Rounded.Inbox,
-                        emphasized = false,
-                        onClick = onArchiveBundle,
-                    )
-                    DigestActionPill(
-                        label = stringResource(R.string.burst_action_unbundle),
-                        icon = Icons.Rounded.Restore,
-                        emphasized = false,
-                        onClick = onUnbundle,
-                    )
-                    DigestActionPill(
-                        label = stringResource(R.string.burst_action_cadence),
-                        icon = Icons.Rounded.Tune,
-                        emphasized = false,
-                        onClick = {
-                            haptics.segmentTick()
-                            openCadenceSheet()
-                        },
-                    )
-                }
-                Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
-            }
-
-            if (memberThreads.isEmpty()) {
+            if (loadState is DigestLoadState.Loaded && memberThreads.isEmpty()) {
                 item(key = "digest_empty", contentType = "digest_empty") {
                     EmptyState(
                         icon = Icons.Rounded.Compress,
@@ -484,7 +482,7 @@ fun BurstDigestScreen(
                             .padding(top = 48.dp),
                     )
                 }
-            } else {
+            } else if (memberThreads.isNotEmpty()) {
                 item(key = "digest_threads", contentType = "digest_threads") {
                     SectionCard(itemCount = memberThreads.size) { index ->
                         val thread = memberThreads[index]
@@ -508,16 +506,16 @@ fun BurstDigestScreen(
         }
     }
 
-    if (showCadenceSheet) {
-        val currentCadence = remember(bundle.accountId, bundle.streamKey, streamRules) {
+    if (showCadenceSheet && hasStreamControls) {
+        val currentCadence = remember(accountId, streamKey, streamRules) {
             resolveBurstDigestCadence(
-                accountId = bundle.accountId,
-                streamKey = bundle.streamKey,
+                accountId = accountId,
+                streamKey = streamKey,
                 rules = streamRules,
             )
         }
         DeliveryCadenceSheet(
-            streamLabel = bundle.streamLabel,
+            streamLabel = streamLabel,
             currentCadence = currentCadence,
             onSelectCadence = { mode ->
                 showCadenceSheet = false
@@ -667,52 +665,6 @@ internal object BurstDigestActions {
 }
 
 @Composable
-private fun DigestActionPill(
-    label: String,
-    icon: ImageVector,
-    emphasized: Boolean,
-    onClick: () -> Unit,
-) {
-    val containerColor = if (emphasized) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.secondaryContainer
-    }
-    val contentColor = if (emphasized) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onSecondaryContainer
-    }
-
-    Surface(
-        onClick = onClick,
-        shape = CircleShape,
-        color = containerColor,
-        contentColor = contentColor,
-        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = FontWeight.SemiBold,
-                ),
-                maxLines = 1,
-            )
-        }
-    }
-}
-
-@Composable
 private fun DigestThreadRow(
     thread: ThreadSummary,
     timeFormat: TimeFormatPreference,
@@ -797,7 +749,6 @@ private fun DigestThreadRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DeliveryCadenceSheet(
     streamLabel: String,
@@ -805,16 +756,7 @@ fun DeliveryCadenceSheet(
     onSelectCadence: (DeliveryMode) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberBottomSheetState(
-        initialValue = SheetValue.Hidden,
-        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-    )
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = StationerySheetShape,
-        containerColor = thingsSheetContainerColor(),
-    ) {
+    StationeryModalBottomSheet(onDismiss = onDismiss) { dismiss ->
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -866,8 +808,8 @@ fun DeliveryCadenceSheet(
             options.forEach { option ->
                 val selected = option.cadence == currentCadence
                 Surface(
-                    onClick = { onSelectCadence(option.cadence) },
-                    shape = StationeryTileShape,
+                    onClick = { dismiss { onSelectCadence(option.cadence) } },
+                    shape = StationeryInputShape,
                     color = if (selected) {
                         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
                     } else {
@@ -940,6 +882,69 @@ fun DeliveryCadenceSheet(
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.md))
         }
     }
+}
+
+internal suspend fun hydrateDigestMemberThreads(
+    mailRepository: MailRepository,
+    accountId: String,
+    mailboxId: String,
+    memberThreadIds: Set<String>,
+): List<ThreadSummary> {
+    if (memberThreadIds.isEmpty()) return emptyList()
+    val limit = maxOf(100, memberThreadIds.size * 4)
+    val byThreadId = LinkedHashMap<String, ThreadSummary>()
+
+    if (mailboxId.isNotBlank()) {
+        val page = runSuspendCatching {
+            mailRepository.listThreads(
+                scope = ThreadScope.Mailbox(mailboxId),
+                limit = limit,
+            )
+        }.getOrNull()
+        page?.threads?.forEach { thread ->
+            if (thread.threadId in memberThreadIds && (accountId.isBlank() || thread.accountId == accountId)) {
+                byThreadId.putIfAbsent(thread.threadId, thread)
+            }
+        }
+    }
+
+    if (byThreadId.size < memberThreadIds.size) {
+        val unifiedPage = runSuspendCatching {
+            mailRepository.listThreads(
+                scope = ThreadScope.Unified,
+                limit = limit,
+            )
+        }.getOrNull()
+        unifiedPage?.threads?.forEach { thread ->
+            if (thread.threadId in memberThreadIds && (accountId.isBlank() || thread.accountId == accountId)) {
+                byThreadId.putIfAbsent(thread.threadId, thread)
+            }
+        }
+    }
+
+    if (byThreadId.size < memberThreadIds.size && accountId.isNotBlank()) {
+        val extraMailboxes = mailRepository.mailboxes.value
+            .asSequence()
+            .filter { it.accountId == accountId && it.id != mailboxId }
+            .map { it.id }
+            .toList()
+        for (otherMailboxId in extraMailboxes) {
+            if (byThreadId.size >= memberThreadIds.size) break
+            val page = runSuspendCatching {
+                mailRepository.listThreads(
+                    scope = ThreadScope.Mailbox(otherMailboxId),
+                    limit = limit,
+                )
+            }.getOrNull() ?: continue
+            page.threads.forEach { thread ->
+                if (thread.threadId in memberThreadIds && thread.accountId == accountId) {
+                    byThreadId.putIfAbsent(thread.threadId, thread)
+                }
+            }
+        }
+    }
+
+    return byThreadId.values.sortedByDescending { it.lastReceivedAt }
 }
 
 private data class CadenceOptionUi(

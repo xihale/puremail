@@ -52,6 +52,9 @@ class SyncWorker(
                 } else {
                     container.mailRepository.checkNewMail(budgetMs = 15_000)
                 }
+                runSuspendCatching {
+                    container.mailRepository.drainLocalFallbackDrafts(accountId = targetAccountId)
+                }
                 val elapsedMs = System.currentTimeMillis() - startMs
                 val settings = container.settingsRepository.settings.value
                 Log.i(

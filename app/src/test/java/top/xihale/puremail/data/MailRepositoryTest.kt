@@ -595,8 +595,14 @@ class MailRepositoryTest {
     @Test
     fun `defaultBurstBundleConfig derives instantStreamKeys strictly from STREAM INSTANT rules`() = runTest {
         val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val unbundleRecord = UnbundledStreamRecord(
+            accountId = "acc-1",
+            mailboxId = "1",
+            streamKey = "stream:unbundled",
+            expiresAt = System.currentTimeMillis() + SettingsRepository.DEFAULT_UNBUNDLE_TTL_MS,
+        )
         val settings = InMemorySettingsRepository(
-            initial = UserSettings(unbundledBundleIds = setOf("bundle-1")),
+            initial = UserSettings(unbundledStreams = mapOf(unbundleRecord.key to unbundleRecord)),
         )
         val undo = UndoManager(backgroundScope)
         val repo = MailRepository(gateway, InMemorySecretStore(), settings, undo, backgroundScope)
@@ -613,7 +619,7 @@ class MailRepositoryTest {
         repo.setStreamRule("acc-1", StreamScopeKind.DOMAIN, "example.com", DeliveryMode.INSTANT)
 
         val config = repo.defaultBurstBundleConfig()
-        assertEquals(listOf("bundle-1"), config.unbundledBundleIds)
+        assertEquals(listOf(unbundleRecord.key), config.unbundledBundleIds)
         assertEquals(listOf("stream:ci-alerts"), config.instantStreamKeys)
     }
 
@@ -1156,6 +1162,190 @@ class MailRepositoryTest {
     }
 
     @Test
+    fun `boot prefetches listInboxItems into inboxPages and MailboxViewModel consumes it without redundant query`() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            val listInboxItemsCalls = AtomicInteger(0)
+            val countingGateway = object : MailCoreGateway by delegate {
+                override suspend fun listInboxItems(
+                    scope: ThreadScope,
+                    filter: ThreadFilter,
+                    category: top.xihale.puremail.core.Category?,
+                    cursor: String?,
+                    limit: Int,
+                    config: top.xihale.puremail.core.BurstBundleConfig,
+                ): top.xihale.puremail.core.InboxListPage {
+                    listInboxItemsCalls.incrementAndGet()
+                    return delegate.listInboxItems(scope, filter, category, cursor, limit, config)
+                }
+            }
+            val secrets = InMemorySecretStore(mapOf("acc-1" to "s1", "acc-2" to "s2"))
+            val settings = InMemorySettingsRepository()
+            val undo = UndoManager(backgroundScope)
+            val repo = MailRepository(countingGateway, secrets, settings, undo, backgroundScope)
+
+            repo.boot(prefetchUi = true)
+            runCurrent()
+
+            assertEquals(1, listInboxItemsCalls.get())
+            val initialConfig = repo.defaultBurstBundleConfig()
+            val cached = repo.getCachedInboxListPage(
+                scope = ThreadScope.Unified,
+                filter = ThreadFilter(),
+                category = top.xihale.puremail.core.Category.PRIMARY,
+                burstConfig = initialConfig,
+            )
+            assertNotNull(cached)
+
+            // MailboxViewModel.init consumes the prefetched inboxPages entry without another listInboxItems call
+            val vm = top.xihale.puremail.feature.inbox.MailboxViewModel(
+                mailRepository = repo,
+                settingsRepository = settings,
+                initialScope = ThreadScope.Unified,
+            )
+            runCurrent()
+
+            assertEquals(1, listInboxItemsCalls.get())
+            assertFalse(vm.uiState.value.isLoading)
+            assertEquals(cached!!.rawThreadCount, vm.uiState.value.rawThreadCount)
+
+            // Unbundling a stream invalidates previously cached inboxPages in MailRepository
+            settings.unbundleBurst("acc-1", "1", "list:builds.example.org")
+            runCurrent()
+            assertNull(
+                repo.getCachedInboxListPage(
+                    scope = ThreadScope.Unified,
+                    filter = ThreadFilter(),
+                    category = top.xihale.puremail.core.Category.PRIMARY,
+                    burstConfig = initialConfig,
+                ),
+            )
+        }
+
+    @Test
+    fun `setThreadsKeywordsWithUndo and handled mutations dismiss coalesced stream notifications only when burst is clear`() = runTest {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val handledEmailBatches = mutableListOf<List<String>>()
+        val cancelledStreamIds = mutableListOf<List<Int>>()
+        val repo = MailRepository(
+            gateway = gateway,
+            secretStore = InMemorySecretStore(mapOf("acc-1" to "s1", "acc-2" to "s2")),
+            settingsRepository = InMemorySettingsRepository(),
+            undoManager = UndoManager(backgroundScope),
+            scope = backgroundScope,
+            onEmailsHandled = { ids -> handledEmailBatches.add(ids.toList()) },
+            onStreamNotificationsHandled = { summaryIds -> cancelledStreamIds.add(summaryIds.toList()) },
+        )
+        repo.boot()
+        runCurrent()
+
+        val inboxThreads = repo.listThreads(ThreadScope.Unified).threads
+        assertTrue("Expected at least 4 inbox threads, got ${inboxThreads.size}", inboxThreads.size >= 4)
+
+        val t0 = inboxThreads[0]
+        val t1 = inboxThreads[1]
+        val t2 = inboxThreads[2]
+        val t3 = inboxThreads[3]
+        val e0 = repo.threadEmails(t0.threadId, t0.mailboxId).map { it.id }
+        val e1 = repo.threadEmails(t1.threadId, t1.mailboxId).map { it.id }
+        val e2 = repo.threadEmails(t2.threadId, t2.mailboxId).map { it.id }
+        val e3 = repo.threadEmails(t3.threadId, t3.mailboxId).map { it.id }
+
+        // Ensure all 4 threads start unread so burst-window unread checks exercise active notifications.
+        repo.setKeywords(e0 + e1 + e2 + e3, remove = listOf(Keyword.SEEN))
+        handledEmailBatches.clear()
+        cancelledStreamIds.clear()
+
+        // Seed stream A containing t0 + t1 (summaryId = 201_001), stream B containing t2 (summaryId = 201_002),
+        // and stream C containing t3 (summaryId = 201_003).
+        val streamAId = 201_001
+        val streamBId = 201_002
+        val streamCId = 201_003
+        repo.upsertStreamNotificationState(
+            top.xihale.puremail.core.StreamNotificationState(
+                accountId = "acc-1",
+                streamKey = "list:stream-a.example.test",
+                windowStartedAt = 1_000L,
+                lastAlertedAt = 1_000L,
+                burstCount = 2,
+                summaryNotificationId = streamAId,
+                recentSubjects = listOf("A2", "A1"),
+                burstEmailIds = e0 + e1,
+            ),
+        )
+        repo.upsertStreamNotificationState(
+            top.xihale.puremail.core.StreamNotificationState(
+                accountId = "acc-1",
+                streamKey = "list:stream-b.example.test",
+                windowStartedAt = 1_000L,
+                lastAlertedAt = 1_000L,
+                burstCount = 1,
+                summaryNotificationId = streamBId,
+                recentSubjects = listOf("B1"),
+                burstEmailIds = e2,
+            ),
+        )
+        repo.upsertStreamNotificationState(
+            top.xihale.puremail.core.StreamNotificationState(
+                accountId = "acc-1",
+                streamKey = "list:stream-c.example.test",
+                windowStartedAt = 1_000L,
+                lastAlertedAt = 1_000L,
+                burstCount = 1,
+                summaryNotificationId = streamCId,
+                recentSubjects = listOf("C1"),
+                burstEmailIds = e3,
+            ),
+        )
+
+        // 1. Handling only t0 via setKeywords leaves t1 unread -> streamA card must NOT be cancelled yet.
+        repo.setKeywords(e0, add = listOf(Keyword.SEEN))
+        assertEquals(listOf(e0), handledEmailBatches)
+        assertTrue("Stream A must stay active while t1 is still unread", cancelledStreamIds.isEmpty())
+
+        // 2. Handling t1 via setThreadsKeywordsWithUndo (Keyword.SEEN in add) fires notifyEmailsHandled AND cancels streamA!
+        handledEmailBatches.clear()
+        val changed = repo.setThreadsKeywordsWithUndo(
+            threads = listOf(t1),
+            add = listOf(Keyword.SEEN),
+        )
+        assertEquals(e1, changed)
+        assertEquals(listOf(e1), handledEmailBatches)
+        assertEquals(listOf(listOf(streamAId)), cancelledStreamIds)
+
+        // 3. Re-seed stream A on t0 (mark unread first) and verify setThreadKeywords(add=[SEEN]) cancels it.
+        repo.setKeywords(e0, remove = listOf(Keyword.SEEN))
+        repo.upsertStreamNotificationState(
+            top.xihale.puremail.core.StreamNotificationState(
+                accountId = "acc-1",
+                streamKey = "list:stream-a.example.test",
+                windowStartedAt = 2_000L,
+                lastAlertedAt = 2_000L,
+                burstCount = 1,
+                summaryNotificationId = streamAId,
+                recentSubjects = listOf("A3"),
+                burstEmailIds = e0,
+            ),
+        )
+        handledEmailBatches.clear()
+        cancelledStreamIds.clear()
+        repo.setThreadKeywords(t0.mailboxId, t0.threadId, add = listOf(Keyword.SEEN))
+        assertEquals(listOf(e0), handledEmailBatches)
+        assertEquals(listOf(listOf(streamAId)), cancelledStreamIds)
+
+        // 4. Archiving t2 cancels streamB.
+        handledEmailBatches.clear()
+        cancelledStreamIds.clear()
+        repo.moveThreadWithUndo(t2.mailboxId, t2.threadId, Destination.Archive)
+        assertEquals(listOf(listOf(streamBId)), cancelledStreamIds)
+
+        // 5. Deleting (Trash) t3 cancels streamC.
+        cancelledStreamIds.clear()
+        repo.moveThreadWithUndo(t3.mailboxId, t3.threadId, Destination.Trash)
+        assertEquals(listOf(listOf(streamCId)), cancelledStreamIds)
+    }
+
+    @Test
     fun `setThreadsKeywords batches into one FFI call, dismisses notifications on SEEN without threadEmails, and skips undo`() = runTest {
         val delegate = FakeMailCoreGateway(seedSampleData = true)
         val setThreadsKeywordsCalls = AtomicInteger(0)
@@ -1343,12 +1533,18 @@ class MailRepositoryTest {
                 return delegate.listInboxItems(scope, filter, category, cursor, limit, config)
             }
         }
+        val unbundleRecord = UnbundledStreamRecord(
+            accountId = "acc-1",
+            mailboxId = "1",
+            streamKey = "stream:unbundled",
+            expiresAt = System.currentTimeMillis() + SettingsRepository.DEFAULT_UNBUNDLE_TTL_MS,
+        )
         val settings = InMemorySettingsRepository(
             UserSettings(
                 categoriesEnabled = true,
                 filterEnabled = true,
                 filterCriteria = FilterCriteria(unread = true),
-                unbundledBundleIds = setOf("bundle-1"),
+                unbundledStreams = mapOf(unbundleRecord.key to unbundleRecord),
                 streamCadences = mapOf(
                     "stream-instant" to StreamDeliveryCadence.INSTANT,
                     "stream-digest" to StreamDeliveryCadence.SCHEDULED_DIGEST,
@@ -1368,7 +1564,7 @@ class MailRepositoryTest {
 
         val expectedFilter = ThreadFilter(unread = true)
         val expectedConfig = BurstBundleConfig(
-            unbundledBundleIds = listOf("bundle-1"),
+            unbundledBundleIds = listOf(unbundleRecord.key),
             instantStreamKeys = listOf("stream-instant"),
         )
         assertEquals(1, listInboxItemsCalls.get())
@@ -1381,7 +1577,12 @@ class MailRepositoryTest {
         assertEquals(expectedConfig, repo.defaultBurstBundleConfig())
 
         val cached = repo.memoryCache.getInboxListPage(
-            ThreadPageCacheKey(ThreadScope.Unified, expectedFilter, Category.PRIMARY),
+            ThreadPageCacheKey(
+                scope = ThreadScope.Unified,
+                filter = expectedFilter,
+                category = Category.PRIMARY,
+                burstConfigFingerprint = expectedConfig.cacheFingerprint(),
+            ),
         )
         assertNotNull(cached)
         assertEquals(cached, repo.getCachedInboxListPage(ThreadScope.Unified, expectedFilter, Category.PRIMARY))

@@ -499,13 +499,11 @@ class FakeMailCoreGateway(
         _events.tryEmit(CoreEvent.MailboxesChanged(listOf(mailboxId)))
     }
 
-    override suspend fun listThreads(
+    private fun filteredThreads(
         scope: ThreadScope,
         filter: ThreadFilter,
         category: Category?,
-        cursor: String?,
-        limit: Int,
-    ): ThreadPage {
+    ): List<ThreadSummary> {
         val inboxMailboxIds = mailboxes.filter { it.role == MailboxRole.INBOX }.map { it.id }.toSet()
         val targetMailboxIds = when (scope) {
             is ThreadScope.Unified -> inboxMailboxIds
@@ -569,7 +567,7 @@ class FakeMailCoreGateway(
                     candidates.firstOrNull { it.mailboxId in inboxMailboxIds } ?: candidates.first()
                 }
         }
-        val filteredThreads = scopedThreads.filter { thread ->
+        return scopedThreads.filter { thread ->
             if (category != null && thread.category != category) return@filter false
             if (filter.unread && thread.unreadCount == 0 && thread.threadId !in filter.keepThreadIds) return@filter false
             if (filter.flagged && !thread.isFlagged && thread.threadId !in filter.keepThreadIds) return@filter false
@@ -578,6 +576,16 @@ class FakeMailCoreGateway(
             if (filter.since != null && thread.lastReceivedAt < filter.since) return@filter false
             true
         }
+    }
+
+    override suspend fun listThreads(
+        scope: ThreadScope,
+        filter: ThreadFilter,
+        category: Category?,
+        cursor: String?,
+        limit: Int,
+    ): ThreadPage {
+        val filteredThreads = filteredThreads(scope, filter, category)
         val allThreads = when (scope) {
             is ThreadScope.Snoozed -> filteredThreads.sortedBy { it.remindAt ?: Double.MAX_VALUE }
             is ThreadScope.Unified, is ThreadScope.Mailbox -> filteredThreads.sortedByDescending { it.lastReceivedAt }
@@ -587,6 +595,16 @@ class FakeMailCoreGateway(
         val pageSlice = allThreads.drop(offset).take(limit)
         val nextCursor = if (offset + pageSlice.size < allThreads.size) (offset + pageSlice.size).toString() else null
         return ThreadPage(threads = pageSlice, nextCursor = nextCursor)
+    }
+
+    override suspend fun unreadCategories(
+        scope: ThreadScope,
+        filter: ThreadFilter,
+    ): List<Category> {
+        val unreadFilter = filter.copy(unread = true)
+        val matching = filteredThreads(scope, unreadFilter, category = null)
+            .mapTo(HashSet()) { it.category }
+        return Category.entries.filter { it in matching }
     }
 
     override suspend fun listActiveBursts(
@@ -634,6 +652,34 @@ class FakeMailCoreGateway(
                 )
             }
             .sortedByDescending { it.latestReceivedAt }
+    }
+
+    override suspend fun getBurstBundle(
+        accountId: String,
+        mailboxId: String,
+        streamKey: String,
+        bundleId: String,
+        config: BurstBundleConfig,
+    ): InboxListItem.BurstBundle? {
+        if (bundleId in config.unbundledBundleIds || streamKey in config.instantStreamKeys) {
+            return null
+        }
+        val allItems = listInboxItems(
+            scope = ThreadScope.Mailbox(mailboxId),
+            filter = ThreadFilter(accountIds = listOf(accountId)),
+            category = null,
+            cursor = null,
+            limit = Int.MAX_VALUE,
+            config = config,
+        ).items
+        return allItems
+            .filterIsInstance<InboxListItem.BurstBundle>()
+            .firstOrNull {
+                it.accountId == accountId &&
+                    it.mailboxId == mailboxId &&
+                    it.streamKey == streamKey &&
+                    it.bundleId == bundleId
+            }
     }
 
     override suspend fun listInboxItems(
@@ -753,8 +799,13 @@ class FakeMailCoreGateway(
         val absorbed = HashSet<Int>()
         for (cluster in clusters) {
             if (cluster.indices.size < minThreads) continue
-            val bundleId = "burst:${cluster.accountId}:${cluster.mailboxId}:${cluster.streamKey}:${cluster.windowStart.toLong()}"
-            if (bundleId in unbundled) continue
+            val unbundleKey = BurstBundleConfig.streamUnbundleKey(
+                accountId = cluster.accountId,
+                mailboxId = cluster.mailboxId,
+                streamKey = cluster.streamKey,
+            )
+            val bundleId = "$unbundleKey:${cluster.windowStart.toLong()}"
+            if (unbundleKey in unbundled || bundleId in unbundled) continue
             val anchor = cluster.indices.first()
             cluster.indices.drop(1).forEach { absorbed.add(it) }
             val memberThreads = cluster.indices.map { rawThreads[it] }
@@ -863,9 +914,35 @@ class FakeMailCoreGateway(
     ): StreamNotificationState? = fakeStreamStates[accountId to streamKey]
 
     override suspend fun upsertStreamNotificationState(state: StreamNotificationState) {
-        fakeStreamStates[state.accountId to state.streamKey] = state
+        fakeStreamStates[state.accountId to state.streamKey] = state.copy(
+            recentSubjects = state.recentSubjects.take(6),
+        )
     }
 
+    override suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> {
+        if (handledEmailIds.isEmpty()) return emptyList()
+        val handledSet = handledEmailIds.toSet()
+        val staleIds = LinkedHashSet<Int>()
+        for ((key, state) in fakeStreamStates.toList()) {
+            if (state.summaryNotificationId <= 0 || state.burstEmailIds.isEmpty()) continue
+            if (state.burstEmailIds.none { it in handledSet }) continue
+            val remaining = state.burstEmailIds.filterNot { it in handledSet }
+            val stillUnread = unreadInboxEmailIds(remaining)
+            if (stillUnread.isEmpty()) {
+                fakeStreamStates[key] = state.copy(
+                    windowStartedAt = 0L,
+                    lastAlertedAt = 0L,
+                    burstCount = 0,
+                    recentSubjects = emptyList(),
+                    burstEmailIds = emptyList(),
+                )
+                staleIds.add(state.summaryNotificationId)
+            } else {
+                fakeStreamStates[key] = state.copy(burstEmailIds = stillUnread)
+            }
+        }
+        return staleIds.toList()
+    }
     override suspend fun hasScheduledDigestActivity(): Boolean =
         streamRules.any { it.deliveryMode == DeliveryMode.SCHEDULED_DIGEST } ||
             fakeDigestQueue.isNotEmpty()
