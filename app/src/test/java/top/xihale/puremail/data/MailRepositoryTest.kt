@@ -1080,10 +1080,12 @@ class MailRepositoryTest {
             runCurrent()
 
             assertEquals(1, listInboxItemsCalls.get())
+            val initialConfig = repo.defaultBurstBundleConfig()
             val cached = repo.getCachedInboxListPage(
                 scope = ThreadScope.Unified,
                 filter = ThreadFilter(),
                 category = top.xihale.puremail.core.Category.PRIMARY,
+                burstConfig = initialConfig,
             )
             assertNotNull(cached)
 
@@ -1099,7 +1101,7 @@ class MailRepositoryTest {
             assertFalse(vm.uiState.value.isLoading)
             assertEquals(cached!!.rawThreadCount, vm.uiState.value.rawThreadCount)
 
-            // Unbundling a stream invalidates cached inboxPages in MailRepository
+            // Unbundling a stream invalidates previously cached inboxPages in MailRepository
             settings.unbundleBurst("acc-1", "1", "list:builds.example.org")
             runCurrent()
             assertNull(
@@ -1107,6 +1109,7 @@ class MailRepositoryTest {
                     scope = ThreadScope.Unified,
                     filter = ThreadFilter(),
                     category = top.xihale.puremail.core.Category.PRIMARY,
+                    burstConfig = initialConfig,
                 ),
             )
         }
