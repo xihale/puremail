@@ -1,6 +1,6 @@
 # PureMail × HyperBridge 超级岛规则
 
-这组 `.htrans` 规则适配 **HyperBridge v0.6.0+**，按 Android 通知渠道 ID 精准匹配 PureMail 的 5 类实况通知，避免普通新邮件（`new-mail`）和后台保活服务（`push-service`）触发超级岛。
+这组 `.htrans` 规则适配 **HyperBridge v0.6.0+**，按 Android 通知渠道 ID 精准匹配 PureMail 的 3 类实况通知，避免普通新邮件（`new-mail`）和后台保活服务（`push-service`）触发超级岛。
 
 ## 文件说明
 
@@ -9,8 +9,6 @@
 | `puremail-otp.htrans` | `otp-live-updates` | 验证码（一键复制、5 分钟过期、锁屏隐藏） |
 | `puremail-pickup.htrans` | `pickup-live-updates` | 快递取件码（一键复制、2 小时过期、锁屏隐藏） |
 | `puremail-schedule.htrans` | `schedule-live-updates` | 航班 / 高铁 / 会议倒计时（`TIMER`） |
-| `puremail-reminder.htrans` | `reminders` | 邮件跟进提醒（30 分钟过期） |
-| `puremail-progress.htrans` | `progress-live-updates` | 附件下载 / 后台发信进度（`PROGRESS_BAR`） |
 
 所有规则均同时覆盖正式版 `top.xihale.puremail` 和调试版 `top.xihale.puremail.debug`。
 

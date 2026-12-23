@@ -575,3 +575,323 @@ async fn summary_fetch_with_preview_detects_calendar_from_bodystructure() {
     assert_eq!(summaries[0].has_calendar, Some(true));
     assert_eq!(summaries[0].has_attachment, Some(false));
 }
+
+#[test]
+fn validate_section_accepts_rfc3501_sections_and_rejects_injection() {
+    assert_eq!(validate_section("1").unwrap(), vec![1]);
+    assert_eq!(validate_section("2.1.3").unwrap(), vec![2, 1, 3]);
+    assert!(validate_section("").is_err());
+    assert!(validate_section("0").is_err());
+    assert!(validate_section("1.0").is_err());
+    assert!(validate_section("01").is_err());
+    assert!(validate_section("1.").is_err());
+    assert!(validate_section(".1").is_err());
+    assert!(validate_section("1] (BODY[]").is_err());
+    assert!(validate_section("1\r\nA2 LOGOUT").is_err());
+    let deep = vec!["1"; MAX_BODYSTRUCTURE_DEPTH + 1].join(".");
+    assert!(validate_section(&deep).is_err());
+}
+
+#[tokio::test]
+async fn fetch_body_structure_parses_nested_multipart_and_message_rfc822() {
+    // multipart/mixed:
+    //   1: multipart/alternative
+    //      1.1: text/plain
+    //      1.2: multipart/related
+    //           1.2.1: text/html
+    //           1.2.2: image/png (inline cid)
+    //   2: application/pdf (base64, report.pdf)
+    //   3: text/csv (quoted-printable, data.csv)
+    //   4: message/rfc822 (7bit, forwarded message)
+    let bs = concat!(
+        "(",
+        "(",
+        "(\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 12 1 NIL NIL NIL NIL)",
+        "(",
+        "(\"TEXT\" \"HTML\" (\"CHARSET\" \"UTF-8\") NIL NIL \"QUOTED-PRINTABLE\" 40 2 NIL NIL NIL NIL)",
+        "(\"IMAGE\" \"PNG\" (\"NAME\" \"logo.png\") \"<logo@cid>\" NIL \"BASE64\" 120 NIL (\"INLINE\" (\"FILENAME\" \"logo.png\")) NIL NIL)",
+        " \"RELATED\" (\"BOUNDARY\" \"rel\") NIL NIL NIL",
+        ")",
+        " \"ALTERNATIVE\" (\"BOUNDARY\" \"alt\") NIL NIL NIL",
+        ")",
+        "(\"APPLICATION\" \"PDF\" (\"NAME\" \"report.pdf\") NIL NIL \"BASE64\" 4096 NIL (\"ATTACHMENT\" (\"FILENAME\" \"report.pdf\")) NIL NIL)",
+        "(\"TEXT\" \"CSV\" (\"CHARSET\" \"UTF-8\" \"NAME\" \"data.csv\") NIL NIL \"QUOTED-PRINTABLE\" 512 10 NIL (\"ATTACHMENT\" (\"FILENAME\" \"data.csv\")) NIL NIL)",
+        "(\"MESSAGE\" \"RFC822\" NIL NIL NIL \"7BIT\" 2048 (\"Mon, 1 Jan 2026 00:00:00 +0000\" \"Fwd: Hi\" NIL NIL NIL NIL NIL NIL NIL NIL) (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 5 1 NIL NIL NIL NIL) 20 NIL (\"ATTACHMENT\" NIL) NIL NIL)",
+        " \"MIXED\" (\"BOUNDARY\" \"mix\") NIL NIL NIL",
+        ")"
+    );
+    let reply = format!("* 1 FETCH (UID 42 BODYSTRUCTURE {bs})\r\n{{tag}} OK FETCH completed\r\n");
+    let reply_static: &'static str = Box::leak(reply.into_boxed_str());
+    let mut session = scripted_session(reply_static, false).await;
+    let mut poisoned = false;
+    let parts = fetch_body_structure_on_session(&mut session, &mut poisoned, 42, NETWORK_TIMEOUT)
+        .await
+        .unwrap()
+        .expect("expected parsed BODYSTRUCTURE parts");
+    assert!(!poisoned);
+
+    let summary: Vec<(&str, &str, &str, Option<&str>, bool)> = parts
+        .iter()
+        .map(|p| {
+            (
+                p.section.as_str(),
+                p.mime_type.as_str(),
+                p.transfer_encoding.as_str(),
+                p.filename.as_deref(),
+                p.is_attachment,
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("1.1", "text/plain", "7bit", None, false),
+            ("1.2.1", "text/html", "quoted-printable", None, false),
+            ("1.2.2", "image/png", "base64", Some("logo.png"), true),
+            ("2", "application/pdf", "base64", Some("report.pdf"), true),
+            ("3", "text/csv", "quoted-printable", Some("data.csv"), true),
+            ("4", "message/rfc822", "7bit", None, true),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn fetch_section_uses_body_peek_section_and_enforces_max_bytes() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let (client_stream, server_stream) = tokio::io::duplex(4096);
+    let server = tokio::spawn(async move {
+        let (read_half, mut write_half) = tokio::io::split(server_stream);
+        let mut reader = BufReader::new(read_half);
+        write_half.write_all(b"* OK ready\r\n").await.unwrap();
+        let mut commands = Vec::new();
+        let mut line = String::new();
+        while reader.read_line(&mut line).await.unwrap() > 0 {
+            let trimmed = line.trim().to_owned();
+            let tag = trimmed.split_whitespace().next().unwrap_or("A0").to_owned();
+            commands.push(trimmed.clone());
+            if trimmed.contains("BODY.PEEK[2.1]<0.11>") {
+                write_half
+                    .write_all(
+                        format!(
+                            "* 1 FETCH (UID 42 BODY[2.1]<0> {{5}}\r\nhello)\r\n{tag} OK done\r\n"
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+            } else if trimmed.contains("BODY.PEEK[3]<0.11>") {
+                write_half
+                    .write_all(
+                        format!(
+                            "* 1 FETCH (UID 42 BODY[3]<0> {{11}}\r\n0123456789X)\r\n{tag} OK done\r\n"
+                        )
+                        .as_bytes(),
+                    )
+                    .await
+                    .unwrap();
+            } else {
+                write_half
+                    .write_all(format!("{tag} OK done\r\n").as_bytes())
+                    .await
+                    .unwrap();
+            }
+            line.clear();
+        }
+        commands
+    });
+
+    let client = async_imap::Client::new(client_stream);
+    let mut session = client.login("user", "pass").await.unwrap();
+    let mut poisoned = false;
+
+    let bytes =
+        fetch_section_on_session(&mut session, &mut poisoned, 42, "2.1", 10, NETWORK_TIMEOUT)
+            .await
+            .unwrap();
+    assert_eq!(bytes, b"hello");
+    assert!(!poisoned);
+
+    let err = fetch_section_on_session(&mut session, &mut poisoned, 42, "3", 10, NETWORK_TIMEOUT)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err, Error::Server(ref m) if m.contains("maximum size")),
+        "{err:?}"
+    );
+    assert!(!poisoned);
+
+    drop(session);
+    let commands = server.await.unwrap();
+    assert!(
+        commands
+            .iter()
+            .any(|c| c.contains("UID FETCH 42 (UID BODY.PEEK[2.1]<0.11>)")),
+        "expected section peek fetch command, got {commands:?}"
+    );
+    assert!(
+        !commands.iter().any(|c| c.contains("BODY.PEEK[]")),
+        "must not issue full-message BODY.PEEK[], got {commands:?}"
+    );
+}
+
+#[tokio::test]
+async fn empty_uid_search_sends_zero_noop_commands() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let (client, server) = tokio::io::duplex(4096);
+    let server_task = tokio::spawn(async move {
+        let (read, mut write) = tokio::io::split(server);
+        let mut read = BufReader::new(read);
+        let mut line = String::new();
+        let mut commands = Vec::new();
+        while read.read_line(&mut line).await.unwrap_or(0) > 0 {
+            let trimmed = line.trim().to_owned();
+            let tag = trimmed.split(' ').next().unwrap_or_default().to_owned();
+            if trimmed.contains(" LOGIN ") {
+                write
+                    .write_all(format!("{tag} OK LOGIN completed\r\n").as_bytes())
+                    .await
+                    .unwrap();
+            } else {
+                commands.push(trimmed.clone());
+                if trimmed.contains("UID SEARCH") {
+                    write
+                        .write_all(format!("* SEARCH\r\n{tag} OK SEARCH completed\r\n").as_bytes())
+                        .await
+                        .unwrap();
+                } else {
+                    write
+                        .write_all(format!("{tag} OK completed\r\n").as_bytes())
+                        .await
+                        .unwrap();
+                }
+            }
+            line.clear();
+        }
+        commands
+    });
+
+    let mut session = async_imap::Client::new(client)
+        .login("alice", "secret")
+        .await
+        .map_err(|(error, _)| error)
+        .unwrap();
+    let mut poisoned = false;
+    let uids = search_complete(&mut session, &mut poisoned, "UNSEEN UNDELETED".into())
+        .await
+        .unwrap();
+    drop(session);
+
+    let commands = server_task.await.unwrap();
+    assert!(uids.is_empty());
+    assert!(!poisoned);
+    assert_eq!(
+        commands.len(),
+        1,
+        "expected exactly 1 command: {commands:?}"
+    );
+    assert!(commands[0].ends_with("UID SEARCH UNSEEN UNDELETED"));
+    assert!(
+        !commands.iter().any(|cmd| cmd.contains("NOOP")),
+        "empty UID SEARCH must not send trailing NOOP: {commands:?}"
+    );
+}
+
+#[tokio::test]
+async fn uid_search_eof_after_untagged_search_returns_network_error_and_poisons() {
+    let mut session = scripted_session("* SEARCH 4 9\r\n", true).await;
+    let mut poisoned = false;
+    let result = search_complete(&mut session, &mut poisoned, "UNSEEN".into()).await;
+    assert!(matches!(result, Err(Error::Network(_))), "{result:?}");
+    assert!(poisoned);
+}
+
+#[tokio::test]
+async fn uid_search_collects_multiple_search_lines_and_reports_server_no() {
+    let mut session = scripted_session(
+        "* SEARCH 3 7\r\n* SEARCH 12\r\n{tag} OK SEARCH completed\r\n",
+        false,
+    )
+    .await;
+    let mut poisoned = false;
+    let uids = search_complete(&mut session, &mut poisoned, "ALL".into())
+        .await
+        .unwrap();
+    assert!(!poisoned);
+    assert_eq!(uids, HashSet::from([3, 7, 12]));
+
+    let mut session = scripted_session("{tag} NO search rejected\r\n", false).await;
+    let mut poisoned = false;
+    let err = search_complete(&mut session, &mut poisoned, "ALL".into()).await;
+    assert!(matches!(err, Err(Error::Server(_))), "{err:?}");
+    assert!(!poisoned);
+}
+
+#[test]
+fn batched_message_id_search_queries_use_or_terms_validate_and_chunk() {
+    assert!(
+        build_message_id_search_queries(&[], 2048)
+            .unwrap()
+            .is_empty()
+    );
+
+    let single = build_message_id_search_queries(&["a@x"], 2048).unwrap();
+    assert_eq!(single, vec!["HEADER Message-ID \"<a@x>\""]);
+
+    let combined =
+        build_message_id_search_queries(&["a@x", "b@x", "a@x", "c\"d\\e@x"], 2048).unwrap();
+    assert_eq!(
+        combined,
+        vec![
+            "OR HEADER Message-ID \"<a@x>\" OR HEADER Message-ID \"<b@x>\" HEADER Message-ID \"<c\\\"d\\\\e@x>\""
+        ]
+    );
+
+    // Bounded chunking respects max_query_bytes.
+    let ids = [
+        "m1@example.com",
+        "m2@example.com",
+        "m3@example.com",
+        "m4@example.com",
+    ];
+    let chunked = build_message_id_search_queries(&ids, 90).unwrap();
+    assert_eq!(chunked.len(), 2, "{chunked:?}");
+    assert!(chunked.iter().all(|q| q.len() <= 90), "{chunked:?}");
+
+    // Sanitization rejects unsafe Message-IDs even when batched.
+    assert!(matches!(
+        build_message_id_search_queries(&["ok@x", "bad\r\nA2 LOGOUT"], 2048),
+        Err(Error::InvalidInput(_))
+    ));
+    assert!(matches!(
+        build_message_id_search_queries(&["<wrapped@x>"], 2048),
+        Err(Error::InvalidInput(_))
+    ));
+}
+
+#[tokio::test]
+async fn fetch_message_id_headers_parses_uid_and_header_bytes() {
+    let h1 = "Message-ID: <a@example.com>\r\n\r\n";
+    let h2 = "Message-ID: <b@example.com>\r\n\r\n";
+    let reply = Box::leak(
+        format!(
+            "* 1 FETCH (UID 4 BODY[HEADER.FIELDS (MESSAGE-ID)] {{{}}}\r\n{h1})\r\n\
+             * 2 FETCH (UID 9 BODY[HEADER.FIELDS (MESSAGE-ID)] {{{}}}\r\n{h2})\r\n\
+             {{tag}} OK FETCH completed\r\n",
+            h1.len(),
+            h2.len()
+        )
+        .into_boxed_str(),
+    );
+    let mut session = scripted_session(reply, false).await;
+    let mut poisoned = false;
+    let headers = fetch_message_id_headers_on_session(&mut session, &mut poisoned, &[4, 9])
+        .await
+        .unwrap();
+    assert!(!poisoned);
+    assert_eq!(
+        headers,
+        vec![(4, h1.as_bytes().to_vec()), (9, h2.as_bytes().to_vec())]
+    );
+}

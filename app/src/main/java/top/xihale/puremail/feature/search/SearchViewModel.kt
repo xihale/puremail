@@ -1,5 +1,6 @@
 package top.xihale.puremail.feature.search
 
+import android.util.Log
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
@@ -12,6 +13,7 @@ import top.xihale.puremail.core.SearchHit
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.runSuspendCatching
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -184,8 +186,10 @@ class SearchViewModel(
             }.onSuccess { remote ->
                 recordRecentQuery(raw)
                 _uiState.update { state ->
+                    val knownIds = state.results.mapTo(HashSet()) { it.email.id }
+                    val merged = state.results + remote.hits.filter { it.email.id !in knownIds }
                     state.copy(
-                        results = remote.hits,
+                        results = merged,
                         isSearchingRemote = false,
                         remoteSearchDone = true,
                         remoteFetchedCount = remote.fetchedCount,
@@ -286,6 +290,10 @@ class SearchViewModel(
         }
     }
 
+    fun clearError() {
+        _uiState.update { it.copy(errorMessage = null, errorMessageResId = null) }
+    }
+
     private suspend fun executeSearch(query: String, recordRecent: Boolean) {
         _uiState.update { it.copy(isSearching = true, errorMessage = null, errorMessageResId = null) }
         val mailboxIds = _uiState.value.scopeToMailboxId?.let { listOf(it) } ?: emptyList()
@@ -302,11 +310,13 @@ class SearchViewModel(
                 )
             }
         }.onFailure { err ->
+            Log.w(TAG, "Search failed: ${err.message}", err)
+            val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.search_failed)
             _uiState.update {
                 it.copy(
                     isSearching = false,
-                    errorMessage = err.message ?: "Search failed",
-                    errorMessageResId = if (err.message.isNullOrBlank()) R.string.search_failed else null,
+                    errorMessage = null,
+                    errorMessageResId = mapped.messageRes,
                 )
             }
         }
@@ -324,5 +334,9 @@ class SearchViewModel(
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
             SearchViewModel(mailRepository, settingsRepository, initialMailboxId) as T
+    }
+
+    private companion object {
+        const val TAG = "SearchViewModel"
     }
 }

@@ -1,5 +1,6 @@
 package top.xihale.puremail.feature.accounts
 
+import android.util.Log
 import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
@@ -15,6 +16,7 @@ import top.xihale.puremail.core.ServerConfig
 import top.xihale.puremail.core.ServerEndpoint
 import top.xihale.puremail.core.SignInRequest
 import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.isValidEmailAddress
 import top.xihale.puremail.util.runSuspendCatching
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -216,15 +218,6 @@ class AddAccountViewModel(
 
     private val _uiState = MutableStateFlow(stateForProvider(initialProvider))
     val uiState: StateFlow<AddAccountUiState> = _uiState.asStateFlow()
-
-    fun selectProvider(provider: EmailProvider) {
-        _uiState.update { current ->
-            stateForProvider(provider).copy(
-                email = current.email,
-                displayName = current.displayName,
-            )
-        }
-    }
 
     fun updateEmail(value: String) {
         _uiState.update {
@@ -740,31 +733,26 @@ class AddAccountViewModel(
         error: Throwable,
         fallback: String,
         @StringRes fallbackRes: Int,
-    ): Pair<String, LocalizedText?> = when (error) {
-        is MailCoreException.Auth ->
-            "Authentication failed. Check your email and password or app password." to
-                LocalizedText(R.string.account_error_auth_failed)
-        is MailCoreException.AccountExists ->
-            "This account is already added." to
-                LocalizedText(R.string.account_error_already_added)
-        is MailCoreException.Network ->
-            "Network error: ${error.detail}" to
-                LocalizedText(R.string.account_error_network, listOf(error.detail))
-        is MailCoreException.Server ->
-            "Mail server error: ${error.detail}" to
-                LocalizedText(R.string.account_error_server, listOf(error.detail))
-        is MailCoreException.InvalidInput ->
-            error.detail to null
-        is MailCoreException.Cancelled ->
-            "Sign-in was cancelled." to
-                LocalizedText(R.string.account_error_cancelled)
-        else -> {
-            val raw = error.message?.takeIf { it.isNotBlank() }
-            if (raw != null) raw to null else fallback to LocalizedText(fallbackRes)
+    ): Pair<String, LocalizedText?> {
+        Log.w(TAG, "Account setup error: ${error.message}", error)
+        val mapped = UserFacingErrorMapper.map(error, fallbackRes = fallbackRes)
+        return when (error) {
+            is MailCoreException.Auth ->
+                "Authentication failed. Check your email and password or app password." to
+                    LocalizedText(R.string.account_error_auth_failed)
+            is MailCoreException.AccountExists ->
+                "This account is already added." to
+                    LocalizedText(R.string.account_error_already_added)
+            is MailCoreException.Cancelled ->
+                "Sign-in was cancelled." to
+                    LocalizedText(R.string.account_error_cancelled)
+            else ->
+                fallback to LocalizedText(mapped.messageRes, mapped.formatArgs)
         }
     }
 
     companion object {
+        private const val TAG = "AddAccountViewModel"
         fun factory(
             mailRepository: MailRepository,
             initialProvider: EmailProvider = EmailProvider.GOOGLE,

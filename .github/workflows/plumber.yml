@@ -5,16 +5,23 @@ on:
   push:
     branches: [ main ]
 
+concurrency:
+  group: plumber-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
-  security-events: write
-  id-token: write
 
 jobs:
   plumber:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+      id-token: write
     steps:
-      - uses: actions/checkout@v6
-      - uses: getplumber/plumber@7ad9d267ee5a00163cec9e5c749a088d5f565167 # v0.4.26
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: getplumber/plumber@09facb2dc36d715eaa31dc0a4a97008cde99cf5e # v0.7.39
         with:
           score-push: true

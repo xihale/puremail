@@ -284,6 +284,7 @@ pub struct EmailSummary {
     pub is_seen: bool,
     pub is_flagged: bool,
     pub is_answered: bool,
+    pub is_draft: bool,
     pub has_attachment: bool,
     pub original_sender: Option<String>,
     pub list_id: Option<String>,
@@ -316,6 +317,12 @@ pub struct ThreadSummary {
     pub remind_at: Option<i64>,
     pub reminded: bool,
     pub bypass_signals: BypassSignals,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ThreadRef {
+    pub mailbox_id: i64,
+    pub thread_id: i64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -438,7 +445,7 @@ impl Default for BurstBundleConfig {
 #[derive(Debug, Clone)]
 pub enum InboxListItem {
     SingleThread {
-        thread: ThreadSummary,
+        thread: Box<ThreadSummary>,
     },
     BurstBundle {
         bundle_id: String,
@@ -612,6 +619,26 @@ pub enum SyncStatus {
     Offline,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OutboxStatus {
+    Queued,
+    Sending,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OutboxMessage {
+    pub id: i64,
+    pub account_id: String,
+    pub recipients: Vec<String>,
+    pub subject: String,
+    pub created_at: i64,
+    pub status: OutboxStatus,
+    pub attempts: u32,
+    pub last_error: Option<String>,
+    pub in_flight: bool,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub enum CoreEvent {
     MailboxesChanged {
@@ -629,12 +656,24 @@ pub enum CoreEvent {
         account_id: String,
         message: String,
     },
+    OutboxChanged {
+        account_id: Option<String>,
+        failed_count: u32,
+        failed_op_id: Option<i64>,
+        failed_subject: Option<String>,
+        failed_recipient: Option<String>,
+        error_message: Option<String>,
+    },
     SecretChanged {
         account_id: String,
         secret: String,
     },
     NewMail {
         account_id: String,
+    },
+    DraftSaved {
+        account_id: String,
+        email_id: i64,
     },
 }
 
@@ -663,6 +702,22 @@ impl std::fmt::Debug for CoreEvent {
                 .field("account_id", account_id)
                 .field("message", message)
                 .finish(),
+            Self::OutboxChanged {
+                account_id,
+                failed_count,
+                failed_op_id,
+                failed_subject,
+                failed_recipient,
+                error_message,
+            } => f
+                .debug_struct("OutboxChanged")
+                .field("account_id", account_id)
+                .field("failed_count", failed_count)
+                .field("failed_op_id", failed_op_id)
+                .field("failed_subject", failed_subject)
+                .field("failed_recipient", failed_recipient)
+                .field("error_message", error_message)
+                .finish(),
             Self::SecretChanged { account_id, .. } => f
                 .debug_struct("SecretChanged")
                 .field("account_id", account_id)
@@ -671,6 +726,14 @@ impl std::fmt::Debug for CoreEvent {
             Self::NewMail { account_id } => f
                 .debug_struct("NewMail")
                 .field("account_id", account_id)
+                .finish(),
+            Self::DraftSaved {
+                account_id,
+                email_id,
+            } => f
+                .debug_struct("DraftSaved")
+                .field("account_id", account_id)
+                .field("email_id", email_id)
                 .finish(),
         }
     }
@@ -809,7 +872,9 @@ pub fn resolve_delivery_mode(
                 continue;
             }
             match rule.account_id.as_deref() {
-                Some(rule_account) if rule_account == account_id => return Some(rule.delivery_mode),
+                Some(rule_account) if rule_account == account_id => {
+                    return Some(rule.delivery_mode);
+                }
                 None => global_match = Some(rule.delivery_mode),
                 Some(_) => {}
             }
@@ -1107,7 +1172,10 @@ mod search_query_tests {
     #[test]
     fn unknown_prefixes_and_invalid_dates_fall_back_to_free_text() {
         let parsed = ParsedSearchQuery::parse("re:hello before:lunch after:2026-02-30");
-        assert_eq!(parsed.terms, vec!["re:hello", "before:lunch", "after:2026-02-30"]);
+        assert_eq!(
+            parsed.terms,
+            vec!["re:hello", "before:lunch", "after:2026-02-30"]
+        );
         assert!(!parsed.has_structured_filters());
     }
 
@@ -1127,4 +1195,3 @@ mod search_query_tests {
         assert!(SearchDate::parse("2025-02-29").is_none());
     }
 }
-

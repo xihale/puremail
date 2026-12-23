@@ -21,15 +21,16 @@ import (
 )
 
 const (
-	stateMagic    = "PMST02"
-	statePurpose  = "puremail-pushd:state:v2"
-	saltLen       = 16
-	argon2Time    = 2
-	argon2Memory  = 19 * 1024 // 19 MiB (OWASP Argon2id minimum)
-	argon2Threads = 1
-	aes256KeyLen  = 32
-	gcmNonceLen   = 12
-	gcmTagLen     = 16
+	stateMagic             = "PMST02"
+	statePurpose           = "puremail-pushd:state:v2"
+	saltLen                = 16
+	argon2Time             = 2
+	argon2Memory           = 19 * 1024 // 19 MiB (OWASP Argon2id minimum)
+	argon2Threads          = 1
+	aes256KeyLen           = 32
+	gcmNonceLen            = 12
+	gcmTagLen              = 16
+	defaultMaxSavesPerSalt = 1 << 20 // well below 2^32 AES-GCM random-nonce limit
 )
 
 var (
@@ -77,11 +78,16 @@ type PersistentState struct {
 // EncryptedStore persists PersistentState encrypted with Argon2id + AES-256-GCM (PMST02).
 // When Path or Key is empty, Load/Save operate as clean in-memory no-ops.
 type EncryptedStore struct {
-	mu       sync.RWMutex
-	path     string
-	dir      string
-	dirReady bool
-	secret   []byte
+	mu              sync.RWMutex
+	kdfMu           sync.Mutex
+	path            string
+	dir             string
+	dirReady        bool
+	secret          []byte
+	cachedSalt      []byte
+	cachedKey       []byte
+	cachedSaves     uint64
+	maxSavesPerSalt uint64
 }
 
 // ValidateEncryptionKey rejects weak keys (<32 chars) and known example/placeholder keys.
@@ -111,8 +117,10 @@ func ValidateEncryptionKey(keySpec string) error {
 }
 
 // NewEncryptedStore constructs a store for path and keySpec.
-// Every Save derives a fresh 32-byte AES-256 key using Argon2id with a random 16-byte salt
-// and authenticates the format magic, purpose binding, and salt via AES-GCM AAD.
+// The store derives a 32-byte AES-256 key using Argon2id once per salt epoch,
+// reuses it across saves with a fresh random 12-byte GCM nonce on every Save,
+// rotates the salt automatically after a bounded save count, and authenticates
+// the format magic, purpose binding, and salt via AES-GCM AAD.
 func NewEncryptedStore(path, keySpec string) (*EncryptedStore, error) {
 	path = strings.TrimSpace(path)
 	keySpec = strings.TrimSpace(keySpec)
@@ -124,9 +132,10 @@ func NewEncryptedStore(path, keySpec string) (*EncryptedStore, error) {
 	}
 
 	return &EncryptedStore{
-		path:   path,
-		dir:    filepath.Dir(path),
-		secret: []byte(keySpec),
+		path:            path,
+		dir:             filepath.Dir(path),
+		secret:          []byte(keySpec),
+		maxSavesPerSalt: defaultMaxSavesPerSalt,
 	}, nil
 }
 
@@ -163,6 +172,11 @@ func (s *EncryptedStore) Close() {
 	defer s.mu.Unlock()
 	clear(s.secret)
 	s.secret = nil
+	clear(s.cachedKey)
+	s.cachedKey = nil
+	clear(s.cachedSalt)
+	s.cachedSalt = nil
+	s.cachedSaves = 0
 }
 
 // Enabled reports whether disk persistence is active.
@@ -219,9 +233,23 @@ func (s *EncryptedStore) Load() (PersistentState, error) {
 	nonce := raw[prefixLen:headerLen]
 	ciphertext := raw[headerLen:]
 
-	derivedKey := deriveAES256Key(secret, salt)
+	var (
+		derivedKey []byte
+		cacheHit   bool
+	)
+	s.mu.RLock()
+	if len(s.cachedKey) == aes256KeyLen && len(s.cachedSalt) == saltLen && bytes.Equal(s.cachedSalt, salt) {
+		derivedKey = bytes.Clone(s.cachedKey)
+		cacheHit = true
+	}
+	s.mu.RUnlock()
+
+	if !cacheHit {
+		derivedKey = deriveAES256Key(secret, salt)
+	}
+	defer clear(derivedKey)
+
 	gcm, err := newAESGCM(derivedKey)
-	clear(derivedKey)
 	if err != nil {
 		return empty, err
 	}
@@ -236,6 +264,17 @@ func (s *EncryptedStore) Load() (PersistentState, error) {
 	if err := json.Unmarshal(plaintext, &st); err != nil {
 		return empty, fmt.Errorf("store: decode state json: %w", err)
 	}
+	if !cacheHit {
+		s.mu.Lock()
+		if s.path != "" && len(s.secret) >= 32 {
+			clear(s.cachedKey)
+			clear(s.cachedSalt)
+			s.cachedSalt = bytes.Clone(salt)
+			s.cachedKey = bytes.Clone(derivedKey)
+			s.cachedSaves = 1
+		}
+		s.mu.Unlock()
+	}
 	if st.Users == nil {
 		st.Users = make(map[string]UserState)
 	}
@@ -248,23 +287,91 @@ func (s *EncryptedStore) Load() (PersistentState, error) {
 	return st, nil
 }
 
+func (s *EncryptedStore) maxSavesLimitLocked() uint64 {
+	if s.maxSavesPerSalt > 0 {
+		return s.maxSavesPerSalt
+	}
+	return defaultMaxSavesPerSalt
+}
+
+func (s *EncryptedStore) acquireEpochKey() (salt []byte, derivedKey []byte, enabled bool, err error) {
+	s.mu.Lock()
+	if s.path == "" || len(s.secret) < 32 {
+		s.mu.Unlock()
+		return nil, nil, false, nil
+	}
+	limit := s.maxSavesLimitLocked()
+	if len(s.cachedKey) == aes256KeyLen && len(s.cachedSalt) == saltLen && s.cachedSaves < limit {
+		salt = bytes.Clone(s.cachedSalt)
+		derivedKey = bytes.Clone(s.cachedKey)
+		s.cachedSaves++
+		s.mu.Unlock()
+		return salt, derivedKey, true, nil
+	}
+	s.mu.Unlock()
+
+	s.kdfMu.Lock()
+	defer s.kdfMu.Unlock()
+
+	s.mu.Lock()
+	if s.path == "" || len(s.secret) < 32 {
+		s.mu.Unlock()
+		return nil, nil, false, nil
+	}
+	limit = s.maxSavesLimitLocked()
+	if len(s.cachedKey) == aes256KeyLen && len(s.cachedSalt) == saltLen && s.cachedSaves < limit {
+		salt = bytes.Clone(s.cachedSalt)
+		derivedKey = bytes.Clone(s.cachedKey)
+		s.cachedSaves++
+		s.mu.Unlock()
+		return salt, derivedKey, true, nil
+	}
+	secret := bytes.Clone(s.secret)
+	s.mu.Unlock()
+	defer clear(secret)
+
+	var freshSalt [saltLen]byte
+	defer clear(freshSalt[:])
+	if _, err := io.ReadFull(rand.Reader, freshSalt[:]); err != nil {
+		return nil, nil, true, fmt.Errorf("store: generate salt: %w", err)
+	}
+
+	freshKey := deriveAES256Key(secret, freshSalt[:])
+
+	s.mu.Lock()
+	if s.path == "" || len(s.secret) < 32 {
+		s.mu.Unlock()
+		clear(freshKey)
+		return nil, nil, true, errors.New("store: closed")
+	}
+	clear(s.cachedKey)
+	clear(s.cachedSalt)
+	s.cachedSalt = bytes.Clone(freshSalt[:])
+	s.cachedKey = bytes.Clone(freshKey)
+	s.cachedSaves = 1
+	s.mu.Unlock()
+
+	return bytes.Clone(freshSalt[:]), freshKey, true, nil
+}
+
 // Save encrypts and atomically writes state to disk (0600 permissions).
 func (s *EncryptedStore) Save(st PersistentState) error {
 	if s == nil {
 		return nil
 	}
 
-	s.mu.RLock()
-	if s.path == "" || len(s.secret) < 32 {
-		s.mu.RUnlock()
+	salt, derivedKey, enabled, err := s.acquireEpochKey()
+	if err != nil {
+		return err
+	}
+	if !enabled {
 		return nil
 	}
-	secret := bytes.Clone(s.secret)
-	s.mu.RUnlock()
-	defer clear(secret)
+	defer clear(salt)
+	defer clear(derivedKey)
 
 	// Marshal JSON and encrypt outside the filesystem lock so concurrent readers/writers
-	// do not block on CPU-bound serialization or Argon2id + AES-GCM encryption.
+	// do not block on CPU-bound serialization or AES-GCM encryption.
 	buf := jsonBufPool.Get().(*bytes.Buffer)
 	buf.Reset()
 	releaseBuf := func() {
@@ -287,13 +394,6 @@ func (s *EncryptedStore) Save(st PersistentState) error {
 	}
 	plaintext := bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})
 
-	var salt [saltLen]byte
-	defer clear(salt[:])
-	if _, err := io.ReadFull(rand.Reader, salt[:]); err != nil {
-		return fmt.Errorf("store: generate salt: %w", err)
-	}
-
-	derivedKey := deriveAES256Key(secret, salt[:])
 	gcm, err := newAESGCM(derivedKey)
 	clear(derivedKey)
 	if err != nil {
@@ -308,7 +408,7 @@ func (s *EncryptedStore) Save(st PersistentState) error {
 	prefixLen := len(stateMagic) + saltLen
 	out := make([]byte, 0, prefixLen+gcmNonceLen+len(plaintext)+gcm.Overhead())
 	out = append(out, stateMagicBytes...)
-	out = append(out, salt[:]...)
+	out = append(out, salt...)
 	aad := buildStateAAD(out[:prefixLen])
 	out = append(out, nonce[:]...)
 	out = gcm.Seal(out, nonce[:], plaintext, aad)

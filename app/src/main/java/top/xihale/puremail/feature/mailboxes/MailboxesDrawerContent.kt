@@ -102,6 +102,9 @@ fun MailboxesDrawerContent(
     accountAvatars: Map<String, String> = emptyMap(),
     isDrawerVisible: Boolean = true,
     onSyncAll: (() -> Unit)? = null,
+    outboxCount: Int = 0,
+    failedSendCount: Int = 0,
+    onOpenOutbox: (() -> Unit)? = null,
 ) {
     val unifiedUnreadCount = remember(mailboxes) {
         mailboxes
@@ -155,6 +158,23 @@ fun MailboxesDrawerContent(
                         unreadCount = unifiedUnreadCount,
                         onClick = { onSelectScope(ThreadScope.Unified) },
                     )
+                }
+
+                if (onOpenOutbox != null) {
+                    item(key = "virtual_outbox", contentType = "virtual_outbox") {
+                        DrawerRowItem(
+                            label = stringResource(R.string.drawer_outbox),
+                            icon = Icons.AutoMirrored.Outlined.Send,
+                            selected = false,
+                            unreadCount = outboxCount,
+                            badgeColorOverride = if (failedSendCount > 0) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                null
+                            },
+                            onClick = onOpenOutbox,
+                        )
+                    }
                 }
 
                 item(key = "space_top", contentType = "spacer") {
@@ -504,6 +524,7 @@ private fun DrawerRowItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     unreadCount: Int = 0,
+    badgeColorOverride: Color? = null,
 ) {
     val selectionProgress = animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
@@ -514,7 +535,7 @@ private fun DrawerRowItem(
     val selectedContainerColor = scheme.primaryContainer
     val iconColor = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant
     val textColor = if (selected) scheme.onPrimaryContainer else scheme.onSurface
-    val badgeColor = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+    val badgeColor = badgeColorOverride ?: if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant
 
     Surface(
         onClick = onClick,
@@ -579,7 +600,11 @@ private fun UnreadBadge(count: Int, color: Color) {
 }
 
 @Composable
-private fun mailboxDisplayName(mailbox: Mailbox): String = when (mailbox.role) {
+internal fun mailboxDisplayName(mailbox: Mailbox): String =
+    mailboxRoleDisplayName(mailbox.role) ?: mailbox.name
+
+@Composable
+internal fun mailboxRoleDisplayName(role: MailboxRole?): String? = when (role) {
     MailboxRole.INBOX -> stringResource(R.string.mailbox_role_inbox)
     MailboxRole.DRAFTS -> stringResource(R.string.mailbox_role_drafts)
     MailboxRole.SENT -> stringResource(R.string.mailbox_role_sent)
@@ -588,10 +613,10 @@ private fun mailboxDisplayName(mailbox: Mailbox): String = when (mailbox.role) {
     MailboxRole.JUNK -> stringResource(R.string.mailbox_role_junk)
     MailboxRole.FLAGGED -> stringResource(R.string.mailbox_role_flagged)
     MailboxRole.ALL -> stringResource(R.string.mailbox_role_all)
-    null -> mailbox.name
+    null -> null
 }
 
-private fun mailboxIconFor(role: MailboxRole?): ImageVector = when (role) {
+internal fun mailboxIconFor(role: MailboxRole?): ImageVector = when (role) {
     MailboxRole.INBOX -> Icons.Outlined.Inbox
     MailboxRole.DRAFTS -> Icons.Outlined.Drafts
     MailboxRole.SENT -> Icons.AutoMirrored.Outlined.Send

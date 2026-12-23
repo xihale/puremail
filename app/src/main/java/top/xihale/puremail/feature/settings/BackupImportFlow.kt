@@ -3,6 +3,9 @@ package top.xihale.puremail.feature.settings
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Log
+import top.xihale.puremail.util.UserFacingErrorMapper
+import top.xihale.puremail.util.asString
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -190,9 +193,11 @@ class BackupImportController internal constructor(
         scope.launch {
             val outcome = withContext(Dispatchers.IO) {
                 runCatching {
-                    context.contentResolver.openInputStream(uri)?.use { input ->
-                        backupManager.decryptArchive(input, pass)
-                    } ?: error(resources.getString(R.string.backup_error_open_selected))
+                    val input = context.contentResolver.openInputStream(uri)
+                        ?: throw BackupStreamOpenException(R.string.backup_error_open_selected)
+                    input.use { stream ->
+                        backupManager.decryptArchive(stream, pass)
+                    }
                 }
             }
             isDecrypting = false
@@ -204,11 +209,14 @@ class BackupImportController internal constructor(
                 previewState = backupManager.buildPreview(archive)
             }.onFailure { err ->
                 cachedArchive = null
-                importPassphraseError = when (err) {
-                    is BackupCryptoException.InvalidPassphrase ->
-                        resources.getString(R.string.backup_error_invalid_passphrase)
-                    is BackupCryptoException.CorruptFile -> err.message
-                    else -> err.message ?: resources.getString(R.string.backup_error_decrypt_failed)
+                Log.w(TAG, "Backup decrypt preview failed: ${err.message}", err)
+                importPassphraseError = if (err is BackupStreamOpenException) {
+                    resources.getString(err.messageRes)
+                } else {
+                    UserFacingErrorMapper.map(
+                        err,
+                        fallbackRes = R.string.backup_error_decrypt_failed,
+                    ).resolve(resources)
                 }
             }
         }
@@ -234,9 +242,11 @@ class BackupImportController internal constructor(
                     if (archive != null) {
                         backupManager.importBackup(archive, selectedPolicy)
                     } else {
-                        context.contentResolver.openInputStream(uri)?.use { input ->
-                            backupManager.importBackup(input, pass, selectedPolicy)
-                        } ?: error(resources.getString(R.string.backup_error_open_file))
+                        val input = context.contentResolver.openInputStream(uri)
+                            ?: throw BackupStreamOpenException(R.string.backup_error_open_file)
+                        input.use { stream ->
+                            backupManager.importBackup(stream, pass, selectedPolicy)
+                        }
                     }
                 }
             }
@@ -253,9 +263,16 @@ class BackupImportController internal constructor(
                     snackbarHostState.showSnackbar(resources.getString(R.string.backup_restore_complete))
                 }
             }.onFailure { err ->
-                snackbarHostState.showSnackbar(
-                    err.message ?: resources.getString(R.string.backup_restore_failed),
-                )
+                Log.w(TAG, "Backup restore failed: ${err.message}", err)
+                val message = if (err is BackupStreamOpenException) {
+                    resources.getString(err.messageRes)
+                } else {
+                    UserFacingErrorMapper.map(
+                        err,
+                        fallbackRes = R.string.backup_restore_failed,
+                    ).resolve(resources)
+                }
+                snackbarHostState.showSnackbar(message)
             }
         }
     }
@@ -275,11 +292,13 @@ class BackupImportController internal constructor(
                     }.onSuccess { request ->
                         launchCustomTab(context, request.url)
                     }.onFailure { err ->
+                        Log.w(TAG, "Backup OAuth sign-in start failed for ${hint.email}: ${err.message}", err)
                         snackbarHostState.showSnackbar(
-                            err.message ?: resources.getString(
-                                R.string.backup_oauth_start_failed,
-                                hint.email,
-                            ),
+                            UserFacingErrorMapper.map(
+                                err,
+                                fallbackRes = R.string.backup_oauth_start_failed,
+                                fallbackArgs = listOf(hint.email),
+                            ).resolve(resources),
                         )
                     }
                 }
@@ -719,9 +738,14 @@ internal fun ImportResultSummaryContent(
                     modifier = Modifier.padding(OpenMailboxSpacing.md),
                     verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
                 ) {
-                    result.errors.forEach { error ->
+                    result.errors.forEach { restoreError ->
+                        val reason = restoreError.error.toUiText().asString()
                         Text(
-                            text = "• $error",
+                            text = "• " + stringResource(
+                                R.string.backup_restore_error_item,
+                                restoreError.email,
+                                reason,
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                         )
@@ -771,3 +795,9 @@ internal fun queryBackupDisplayName(context: Context, uri: Uri): String? {
         }
     }.getOrNull()
 }
+
+private const val TAG = "BackupImportFlow"
+
+private class BackupStreamOpenException(
+    @androidx.annotation.StringRes val messageRes: Int,
+) : Exception()

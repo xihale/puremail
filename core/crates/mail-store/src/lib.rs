@@ -11,6 +11,7 @@ mod stream_rules;
 mod threads;
 
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, TryLockError};
 
 use mail_model::{Address, BypassSignals, EmailSummary, Error, Result};
@@ -18,7 +19,7 @@ use rusqlite::{Connection, Row, Transaction};
 
 pub use emails::{MessageLocation, ReplyContext};
 pub use mailboxes::MailboxSyncState;
-pub use operations::{OperationRewrite, PendingOperation};
+pub use operations::{OperationRewrite, OutboxOperation, PendingOperation};
 
 const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0001_initial.sql"),
@@ -51,11 +52,18 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0028_bypass_signals.sql"),
     include_str!("migrations/0029_notification_coalescing.sql"),
     include_str!("migrations/0030_stream_rules.sql"),
+    include_str!("migrations/0031_body_cache_covering_index.sql"),
+    include_str!("migrations/0032_unread_all_category_indexes.sql"),
 ];
 
 pub struct Store {
     writer: Mutex<Connection>,
     readers: [Mutex<Connection>; 2],
+    write_transactions: AtomicU64,
+}
+
+pub struct WriteTx<'a> {
+    pub(crate) transaction: &'a Transaction<'a>,
 }
 
 impl Store {
@@ -67,6 +75,18 @@ impl Store {
         Ok(Store {
             writer: Mutex::new(writer),
             readers: [Mutex::new(reader_primary), Mutex::new(reader_secondary)],
+            write_transactions: AtomicU64::new(0),
+        })
+    }
+
+    pub fn write_transaction_count(&self) -> u64 {
+        self.write_transactions.load(Ordering::Relaxed)
+    }
+
+    pub fn write_tx<T>(&self, operation: impl FnOnce(&mut WriteTx<'_>) -> Result<T>) -> Result<T> {
+        self.write(|transaction| {
+            let mut tx = WriteTx { transaction };
+            operation(&mut tx)
         })
     }
 
@@ -89,7 +109,17 @@ impl Store {
         let transaction = connection.transaction().storage()?;
         let result = operation(&transaction)?;
         transaction.commit().storage()?;
+        self.write_transactions.fetch_add(1, Ordering::Relaxed);
         Ok(result)
+    }
+
+    #[doc(hidden)]
+    pub fn with_writer_lock<T>(&self, operation: impl FnOnce() -> T) -> T {
+        let _guard = self
+            .writer
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        operation()
     }
 }
 
@@ -180,12 +210,12 @@ impl<T> StorageResult<T> for rusqlite::Result<T> {
 
 pub(crate) const EMAIL_COLUMNS: &str = "e.id, e.account_id, e.thread_id, e.subject, e.from_json, e.to_json, \
      e.cc_json, e.preview, e.received_at, e.is_seen, e.is_flagged, e.is_answered, e.has_attachment, \
-     e.original_sender, e.reply_to_json, e.list_id, e.stream_key, e.bypass_signals";
+     e.original_sender, e.reply_to_json, e.list_id, e.stream_key, e.bypass_signals, e.is_draft";
 
 pub(crate) const SCOPED_EMAIL_COLUMNS: &str = "e.id, e.account_id, e.thread_id, e.subject, e.from_json, e.to_json, \
      e.cc_json, e.preview, e.received_at, COALESCE(em.is_seen, e.is_seen), COALESCE(em.is_flagged, e.is_flagged), \
      COALESCE(em.is_answered, e.is_answered), e.has_attachment, e.original_sender, e.reply_to_json, \
-     e.list_id, e.stream_key, e.bypass_signals";
+     e.list_id, e.stream_key, e.bypass_signals, COALESCE(em.is_draft, e.is_draft)";
 
 pub(crate) fn email_from_row(row: &Row, offset: usize) -> rusqlite::Result<EmailSummary> {
     Ok(EmailSummary {
@@ -202,6 +232,7 @@ pub(crate) fn email_from_row(row: &Row, offset: usize) -> rusqlite::Result<Email
         is_seen: row.get(offset + 9)?,
         is_flagged: row.get(offset + 10)?,
         is_answered: row.get(offset + 11)?,
+        is_draft: row.get(offset + 18)?,
         has_attachment: row.get(offset + 12)?,
         original_sender: row.get(offset + 13)?,
         list_id: row.get(offset + 15)?,

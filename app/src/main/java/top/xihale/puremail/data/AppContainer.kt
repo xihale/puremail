@@ -15,6 +15,7 @@ import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.DigestItem
 import top.xihale.puremail.core.Draft
+import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.Keyword
@@ -22,6 +23,7 @@ import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.NativeMailCoreGateway
 import top.xihale.puremail.core.NewMessage
+import top.xihale.puremail.core.OutboxMessage
 import top.xihale.puremail.core.Relocation
 import top.xihale.puremail.core.RemoteSearchResult
 import top.xihale.puremail.core.RenderedBody
@@ -145,6 +147,15 @@ class DefaultAppContainer(context: Context) : AppContainer {
             onSyncReconcileRequested = { reconcileBackgroundSync() },
             onBeforeUnlock = { systemProxyObserver.start() },
             onEmailsHandled = { ids -> notificationHelper.cancelEmailNotifications(ids) },
+            onSendFailureAlert = { alert ->
+                notificationHelper.notifySendFailure(
+                    subject = alert.subject,
+                    recipient = alert.recipient,
+                    errorMessage = alert.errorMessage,
+                    failedCount = alert.failedCount,
+                )
+            },
+            onSendFailuresCleared = { notificationHelper.cancelSendFailureNotification() },
         )
     }
 
@@ -524,11 +535,31 @@ internal class LazyMailCoreGateway(
         holdMs: Int,
     ): Relocation = awaitGateway().moveEmails(emailIds, fromMailboxId, destination, holdMs)
 
+    override suspend fun moveEmailsBatch(
+        moves: List<EmailMove>,
+        holdMs: Int,
+    ): List<Relocation> = awaitGateway().moveEmailsBatch(moves, holdMs)
+
     override suspend fun send(draft: Draft) =
         awaitGateway().send(draft)
 
+    override suspend fun listOutbox(accountId: String?): List<OutboxMessage> =
+        awaitGateway().listOutbox(accountId)
+
+    override suspend fun retryOutboxMessage(opId: String) =
+        awaitGateway().retryOutboxMessage(opId)
+
+    override suspend fun cancelOutboxMessage(opId: String) =
+        awaitGateway().cancelOutboxMessage(opId)
+
+    override suspend fun editOutboxMessage(opId: String, attachmentDirectory: String): Draft =
+        awaitGateway().editOutboxMessage(opId, attachmentDirectory)
+
     override suspend fun saveDraft(draft: Draft) =
         awaitGateway().saveDraft(draft)
+
+    override suspend fun deleteDraft(accountId: String, emailId: String) =
+        awaitGateway().deleteDraft(accountId, emailId)
 
     override fun syncNow(accountId: String?) {
         val gw = getCompletedOrNull()

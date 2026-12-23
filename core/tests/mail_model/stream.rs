@@ -1,4 +1,7 @@
-use crate::{Address, ParsedHeaders, SendingSignals, StreamKey, extract_structural_subject_token, normalize_list_id, normalize_mailing_list};
+use crate::{
+    Address, ParsedHeaders, SendingSignals, StreamKey, extract_structural_subject_token,
+    normalize_list_id, normalize_mailing_list,
+};
 
 const PLAIN: SendingSignals = SendingSignals {
     bulk: false,
@@ -134,12 +137,10 @@ fn strips_reply_prefixes_uuids_hex_hashes_and_numeric_ids_for_template_stems() {
         "sender:notifications@alerts.example.net#build-failed-for-commit"
     );
 
-    let uuid_a = extract_structural_subject_token(
-        "Job 550e8400-e29b-41d4-a716-446655440000 finished",
-    );
-    let uuid_b = extract_structural_subject_token(
-        "Job 123e4567-e89b-12d3-a456-426614174000 finished",
-    );
+    let uuid_a =
+        extract_structural_subject_token("Job 550e8400-e29b-41d4-a716-446655440000 finished");
+    let uuid_b =
+        extract_structural_subject_token("Job 123e4567-e89b-12d3-a456-426614174000 finished");
     assert_eq!(uuid_a.as_deref(), Some("job-finished"));
     assert_eq!(uuid_a, uuid_b);
 }

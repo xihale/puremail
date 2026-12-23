@@ -24,19 +24,16 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberDatePickerState
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,13 +43,12 @@ import androidx.compose.ui.unit.dp
 import top.xihale.puremail.R
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.StationeryInputShape
-import top.xihale.puremail.ui.components.StationerySheetShape
+import top.xihale.puremail.ui.components.StationeryModalBottomSheet
+import top.xihale.puremail.ui.components.rememberStationerySheetState
 import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
-import top.xihale.puremail.ui.components.thingsSheetContainerColor
 import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
-import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -83,33 +79,17 @@ fun RemindSheet(
     onClearReminder: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val scope = rememberCoroutineScope()
-    var isDismissing by remember { mutableStateOf(false) }
-    val hideSheet: (() -> Unit) -> Unit = { onHidden ->
-        if (!isDismissing) {
-            isDismissing = true
-            scope.launch { sheetState.hide() }.invokeOnCompletion {
-                if (!sheetState.isVisible) {
-                    onHidden()
-                } else {
-                    isDismissing = false
-                }
-            }
-        }
-    }
+    val sheetState = rememberStationerySheetState()
     val presets = remember { buildRemindPresets() }
 
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
     var pickedDate by remember { mutableStateOf(LocalDate.now().plusDays(1)) }
 
-    ModalBottomSheet(
-        onDismissRequest = { if (!isDismissing) hideSheet(onDismiss) },
-        sheetState = sheetState,
-        shape = StationerySheetShape,
-        containerColor = thingsSheetContainerColor(),
-    ) {
+    StationeryModalBottomSheet(
+        onDismiss = onDismiss,
+        state = sheetState,
+    ) { _ ->
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -129,7 +109,7 @@ fun RemindSheet(
                     icon = preset.icon,
                     title = stringResource(preset.titleRes),
                     subtitle = preset.subtitle,
-                    onClick = { hideSheet { onSelectRemindAt(preset.targetEpochMillis) } },
+                    onClick = { sheetState.hide { onSelectRemindAt(preset.targetEpochMillis) } },
                 )
             }
 
@@ -143,7 +123,7 @@ fun RemindSheet(
             if (hasExistingReminder) {
                 Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
                 Surface(
-                    onClick = { hideSheet { onClearReminder() } },
+                    onClick = { sheetState.hide { onClearReminder() } },
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.errorContainer,
                     modifier = Modifier.fillMaxWidth(),
@@ -234,7 +214,7 @@ fun RemindSheet(
                             ZoneId.systemDefault(),
                         ).toInstant().toEpochMilli().toDouble()
                         showTimePicker = false
-                        hideSheet { onSelectRemindAt(target) }
+                        sheetState.hide { onSelectRemindAt(target) }
                     },
                     shape = CircleShape,
                 ) {

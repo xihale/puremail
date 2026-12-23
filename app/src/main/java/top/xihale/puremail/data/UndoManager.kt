@@ -17,6 +17,7 @@ data class UndoEntry(
     val message: String,
     val actionLabel: String = "Undo",
     val holdMs: Long = UndoManager.DEFAULT_HOLD_MS,
+    val showProgress: Boolean = false,
 )
 
 /**
@@ -41,6 +42,7 @@ class UndoManager(
         message: String,
         actionLabel: String = "Undo",
         holdMs: Long = defaultHoldMs,
+        showProgress: Boolean = false,
         onCommit: (suspend () -> Unit)? = null,
         onUndo: suspend () -> Unit,
     ): UndoEntry {
@@ -49,6 +51,7 @@ class UndoManager(
             message = message,
             actionLabel = actionLabel,
             holdMs = holdMs,
+            showProgress = showProgress,
         )
 
         val previousCommit = mutex.withLock {

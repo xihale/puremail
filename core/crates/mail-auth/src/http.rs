@@ -46,7 +46,10 @@ pub fn agent(url: &str, timeout: Duration) -> ureq::Agent {
     });
     #[cfg(feature = "test-ca")]
     let local_test_ca = parsed.as_ref().is_some_and(|parsed| {
-        matches!(parsed.host_str(), Some("localhost" | "127.0.0.1" | "10.0.2.2"))
+        matches!(
+            parsed.host_str(),
+            Some("localhost" | "127.0.0.1" | "10.0.2.2")
+        )
     });
     let key = AgentKey {
         proxy_url: proxy_url.clone(),

@@ -73,8 +73,7 @@ static SANITIZER: LazyLock<ammonia::Builder<'static>> = LazyLock::new(|| {
                 }
             }
             "src" => {
-                if (has_data_scheme(value)
-                    && !(element == "img" && is_safe_raster_data_url(value)))
+                if (has_data_scheme(value) && !(element == "img" && is_safe_raster_data_url(value)))
                     || (has_cid_scheme(value) && element != "img")
                 {
                     None
@@ -773,16 +772,11 @@ impl TokenSink for HtmlPostProcessor {
                             matches!(tag_name, "img" | "table" | "details" | "summary")
                                 || parsed_style.is_some_and(|s| s.font_size_visible)
                                 || (tag_name == "font"
-                                    && tag
-                                        .attrs
-                                        .iter()
-                                        .any(|attr| &*attr.name.local == "size"));
+                                    && tag.attrs.iter().any(|attr| &*attr.name.local == "size"));
                         if reveals_visible {
                             state.mark_soft_visible();
                         }
-                        if !is_void
-                            && let Some(frame) = state.soft_frames.last_mut()
-                        {
+                        if !is_void && let Some(frame) = state.soft_frames.last_mut() {
                             frame.depth += 1;
                         }
                     }
@@ -824,13 +818,13 @@ impl TokenSink for HtmlPostProcessor {
                         if frame.depth == 0 {
                             let finished = state.soft_frames.pop().expect("soft frame present");
                             if finished.has_visible_content {
-                                let parent = if let Some(parent_frame) = state.soft_frames.last_mut()
-                                {
-                                    parent_frame.has_visible_content = true;
-                                    &mut parent_frame.buf
-                                } else {
-                                    &mut state.out
-                                };
+                                let parent =
+                                    if let Some(parent_frame) = state.soft_frames.last_mut() {
+                                        parent_frame.has_visible_content = true;
+                                        &mut parent_frame.buf
+                                    } else {
+                                        &mut state.out
+                                    };
                                 parent.push_str(&finished.buf);
                             }
                         }
@@ -963,9 +957,10 @@ impl ParsedInlineStyle {
 
 fn classify_length_token(tok: &Token<'_>, allow_unitless_tiny: bool) -> (bool, bool) {
     match tok {
-        Token::Number { value, .. } if value.is_finite() && *value >= 0.0 => {
-            (*value == 0.0, *value == 0.0 || (allow_unitless_tiny && *value <= 1.0))
-        }
+        Token::Number { value, .. } if value.is_finite() && *value >= 0.0 => (
+            *value == 0.0,
+            *value == 0.0 || (allow_unitless_tiny && *value <= 1.0),
+        ),
         Token::Dimension { value, unit, .. } if value.is_finite() && *value >= 0.0 => {
             let is_zero = *value == 0.0;
             let is_tiny = is_zero
@@ -1017,8 +1012,7 @@ fn parse_inline_style(style: &str) -> ParsedInlineStyle {
     let mut parsed = ParsedInlineStyle::default();
     for_each_inline_style_declaration::<()>(style, true, |prop, val| {
         if prop.eq_ignore_ascii_case("display") {
-            parsed.display_none =
-                matches!(val, Token::Ident(v) if v.eq_ignore_ascii_case("none"));
+            parsed.display_none = matches!(val, Token::Ident(v) if v.eq_ignore_ascii_case("none"));
         } else if prop.eq_ignore_ascii_case("mso-hide") {
             parsed.mso_hide_all = matches!(val, Token::Ident(v) if v.eq_ignore_ascii_case("all"));
         } else if prop.eq_ignore_ascii_case("opacity") {
@@ -1082,7 +1076,9 @@ fn parse_inline_style(style: &str) -> ParsedInlineStyle {
                     parsed.font_size_tiny = *value == 0.0 || (is_px_or_pt && *value <= 1.0);
                     parsed.font_size_visible = !parsed.font_size_tiny && *value > 0.0;
                 }
-                Token::Percentage { unit_value, .. } if unit_value.is_finite() && *unit_value >= 0.0 => {
+                Token::Percentage { unit_value, .. }
+                    if unit_value.is_finite() && *unit_value >= 0.0 =>
+                {
                     parsed.font_size_zero = *unit_value == 0.0;
                     parsed.font_size_tiny = *unit_value == 0.0;
                     parsed.font_size_visible = *unit_value > 0.0;
@@ -1330,9 +1326,8 @@ mod tests {
     use crate::render;
 
     fn render_html(html: &str) -> crate::RenderedBody {
-        let raw = format!(
-            "From: a@example.com\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{html}"
-        );
+        let raw =
+            format!("From: a@example.com\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{html}");
         render(raw.as_bytes()).unwrap()
     }
 
@@ -1416,10 +1411,16 @@ mod tests {
         assert!(!lower.contains("namespace"), "leaked @namespace in: {css}");
         assert!(!lower.contains("expression"), "leaked expression in: {css}");
         assert!(!lower.contains("evil.com"), "leaked evil.com in: {css}");
-        assert!(!lower.contains("evil.example"), "leaked evil.example in: {css}");
+        assert!(
+            !lower.contains("evil.example"),
+            "leaked evil.example in: {css}"
+        );
         assert!(!lower.contains("fixed"), "leaked fixed in: {css}");
         assert!(!lower.contains("behavior"), "leaked behavior in: {css}");
-        assert!(css.contains("position: static"), "missing position: static in: {css}");
+        assert!(
+            css.contains("position: static"),
+            "missing position: static in: {css}"
+        );
         assert!(css.contains("color: #444"), "missing color: #444 in: {css}");
     }
 
@@ -1509,7 +1510,10 @@ mod tests {
             "<footer>",
             "<address>",
         ] {
-            assert!(html.contains(tag), "missing expected HTML5 tag {tag} in: {html}");
+            assert!(
+                html.contains(tag),
+                "missing expected HTML5 tag {tag} in: {html}"
+            );
         }
     }
 
@@ -1546,7 +1550,11 @@ mod tests {
         );
         let html = body.html.unwrap();
         let lower = html.to_ascii_lowercase();
-        assert_eq!(lower.matches("</style>").count(), 1, "unexpected </style> in: {html}");
+        assert_eq!(
+            lower.matches("</style>").count(),
+            1,
+            "unexpected </style> in: {html}"
+        );
         assert!(!lower.contains("<script"), "script tag leaked in: {html}");
         assert!(html.contains("<p>Safe</p>"));
     }
@@ -1574,9 +1582,15 @@ mod tests {
             </style><p>Body</p>"#,
         );
         let html = body.html.unwrap();
-        assert!(!html.contains("track.example"), "remote URL leaked in: {html}");
+        assert!(
+            !html.contains("track.example"),
+            "remote URL leaked in: {html}"
+        );
         assert!(!html.contains("svg+xml"), "svg data URI leaked in: {html}");
-        assert!(html.contains("data:image/png;base64,AAAA"), "safe image-set dropped in: {html}");
+        assert!(
+            html.contains("data:image/png;base64,AAAA"),
+            "safe image-set dropped in: {html}"
+        );
         assert!(html.contains("color: #111"));
         assert!(!body.has_remote_content);
     }
@@ -1590,8 +1604,14 @@ mod tests {
                <img src="data:image/png;base64,AAAA" width="10" height="10">"#,
         );
         let html = body.html.unwrap();
-        assert!(!html.contains("data:text/html"), "data:text/html leaked in: {html}");
-        assert!(!html.contains("svg+xml"), "data:image/svg+xml leaked in: {html}");
+        assert!(
+            !html.contains("data:text/html"),
+            "data:text/html leaked in: {html}"
+        );
+        assert!(
+            !html.contains("svg+xml"),
+            "data:image/svg+xml leaked in: {html}"
+        );
         assert!(html.contains("data:image/png;base64,AAAA"));
     }
 
@@ -1604,7 +1624,10 @@ mod tests {
             ")".repeat(depth),
         );
         let css = sanitize_css(&nested_parens);
-        assert!(css.contains("color: red"), "expected sibling declaration preserved in: {css}");
+        assert!(
+            css.contains("color: red"),
+            "expected sibling declaration preserved in: {css}"
+        );
 
         let nested_braces = format!(
             "/* c */ {}a {{ color: blue; }}{}",
@@ -1646,17 +1669,17 @@ mod tests {
                .ok2 { background: url("data:image/png;base64,AAAA"); }"#,
         );
         for blocked in [
-            "host",
-            "file:",
-            "content:",
-            "ftp:",
-            "http:",
-            "https:",
-            "relative",
+            "host", "file:", "content:", "ftp:", "http:", "https:", "relative",
         ] {
-            assert!(!css.contains(blocked), "blocked URL `{blocked}` leaked in CSS: {css}");
+            assert!(
+                !css.contains(blocked),
+                "blocked URL `{blocked}` leaked in CSS: {css}"
+            );
         }
-        assert!(css.contains("cid:logo@example.com"), "cid URL dropped in CSS: {css}");
+        assert!(
+            css.contains("cid:logo@example.com"),
+            "cid URL dropped in CSS: {css}"
+        );
         assert!(
             css.contains("data:image/png;base64,AAAA"),
             "safe raster data URL dropped in CSS: {css}"
@@ -1677,17 +1700,17 @@ mod tests {
         );
         let html = body.html.unwrap();
         for blocked in [
-            "host",
-            "file:",
-            "content:",
-            "ftp:",
-            "http:",
-            "https:",
-            "relative",
+            "host", "file:", "content:", "ftp:", "http:", "https:", "relative",
         ] {
-            assert!(!html.contains(blocked), "blocked background `{blocked}` leaked in HTML: {html}");
+            assert!(
+                !html.contains(blocked),
+                "blocked background `{blocked}` leaked in HTML: {html}"
+            );
         }
-        assert!(html.contains("cid:bg@example.com"), "cid background dropped in HTML: {html}");
+        assert!(
+            html.contains("cid:bg@example.com"),
+            "cid background dropped in HTML: {html}"
+        );
         assert!(
             html.contains("data:image/png;base64,BBBB"),
             "safe raster data background dropped in HTML: {html}"
@@ -1709,19 +1732,46 @@ mod tests {
                .p5 { position: static; }
                .position:hover { color: #333; }"#,
         );
-        assert!(!css.contains("image-set("), "image-set(var(...)) leaked: {css}");
-        assert!(!css.contains("-webkit-image-set("), "-webkit-image-set(env(...)) leaked: {css}");
+        assert!(
+            !css.contains("image-set("),
+            "image-set(var(...)) leaked: {css}"
+        );
+        assert!(
+            !css.contains("-webkit-image-set("),
+            "-webkit-image-set(env(...)) leaked: {css}"
+        );
         assert!(!css.contains("image("), "image(attr(...)) leaked: {css}");
         assert!(!css.contains("src("), "src(var(...)) leaked: {css}");
         assert!(!css.contains("url(var"), "url(var(...)) leaked: {css}");
-        assert!(!css.contains("var(--p)"), "position: var(--p) leaked: {css}");
+        assert!(
+            !css.contains("var(--p)"),
+            "position: var(--p) leaked: {css}"
+        );
         assert!(!css.contains("sticky"), "position: sticky leaked: {css}");
-        assert!(css.contains("position: static"), "rewritten position: static missing: {css}");
-        assert!(css.contains("position: relative"), "position: relative dropped: {css}");
-        assert!(css.contains("position: absolute !important"), "position: absolute dropped: {css}");
-        assert!(css.contains("color: #111"), "sibling after position: var() dropped: {css}");
-        assert!(css.contains("color: #222"), "sibling after position: sticky dropped: {css}");
-        assert!(css.contains(".position:hover"), "selector .position:hover corrupted: {css}");
+        assert!(
+            css.contains("position: static"),
+            "rewritten position: static missing: {css}"
+        );
+        assert!(
+            css.contains("position: relative"),
+            "position: relative dropped: {css}"
+        );
+        assert!(
+            css.contains("position: absolute !important"),
+            "position: absolute dropped: {css}"
+        );
+        assert!(
+            css.contains("color: #111"),
+            "sibling after position: var() dropped: {css}"
+        );
+        assert!(
+            css.contains("color: #222"),
+            "sibling after position: sticky dropped: {css}"
+        );
+        assert!(
+            css.contains(".position:hover"),
+            "selector .position:hover corrupted: {css}"
+        );
     }
 
     #[test]
@@ -1797,9 +1847,15 @@ mod tests {
             "Preheader G",
             "Preheader H",
         ] {
-            assert!(!html.contains(leaked), "hidden preheader `{leaked}` leaked in: {html}");
+            assert!(
+                !html.contains(leaked),
+                "hidden preheader `{leaked}` leaked in: {html}"
+            );
         }
-        assert!(html.contains("<p>Actual visible email body</p>"), "visible body missing: {html}");
+        assert!(
+            html.contains("<p>Actual visible email body</p>"),
+            "visible body missing: {html}"
+        );
         assert!(!body.has_remote_content);
     }
 
@@ -1829,16 +1885,40 @@ mod tests {
             !html.contains("Hidden inside wrapper"),
             "hard-hidden child inside soft wrapper should be stripped: {html}"
         );
-        assert!(html.contains("https://cdn.example/hero.png"), "hero image dropped: {html}");
-        assert!(html.contains("MJML Cell Text"), "MJML cell text dropped: {html}");
-        assert!(html.contains("width=\"20\""), "table gutter cell dropped: {html}");
-        assert!(html.contains("Inline Column"), "inline-block column dropped: {html}");
-        assert!(html.contains("Sized Placeholder"), "non-zero visibility:hidden dropped: {html}");
+        assert!(
+            html.contains("https://cdn.example/hero.png"),
+            "hero image dropped: {html}"
+        );
+        assert!(
+            html.contains("MJML Cell Text"),
+            "MJML cell text dropped: {html}"
+        );
+        assert!(
+            html.contains("width=\"20\""),
+            "table gutter cell dropped: {html}"
+        );
+        assert!(
+            html.contains("Inline Column"),
+            "inline-block column dropped: {html}"
+        );
+        assert!(
+            html.contains("Sized Placeholder"),
+            "non-zero visibility:hidden dropped: {html}"
+        );
         assert!(html.contains("Half Opacity"), "opacity:0.5 dropped: {html}");
-        assert!(html.contains("Restored Block"), "display:none overridden by display:block dropped: {html}");
+        assert!(
+            html.contains("Restored Block"),
+            "display:none overridden by display:block dropped: {html}"
+        );
         assert!(html.contains("<details>"), "details tag dropped: {html}");
-        assert!(html.contains("<summary>More details</summary>"), "summary tag dropped: {html}");
-        assert!(html.contains("<p>Disclosure body</p>"), "details body dropped: {html}");
+        assert!(
+            html.contains("<summary>More details</summary>"),
+            "summary tag dropped: {html}"
+        );
+        assert!(
+            html.contains("<p>Disclosure body</p>"),
+            "details body dropped: {html}"
+        );
         assert!(body.has_remote_content);
     }
 
@@ -1860,8 +1940,14 @@ mod tests {
         let body = render_html(&raw_html);
         let html = body.html.unwrap();
 
-        assert!(html.contains("<div></div>"), "zwnj/nbsp div flood not stripped: {html}");
-        assert!(html.contains("<p>Summary</p>"), "litmus trailing flood not stripped: {html}");
+        assert!(
+            html.contains("<div></div>"),
+            "zwnj/nbsp div flood not stripped: {html}"
+        );
+        assert!(
+            html.contains("<p>Summary</p>"),
+            "litmus trailing flood not stripped: {html}"
+        );
         assert!(
             html.contains("<p>Hello World</p>"),
             "in-between zwnj/nbsp flood should collapse to single space: {html}"
@@ -1875,9 +1961,18 @@ mod tests {
             "pure nbsp flood between words should collapse to single space: {html}"
         );
         assert!(html.contains("👨‍👩‍👧‍👦"), "emoji ZWJ sequence corrupted: {html}");
-        assert!(html.contains("می\u{200C}خواهم"), "Persian ZWNJ corrupted: {html}");
-        assert!(html.contains("super\u{00AD}long"), "single soft hyphen corrupted: {html}");
-        assert!(html.contains("10\u{00A0}px"), "normal nbsp corrupted: {html}");
+        assert!(
+            html.contains("می\u{200C}خواهم"),
+            "Persian ZWNJ corrupted: {html}"
+        );
+        assert!(
+            html.contains("super\u{00AD}long"),
+            "single soft hyphen corrupted: {html}"
+        );
+        assert!(
+            html.contains("10\u{00A0}px"),
+            "normal nbsp corrupted: {html}"
+        );
         assert!(
             html.contains(&format!("<pre>code{}indent</pre>", "\u{00A0}".repeat(20))),
             "nbsp inside <pre> should be preserved: {html}"

@@ -61,6 +61,7 @@ import top.xihale.puremail.ui.icons.Code
 import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.ExpandMore
 import top.xihale.puremail.ui.icons.HideImage
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import top.xihale.puremail.ui.icons.MarkEmailUnread
 import androidx.compose.material.icons.outlined.MoreVert
@@ -86,7 +87,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -101,7 +101,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -111,6 +110,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import top.xihale.puremail.ui.components.AdaptiveCenteredBox
 import top.xihale.puremail.ui.components.AdaptiveReaderMaxWidth
+import top.xihale.puremail.ui.components.StationeryIconButton
+import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.horizontalCutoutPadding
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -153,23 +154,26 @@ import top.xihale.puremail.feature.inbox.primarySenderLabel
 import top.xihale.puremail.feature.remind.RemindSheet
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
-import top.xihale.puremail.ui.components.EmptyState
+import top.xihale.puremail.ui.components.ErrorState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
+import top.xihale.puremail.ui.components.PureMailSnackbarHost
+import top.xihale.puremail.ui.components.UndoSnackbarEffect
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryInputShape
-import top.xihale.puremail.ui.components.StationerySheetShape
+import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
-import top.xihale.puremail.ui.components.thingsSheetContainerColor
 import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
 import top.xihale.puremail.ui.components.thingsTodayYellowColor
 import top.xihale.puremail.ui.components.displayLabel
 import top.xihale.puremail.ui.motion.PureMailMotion
 import top.xihale.puremail.util.ExtractedVerificationCode
 import top.xihale.puremail.util.VerificationCodeExtractor
+import top.xihale.puremail.util.runSuspendCatching
 import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -190,8 +194,10 @@ fun ThreadScreen(
     onReply: (emailId: String, replyAll: Boolean) -> Unit,
     onForward: (emailId: String) -> Unit,
     onOpenAttachment: (emailId: String, attachment: Attachment) -> Unit,
+    onEditDraft: ((draftEmailId: String, accountId: String) -> Unit)? = null,
     modifier: Modifier = Modifier,
     showBackButton: Boolean = true,
+    showUndoSnackbar: Boolean = showBackButton,
     viewModel: ThreadViewModel = viewModel(
         key = "${threadId}_${mailboxId}",
         factory = ThreadViewModel.Factory(mailRepository, settingsRepository, threadId, mailboxId),
@@ -208,6 +214,18 @@ fun ThreadScreen(
     val coroutineScope = rememberCoroutineScope()
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     var overflowExpanded by remember { mutableStateOf(false) }
+
+    UndoSnackbarEffect(
+        activeUndoFlow = mailRepository.undoManager.activeEntry,
+        snackbarHostState = snackbarHostState,
+        onUndo = {
+            mailRepository.applicationScope.launch(Dispatchers.IO) {
+                runSuspendCatching { mailRepository.undoManager.undo() }
+            }
+        },
+        onDismiss = mailRepository.undoManager::dismiss,
+        enabled = showUndoSnackbar,
+    )
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
@@ -270,7 +288,7 @@ fun ThreadScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        snackbarHost = { PureMailSnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = {},
@@ -380,14 +398,13 @@ fun ThreadScreen(
                     FullScreenExpressiveLoading(message = stringResource(R.string.thread_loading_conversation))
                 }
                 uiState.emails.isEmpty() -> {
-                    EmptyState(
-                        icon = Icons.Outlined.MarkEmailUnread,
+                    ErrorState(
                         title = stringResource(R.string.thread_unavailable_title),
-                        subtitle = uiState.errorMessage
+                        message = uiState.errorMessage?.takeIf { it.isNotBlank() }
                             ?: uiState.errorMessageRes?.let { stringResource(it) }
                             ?: stringResource(R.string.thread_unavailable_subtitle),
-                        actionLabel = stringResource(R.string.thread_retry),
-                        onAction = viewModel::loadThread,
+                        retryLabel = stringResource(R.string.thread_retry),
+                        onRetry = viewModel::loadThread,
                         secondaryActionLabel = stringResource(R.string.thread_go_back),
                         onSecondaryAction = onBack,
                         modifier = Modifier.fillMaxSize(),
@@ -471,6 +488,11 @@ fun ThreadScreen(
                                         }
                                     },
                                     onOpenAttachment = { attachment -> onOpenAttachment(email.id, attachment) },
+                                    onEditDraft = if (email.isDraft && onEditDraft != null) {
+                                        { onEditDraft(email.id, email.accountId) }
+                                    } else {
+                                        null
+                                    },
                                     onRetryBody = { viewModel.retryBody(email.id) },
                                 )
                             }
@@ -655,7 +677,7 @@ private fun MessageCard(
     isExpanded: Boolean,
     canCollapse: Boolean,
     isBodyLoading: Boolean,
-    bodyError: String? = null,
+    bodyError: Int? = null,
     allowRemoteImages: Boolean,
     isUnsubscribing: Boolean,
     isUnsubscribed: Boolean,
@@ -673,6 +695,7 @@ private fun MessageCard(
     onAnswerInvite: (String) -> Unit,
     onAddToCalendar: (ParsedCalendarEvent) -> Unit = {},
     onOpenAttachment: (Attachment) -> Unit,
+    onEditDraft: (() -> Unit)? = null,
     onRetryBody: () -> Unit = {},
 ) {
     val context = LocalContext.current
@@ -749,19 +772,46 @@ private fun MessageCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                         ) {
-                            Text(
-                                text = senderName,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            Row(
                                 modifier = Modifier.weight(1f),
-                            )
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                            ) {
+                                Text(
+                                    text = senderName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (email.isDraft) {
+                                    Text(
+                                        text = stringResource(R.string.thread_draft_badge),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
                             Text(
                                 text = shortTimestamp,
                                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            if (email.isDraft && onEditDraft != null) {
+                                IconButton(
+                                    onClick = onEditDraft,
+                                    modifier = Modifier.size(32.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Edit,
+                                        contentDescription = stringResource(R.string.thread_cd_edit_draft),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                            }
                         }
                         Text(
                             text = cleanPreviewSnippet(email.preview),
@@ -795,7 +845,12 @@ private fun MessageCard(
                                 showRecipients = !showRecipients
                             }
                         }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(
+                            start = 16.dp,
+                            end = if (hasViewMenuOptions) 4.dp else 16.dp,
+                            top = 12.dp,
+                            bottom = 12.dp,
+                        ),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
             ) {
@@ -814,17 +869,31 @@ private fun MessageCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                     ) {
-                        Text(
-                            text = senderName,
-                            style = MaterialTheme.typography.titleMedium.copy(
-                                fontSize = 15.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        Row(
                             modifier = Modifier.weight(1f),
-                        )
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                        ) {
+                            Text(
+                                text = senderName,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (email.isDraft) {
+                                Text(
+                                    text = stringResource(R.string.thread_draft_badge),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                         Text(
                             text = shortTimestamp,
                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
@@ -861,19 +930,28 @@ private fun MessageCard(
                         )
                     }
                 }
+                if (email.isDraft && onEditDraft != null) {
+                    IconButton(
+                        onClick = onEditDraft,
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = stringResource(R.string.thread_cd_edit_draft),
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
                 if (hasViewMenuOptions) {
                     Box {
-                        IconButton(
+                        StationeryIconButton(
                             onClick = { messageMenuExpanded = true },
-                            modifier = Modifier.size(32.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.MoreVert,
-                                contentDescription = stringResource(R.string.thread_cd_view_options),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
+                            imageVector = Icons.Outlined.MoreVert,
+                            contentDescription = stringResource(R.string.thread_cd_view_options),
+                            iconSize = 20.dp,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                         DropdownMenu(
                             expanded = messageMenuExpanded,
                             onDismissRequest = { messageMenuExpanded = false },
@@ -1076,12 +1154,12 @@ private fun MessageCard(
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp)
                         .padding(bottom = OpenMailboxSpacing.xs)
-                        .heightIn(min = 34.dp),
+                        .heightIn(min = StationeryMinTouchTarget),
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                            .padding(start = 10.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -1110,7 +1188,7 @@ private fun MessageCard(
                             TextButton(
                                 onClick = onAllowRemoteImages,
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                modifier = Modifier.height(32.dp),
+                                modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
                             ) {
                                 Text(
                                     text = stringResource(R.string.thread_load_remote_images),
@@ -1123,7 +1201,7 @@ private fun MessageCard(
                                 onClick = onUnsubscribe,
                                 enabled = !isUnsubscribing,
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                modifier = Modifier.height(32.dp),
+                                modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
                             ) {
                                 Text(
                                     text = stringResource(
@@ -1237,7 +1315,7 @@ private fun MessageCard(
                         }
                     }
                     "error" -> {
-                        val errorText = bodyError.orEmpty()
+                        val errorText = stringResource(bodyError ?: R.string.thread_error_load_body)
                         if (previewText != null) {
                             Column(
                                 modifier = Modifier
@@ -1678,33 +1756,12 @@ private fun ThreadBottomToolbar(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CategoryPickerSheet(
     onSelect: (Category) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var isDismissing by remember { mutableStateOf(false) }
-    val hideSheet: (() -> Unit) -> Unit = { onHidden ->
-        if (!isDismissing) {
-            isDismissing = true
-            scope.launch { sheetState.hide() }.invokeOnCompletion {
-                if (!sheetState.isVisible) {
-                    onHidden()
-                } else {
-                    isDismissing = false
-                }
-            }
-        }
-    }
-    ModalBottomSheet(
-        onDismissRequest = { if (!isDismissing) hideSheet(onDismiss) },
-        sheetState = sheetState,
-        shape = StationerySheetShape,
-        containerColor = thingsSheetContainerColor(),
-    ) {
+    StationeryModalBottomSheet(onDismiss = onDismiss) { dismiss ->
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1720,7 +1777,7 @@ private fun CategoryPickerSheet(
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
             Category.entries.forEach { category ->
                 Surface(
-                    onClick = { hideSheet { onSelect(category) } },
+                    onClick = { dismiss { onSelect(category) } },
                     shape = StationeryInputShape,
                     color = thingsSheetItemContainerColor(),
                     border = thingsPaperBorder(),
@@ -1761,22 +1818,6 @@ private fun DeliveryCadenceSheet(
     onReset: (StreamScopeKind) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var isDismissing by remember { mutableStateOf(false) }
-    val hideSheet: (() -> Unit) -> Unit = { onHidden ->
-        if (!isDismissing) {
-            isDismissing = true
-            scope.launch { sheetState.hide() }.invokeOnCompletion {
-                if (!sheetState.isVisible) {
-                    onHidden()
-                } else {
-                    isDismissing = false
-                }
-            }
-        }
-    }
-
     val scopeSegments = remember {
         listOf(
             StreamScopeKind.STREAM to R.string.cadence_scope_stream,
@@ -1817,12 +1858,7 @@ private fun DeliveryCadenceSheet(
         )
     }
 
-    ModalBottomSheet(
-        onDismissRequest = { if (!isDismissing) hideSheet(onDismiss) },
-        sheetState = sheetState,
-        shape = StationerySheetShape,
-        containerColor = thingsSheetContainerColor(),
-    ) {
+    StationeryModalBottomSheet(onDismiss = onDismiss) { dismiss ->
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1956,7 +1992,7 @@ private fun DeliveryCadenceSheet(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Button(
-                    onClick = { hideSheet { onSave(selectedScope, selectedMode) } },
+                    onClick = { dismiss { onSave(selectedScope, selectedMode) } },
                     enabled = !currentScopeValue.isNullOrBlank(),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
@@ -1969,7 +2005,7 @@ private fun DeliveryCadenceSheet(
                     )
                 }
                 TextButton(
-                    onClick = { hideSheet { onReset(selectedScope) } },
+                    onClick = { dismiss { onReset(selectedScope) } },
                     enabled = matchingRule != null,
                     shape = CircleShape,
                 ) {

@@ -195,11 +195,17 @@ fn reconciled_inbox_unread_handles_duplicates_truncation_and_search_errors() {
 #[test]
 fn reconciled_sync_counts_separates_unread_from_unfetched_across_mailboxes() {
     // INBOX duplicate / deleted / cross-folder unseen UIDs resolved: zero banner, zero badge.
-    assert_eq!(reconciled_sync_counts(true, 7929, 2, 2012, 0, Some(0)), (0, 0));
+    assert_eq!(
+        reconciled_sync_counts(true, 7929, 2, 2012, 0, Some(0)),
+        (0, 0)
+    );
     // INBOX genuine unread fetched locally: badge=2, banner=0.
     assert_eq!(reconciled_sync_counts(true, 50, 2, 50, 2, Some(0)), (2, 0));
     // INBOX large backlog: 50 fetched, 70 still unfetched on server.
-    assert_eq!(reconciled_sync_counts(true, 500, 120, 100, 50, Some(70)), (120, 70));
+    assert_eq!(
+        reconciled_sync_counts(true, 500, 120, 100, 50, Some(70)),
+        (120, 70)
+    );
     // INBOX SEARCH UNSEEN error: surface remaining gap explicitly.
     assert_eq!(reconciled_sync_counts(true, 50, 2, 50, 0, None), (2, 2));
     // Non-INBOX (e.g. Gmail Spam) after zombie cleanup: exact match, banner always 0.
@@ -254,9 +260,9 @@ impl FakeImap {
 
     fn status_of(&self, name: &str) -> MailboxStatus {
         let mb = &self.mailboxes[name];
-        let unseen = mb.override_unseen.unwrap_or_else(|| {
-            mb.messages.values().filter(|m| !m.flags.seen).count() as u32
-        });
+        let unseen = mb
+            .override_unseen
+            .unwrap_or_else(|| mb.messages.values().filter(|m| !m.flags.seen).count() as u32);
         MailboxStatus {
             messages: mb.messages.len() as u32,
             unseen,
@@ -285,14 +291,18 @@ fn parse_uid_set(set: &str) -> HashSet<u32> {
 }
 
 impl MailboxSyncClient for FakeImap {
+    fn known_condstore(&self) -> Option<bool> {
+        Some(self.condstore)
+    }
+
     async fn status(&mut self, remote_name: &str) -> Result<(MailboxStatus, bool)> {
         self.status_calls += 1;
         Ok((self.status_of(remote_name), self.condstore))
     }
 
-    async fn select(&mut self, remote_name: &str) -> Result<MailboxStatus> {
+    async fn select(&mut self, remote_name: &str) -> Result<(MailboxStatus, bool)> {
         self.select_calls += 1;
-        Ok(self.status_of(remote_name))
+        Ok((self.status_of(remote_name), self.condstore))
     }
 
     async fn internal_date(&mut self, remote_name: &str, sequence: u32) -> Result<Option<i64>> {
@@ -358,8 +368,11 @@ impl MailboxSyncClient for FakeImap {
                 flags: m.flags,
                 internal_date: Some(m.received_at),
                 size: 128,
-                header: format!("Message-ID: <{}>\r\nSubject: Test {}\r\n\r\n", m.message_id, m.uid)
-                    .into_bytes(),
+                header: format!(
+                    "Message-ID: <{}>\r\nSubject: Test {}\r\n\r\n",
+                    m.message_id, m.uid
+                )
+                .into_bytes(),
                 text: Vec::new(),
                 preview: Some("preview".into()),
                 has_attachment: Some(false),
@@ -396,7 +409,7 @@ impl MailboxSyncClient for FakeImap {
     }
 }
 
-fn setup_fake_sync() -> (Store, Events, Mailbox, Mailbox) {
+fn setup_fake_sync() -> (Arc<Store>, Events, Mailbox, Mailbox) {
     let store = crate::test_support::store();
     store
         .insert_account(&crate::test_support::account("alice"))
@@ -422,8 +435,14 @@ fn setup_fake_sync() -> (Store, Events, Mailbox, Mailbox) {
             ],
         )
         .unwrap();
-    let inbox = store.mailbox_by_role("alice", MailboxRole::Inbox).unwrap().unwrap();
-    let sent = store.mailbox_by_role("alice", MailboxRole::Sent).unwrap().unwrap();
+    let inbox = store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap();
+    let sent = store
+        .mailbox_by_role("alice", MailboxRole::Sent)
+        .unwrap()
+        .unwrap();
     (store, Events::default(), inbox, sent)
 }
 
@@ -462,7 +481,11 @@ async fn e2e_duplicate_message_id_in_inbox_is_ignored_and_restored_when_canonica
     imap.mailboxes.insert("INBOX".into(), mb);
 
     // Cycle 1: reconciles unread_count=0, remote_unfetched_unread=0, ignores older UID 100.
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     let state1 = store.mailbox(inbox.id).unwrap();
     assert_eq!(state1.unread_count, 0);
     assert_eq!(state1.remote_unfetched_unread, 0);
@@ -471,14 +494,22 @@ async fn e2e_duplicate_message_id_in_inbox_is_ignored_and_restored_when_canonica
 
     // Cycle 2 (forced refresh): MUST NOT re-fetch ignored older UID 100.
     imap.fetched_summary_uids.clear();
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     assert!(imap.fetched_summary_uids.is_empty());
     assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 0);
 
     // Cycle 3: delete canonical UID 200 -> ignored_uid clears -> UID 100 is restored as unseen.
     let mb = imap.mailboxes.get_mut("INBOX").unwrap();
     mb.messages.remove(&200);
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     let state3 = store.mailbox(inbox.id).unwrap();
     assert_eq!(store.local_uids(inbox.id).unwrap(), vec![100]);
     assert_eq!(state3.unread_count, 1);
@@ -511,7 +542,11 @@ async fn e2e_deleted_unseen_message_produces_zero_banner_and_zero_unread() {
     );
     imap.mailboxes.insert("INBOX".into(), mb);
 
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     let after = store.mailbox(inbox.id).unwrap();
     assert_eq!(after.unread_count, 0);
     assert_eq!(after.remote_unfetched_unread, 0);
@@ -520,7 +555,11 @@ async fn e2e_deleted_unseen_message_produces_zero_banner_and_zero_unread() {
 
     // Subsequent forced refresh MUST NOT re-fetch the ignored deleted UID.
     imap.fetched_summary_uids.clear();
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     assert!(imap.fetched_summary_uids.is_empty());
 }
 
@@ -564,9 +603,21 @@ async fn e2e_cross_folder_same_message_id_keeps_independent_flags() {
     imap.mailboxes.insert("Sent".into(), sent_mb);
 
     // Sync Sent first, then INBOX, then Sent again: each keeps its exact own flag.
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, true, None).await.unwrap());
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, true, None)
+            .await
+            .unwrap()
+    );
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, true, None)
+            .await
+            .unwrap()
+    );
 
     assert_eq!(store.local_unread_count(inbox.id).unwrap(), 1);
     assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 1);
@@ -609,7 +660,11 @@ async fn e2e_pre_window_zombie_deletion_self_heals_even_when_condstore_unchanged
     let mut st = store.mailbox_sync_state(sent.id).unwrap();
     st.sync_since = Some(now - 90 * ONE_DAY_MS);
     store.save_mailbox_sync_state(sent.id, &st).unwrap();
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, true, None)
+            .await
+            .unwrap()
+    );
     assert_eq!(store.local_uid_count(sent.id).unwrap(), 4);
 
     // Shrink window back to 30 days and purge oldest UID 1 without bumping modseq or uidnext.
@@ -619,7 +674,11 @@ async fn e2e_pre_window_zombie_deletion_self_heals_even_when_condstore_unchanged
     imap.mailboxes.get_mut("Sent").unwrap().messages.remove(&1);
 
     // Even with force=false and unchanged modseq, local_count (4) > status.messages (3) self-heals!
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, false, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, false, None)
+            .await
+            .unwrap()
+    );
     assert_eq!(store.local_uid_count(sent.id).unwrap(), 3);
     assert_eq!(store.local_uids(sent.id).unwrap(), vec![2, 3, 4]);
     let after = store.mailbox(sent.id).unwrap();
@@ -681,14 +740,22 @@ async fn e2e_search_unseen_failure_surfaces_gap_then_clears_on_recovery() {
     store.insert_messages("alice", inbox.id, &[seed]).unwrap();
 
     // Cycle 1: SEARCH UNSEEN fails -> banner surfaces 1 unfetched unread explicitly.
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     let failed = store.mailbox(inbox.id).unwrap();
     assert_eq!(failed.unread_count, 1);
     assert_eq!(failed.remote_unfetched_unread, 1);
 
     // Cycle 2: server recovers -> fetches UID 1 -> banner drops to 0.
     imap.fail_search_unseen = false;
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     let recovered = store.mailbox(inbox.id).unwrap();
     assert_eq!(recovered.unread_count, 1);
     assert_eq!(recovered.remote_unfetched_unread, 0);
@@ -715,12 +782,20 @@ async fn e2e_uidvalidity_reset_clears_ignored_uids_and_rebuilds() {
         },
     );
     imap.mailboxes.insert("INBOX".into(), mb);
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     store.ignore_uids(inbox.id, &[1, 99], "duplicate").unwrap();
 
     // UIDVALIDITY bumps -> clears ignored_uid and local state, then re-syncs cleanly.
     imap.mailboxes.get_mut("INBOX").unwrap().uid_validity = 20;
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     assert!(store.ignored_uids(inbox.id).unwrap().is_empty());
     assert_eq!(store.local_uids(inbox.id).unwrap(), vec![1]);
     assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 1);
@@ -760,7 +835,11 @@ async fn e2e_inbox_with_local_mail_defers_raw_unseen_when_synced_at_is_cleared()
     imap.mailboxes.insert("INBOX".into(), mb);
 
     // Initial sync resolves duplicate unseen UID 100 -> unread_count = 0.
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 0);
 
     // Simulate DrainOperations/LoadOlder clearing synced_at and having a pending op:
@@ -772,7 +851,11 @@ async fn e2e_inbox_with_local_mail_defers_raw_unseen_when_synced_at_is_cleared()
         .enqueue_operation("alice", "set_keywords", "{}", &[], 0)
         .unwrap();
 
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 0);
 }
 
@@ -821,14 +904,26 @@ async fn e2e_deleting_unrelated_email_does_not_refetch_other_duplicate_uids() {
     );
     imap.mailboxes.insert("INBOX".into(), mb);
 
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     assert_eq!(store.ignored_uids(inbox.id).unwrap(), vec![100]);
     assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 0);
 
     // Deleting unrelated UID 300 MUST NOT clear or re-fetch duplicate UID 100.
     imap.fetched_summary_uids.clear();
-    imap.mailboxes.get_mut("INBOX").unwrap().messages.remove(&300);
-    assert!(sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None).await.unwrap());
+    imap.mailboxes
+        .get_mut("INBOX")
+        .unwrap()
+        .messages
+        .remove(&300);
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
     assert_eq!(store.ignored_uids(inbox.id).unwrap(), vec![100]);
     assert!(imap.fetched_summary_uids.is_empty());
     assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 0);
@@ -874,7 +969,7 @@ async fn e2e_paged_sync_reuses_scan_without_rescanning_mailbox() {
     .unwrap()
     .expect("65 messages should leave a pending second pass");
     assert_eq!(pending.remaining_uids.len(), 15);
-    assert_eq!(imap.status_calls, 1);
+    assert_eq!(imap.status_calls, 0);
     assert_eq!(imap.select_calls, 1);
     assert_eq!(imap.search_since_calls, 1);
     assert_eq!(imap.search_unseen_calls, 1);
@@ -883,11 +978,219 @@ async fn e2e_paged_sync_reuses_scan_without_rescanning_mailbox() {
         .await
         .unwrap();
     // Pass 2 must NOT re-run status/select/search_since/search_unseen.
-    assert_eq!(imap.status_calls, 1);
+    assert_eq!(imap.status_calls, 0);
     assert_eq!(imap.select_calls, 1);
     assert_eq!(imap.search_since_calls, 1);
     assert_eq!(imap.search_unseen_calls, 1);
     assert_eq!(store.local_uid_count(inbox.id).unwrap(), 65);
+}
+
+#[test]
+fn two_thread_runtime_timer_lag_stays_bounded_under_concurrent_sync_mime_and_attachments() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    // Build a realistic large multipart HTML + inline TIFF image email that exercises
+    // ammonia HTML sanitization + tiff->png transcoding + base64 embedding in mail_mime::render.
+    let mut tiff_buf = std::io::Cursor::new(Vec::new());
+    let width = 512u32;
+    let height = 512u32;
+    let pixels: Vec<u8> = (0..(width * height) as usize)
+        .map(|i| ((i * 31) % 256) as u8)
+        .collect();
+    tiff::encoder::TiffEncoder::new(&mut tiff_buf)
+        .unwrap()
+        .write_image::<tiff::encoder::colortype::Gray8>(width, height, &pixels)
+        .unwrap();
+    let tiff_b64 = {
+        const TABLE: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let bytes = tiff_buf.into_inner();
+        let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+        for chunk in bytes.chunks(3) {
+            let b0 = chunk[0] as u32;
+            let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+            let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+            let n = (b0 << 16) | (b1 << 8) | b2;
+            out.push(TABLE[((n >> 18) & 63) as usize] as char);
+            out.push(TABLE[((n >> 12) & 63) as usize] as char);
+            out.push(if chunk.len() > 1 {
+                TABLE[((n >> 6) & 63) as usize] as char
+            } else {
+                '='
+            });
+            out.push(if chunk.len() > 2 {
+                TABLE[(n & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+        out
+    };
+    let large_html_paragraphs: String = (0..120)
+        .map(|i| {
+            format!(
+                "<p>Paragraph {i}: <a href=\"https://example.com/{i}\">link</a> <b>bold</b></p>"
+            )
+        })
+        .collect();
+    let heavy_raw_email: Arc<Vec<u8>> = Arc::new(
+        format!(
+            "From: sender@example.com\r\nTo: alice@example.com\r\nSubject: Heavy MIME\r\nMIME-Version: 1.0\r\nContent-Type: multipart/related; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<html><body><img src=\"cid:img1\"/>{large_html_paragraphs}</body></html>\r\n--b\r\nContent-Type: image/tiff; name=\"scan.tif\"\r\nContent-ID: <img1>\r\nContent-Transfer-Encoding: base64\r\n\r\n{tiff_b64}\r\n--b--\r\n"
+        )
+        .into_bytes(),
+    );
+    let attachment_payload: Arc<Vec<u8>> = Arc::new(vec![0xAB; 512 * 1024]);
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(16)
+        .enable_all()
+        .build()
+        .unwrap();
+
+    let run_workload = |offload: bool| -> (Duration, Duration) {
+        let dir = std::env::temp_dir().join(format!(
+            "mail-sync-lag-{}-{}",
+            if offload { "offloaded" } else { "baseline" },
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let heavy_raw = heavy_raw_email.clone();
+        let payload = attachment_payload.clone();
+
+        let (p95, max_lag) = runtime.block_on(async {
+            let stop = Arc::new(AtomicBool::new(false));
+            let stop_probe = stop.clone();
+            let probe = tokio::spawn(async move {
+                let tick = Duration::from_millis(5);
+                let mut interval = tokio::time::interval(tick);
+                interval.tick().await;
+                let mut lags = Vec::new();
+                while !stop_probe.load(Ordering::Relaxed) {
+                    let before = Instant::now();
+                    interval.tick().await;
+                    let elapsed = before.elapsed();
+                    lags.push(elapsed.saturating_sub(tick));
+                }
+                lags
+            });
+
+            let mut tasks = Vec::new();
+            // 2 parallel sync summary batch inserts (100 messages each)
+            for account_idx in 0..2u32 {
+                let (store, events, inbox, _) = setup_fake_sync();
+                let mut imap = FakeImap::new();
+                let mut mb = FakeMailbox {
+                    uid_validity: 1,
+                    uid_next: 200,
+                    ..Default::default()
+                };
+                let now = now_millis();
+                for uid in 1..=100u32 {
+                    let mid: &'static str =
+                        Box::leak(format!("lag-{account_idx}-{uid}@x").into_boxed_str());
+                    mb.messages.insert(
+                        uid,
+                        FakeMsg {
+                            uid,
+                            message_id: mid,
+                            received_at: now - ONE_DAY_MS + uid as i64 * 1000,
+                            flags: mail_model::Flags::default(),
+                        },
+                    );
+                }
+                imap.mailboxes.insert("INBOX".into(), mb);
+                let uids: Vec<u32> = (1..=100).collect();
+
+                tasks.push(tokio::spawn(async move {
+                    if offload {
+                        fetch_summary_batches_with(
+                            &mut imap, &store, &events, "alice", &inbox, &uids,
+                        )
+                        .await
+                        .unwrap();
+                    } else {
+                        for batch in uids.chunks(FETCH_BATCH_SIZE) {
+                            let summaries = imap.fetch_summaries("INBOX", batch).await.unwrap();
+                            let messages: Vec<FetchedMessage> =
+                                summaries.into_iter().map(fetched_message).collect();
+                            store
+                                .insert_messages_tracking_duplicates("alice", inbox.id, &messages)
+                                .unwrap();
+                        }
+                    }
+                }));
+            }
+
+            // 4 heavy MIME renders
+            for _ in 0..4 {
+                let raw = heavy_raw.clone();
+                tasks.push(tokio::spawn(async move {
+                    if offload {
+                        run_blocking(move || mail_mime::render(&raw)).await.unwrap();
+                    } else {
+                        let _ = mail_mime::render(&raw).unwrap();
+                    }
+                }));
+            }
+
+            // 4 attachment file writes
+            for i in 0..4u32 {
+                let dir = dir.clone();
+                let bytes = payload.clone();
+                tasks.push(tokio::spawn(async move {
+                    if offload {
+                        run_blocking(move || {
+                            crate::write_contained_file(
+                                &dir,
+                                &format!("att-{i}"),
+                                "report.bin",
+                                &bytes,
+                            )
+                        })
+                        .await
+                        .unwrap();
+                    } else {
+                        let _ = crate::write_contained_file(
+                            &dir,
+                            &format!("att-{i}"),
+                            "report.bin",
+                            &bytes,
+                        )
+                        .unwrap();
+                    }
+                }));
+            }
+
+            for t in tasks {
+                t.await.unwrap();
+            }
+            // Let probe collect a couple more ticks cleanly.
+            tokio::time::sleep(Duration::from_millis(15)).await;
+            stop.store(true, Ordering::Relaxed);
+            let mut lags = probe.await.unwrap();
+            lags.sort();
+            let p95 = lags
+                .get(((lags.len() as f64 * 0.95).ceil() as usize).saturating_sub(1))
+                .copied()
+                .unwrap_or_default();
+            let max_lag = lags.last().copied().unwrap_or_default();
+            (p95, max_lag)
+        });
+
+        let _ = std::fs::remove_dir_all(&dir);
+        (p95, max_lag)
+    };
+
+    let (baseline_p95, baseline_max) = run_workload(false);
+    let (offloaded_p95, offloaded_max) = run_workload(true);
+    eprintln!(
+        "[bench] 2-thread Tokio timer-tick lag: baseline=(p95={baseline_p95:?}, max={baseline_max:?}), offloaded=(p95={offloaded_p95:?}, max={offloaded_max:?})"
+    );
+    assert!(
+        offloaded_max < baseline_max,
+        "expected offloaded max timer lag ({offloaded_max:?}) to be lower than baseline ({baseline_max:?})"
+    );
 }
 
 #[tokio::test]
@@ -929,7 +1232,7 @@ async fn remote_search_deduplicates_local_uids_caps_batch_and_upserts_into_sqlit
         &store,
         &events,
         "alice",
-        &[inbox.clone()],
+        std::slice::from_ref(&inbox),
         &parsed,
         3,
     )
@@ -941,4 +1244,1038 @@ async fn remote_search_deduplicates_local_uids_caps_batch_and_upserts_into_sqlit
     assert_eq!(store.local_uid_count(inbox.id).unwrap(), 4);
     let hits = store.search("Test", 20, &[inbox.id]).unwrap();
     assert_eq!(hits.len(), 4);
+}
+
+#[derive(Debug, Default)]
+struct MockImapStats {
+    commands: Vec<String>,
+    bytes_sent: usize,
+    bodystructure_fetches: usize,
+    section_fetches: usize,
+    raw_fetches: usize,
+}
+
+struct MockImapMessage {
+    raw: Vec<u8>,
+    bodystructure_reply: String,
+    sections: std::collections::HashMap<String, Vec<u8>>,
+}
+
+struct MockImapAttachmentClient {
+    messages: Arc<std::collections::HashMap<u32, MockImapMessage>>,
+    stats: Arc<tokio::sync::Mutex<MockImapStats>>,
+    session: Option<proto_imap::StreamImapSession<tokio::io::DuplexStream>>,
+    servers: Vec<tokio::task::JoinHandle<()>>,
+    bodystructure_cache: VecDeque<((String, u32), Vec<BodyPart>)>,
+}
+
+impl MockImapAttachmentClient {
+    async fn ensure_session(
+        &mut self,
+    ) -> &mut proto_imap::StreamImapSession<tokio::io::DuplexStream> {
+        let needs_new = self
+            .session
+            .as_ref()
+            .is_none_or(proto_imap::StreamImapSession::is_poisoned);
+        if needs_new {
+            self.session = None;
+            let (session, handle) =
+                spawn_mock_imap_connection(self.messages.clone(), self.stats.clone()).await;
+            self.session = Some(session);
+            self.servers.push(handle);
+        }
+        self.session.as_mut().unwrap()
+    }
+
+    async fn finish(mut self) -> MockImapStats {
+        self.session = None;
+        for handle in self.servers {
+            handle.await.unwrap();
+        }
+        let mut guard = self.stats.lock().await;
+        std::mem::take(&mut *guard)
+    }
+}
+
+impl AttachmentFetchClient for MockImapAttachmentClient {
+    async fn fetch_body_structure(
+        &mut self,
+        remote_name: &str,
+        uid: u32,
+    ) -> Result<Option<Vec<BodyPart>>> {
+        if let Some(position) = self
+            .bodystructure_cache
+            .iter()
+            .position(|((mailbox, cached_uid), _)| mailbox == remote_name && *cached_uid == uid)
+            && let Some((key, parts)) = self.bodystructure_cache.remove(position)
+        {
+            let cloned = parts.clone();
+            self.bodystructure_cache.push_back((key, parts));
+            return Ok(Some(cloned));
+        }
+        let fetched = self
+            .ensure_session()
+            .await
+            .fetch_body_structure(uid)
+            .await?;
+        if let Some(parts) = fetched {
+            self.bodystructure_cache
+                .push_back(((remote_name.to_owned(), uid), parts.clone()));
+            return Ok(Some(parts));
+        }
+        Ok(None)
+    }
+
+    async fn fetch_section(
+        &mut self,
+        _remote_name: &str,
+        uid: u32,
+        section: &str,
+    ) -> Result<Vec<u8>> {
+        self.ensure_session()
+            .await
+            .fetch_section(uid, section)
+            .await
+    }
+
+    async fn fetch_raw(&mut self, _remote_name: &str, uid: u32) -> Result<Vec<u8>> {
+        self.ensure_session().await.fetch_raw(uid).await
+    }
+}
+
+async fn spawn_mock_imap_connection(
+    messages: Arc<std::collections::HashMap<u32, MockImapMessage>>,
+    stats: Arc<tokio::sync::Mutex<MockImapStats>>,
+) -> (
+    proto_imap::StreamImapSession<tokio::io::DuplexStream>,
+    tokio::task::JoinHandle<()>,
+) {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let (client_stream, server_stream) = tokio::io::duplex(512 * 1024);
+    let handle = tokio::spawn(async move {
+        let (read_half, mut write_half) = tokio::io::split(server_stream);
+        let mut reader = BufReader::new(read_half);
+
+        async fn send(
+            write_half: &mut tokio::io::WriteHalf<tokio::io::DuplexStream>,
+            stats: &Arc<tokio::sync::Mutex<MockImapStats>>,
+            bytes: &[u8],
+        ) {
+            if write_half.write_all(bytes).await.is_ok() {
+                stats.lock().await.bytes_sent += bytes.len();
+            }
+        }
+
+        let _ = write_half.write_all(b"* OK mock ready\r\n").await;
+        let mut line = String::new();
+        while reader.read_line(&mut line).await.unwrap_or(0) > 0 {
+            let trimmed = line.trim().to_owned();
+            let mut tokens = trimmed.split_whitespace();
+            let tag = tokens.next().unwrap_or("A0").to_owned();
+            let cmd = tokens.next().unwrap_or("").to_ascii_uppercase();
+            stats.lock().await.commands.push(trimmed.clone());
+
+            if cmd == "LOGIN" {
+                let _ = write_half
+                    .write_all(format!("{tag} OK LOGIN completed\r\n").as_bytes())
+                    .await;
+            } else if cmd == "UID" {
+                let sub = tokens.next().unwrap_or("").to_ascii_uppercase();
+                if sub == "FETCH" {
+                    let uid: u32 = tokens.next().unwrap_or("0").parse().unwrap_or(0);
+                    let rest = trimmed.to_ascii_uppercase();
+                    if let Some(msg) = messages.get(&uid) {
+                        if rest.contains("BODYSTRUCTURE") {
+                            stats.lock().await.bodystructure_fetches += 1;
+                            let resp = format!(
+                                "* 1 FETCH (UID {uid} BODYSTRUCTURE {})\r\n{tag} OK FETCH completed\r\n",
+                                msg.bodystructure_reply
+                            );
+                            send(&mut write_half, &stats, resp.as_bytes()).await;
+                        } else if rest.contains("BODY.PEEK[]") {
+                            stats.lock().await.raw_fetches += 1;
+                            let head =
+                                format!("* 1 FETCH (UID {uid} BODY[]<0> {{{}}}\r\n", msg.raw.len());
+                            let tail = format!(")\r\n{tag} OK FETCH completed\r\n");
+                            send(&mut write_half, &stats, head.as_bytes()).await;
+                            send(&mut write_half, &stats, &msg.raw).await;
+                            send(&mut write_half, &stats, tail.as_bytes()).await;
+                        } else if let Some(start) = rest.find("BODY.PEEK[") {
+                            let after = &trimmed[start + "BODY.PEEK[".len()..];
+                            let section = after.split(']').next().unwrap_or("");
+                            stats.lock().await.section_fetches += 1;
+                            if let Some(data) = msg.sections.get(section) {
+                                let head = format!(
+                                    "* 1 FETCH (UID {uid} BODY[{section}]<0> {{{}}}\r\n",
+                                    data.len()
+                                );
+                                let tail = format!(")\r\n{tag} OK FETCH completed\r\n");
+                                send(&mut write_half, &stats, head.as_bytes()).await;
+                                send(&mut write_half, &stats, data).await;
+                                send(&mut write_half, &stats, tail.as_bytes()).await;
+                            } else {
+                                let resp = format!("{tag} NO section not found\r\n");
+                                send(&mut write_half, &stats, resp.as_bytes()).await;
+                            }
+                        } else {
+                            let resp = format!("{tag} BAD unsupported fetch\r\n");
+                            send(&mut write_half, &stats, resp.as_bytes()).await;
+                        }
+                    } else {
+                        let resp = format!("{tag} NO uid not found\r\n");
+                        send(&mut write_half, &stats, resp.as_bytes()).await;
+                    }
+                } else {
+                    let resp = format!("{tag} OK done\r\n");
+                    send(&mut write_half, &stats, resp.as_bytes()).await;
+                }
+            } else {
+                let resp = format!("{tag} OK done\r\n");
+                send(&mut write_half, &stats, resp.as_bytes()).await;
+            }
+            line.clear();
+        }
+    });
+
+    let session = proto_imap::StreamImapSession::login(client_stream, "alice", "secret")
+        .await
+        .unwrap();
+    (session, handle)
+}
+
+async fn spawn_mock_imap_server(
+    messages: std::collections::HashMap<u32, MockImapMessage>,
+) -> MockImapAttachmentClient {
+    let mut client = MockImapAttachmentClient {
+        messages: Arc::new(messages),
+        stats: Arc::new(tokio::sync::Mutex::new(MockImapStats::default())),
+        session: None,
+        servers: Vec::new(),
+        bodystructure_cache: VecDeque::new(),
+    };
+    client.ensure_session().await;
+    client
+}
+
+fn seed_email_for_attachment_test(
+    store: &Store,
+    inbox: &Mailbox,
+    uid: u32,
+    raw: &[u8],
+    cache_body: bool,
+) -> i64 {
+    let header_end = raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map_or(raw.len(), |pos| pos + 4);
+    let seed = fetched_message(FetchedSummary {
+        uid,
+        flags: mail_model::Flags::default(),
+        internal_date: Some(now_millis()),
+        size: raw.len() as u32,
+        header: raw[..header_end].to_vec(),
+        text: Vec::new(),
+        preview: None,
+        has_attachment: Some(true),
+        has_calendar: None,
+    });
+    store.insert_messages("alice", inbox.id, &[seed]).unwrap();
+    let email_id = store
+        .take_new_mail("alice")
+        .unwrap()
+        .into_iter()
+        .last()
+        .unwrap()
+        .email
+        .id;
+    if cache_body {
+        let body = mail_mime::render(raw).unwrap();
+        store.save_body(email_id, &body).unwrap();
+    }
+    email_id
+}
+
+fn temp_attachment_dir(label: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "puremail-att-{label}-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[tokio::test]
+async fn save_attachment_fetches_individual_mime_sections_and_matches_mail_mime_byte_for_byte() {
+    let (store, _events, inbox, _) = setup_fake_sync();
+
+    let cid_png_b64 = b"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ioAAAAASUVORK5CYII=";
+    let sig_b64 = b"LS0tLS1CRUdJTiBQR1AgU0lHTkFUVVJFLS0tLS0K";
+    let pdf_b64 =
+        b"JVBERi0xLjQKJcOkw7zDtsOf\r\nMSAwIG9iago8PD4+CmVuZG9iagp0cmFpbGVyCjw8Pj4KJSVFT0YK";
+    let csv_qp = b"item,note\r\n1,caf=C3=A9=\r\n=20=3D=20ok\r\n";
+    let txt_8bit = "Plain 8-bit attachment with résumé\r\nSecond line\r\n".as_bytes();
+    let nested_eml = b"From: bob@example.com\r\nTo: alice@example.com\r\nSubject: Fwd: Quarterly\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nAttached email body.\r\n";
+
+    let mut raw = Vec::new();
+    raw.extend_from_slice(
+        b"From: sender@example.com\r\nTo: alice@example.com\r\nSubject: Complex multipart\r\nMIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"mix\"\r\n\r\n\
+--mix\r\nContent-Type: multipart/alternative; boundary=\"alt\"\r\n\r\n\
+--alt\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nHello plain\r\n\
+--alt\r\nContent-Type: multipart/related; boundary=\"rel\"\r\n\r\n\
+--rel\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n<p>Hello <img src=\"cid:logo@example.com\"></p>\r\n\
+--rel\r\nContent-Type: image/png; name=\"logo.png\"\r\nContent-Disposition: inline; filename=\"logo.png\"\r\nContent-ID: <logo@example.com>\r\nContent-Transfer-Encoding: base64\r\n\r\n",
+    );
+    raw.extend_from_slice(cid_png_b64);
+    raw.extend_from_slice(b"\r\n--rel--\r\n--alt--\r\n");
+    raw.extend_from_slice(
+        b"--mix\r\nContent-Type: application/pgp-signature; name=\"signature.asc\"\r\nContent-Disposition: attachment; filename=\"signature.asc\"\r\nContent-Transfer-Encoding: base64\r\n\r\n",
+    );
+    raw.extend_from_slice(sig_b64);
+    raw.extend_from_slice(
+        b"\r\n--mix\r\nContent-Type: application/pdf; name=\"report.pdf\"\r\nContent-Disposition: attachment; filename=\"report.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\n",
+    );
+    raw.extend_from_slice(pdf_b64);
+    raw.extend_from_slice(
+        b"\r\n--mix\r\nContent-Type: text/csv; name=\"data.csv\"\r\nContent-Disposition: attachment; filename=\"data.csv\"\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n",
+    );
+    raw.extend_from_slice(csv_qp);
+    raw.extend_from_slice(
+        b"\r\n--mix\r\nContent-Type: text/plain; name=\"notes.txt\"\r\nContent-Disposition: attachment; filename=\"notes.txt\"\r\nContent-Transfer-Encoding: 8bit\r\n\r\n",
+    );
+    raw.extend_from_slice(txt_8bit);
+    raw.extend_from_slice(
+        b"\r\n--mix\r\nContent-Type: message/rfc822\r\nContent-Disposition: attachment\r\n\r\n",
+    );
+    raw.extend_from_slice(nested_eml);
+    raw.extend_from_slice(b"\r\n--mix--\r\n");
+
+    let bodystructure = format!(
+        concat!(
+            "(",
+            "(",
+            "(\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 11 1 NIL NIL NIL NIL)",
+            "(",
+            "(\"TEXT\" \"HTML\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 47 1 NIL NIL NIL NIL)",
+            "(\"IMAGE\" \"PNG\" (\"NAME\" \"logo.png\") \"<logo@example.com>\" NIL \"BASE64\" {} NIL (\"INLINE\" (\"FILENAME\" \"logo.png\")) NIL NIL)",
+            " \"RELATED\" (\"BOUNDARY\" \"rel\") NIL NIL NIL",
+            ")",
+            " \"ALTERNATIVE\" (\"BOUNDARY\" \"alt\") NIL NIL NIL",
+            ")",
+            "(\"APPLICATION\" \"PGP-SIGNATURE\" (\"NAME\" \"signature.asc\") NIL NIL \"BASE64\" {} NIL (\"ATTACHMENT\" (\"FILENAME\" \"signature.asc\")) NIL NIL)",
+            "(\"APPLICATION\" \"PDF\" (\"NAME\" \"report.pdf\") NIL NIL \"BASE64\" {} NIL (\"ATTACHMENT\" (\"FILENAME\" \"report.pdf\")) NIL NIL)",
+            "(\"TEXT\" \"CSV\" (\"NAME\" \"data.csv\") NIL NIL \"QUOTED-PRINTABLE\" {} 3 NIL (\"ATTACHMENT\" (\"FILENAME\" \"data.csv\")) NIL NIL)",
+            "(\"TEXT\" \"PLAIN\" (\"NAME\" \"notes.txt\") NIL NIL \"8BIT\" {} 2 NIL (\"ATTACHMENT\" (\"FILENAME\" \"notes.txt\")) NIL NIL)",
+            "(\"MESSAGE\" \"RFC822\" NIL NIL NIL \"7BIT\" {} (\"Mon, 1 Jan 2026 00:00:00 +0000\" \"Fwd: Quarterly\" NIL NIL NIL NIL NIL NIL NIL NIL) (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 20 1 NIL NIL NIL NIL) 6 NIL (\"ATTACHMENT\" NIL) NIL NIL)",
+            " \"MIXED\" (\"BOUNDARY\" \"mix\") NIL NIL NIL",
+            ")"
+        ),
+        cid_png_b64.len(),
+        sig_b64.len(),
+        pdf_b64.len(),
+        csv_qp.len(),
+        txt_8bit.len(),
+        nested_eml.len(),
+    );
+
+    let mut sections = std::collections::HashMap::new();
+    sections.insert("1.2.2".into(), cid_png_b64.to_vec());
+    sections.insert("2".into(), sig_b64.to_vec());
+    sections.insert("3".into(), pdf_b64.to_vec());
+    sections.insert("4".into(), csv_qp.to_vec());
+    sections.insert("5".into(), txt_8bit.to_vec());
+    sections.insert("6".into(), nested_eml.to_vec());
+
+    let uid = 101;
+    let email_id = seed_email_for_attachment_test(&store, &inbox, uid, &raw, true);
+    let body = store.body(email_id).unwrap().unwrap();
+    let user_indices: Vec<u32> = body.attachments.iter().map(|a| a.index).collect();
+    assert_eq!(user_indices, vec![2, 3, 4, 5]);
+
+    let mut messages = std::collections::HashMap::new();
+    messages.insert(
+        uid,
+        MockImapMessage {
+            raw: raw.clone(),
+            bodystructure_reply: bodystructure,
+            sections,
+        },
+    );
+    let mut client = spawn_mock_imap_server(messages).await;
+    let dir = temp_attachment_dir("parity");
+
+    for &idx in &user_indices {
+        let saved_path = save_attachment_with(&mut client, &store, email_id, idx, &dir)
+            .await
+            .unwrap();
+        let (expected_name, expected_bytes) = mail_mime::attachment(&raw, idx).unwrap();
+        assert_eq!(
+            std::path::Path::new(&saved_path)
+                .file_name()
+                .unwrap()
+                .to_string_lossy(),
+            crate::safe_file_name(&expected_name)
+        );
+        assert_eq!(std::fs::read(&saved_path).unwrap(), expected_bytes);
+    }
+
+    // Repeat open must hit the disk cache with zero additional IMAP commands.
+    let cached_path = save_attachment_with(&mut client, &store, email_id, 2, &dir)
+        .await
+        .unwrap();
+    assert!(std::path::Path::new(&cached_path).exists());
+
+    let stats = client.finish().await;
+    assert_eq!(
+        stats.raw_fetches, 0,
+        "regression: save_attachment must NOT issue BODY.PEEK[] for standard multipart attachments; commands={:?}",
+        stats.commands
+    );
+    assert_eq!(stats.bodystructure_fetches, 1);
+    assert_eq!(stats.section_fetches, 4);
+    for expected_section in [
+        "BODY.PEEK[3]",
+        "BODY.PEEK[4]",
+        "BODY.PEEK[5]",
+        "BODY.PEEK[6]",
+    ] {
+        assert!(
+            stats.commands.iter().any(|c| c.contains(expected_section)),
+            "expected {expected_section} in {:?}",
+            stats.commands
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn save_attachment_falls_back_to_fetch_raw_for_tnef_and_malformed_bodystructure() {
+    let (store, _events, inbox, _) = setup_fake_sync();
+
+    // Fixture 1: TNEF (winmail.dat) part inside multipart/mixed
+    let tnef_raw = b"From: outlook@example.com\r\nTo: alice@example.com\r\nSubject: TNEF\r\nMIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"t\"\r\n\r\n\
+--t\r\nContent-Type: text/plain\r\n\r\nHi\r\n\
+--t\r\nContent-Type: application/ms-tnef; name=\"winmail.dat\"\r\nContent-Disposition: attachment; filename=\"winmail.dat\"\r\nContent-Transfer-Encoding: base64\r\n\r\nSGVsbG8gVE5FRg==\r\n\
+--t--\r\n";
+    let tnef_bs = concat!(
+        "(",
+        "(\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" 2 1 NIL NIL NIL NIL)",
+        "(\"APPLICATION\" \"MS-TNEF\" (\"NAME\" \"winmail.dat\") NIL NIL \"BASE64\" 16 NIL (\"ATTACHMENT\" (\"FILENAME\" \"winmail.dat\")) NIL NIL)",
+        " \"MIXED\" (\"BOUNDARY\" \"t\") NIL NIL NIL",
+        ")"
+    );
+
+    // Fixture 2: Standard email whose server returns malformed BODYSTRUCTURE
+    let malformed_raw = b"From: a@example.com\r\nTo: alice@example.com\r\nSubject: Malformed BS\r\nMIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"m\"\r\n\r\n\
+--m\r\nContent-Type: text/plain\r\n\r\nBody\r\n\
+--m\r\nContent-Type: application/pdf; name=\"doc.pdf\"\r\nContent-Disposition: attachment; filename=\"doc.pdf\"\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERi0xLjQK\r\n\
+--m--\r\n";
+
+    let tnef_email_id = seed_email_for_attachment_test(&store, &inbox, 201, tnef_raw, true);
+    let malformed_email_id =
+        seed_email_for_attachment_test(&store, &inbox, 202, malformed_raw, true);
+
+    let mut messages = std::collections::HashMap::new();
+    messages.insert(
+        201,
+        MockImapMessage {
+            raw: tnef_raw.to_vec(),
+            bodystructure_reply: tnef_bs.to_owned(),
+            sections: std::collections::HashMap::new(),
+        },
+    );
+    messages.insert(
+        202,
+        MockImapMessage {
+            raw: malformed_raw.to_vec(),
+            bodystructure_reply: "(((BROKEN".to_owned(),
+            sections: std::collections::HashMap::new(),
+        },
+    );
+
+    let mut client = spawn_mock_imap_server(messages).await;
+    let dir = temp_attachment_dir("fallback");
+
+    let tnef_path = save_attachment_with(&mut client, &store, tnef_email_id, 0, &dir)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&tnef_path).unwrap(), b"Hello TNEF");
+
+    let malformed_path = save_attachment_with(&mut client, &store, malformed_email_id, 0, &dir)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&malformed_path).unwrap(), b"%PDF-1.4\n");
+
+    let stats = client.finish().await;
+    assert_eq!(stats.raw_fetches, 2);
+    assert_eq!(stats.section_fetches, 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn benchmark_15mb_four_attachments_section_fetch_vs_fetch_raw() {
+    use std::time::Instant;
+
+    let (store, _events, inbox, _) = setup_fake_sync();
+
+    // Build a ~15 MiB email containing 4 distinct base64-encoded attachments (~3.75 MiB encoded each).
+    const RAW_ATTACHMENT_BYTES: usize = 2_812_500; // ~2.68 MiB binary -> ~3.75 MiB base64 each -> ~15 MiB total
+    let encode_base64 = |data: &[u8]| -> Vec<u8> {
+        const TABLE: &[u8; 64] =
+            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = Vec::with_capacity(data.len().div_ceil(3) * 4);
+        for chunk in data.chunks(3) {
+            let b0 = chunk[0] as u32;
+            let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+            let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+            let n = (b0 << 16) | (b1 << 8) | b2;
+            out.push(TABLE[((n >> 18) & 0x3f) as usize]);
+            out.push(TABLE[((n >> 12) & 0x3f) as usize]);
+            out.push(if chunk.len() > 1 {
+                TABLE[((n >> 6) & 0x3f) as usize]
+            } else {
+                b'='
+            });
+            out.push(if chunk.len() > 2 {
+                TABLE[(n & 0x3f) as usize]
+            } else {
+                b'='
+            });
+        }
+        out
+    };
+
+    let mut raw = Vec::with_capacity(16 * 1024 * 1024);
+    raw.extend_from_slice(
+        b"From: sender@example.com\r\nTo: alice@example.com\r\nSubject: 15MiB multi-attachment\r\nMIME-Version: 1.0\r\n\
+Content-Type: multipart/mixed; boundary=\"bench\"\r\n\r\n\
+--bench\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nPlease review the 4 attached files.\r\n",
+    );
+
+    let mut sections = std::collections::HashMap::new();
+    let mut bs_parts = vec![
+        "(\"TEXT\" \"PLAIN\" (\"CHARSET\" \"UTF-8\") NIL NIL \"7BIT\" 35 1 NIL NIL NIL NIL)"
+            .to_owned(),
+    ];
+    let mut expected_payloads = Vec::with_capacity(4);
+    for i in 0..4usize {
+        let payload: Vec<u8> = (0..RAW_ATTACHMENT_BYTES)
+            .map(|j| ((j.wrapping_mul(31) + i * 17) & 0xff) as u8)
+            .collect();
+        let encoded = encode_base64(&payload);
+        let filename = format!("attachment-{}.pdf", i + 1);
+        raw.extend_from_slice(
+            format!(
+                "--bench\r\nContent-Type: application/pdf; name=\"{filename}\"\r\n\
+Content-Disposition: attachment; filename=\"{filename}\"\r\n\
+Content-Transfer-Encoding: base64\r\n\r\n"
+            )
+            .as_bytes(),
+        );
+        raw.extend_from_slice(&encoded);
+        raw.extend_from_slice(b"\r\n");
+        bs_parts.push(format!(
+            "(\"APPLICATION\" \"PDF\" (\"NAME\" \"{filename}\") NIL NIL \"BASE64\" {} NIL (\"ATTACHMENT\" (\"FILENAME\" \"{filename}\")) NIL NIL)",
+            encoded.len()
+        ));
+        sections.insert((i + 2).to_string(), encoded);
+        expected_payloads.push(payload);
+    }
+    raw.extend_from_slice(b"--bench--\r\n");
+    let total_message_bytes = raw.len();
+    assert!(
+        total_message_bytes >= 15_000_000,
+        "expected ~15 MiB message, got {total_message_bytes} bytes"
+    );
+
+    let bodystructure = format!(
+        "({} \"MIXED\" (\"BOUNDARY\" \"bench\") NIL NIL NIL)",
+        bs_parts.join("")
+    );
+
+    let uid = 301;
+    let email_id = seed_email_for_attachment_test(&store, &inbox, uid, &raw, true);
+
+    // 1. Baseline: 4x fetch_raw + full-message mail_mime::attachment
+    let mut baseline_messages = std::collections::HashMap::new();
+    baseline_messages.insert(
+        uid,
+        MockImapMessage {
+            raw: raw.clone(),
+            bodystructure_reply: bodystructure.clone(),
+            sections: sections.clone(),
+        },
+    );
+    let mut baseline_client = spawn_mock_imap_server(baseline_messages).await;
+    let baseline_dir = temp_attachment_dir("bench-baseline");
+    let baseline_start = Instant::now();
+    for idx in 0..4u32 {
+        let fetched_raw = baseline_client.fetch_raw("INBOX", uid).await.unwrap();
+        let (filename, bytes) = mail_mime::attachment(&fetched_raw, idx).unwrap();
+        let path = crate::write_contained_file(
+            &baseline_dir,
+            &format!("{email_id}-{idx}"),
+            &filename,
+            &bytes,
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&path).unwrap().len(), RAW_ATTACHMENT_BYTES);
+    }
+    let baseline_elapsed = baseline_start.elapsed();
+    let baseline_stats = baseline_client.finish().await;
+
+    // 2. Optimized: 4x save_attachment_with (BODYSTRUCTURE + BODY.PEEK[<section>])
+    let mut opt_messages = std::collections::HashMap::new();
+    opt_messages.insert(
+        uid,
+        MockImapMessage {
+            raw,
+            bodystructure_reply: bodystructure,
+            sections,
+        },
+    );
+    let mut opt_client = spawn_mock_imap_server(opt_messages).await;
+    let opt_dir = temp_attachment_dir("bench-optimized");
+    let opt_start = Instant::now();
+    for idx in 0..4u32 {
+        let path = save_attachment_with(&mut opt_client, &store, email_id, idx, &opt_dir)
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(&path).unwrap(),
+            expected_payloads[idx as usize]
+        );
+    }
+    let opt_elapsed = opt_start.elapsed();
+    let opt_stats = opt_client.finish().await;
+
+    eprintln!(
+        "\n[benchmark 15 MiB / 4 attachments]\n\
+         message size M  : {} bytes ({:.2} MiB)\n\
+         baseline (4x raw): {} bytes ({:.2} MiB), raw_fetches={}, elapsed={:?}\n\
+         optimized (sect) : {} bytes ({:.2} MiB), bs_fetches={}, section_fetches={}, raw_fetches={}, elapsed={:?}\n\
+         transfer ratio   : {:.2}x reduction",
+        total_message_bytes,
+        total_message_bytes as f64 / (1024.0 * 1024.0),
+        baseline_stats.bytes_sent,
+        baseline_stats.bytes_sent as f64 / (1024.0 * 1024.0),
+        baseline_stats.raw_fetches,
+        baseline_elapsed,
+        opt_stats.bytes_sent,
+        opt_stats.bytes_sent as f64 / (1024.0 * 1024.0),
+        opt_stats.bodystructure_fetches,
+        opt_stats.section_fetches,
+        opt_stats.raw_fetches,
+        opt_elapsed,
+        baseline_stats.bytes_sent as f64 / opt_stats.bytes_sent as f64,
+    );
+
+    assert_eq!(baseline_stats.raw_fetches, 4);
+    assert!(baseline_stats.bytes_sent >= 4 * total_message_bytes);
+    assert_eq!(opt_stats.raw_fetches, 0);
+    assert_eq!(opt_stats.bodystructure_fetches, 1);
+    assert_eq!(opt_stats.section_fetches, 4);
+    assert!(
+        opt_stats.bytes_sent <= total_message_bytes + 64 * 1024,
+        "expected ~1*M bytes transferred, got {} vs M={}",
+        opt_stats.bytes_sent,
+        total_message_bytes
+    );
+
+    let _ = std::fs::remove_dir_all(&baseline_dir);
+    let _ = std::fs::remove_dir_all(&opt_dir);
+}
+
+#[test]
+fn defer_selected_target_moves_selected_mailbox_off_first_when_multiple_targeted() {
+    let make = |id, remote_name: &str| Mailbox {
+        id,
+        account_id: "alice".into(),
+        remote_name: remote_name.into(),
+        name: remote_name.into(),
+        depth: 0,
+        parent_id: None,
+        role: None,
+        selectable: true,
+        unread_count: 0,
+        remote_unfetched_unread: 0,
+        total_count: 0,
+    };
+    let mut targets = vec![make(1, "INBOX"), make(2, "Sent"), make(3, "Drafts")];
+    defer_selected_target(&mut targets, "INBOX");
+    let names: Vec<_> = targets.iter().map(|m| m.remote_name.as_str()).collect();
+    assert_eq!(names, vec!["Sent", "Drafts", "INBOX"]);
+
+    defer_selected_target(&mut targets, "Drafts");
+    let names: Vec<_> = targets.iter().map(|m| m.remote_name.as_str()).collect();
+    assert_eq!(names, vec!["Sent", "INBOX", "Drafts"]);
+
+    // Single-mailbox sync stays untouched.
+    let mut single = vec![make(1, "INBOX")];
+    defer_selected_target(&mut single, "INBOX");
+    assert_eq!(single[0].remote_name, "INBOX");
+}
+
+#[tokio::test]
+async fn initial_forced_and_expired_sync_without_condstore_skip_status_before_select() {
+    let (store, events, inbox, _) = setup_fake_sync();
+    let now = now_millis();
+    let mut imap = FakeImap::new();
+    let mut mb = FakeMailbox {
+        uid_validity: 7,
+        uid_next: 3,
+        ..Default::default()
+    };
+    mb.messages.insert(
+        1,
+        FakeMsg {
+            uid: 1,
+            message_id: "u1@x",
+            received_at: now - ONE_DAY_MS,
+            flags: mail_model::Flags::default(),
+        },
+    );
+    mb.messages.insert(
+        2,
+        FakeMsg {
+            uid: 2,
+            message_id: "u2@x",
+            received_at: now - ONE_DAY_MS,
+            flags: mail_model::Flags {
+                seen: true,
+                ..Default::default()
+            },
+        },
+    );
+    imap.mailboxes.insert("INBOX".into(), mb);
+
+    // 1. Initial sync (synced_at == None): skips STATUS, goes straight to SELECT.
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, false, None)
+            .await
+            .unwrap()
+    );
+    assert_eq!(imap.status_calls, 0);
+    assert_eq!(imap.select_calls, 1);
+    let state = store.mailbox_sync_state(inbox.id).unwrap();
+    assert_eq!(state.uidvalidity, Some(7));
+    assert_eq!(state.uidnext, Some(3));
+    assert!(state.synced_at.is_some());
+    assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 1);
+    assert_eq!(store.mailbox(inbox.id).unwrap().total_count, 2);
+
+    // 2. Forced sync without CONDSTORE: skips STATUS, goes straight to SELECT.
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
+    assert_eq!(imap.status_calls, 0);
+    assert_eq!(imap.select_calls, 2);
+    assert_eq!(store.mailbox(inbox.id).unwrap().unread_count, 1);
+
+    // 3. Non-forced sync within FLAG_RESYNC_INTERVAL_MS: runs STATUS and short-circuits without SELECT.
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, false, None)
+            .await
+            .unwrap()
+    );
+    assert_eq!(imap.status_calls, 1);
+    assert_eq!(imap.select_calls, 2);
+
+    // 4. Non-forced sync after FLAG_RESYNC_INTERVAL_MS without CONDSTORE: skips STATUS.
+    let mut stale = store.mailbox_sync_state(inbox.id).unwrap();
+    stale.synced_at = Some(now_millis() - FLAG_RESYNC_INTERVAL_MS - 1_000);
+    store.save_mailbox_sync_state(inbox.id, &stale).unwrap();
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, false, None)
+            .await
+            .unwrap()
+    );
+    assert_eq!(imap.status_calls, 1);
+    assert_eq!(imap.select_calls, 3);
+
+    // 5. Forced sync WITH CONDSTORE still runs STATUS and short-circuits when HIGHESTMODSEQ matches.
+    imap.condstore = true;
+    imap.mailboxes.get_mut("INBOX").unwrap().highest_modseq = Some(99);
+    let mut with_modseq = store.mailbox_sync_state(inbox.id).unwrap();
+    with_modseq.highest_modseq = Some(99);
+    store
+        .save_mailbox_sync_state(inbox.id, &with_modseq)
+        .unwrap();
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &inbox, true, None)
+            .await
+            .unwrap()
+    );
+    assert_eq!(imap.status_calls, 2);
+    assert_eq!(imap.select_calls, 3);
+}
+
+#[tokio::test]
+async fn non_inbox_skipped_status_runs_search_unseen_only_when_local_total_less_than_server_total()
+{
+    // Case A: local_total >= server_total -> skips both STATUS and search_unseen.
+    let (store, events, _, sent) = setup_fake_sync();
+    let now = now_millis();
+    let mut imap = FakeImap::new();
+    let mut mb = FakeMailbox {
+        uid_validity: 1,
+        uid_next: 3,
+        ..Default::default()
+    };
+    mb.messages.insert(
+        1,
+        FakeMsg {
+            uid: 1,
+            message_id: "s1@x",
+            received_at: now - ONE_DAY_MS,
+            flags: mail_model::Flags::default(),
+        },
+    );
+    mb.messages.insert(
+        2,
+        FakeMsg {
+            uid: 2,
+            message_id: "s2@x",
+            received_at: now - ONE_DAY_MS,
+            flags: mail_model::Flags {
+                seen: true,
+                ..Default::default()
+            },
+        },
+    );
+    imap.mailboxes.insert("Sent".into(), mb);
+
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, true, None)
+            .await
+            .unwrap()
+    );
+    assert_eq!(imap.status_calls, 0);
+    assert_eq!(imap.select_calls, 1);
+    assert_eq!(imap.search_unseen_calls, 0);
+    assert_eq!(store.mailbox(sent.id).unwrap().total_count, 2);
+    assert_eq!(store.mailbox(sent.id).unwrap().unread_count, 1);
+
+    // Case B: local_total < server_total -> skips STATUS, runs search_unseen once to reconcile.
+    let (store, events, _, sent) = setup_fake_sync();
+    let mut imap = FakeImap::new();
+    let mut mb = FakeMailbox {
+        uid_validity: 1,
+        uid_next: 3,
+        ..Default::default()
+    };
+    mb.messages.insert(
+        1,
+        FakeMsg {
+            uid: 1,
+            message_id: "old-unseen@x",
+            received_at: now - 60 * ONE_DAY_MS,
+            flags: mail_model::Flags::default(),
+        },
+    );
+    mb.messages.insert(
+        2,
+        FakeMsg {
+            uid: 2,
+            message_id: "recent-seen@x",
+            received_at: now - ONE_DAY_MS,
+            flags: mail_model::Flags {
+                seen: true,
+                ..Default::default()
+            },
+        },
+    );
+    imap.mailboxes.insert("Sent".into(), mb);
+    let mut st = store.mailbox_sync_state(sent.id).unwrap();
+    st.sync_since = Some(now - 30 * ONE_DAY_MS);
+    store.save_mailbox_sync_state(sent.id, &st).unwrap();
+    let seed = fetched_message(FetchedSummary {
+        uid: 2,
+        flags: mail_model::Flags {
+            seen: true,
+            ..Default::default()
+        },
+        internal_date: Some(now - ONE_DAY_MS),
+        size: 128,
+        header: b"Message-ID: <recent-seen@x>\r\nSubject: Recent\r\n\r\n".to_vec(),
+        text: Vec::new(),
+        preview: Some("recent".into()),
+        has_attachment: Some(false),
+        has_calendar: None,
+    });
+    store.insert_messages("alice", sent.id, &[seed]).unwrap();
+
+    assert!(
+        sync_mailbox_with(&mut imap, &store, &events, "alice", &sent, true, None)
+            .await
+            .unwrap()
+    );
+    assert_eq!(imap.status_calls, 0);
+    assert_eq!(imap.select_calls, 1);
+    assert_eq!(imap.search_unseen_calls, 1);
+    assert_eq!(store.local_uid_count(sent.id).unwrap(), 1);
+    assert_eq!(store.mailbox(sent.id).unwrap().total_count, 2);
+    assert_eq!(store.mailbox(sent.id).unwrap().unread_count, 1);
+}
+
+#[tokio::test]
+async fn locate_on_server_groups_by_mailbox_batches_searches_and_preserves_duplicate_claiming() {
+    struct FakeLocateClient {
+        calls: Vec<(String, Vec<String>)>,
+        headers_by_mailbox: HashMap<String, Vec<(u32, Vec<u8>)>>,
+    }
+
+    impl MessageLocateClient for FakeLocateClient {
+        async fn locate_in_mailbox(
+            &mut self,
+            remote_name: &str,
+            message_ids: &[&str],
+        ) -> Result<HashMap<String, Vec<u32>>> {
+            self.calls.push((
+                remote_name.to_owned(),
+                message_ids.iter().map(|id| (*id).to_owned()).collect(),
+            ));
+            let wanted: HashSet<String> = message_ids
+                .iter()
+                .map(|id| id.to_ascii_lowercase())
+                .collect();
+            let headers = self
+                .headers_by_mailbox
+                .get(remote_name)
+                .cloned()
+                .unwrap_or_default();
+            let mapped = map_headers_to_uids(headers)
+                .into_iter()
+                .filter(|(id, _)| wanted.contains(id))
+                .collect();
+            Ok(mapped)
+        }
+    }
+
+    let (store, _, inbox, sent) = setup_fake_sync();
+    let now = now_millis();
+    let insert = |mailbox_id: i64, uid: u32, mid: &str| {
+        let msg = fetched_message(FetchedSummary {
+            uid,
+            flags: mail_model::Flags::default(),
+            internal_date: Some(now),
+            size: 64,
+            header: format!("Message-ID: <{mid}>\r\nSubject: Test\r\n\r\n").into_bytes(),
+            text: Vec::new(),
+            preview: None,
+            has_attachment: Some(false),
+            has_calendar: None,
+        });
+        store.insert_messages("alice", mailbox_id, &[msg]).unwrap();
+    };
+    insert(inbox.id, 1001, "dup@example.com");
+    insert(inbox.id, 1002, "other@example.com");
+    insert(sent.id, 2001, "sent@example.com");
+
+    let inbox_locs = store.locations(&[1, 2, 3]).unwrap();
+    let id_for = |mid: &str| {
+        inbox_locs
+            .iter()
+            .map(|l| l.email_id)
+            .find(|&id| store.email_message_id(id).unwrap().as_deref() == Some(mid))
+            .unwrap()
+    };
+    let dup_email_id = id_for("dup@example.com");
+    let other_email_id = id_for("other@example.com");
+    let sent_email_id = id_for("sent@example.com");
+
+    let mut client = FakeLocateClient {
+        calls: Vec::new(),
+        headers_by_mailbox: HashMap::from([
+            (
+                "INBOX".into(),
+                vec![
+                    (4, b"Message-ID: <dup@example.com>\r\n\r\n".to_vec()),
+                    (9, b"Message-ID: <dup@example.com>\r\n\r\n".to_vec()),
+                    (12, b"Message-ID: <dup@example.com>\r\n\r\n".to_vec()),
+                    (20, b"Message-ID: <other@example.com>\r\n\r\n".to_vec()),
+                ],
+            ),
+            (
+                "Sent".into(),
+                vec![(77, b"Message-ID: <sent@example.com>\r\n\r\n".to_vec())],
+            ),
+        ]),
+    };
+
+    // 1 already-claimed UID (12) + 5 missing-UID sources across 2 mailboxes (3 dup copies + 1 other + 1 sent).
+    let sources = vec![
+        Source {
+            email_id: dup_email_id,
+            mailbox_id: inbox.id,
+            uid: Some(12),
+            uidvalidity: Some(1),
+        },
+        Source {
+            email_id: dup_email_id,
+            mailbox_id: inbox.id,
+            uid: None,
+            uidvalidity: None,
+        },
+        Source {
+            email_id: sent_email_id,
+            mailbox_id: sent.id,
+            uid: None,
+            uidvalidity: None,
+        },
+        Source {
+            email_id: dup_email_id,
+            mailbox_id: inbox.id,
+            uid: None,
+            uidvalidity: None,
+        },
+        Source {
+            email_id: dup_email_id,
+            mailbox_id: inbox.id,
+            uid: None,
+            uidvalidity: None,
+        },
+        Source {
+            email_id: other_email_id,
+            mailbox_id: inbox.id,
+            uid: None,
+            uidvalidity: None,
+        },
+    ];
+
+    let located = locate_on_server_with(&mut client, &store, &sources)
+        .await
+        .unwrap();
+
+    // Grouped by mailbox: exactly 1 batched call per mailbox (2 total instead of 5).
+    assert_eq!(client.calls.len(), 2, "{:?}", client.calls);
+    assert_eq!(client.calls[0].0, "INBOX");
+    assert_eq!(
+        client.calls[0].1,
+        vec!["dup@example.com".to_owned(), "other@example.com".to_owned()]
+    );
+    assert_eq!(client.calls[1].0, "Sent");
+    assert_eq!(client.calls[1].1, vec!["sent@example.com".to_owned()]);
+
+    // Pre-claimed UID 12 kept; dup copies claim 9 then 4; 3rd uncached dup has no UID left; other gets 20; sent gets 77.
+    let resolved: Vec<(i64, i64, Option<u32>)> = located
+        .iter()
+        .map(|s| (s.mailbox_id, s.email_id, s.uid))
+        .collect();
+    assert_eq!(
+        resolved,
+        vec![
+            (inbox.id, dup_email_id, Some(12)),
+            (inbox.id, dup_email_id, Some(9)),
+            (inbox.id, dup_email_id, Some(4)),
+            (inbox.id, other_email_id, Some(20)),
+            (sent.id, sent_email_id, Some(77)),
+        ]
+    );
 }

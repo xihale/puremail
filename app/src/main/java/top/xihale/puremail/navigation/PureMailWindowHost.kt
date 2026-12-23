@@ -21,7 +21,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
+import androidx.compose.ui.zIndex
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -32,6 +39,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.data.AppContainer
+import top.xihale.puremail.data.BootState
 import top.xihale.puremail.data.ThemePreference
 import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.feature.compose.ComposeInitialParams
@@ -52,6 +60,8 @@ object RouteLaunchState {
 
     @Volatile
     var pendingComposePrefill: ComposeInitialParams? = null
+
+    val pendingUndoSendReopen = MutableStateFlow<ComposeInitialParams?>(null)
 
     @Volatile
     var pendingBurstBundle: InboxListItem.BurstBundle? = null
@@ -82,7 +92,9 @@ internal fun PureMailWindowHost(
     )
     val settingsLoaded by container.settingsRepository.isLoaded.collectAsStateWithLifecycle()
     val isLocked by container.appLockManager.isLocked.collectAsStateWithLifecycle()
-    val isBooted by container.mailRepository.isBooted.collectAsStateWithLifecycle()
+    val hasUnlockedOnce by container.appLockManager.hasUnlockedOnce.collectAsStateWithLifecycle()
+    val bootState by container.mailRepository.bootState.collectAsStateWithLifecycle()
+    val focusManager = LocalFocusManager.current
 
     var systemAnimatorsEnabled by remember { mutableStateOf(ValueAnimator.areAnimatorsEnabled()) }
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -118,7 +130,12 @@ internal fun PureMailWindowHost(
     }
 
     if (reportDrawnWhenReady) {
-        ReportDrawnWhen { isBooted && settingsLoaded }
+        ReportDrawnWhen {
+            shouldReportDrawn(
+                bootState = bootState,
+                settingsLoaded = settingsLoaded,
+            )
+        }
     }
 
     LaunchedEffect(settingsLoaded, windowSettings.appLockEnabled) {
@@ -161,18 +178,61 @@ internal fun PureMailWindowHost(
             onDispose {}
         }
 
+        val mountContent = shouldMountProtectedContent(
+            settingsLoaded = settingsLoaded,
+            appLockEnabled = windowSettings.appLockEnabled,
+            isLocked = isLocked,
+            hasUnlockedOnce = hasUnlockedOnce,
+        )
+        val showLockOverlay = shouldShowAppLockOverlay(
+            settingsLoaded = settingsLoaded,
+            appLockEnabled = windowSettings.appLockEnabled,
+            isLocked = isLocked,
+        )
+
+        LaunchedEffect(showLockOverlay) {
+            if (showLockOverlay) {
+                focusManager.clearFocus(force = true)
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(surfaceColor),
         ) {
-            if (settingsLoaded && !(isLocked && windowSettings.appLockEnabled)) {
-                content()
+            if (mountContent) {
+                val contentModifier = if (showLockOverlay) {
+                    Modifier
+                        .fillMaxSize()
+                        .focusProperties {
+                            canFocus = false
+                            onEnter = { cancelFocusChange() }
+                        }
+                        .clearAndSetSemantics {
+                            hideFromAccessibility()
+                        }
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    awaitPointerEvent(PointerEventPass.Initial)
+                                        .changes
+                                        .forEach { it.consume() }
+                                }
+                            }
+                        }
+                } else {
+                    Modifier.fillMaxSize()
+                }
+                Box(modifier = contentModifier) {
+                    content()
+                }
             }
-            if (settingsLoaded && isLocked && windowSettings.appLockEnabled) {
+            if (showLockOverlay) {
                 AppLockOverlay(
                     activity = activity,
                     onUnlocked = { container.appLockManager.unlock() },
+                    modifier = Modifier.zIndex(1f),
                 )
             }
         }
@@ -202,6 +262,24 @@ private data class PureMailWindowSettings(
             )
     }
 }
+
+internal fun shouldMountProtectedContent(
+    settingsLoaded: Boolean,
+    appLockEnabled: Boolean,
+    isLocked: Boolean,
+    hasUnlockedOnce: Boolean,
+): Boolean = settingsLoaded && (!appLockEnabled || !isLocked || hasUnlockedOnce)
+
+internal fun shouldShowAppLockOverlay(
+    settingsLoaded: Boolean,
+    appLockEnabled: Boolean,
+    isLocked: Boolean,
+): Boolean = settingsLoaded && appLockEnabled && isLocked
+
+internal fun shouldReportDrawn(
+    bootState: BootState,
+    settingsLoaded: Boolean,
+): Boolean = settingsLoaded && bootState !is BootState.Loading
 
 private val DefaultLightScrim = Color.argb(0xe6, 0xFF, 0xFF, 0xFF)
 private val DefaultDarkScrim = Color.argb(0x80, 0x1b, 0x1b, 0x1b)

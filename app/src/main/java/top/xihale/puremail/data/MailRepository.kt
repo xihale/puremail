@@ -16,6 +16,7 @@ import top.xihale.puremail.core.CoreEvent
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.Draft
+import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.InboxListPage
 import top.xihale.puremail.core.Keyword
@@ -23,6 +24,8 @@ import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.NewMessage
+import top.xihale.puremail.core.OutboxMessage
+import top.xihale.puremail.core.OutboxStatus
 import top.xihale.puremail.core.Relocation
 import top.xihale.puremail.core.RemoteSearchResult
 import top.xihale.puremail.core.RenderedBody
@@ -44,11 +47,13 @@ import top.xihale.puremail.core.UnsubscribeOutcome
 import top.xihale.puremail.push.PushRelayClient
 import top.xihale.puremail.push.PushRelayResult
 import top.xihale.puremail.util.runSuspendCatching
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -67,6 +72,28 @@ import kotlinx.coroutines.withContext
 import kotlin.coroutines.ContinuationInterceptor
 
 /**
+ * Explicit startup lifecycle state for [MailRepository.boot].
+ */
+sealed interface BootState {
+    data object Loading : BootState
+    data object Ready : BootState
+    data class Failed(
+        val message: String,
+        val cause: Throwable? = null,
+    ) : BootState
+}
+
+/**
+ * Payload emitted when an outgoing send permanently fails or is interrupted on restart.
+ */
+data class SendFailureAlert(
+    val subject: String? = null,
+    val recipient: String? = null,
+    val errorMessage: String? = null,
+    val failedCount: Int = 1,
+)
+
+/**
  * Reactive single source of truth over [MailCoreGateway], [SecretStore],
  * [SettingsRepository], and [UndoManager].
  */
@@ -82,6 +109,8 @@ class MailRepository(
     private val onBeforeUnlock: (() -> Unit)? = null,
     private val pushRelayClient: PushRelayClient = PushRelayClient(),
     private val onEmailsHandled: ((Collection<String>) -> Unit)? = null,
+    private val onSendFailureAlert: ((SendFailureAlert) -> Unit)? = null,
+    private val onSendFailuresCleared: (() -> Unit)? = null,
 ) {
     internal val applicationScope: CoroutineScope
         get() = scope
@@ -105,6 +134,9 @@ class MailRepository(
     private val _authRequiredAccountIds = MutableStateFlow<Set<String>>(emptySet())
     val authRequiredAccountIds: StateFlow<Set<String>> = _authRequiredAccountIds.asStateFlow()
 
+    private val _bootState = MutableStateFlow<BootState>(BootState.Loading)
+    val bootState: StateFlow<BootState> = _bootState.asStateFlow()
+
     private val _isBooted = MutableStateFlow(false)
     val isBooted: StateFlow<Boolean> = _isBooted.asStateFlow()
 
@@ -121,8 +153,30 @@ class MailRepository(
     private val _newMailEvents = MutableSharedFlow<List<NewMessage>>(extraBufferCapacity = 32)
     val newMailEvents: SharedFlow<List<NewMessage>> = _newMailEvents.asSharedFlow()
 
+    private sealed interface PendingMailboxRefresh {
+        data object All : PendingMailboxRefresh
+        data class Specific(val mailboxIds: Set<String>) : PendingMailboxRefresh
+    }
+
+    private val _outboxMessages = MutableStateFlow<List<OutboxMessage>>(emptyList())
+    val outboxMessages: StateFlow<List<OutboxMessage>> = _outboxMessages.asStateFlow()
+
+    private val _failedSendCount = MutableStateFlow(0)
+    val failedSendCount: StateFlow<Int> = _failedSendCount.asStateFlow()
+
+    private val _sendQueuedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
+    val sendQueuedEvents: SharedFlow<Unit> = _sendQueuedEvents.asSharedFlow()
+    private val _draftSavedEvents = MutableSharedFlow<CoreEvent.DraftSaved>(extraBufferCapacity = 32)
+    val draftSavedEvents: SharedFlow<CoreEvent.DraftSaved> = _draftSavedEvents.asSharedFlow()
+
     private val bootMutex = Mutex()
     private var eventJob: Job? = null
+    private var mailboxRefreshJob: Job? = null
+    private val mailboxRefreshLock = Any()
+    private var pendingMailboxRefresh: PendingMailboxRefresh? = null
+    private val mailboxRefreshSignals = Channel<Unit>(Channel.CONFLATED)
+    private val mailboxStateLock = Any()
+    private var mailboxGeneration: Long = 0L
     @Volatile
     private var unlockJob: Job? = null
 
@@ -137,89 +191,110 @@ class MailRepository(
      * to avoid unnecessary thread/avatar work.
      */
     suspend fun boot(prefetchUi: Boolean = true) {
-        if (_isBooted.value) return
+        if (_bootState.value is BootState.Ready) return
         bootMutex.withLock {
             if (_isBooted.value) return
-            withContext(ioDispatcher) {
-                if (eventJob == null) {
-                    eventJob = scope.launch(ioDispatcher) {
-                        gateway.events.collect { event -> handleCoreEvent(event) }
-                    }
-                }
-                val ordered = coroutineScope {
-                    // Overlap DataStore settings read with native core initialization and SQLite reads.
-                    val settingsDeferred = async {
-                        settingsRepository.isLoaded.first { it }
-                        settingsRepository.settings.value
-                    }
-                    val accountsDeferred = async { gateway.listAccounts() }
-                    val mailboxesDeferred = async { gateway.listMailboxes(null) }
-
-                    val currentSettings = settingsDeferred.await()
-                    val loadedAccounts = accountsDeferred.await()
-                    val orderedAccounts = applyAccountOrder(loadedAccounts, currentSettings.accountOrder)
-                    _accounts.value = orderedAccounts
-
-                    if (prefetchUi && orderedAccounts.isNotEmpty()) {
-                        // Cached avatars stream in reactively and must not delay the first inbox frame.
-                        scope.launch(ioDispatcher) {
-                            accountAvatarRepository?.loadCached(orderedAccounts)
+            _bootState.value = BootState.Loading
+            try {
+                withContext(ioDispatcher) {
+                    if (mailboxRefreshJob == null) {
+                        mailboxRefreshJob = scope.launch(ioDispatcher) {
+                            runMailboxRefreshLoop()
                         }
                     }
+                    if (eventJob?.isActive != true) {
+                        eventJob = scope.launch(ioDispatcher) {
+                            gateway.events.collect { event -> handleCoreEvent(event) }
+                        }
+                    }
+                    val ordered = coroutineScope {
+                        // Overlap DataStore settings read with native core initialization and SQLite reads.
+                        val settingsDeferred = async {
+                            settingsRepository.isLoaded.first { it }
+                            settingsRepository.settings.value
+                        }
+                        val accountsDeferred = async { gateway.listAccounts() }
+                        val bootGeneration = synchronized(mailboxStateLock) { ++mailboxGeneration }
+                        val mailboxesDeferred = async { gateway.listMailboxes(null) }
+                        val outboxDeferred = async {
+                            runSuspendCatching { gateway.listOutbox(null) }.getOrDefault(emptyList())
+                        }
 
-                    val initialPageDeferred = if (prefetchUi && orderedAccounts.isNotEmpty()) {
-                        async {
-                            val filter = if (currentSettings.filterEnabled) {
-                                currentSettings.filterCriteria.toThreadFilter()
-                            } else {
-                                ThreadFilter()
+                        val currentSettings = settingsDeferred.await()
+                        val loadedAccounts = accountsDeferred.await()
+                        val orderedAccounts = applyAccountOrder(loadedAccounts, currentSettings.accountOrder)
+                        _accounts.value = orderedAccounts
+
+                        if (prefetchUi && orderedAccounts.isNotEmpty()) {
+                            // Cached avatars stream in reactively and must not delay the first inbox frame.
+                            scope.launch(ioDispatcher) {
+                                accountAvatarRepository?.loadCached(orderedAccounts)
                             }
-                            val category = if (currentSettings.categoriesEnabled) Category.PRIMARY else null
-                            runSuspendCatching {
-                                val page = gateway.listThreads(
-                                    scope = ThreadScope.Unified,
-                                    filter = filter,
-                                    category = category,
-                                    cursor = null,
-                                    limit = INITIAL_PREFETCH_LIMIT,
-                                )
-                                Triple(filter, category, page)
-                            }.getOrNull()
+                        }
+
+                        val initialPageDeferred = if (prefetchUi && orderedAccounts.isNotEmpty()) {
+                            async {
+                                val filter = if (currentSettings.filterEnabled) {
+                                    currentSettings.filterCriteria.toThreadFilter()
+                                } else {
+                                    ThreadFilter()
+                                }
+                                val category = if (currentSettings.categoriesEnabled) Category.PRIMARY else null
+                                runSuspendCatching {
+                                    val page = gateway.listThreads(
+                                        scope = ThreadScope.Unified,
+                                        filter = filter,
+                                        category = category,
+                                        cursor = null,
+                                        limit = INITIAL_PREFETCH_LIMIT,
+                                    )
+                                    Triple(filter, category, page)
+                                }.getOrNull()
+                            }
+                        } else {
+                            null
+                        }
+
+                        val loadedMailboxes = mailboxesDeferred.await()
+                        updateMailboxesIfCurrent(bootGeneration, loadedMailboxes)
+                        updateOutboxSnapshot(outboxDeferred.await())
+                        val prefetched = initialPageDeferred?.await()
+                        if (prefetched != null) {
+                            val (filter, category, page) = prefetched
+                            memoryCache.putThreadPage(
+                                ThreadPageCacheKey(ThreadScope.Unified, filter, category),
+                                page,
+                            )
+                        }
+                        orderedAccounts
+                    }
+
+                    if (ordered.isNotEmpty()) {
+                        unlockJob = scope.launch(ioDispatcher) {
+                            onBeforeUnlock?.invoke()
+                            unlockAllAccounts(ordered)
+                            if (prefetchUi) {
+                                accountAvatarRepository?.refreshInBackground(ordered)
+                            }
                         }
                     } else {
-                        null
-                    }
-
-                    val loadedMailboxes = mailboxesDeferred.await()
-                    if (loadedMailboxes != _mailboxes.value) {
-                        _mailboxes.value = loadedMailboxes
-                    }
-                    val prefetched = initialPageDeferred?.await()
-                    if (prefetched != null) {
-                        val (filter, category, page) = prefetched
-                        memoryCache.putThreadPage(
-                            ThreadPageCacheKey(ThreadScope.Unified, filter, category),
-                            page,
-                        )
-                    }
-                    orderedAccounts
-                }
-
-                if (ordered.isNotEmpty()) {
-                    unlockJob = scope.launch(ioDispatcher) {
-                        onBeforeUnlock?.invoke()
-                        unlockAllAccounts(ordered)
-                        if (prefetchUi) {
-                            accountAvatarRepository?.refreshInBackground(ordered)
+                        scope.launch(ioDispatcher) {
+                            onBeforeUnlock?.invoke()
                         }
                     }
-                } else {
-                    scope.launch(ioDispatcher) {
-                        onBeforeUnlock?.invoke()
-                    }
-                }
 
-                _isBooted.value = true
+                    _isBooted.value = true
+                    _bootState.value = BootState.Ready
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                _isBooted.value = false
+                _bootState.value = BootState.Failed(
+                    message = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName,
+                    cause = e,
+                )
+                throw e
             }
         }
     }
@@ -233,10 +308,9 @@ class MailRepository(
             unlockAllAccounts(ordered)
         }
 
+        val refreshGeneration = synchronized(mailboxStateLock) { ++mailboxGeneration }
         val loadedMailboxes = gateway.listMailboxes(null)
-        if (loadedMailboxes != _mailboxes.value) {
-            _mailboxes.value = loadedMailboxes
-        }
+        updateMailboxesIfCurrent(refreshGeneration, loadedMailboxes)
         accountAvatarRepository?.refreshInBackground(ordered)
     }
 
@@ -262,19 +336,11 @@ class MailRepository(
             is CoreEvent.AccountsChanged -> {
                 memoryCache.clearAll()
                 refreshAccountsAndMailboxes(unlockSecrets = false)
+                refreshOutbox()
                 _mailboxChanges.tryEmit(emptySet())
             }
             is CoreEvent.MailboxesChanged -> {
-                val updatedMailboxes = withContext(ioDispatcher) { gateway.listMailboxes(null) }
-                if (updatedMailboxes != _mailboxes.value) {
-                    _mailboxes.value = updatedMailboxes
-                }
-                val inboxIds = updatedMailboxes
-                    .asSequence()
-                    .filter { it.role == MailboxRole.INBOX }
-                    .mapTo(HashSet()) { it.id }
-                memoryCache.invalidateThreadPages(event.mailboxIds.toSet(), inboxIds)
-                _mailboxChanges.tryEmit(event.mailboxIds.toSet())
+                enqueueMailboxRefresh(event.mailboxIds)
             }
             is CoreEvent.SyncState -> {
                 val status = event.status
@@ -307,6 +373,25 @@ class MailRepository(
                 Log.w(TAG, "OpFailed: ${event.message}")
                 _lastError.tryEmit(event.message)
             }
+            is CoreEvent.OutboxChanged -> {
+                val updatedOutbox = withContext(ioDispatcher) {
+                    runSuspendCatching { gateway.listOutbox(null) }.getOrDefault(_outboxMessages.value)
+                }
+                updateOutboxSnapshot(updatedOutbox)
+                if (event.failedOpId != null) {
+                    val count = maxOf(event.failedCount, _failedSendCount.value, 1)
+                    onSendFailureAlert?.invoke(
+                        SendFailureAlert(
+                            subject = event.failedSubject,
+                            recipient = event.failedRecipient,
+                            errorMessage = event.errorMessage,
+                            failedCount = count,
+                        ),
+                    )
+                } else if (_failedSendCount.value == 0) {
+                    onSendFailuresCleared?.invoke()
+                }
+            }
             is CoreEvent.NewMail -> {
                 val messages = withContext(ioDispatcher) {
                     runSuspendCatching { gateway.takeNewMail(event.accountId) }.getOrDefault(emptyList())
@@ -315,7 +400,73 @@ class MailRepository(
                     _newMailEvents.tryEmit(messages)
                 }
             }
+            is CoreEvent.DraftSaved -> {
+                _draftSavedEvents.tryEmit(event)
+            }
         }
+    }
+
+    private fun enqueueMailboxRefresh(mailboxIds: List<String>) {
+        synchronized(mailboxRefreshLock) {
+            pendingMailboxRefresh = if (mailboxIds.isEmpty()) {
+                PendingMailboxRefresh.All
+            } else {
+                when (val current = pendingMailboxRefresh) {
+                    null -> PendingMailboxRefresh.Specific(mailboxIds.toSet())
+                    PendingMailboxRefresh.All -> PendingMailboxRefresh.All
+                    is PendingMailboxRefresh.Specific ->
+                        PendingMailboxRefresh.Specific(current.mailboxIds + mailboxIds)
+                }
+            }
+        }
+        mailboxRefreshSignals.trySend(Unit)
+    }
+
+    private fun takePendingMailboxRefresh(): PendingMailboxRefresh? = synchronized(mailboxRefreshLock) {
+        val pending = pendingMailboxRefresh
+        pendingMailboxRefresh = null
+        pending
+    }
+
+    private suspend fun runMailboxRefreshLoop() {
+        while (true) {
+            mailboxRefreshSignals.receive()
+            while (true) {
+                val pending = takePendingMailboxRefresh() ?: break
+                processMailboxRefresh(pending)
+            }
+        }
+    }
+
+    private suspend fun processMailboxRefresh(pending: PendingMailboxRefresh) {
+        val startGeneration = synchronized(mailboxStateLock) { mailboxGeneration }
+        val updatedMailboxes = runSuspendCatching { gateway.listMailboxes(null) }
+            .onFailure { err ->
+                Log.w(TAG, "Failed to refresh mailboxes: ${err.message}")
+            }
+            .getOrNull() ?: return
+
+        val effectiveMailboxes = updateMailboxesIfCurrent(startGeneration, updatedMailboxes)
+        val inboxIds = effectiveMailboxes
+            .asSequence()
+            .filter { it.role == MailboxRole.INBOX }
+            .mapTo(HashSet()) { it.id }
+        val changedIds = when (pending) {
+            PendingMailboxRefresh.All -> emptySet()
+            is PendingMailboxRefresh.Specific -> pending.mailboxIds
+        }
+        memoryCache.invalidateThreadPages(changedIds, inboxIds)
+        _mailboxChanges.tryEmit(changedIds)
+    }
+
+    private fun updateMailboxesIfCurrent(
+        expectedGeneration: Long,
+        loadedMailboxes: List<Mailbox>,
+    ): List<Mailbox> = synchronized(mailboxStateLock) {
+        if (mailboxGeneration == expectedGeneration && loadedMailboxes != _mailboxes.value) {
+            _mailboxes.value = loadedMailboxes
+        }
+        _mailboxes.value
     }
 
     private fun applyAccountOrder(accounts: List<Account>, order: List<String>): List<Account> {
@@ -674,24 +825,27 @@ class MailRepository(
         val keys = threads.map { ThreadKey(mailboxId = it.mailboxId, threadId = it.threadId) }
         val relocations = gateway.moveThreads(keys, destination, holdMs)
         notifyEmailsHandled(relocations.flatMap { it.emailIds }.distinct())
-        val reversible = relocations.filter { rel ->
-            rel.targetMailboxId != null && rel.emailIds.isNotEmpty()
-        }
-        if (reversible.isNotEmpty()) {
+        val undoMoves = threads.zip(relocations)
+            .asReversed()
+            .mapNotNull { (thread, rel) ->
+                val targetId = rel.targetMailboxId
+                if (targetId != null && rel.emailIds.isNotEmpty() && targetId != thread.mailboxId) {
+                    EmailMove(
+                        emailIds = rel.emailIds,
+                        fromMailboxId = targetId,
+                        destination = Destination.Mailbox(thread.mailboxId),
+                    )
+                } else {
+                    null
+                }
+            }
+        if (undoMoves.isNotEmpty()) {
             undoManager.enqueue(
                 message = undoMessage,
                 holdMs = holdMs.toLong(),
             ) {
                 withContext(ioDispatcher) {
-                    reversible.asReversed().forEach { rel ->
-                        val targetId = rel.targetMailboxId ?: return@forEach
-                        gateway.moveEmails(
-                            emailIds = rel.emailIds,
-                            fromMailboxId = targetId,
-                            destination = Destination.Mailbox(rel.mailboxId),
-                            holdMs = 0,
-                        )
-                    }
+                    gateway.moveEmailsBatch(moves = undoMoves, holdMs = 0)
                 }
             }
         }
@@ -853,10 +1007,72 @@ class MailRepository(
         withContext(ioDispatcher) {
             awaitSecretsUnlocked()
             gateway.send(draft)
+            refreshOutboxInternal()
+            _sendQueuedEvents.tryEmit(Unit)
         }
+
+    suspend fun sendWithUndo(
+        draft: Draft,
+        holdMs: Long = UndoManager.DEFAULT_HOLD_MS,
+        undoMessage: String = DEFAULT_SENDING_UNDO_MESSAGE,
+        onUndo: suspend () -> Unit = {},
+    ): UndoEntry = undoManager.enqueue(
+        message = undoMessage,
+        holdMs = holdMs,
+        showProgress = true,
+        onCommit = {
+            send(draft)
+        },
+        onUndo = onUndo,
+    )
+
+    suspend fun refreshOutbox(): List<OutboxMessage> =
+        withContext(ioDispatcher) { refreshOutboxInternal() }
+
+    suspend fun retryOutboxMessage(opId: String) =
+        withContext(ioDispatcher) {
+            awaitSecretsUnlocked()
+            gateway.retryOutboxMessage(opId)
+            refreshOutboxInternal()
+        }
+
+    suspend fun cancelOutboxMessage(opId: String) =
+        withContext(ioDispatcher) {
+            gateway.cancelOutboxMessage(opId)
+            refreshOutboxInternal()
+        }
+
+    suspend fun editOutboxMessage(opId: String, attachmentDirectory: String): Draft =
+        withContext(ioDispatcher) {
+            val draft = gateway.editOutboxMessage(opId, attachmentDirectory)
+            refreshOutboxInternal()
+            draft
+        }
+
+    private suspend fun refreshOutboxInternal(): List<OutboxMessage> {
+        val loaded = runSuspendCatching { gateway.listOutbox(null) }.getOrDefault(_outboxMessages.value)
+        updateOutboxSnapshot(loaded)
+        if (_failedSendCount.value == 0) {
+            onSendFailuresCleared?.invoke()
+        }
+        return loaded
+    }
+
+    private fun updateOutboxSnapshot(items: List<OutboxMessage>) {
+        if (items != _outboxMessages.value) {
+            _outboxMessages.value = items
+        }
+        val failed = items.count { it.status == OutboxStatus.FAILED }
+        if (failed != _failedSendCount.value) {
+            _failedSendCount.value = failed
+        }
+    }
 
     suspend fun saveDraft(draft: Draft) =
         withContext(ioDispatcher) { gateway.saveDraft(draft) }
+
+    suspend fun deleteDraft(accountId: String, emailId: String) =
+        withContext(ioDispatcher) { gateway.deleteDraft(accountId, emailId) }
 
     suspend fun unsubscribe(emailId: String): UnsubscribeOutcome =
         withContext(ioDispatcher) { gateway.unsubscribe(emailId) }
@@ -977,6 +1193,7 @@ class MailRepository(
 
     fun onBackground() {
         scope.launch(ioDispatcher) {
+            runSuspendCatching { undoManager.commitNow() }
             runSuspendCatching { gateway.onBackground() }
         }
     }
@@ -1009,10 +1226,11 @@ class MailRepository(
         is Destination.Mailbox -> "Conversation moved"
     }
 
-    private companion object {
-        const val TAG = "MailRepository"
-        const val INITIAL_PREFETCH_LIMIT = 50
-        const val MAX_PREFETCH_BATCH = 8
+    companion object {
+        const val DEFAULT_SENDING_UNDO_MESSAGE = "Sending..."
+        private const val TAG = "MailRepository"
+        private const val INITIAL_PREFETCH_LIMIT = 50
+        private const val MAX_PREFETCH_BATCH = 8
 
         fun resolveDefaultIoDispatcher(scope: CoroutineScope): CoroutineDispatcher {
             val interceptor = scope.coroutineContext[ContinuationInterceptor]

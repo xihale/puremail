@@ -30,16 +30,12 @@
     <string name="settings_notifications_category_off">已关闭</string>
     <string name="channel_push_service_name">后台邮件同步</string>
     <string name="channel_push_service_description">保持 IMAP 连接以即时接收新邮件</string>
-    <string name="channel_reminders_name">提醒</string>
-    <string name="channel_reminders_description">定时邮件跟进提醒</string>
     <string name="channel_otp_live_updates_name">验证码实况通知</string>
     <string name="channel_otp_live_updates_description">在状态栏胶囊（超级岛）显示验证码（Android 16+）</string>
     <string name="channel_pickup_live_updates_name">取件码实况通知</string>
     <string name="channel_pickup_live_updates_description">在状态栏胶囊显示快递取件码</string>
     <string name="channel_schedule_live_updates_name">行程倒计时实况通知</string>
     <string name="channel_schedule_live_updates_description">在状态栏胶囊显示航班、高铁、会议倒计时</string>
-    <string name="channel_progress_live_updates_name">传输进度实况通知</string>
-    <string name="channel_progress_live_updates_description">显示附件下载或后台发信进度</string>
     <string name="channel_digest_name">定时摘要</string>
     <string name="channel_digest_description">自动化邮件与订阅消息的安静定时汇总</string>
 
@@ -64,11 +60,9 @@
     <string name="notif_pickup_content_text">取件码：%1$s · %2$s</string>
     <string name="notif_pickup_content_text_station">取件码：%1$s · %2$s</string>
     <string name="notif_action_copy_pickup">复制 %1$s</string>
-    <string name="notif_reminder_chip">提醒</string>
     <string name="notif_summary_new_messages">%1$d 封新邮件</string>
     <string name="notif_redacted_single">新邮件</string>
     <string name="notif_redacted_multiple">%1$d 封新邮件</string>
-    <string name="notif_reminder_title">提醒：%1$s</string>
     <string name="notif_action_move_to_digest">改为摘要</string>
     <string name="notif_action_silence_stream">静音</string>
     <string name="notif_burst_summary_text">%1$d 条更新 · %2$s</string>
@@ -159,7 +153,13 @@
     <string name="compose_discard_dialog_message">此邮件有尚未保存的更改。</string>
     <string name="compose_save_draft">保存草稿</string>
     <string name="compose_discard">丢弃</string>
+    <string name="compose_discard_draft">丢弃草稿</string>
+    <string name="compose_discard_draft_dialog_title">丢弃草稿？</string>
+    <string name="compose_discard_draft_dialog_message">此草稿将被永久删除。</string>
     <string name="compose_keep_editing">继续编辑</string>
+    <string name="compose_status_saving">正在保存…</string>
+    <string name="compose_status_saved">已保存</string>
+    <string name="compose_status_saved_locally">已保存在本地</string>
     <string name="compose_title_new">写邮件</string>
     <string name="compose_title_reply">回复</string>
     <string name="compose_title_reply_all">全部回复</string>
@@ -251,6 +251,12 @@
     <string name="search_remote_partial_failure">无法连接 %1$s 的服务器，已保留本地结果。</string>
     <string name="search_remote_failed">无法连接服务器，请检查网络后重试。</string>
 
+    <string name="search_error_title">无法完成搜索</string>
+
+    <!-- Shared Error & Retry -->
+    <string name="error_action_retry">重试</string>
+    <string name="error_dismiss">关闭错误提示</string>
+
     <!-- Attachment Preview -->
     <string name="attach_default_name">附件</string>
     <string name="attach_back">返回</string>
@@ -335,11 +341,20 @@
     <string name="inbox_yesterday">昨天</string>
     <string name="inbox_unknown_sender">未知发件人</string>
     <string name="inbox_error_load_conversations">加载会话失败</string>
+    <string name="inbox_error_title">无法加载收件箱</string>
+    <string name="inbox_error_sync_failed">同步失败，请检查网络连接后重试。</string>
     <string name="inbox_undo">撤销</string>
+    <string name="inbox_undo_sending">正在发送…</string>
     <string name="inbox_undo_archived">已归档会话</string>
     <string name="inbox_undo_archived_count">已归档 %1$d 封会话</string>
     <string name="inbox_undo_moved_to_trash">已移至回收站</string>
     <string name="inbox_undo_moved_to_trash_count">已将 %1$d 封会话移至回收站</string>
+    <string name="inbox_undo_moved">已移动会话</string>
+    <string name="inbox_undo_moved_count">已移动 %1$d 封会话</string>
+    <string name="inbox_undo_moved_to_inbox">已移至收件箱</string>
+    <string name="inbox_undo_moved_to_inbox_count">已将 %1$d 封会话移至收件箱</string>
+    <string name="inbox_undo_moved_to_junk">已移至垃圾邮件</string>
+    <string name="inbox_undo_moved_to_junk_count">已将 %1$d 封会话移至垃圾邮件</string>
     <string name="inbox_search_mail">搜索邮件</string>
     <string name="inbox_search_mailbox">搜索 %1$s</string>
     <string name="inbox_mailbox_fallback">邮箱</string>
@@ -375,6 +390,9 @@
     <string name="inbox_cd_cancel_selection">取消选择</string>
     <string name="inbox_cd_select_all">全选</string>
     <string name="inbox_move_to_folder">移至文件夹</string>
+    <string name="inbox_move_empty">暂无可用文件夹</string>
+    <string name="inbox_move_multi_account_note">所选会话属于多个账户，仅可移至通用文件夹。</string>
+    <string name="inbox_error_cross_account_move">无法将不同账户的会话移至单个账户的文件夹。</string>
     <string name="inbox_filter_recent">最近</string>
     <string name="inbox_no_subject">(无主题)</string>
     <string name="inbox_cd_selected">已选中</string>
@@ -485,6 +503,8 @@
     <string name="thread_recipient_me">我</string>
     <string name="thread_cd_toggle_recipients">展开或收起收件人详情</string>
     <string name="thread_cd_view_options">邮件显示选项</string>
+    <string name="thread_draft_badge">草稿</string>
+    <string name="thread_cd_edit_draft">编辑草稿</string>
     <string name="thread_view_dark_email">深色邮件视图</string>
     <string name="thread_view_light_email">浅色邮件视图</string>
     <string name="thread_view_formatted">富文本视图</string>
@@ -635,6 +655,11 @@
     <string name="settings_swipe_flag">星标 / 标记</string>
     <string name="settings_swipe_remind">稍后提醒</string>
     <string name="settings_swipe_none">无操作</string>
+    <string name="settings_reading_section_sending">发送</string>
+    <string name="settings_reading_undo_send">撤销发送</string>
+    <string name="settings_reading_undo_send_dialog">撤销发送延迟</string>
+    <string name="settings_undo_send_off">关闭</string>
+    <string name="settings_undo_send_seconds">%1$d 秒</string>
     <string name="settings_notifications_quiet_start_dialog">免打扰开始时间</string>
     <string name="settings_notifications_quiet_end_dialog">免打扰结束时间</string>
     <string name="settings_notifications_section_delivery">推送与接收</string>
@@ -689,6 +714,8 @@
     <string name="security_require_auth_unavailable">需先设置系统锁屏</string>
     <string name="security_enable_lock_prompt_title">开启应用锁</string>
     <string name="security_enable_lock_prompt_subtitle">请验证身份以开启应用锁</string>
+    <string name="security_disable_lock_prompt_title">关闭应用锁</string>
+    <string name="security_disable_lock_prompt_subtitle">请验证身份以关闭应用锁</string>
     <string name="security_no_biometric_snackbar">未配置生物识别或设备锁屏密码</string>
     <string name="security_auto_lock_timeout_title">自动锁定超时</string>
     <string name="security_timeout_immediately">立即</string>
@@ -1033,4 +1060,66 @@
     <string name="burst_cadence_digest_subtitle">按时汇总</string>
     <string name="burst_cadence_silent_title">静默收件</string>
     <string name="burst_cadence_silent_subtitle">仅收件箱，不提醒</string>
+    <!-- 通用错误提示 -->
+    <string name="error_network">网络连接失败，请检查网络后重试。</string>
+    <string name="error_auth">身份验证失败，请重新登录或检查凭据。</string>
+    <string name="error_server">邮件服务器暂时无法完成请求，请稍后重试。</string>
+    <string name="error_storage">本地存储访问失败，请检查存储空间后重试。</string>
+    <string name="error_not_found">未找到请求的内容。</string>
+    <string name="error_invalid_input">输入信息无效，请检查后重试。</string>
+    <string name="error_cancelled">操作已取消。</string>
+    <string name="error_account_exists">该账号已添加。</string>
+    <string name="error_io">无法读取或写入文件，请重试。</string>
+    <string name="error_unknown">发生未知错误，请稍后重试。</string>
+    <string name="error_action_failed">操作失败，请稍后重试。</string>
+
+    <!-- 备份加解密与恢复错误 -->
+    <string name="backup_error_empty_passphrase">备份密码不能为空。</string>
+    <string name="backup_error_corrupt_file">备份文件无效或已损坏。</string>
+    <string name="backup_restore_error_item">%1$s：%2$s</string>
+    <string name="backup_restore_error_update">更新账号失败。</string>
+    <string name="backup_restore_error_overwrite">覆盖账号失败。</string>
+    <string name="backup_restore_error_missing_credentials">备份中未包含账号凭据。</string>
+    <string name="backup_restore_error_add_account">添加账号失败。</string>
+
+    <!-- 可疑链接提醒 -->
+    <string name="thread_suspicious_link_title">可疑链接</string>
+    <string name="thread_suspicious_link_body">此链接指向与显示内容不符或经过混淆的目标地址：</string>
+    <string name="thread_suspicious_link_shown">显示地址：%1$s</string>
+    <string name="thread_suspicious_link_actual">实际地址：%1$s</string>
+    <string name="thread_suspicious_link_open">仍然打开</string>
+    <string name="thread_suspicious_link_cancel">取消</string>
+
+    <!-- Outbox & send failure recovery -->
+    <string name="channel_send_failures_name">发送失败提醒</string>
+    <string name="channel_send_failures_description">当外发邮件未能送达时发出通知</string>
+    <string name="notification_send_failed_title">邮件发送失败</string>
+    <string name="notification_send_failed_title_multiple">%1$d 封邮件发送失败</string>
+    <string name="drawer_outbox">发件箱</string>
+    <string name="inbox_send_failed_banner_single">1 封邮件发送失败</string>
+    <string name="inbox_send_failed_banner_multiple">%1$d 封邮件发送失败</string>
+    <string name="inbox_send_failed_view_outbox">查看发件箱</string>
+    <string name="compose_queued_snackbar">正在发送…</string>
+    <string name="outbox_title">发件箱</string>
+    <string name="outbox_back">返回</string>
+    <string name="outbox_retry_all">全部重试</string>
+    <string name="outbox_empty_title">发件箱已清空</string>
+    <string name="outbox_empty_subtitle">等待发送和发送失败的邮件将显示在此处</string>
+    <string name="outbox_status_failed">发送失败</string>
+    <string name="outbox_status_sending">正在发送…</string>
+    <string name="outbox_status_queued">等待发送</string>
+    <string name="outbox_to_prefix">收件人：%1$s</string>
+    <string name="outbox_unknown_recipient">未知收件人</string>
+    <string name="outbox_no_subject">（无主题）</string>
+    <string name="outbox_action_retry">重试</string>
+    <string name="outbox_action_edit">编辑</string>
+    <string name="outbox_action_cancel">取消</string>
+    <string name="outbox_cancel_dialog_title">取消发送此邮件？</string>
+    <string name="outbox_cancel_dialog_message">该邮件将从发件箱中永久移除，且不会被发送。</string>
+    <string name="outbox_cancel_dialog_confirm">取消发送</string>
+    <string name="outbox_cancel_dialog_keep">保留</string>
+    <string name="outbox_snackbar_retrying">正在重试发送…</string>
+    <string name="outbox_snackbar_retrying_all">正在重试所有失败邮件…</string>
+    <string name="outbox_snackbar_cancelled">已取消发送</string>
+    <string name="outbox_snackbar_action_failed">操作失败</string>
 </resources>

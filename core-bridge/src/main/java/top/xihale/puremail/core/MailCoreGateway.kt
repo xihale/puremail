@@ -265,9 +265,25 @@ interface MailCoreGateway {
         holdMs: Int = 0,
     ): Relocation
 
+    suspend fun moveEmailsBatch(
+        moves: List<EmailMove>,
+        holdMs: Int = 0,
+    ): List<Relocation>
+
     suspend fun send(draft: Draft)
 
+    suspend fun listOutbox(accountId: String? = null): List<OutboxMessage> = emptyList()
+
+    suspend fun retryOutboxMessage(opId: String) = Unit
+
+    suspend fun cancelOutboxMessage(opId: String) = Unit
+
+    suspend fun editOutboxMessage(opId: String, attachmentDirectory: String): Draft =
+        throw MailCoreException.NotFound()
+
     suspend fun saveDraft(draft: Draft)
+
+    suspend fun deleteDraft(accountId: String, emailId: String) = Unit
 
     fun syncNow(accountId: String? = null)
 

@@ -1,13 +1,20 @@
 package top.xihale.puremail.feature.inbox
 
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.CoreEvent
+import top.xihale.puremail.core.Destination
+import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.FakeMailCoreGateway
+import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.SyncErrorKind
 import top.xihale.puremail.core.SyncStatus
+import top.xihale.puremail.core.Relocation
 import top.xihale.puremail.core.ThreadFilter
 import top.xihale.puremail.core.ThreadPage
+import top.xihale.puremail.core.ThreadKey
+import top.xihale.puremail.core.ThreadRelocation
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.data.FilterCriteria
 import top.xihale.puremail.data.InMemorySecretStore
@@ -24,6 +31,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -331,5 +339,309 @@ class MailboxViewModelTest {
 
         bannerCollector.cancel()
         attentionCollector.cancel()
+    }
+
+    @Test
+    fun moveTargetsToRejectsCrossAccountCustomFolderWithoutMovingThreads() = runTest {
+        val (_, settings, repo) = createEnv(backgroundScope)
+        repo.boot()
+
+        val vm = MailboxViewModel(repo, settings)
+        advanceUntilIdle()
+
+        val personalThread = vm.uiState.value.threads.first { it.accountId == "acc-1" }
+        val workThread = vm.uiState.value.threads.first { it.accountId == "acc-2" }
+        val initialCount = vm.uiState.value.threads.size
+
+        vm.toggleSelection(personalThread.key)
+        vm.toggleSelection(workThread.key)
+        vm.openMoveSheetForSelection()
+
+        // Attempt to move both accounts' threads into acc-1's Archive folder by mailbox ID ("4").
+        vm.moveTargetsTo(Destination.Mailbox("4")) { count -> "Moved $count" }
+        advanceUntilIdle()
+
+        assertEquals(R.string.inbox_error_cross_account_move, vm.uiState.value.errorMessageRes)
+        assertNull(vm.activeUndo.value)
+        assertEquals(initialCount, vm.uiState.value.threads.size)
+        assertTrue(vm.uiState.value.threads.any { it.key == personalThread.key })
+        assertTrue(vm.uiState.value.threads.any { it.key == workThread.key })
+    }
+
+    @Test
+    fun moveTargetsToAllowsRoleDestinationAcrossAccountsWithLocalizedUndoMessage() = runTest {
+        val (_, settings, repo) = createEnv(backgroundScope)
+        repo.boot()
+
+        val vm = MailboxViewModel(repo, settings)
+        advanceUntilIdle()
+
+        val personalThread = vm.uiState.value.threads.first { it.accountId == "acc-1" }
+        val workThread = vm.uiState.value.threads.first { it.accountId == "acc-2" }
+        val initialCount = vm.uiState.value.threads.size
+
+        vm.toggleSelection(personalThread.key)
+        vm.toggleSelection(workThread.key)
+        vm.openMoveSheetForSelection()
+
+        vm.moveTargetsTo(Destination.Archive) { count -> "已归档 $count 封会话" }
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.errorMessageRes)
+        assertEquals("已归档 2 封会话", vm.activeUndo.value?.message)
+        assertEquals(initialCount - 2, vm.uiState.value.threads.size)
+    }
+
+    @Test
+    fun moveTargetsToSameAccountMailboxUsesLocalizedUndoMessage() = runTest {
+        val (_, settings, repo) = createEnv(backgroundScope)
+        repo.boot()
+
+        val vm = MailboxViewModel(repo, settings)
+        advanceUntilIdle()
+
+        val personalThread = vm.uiState.value.threads.first { it.accountId == "acc-1" }
+        vm.toggleSelection(personalThread.key)
+        vm.openMoveSheetForSelection()
+
+        vm.moveTargetsTo(Destination.Mailbox("4")) { count ->
+            if (count == 1) "已移动会话" else "已移动 $count 封会话"
+        }
+        advanceUntilIdle()
+
+        assertNull(vm.uiState.value.errorMessageRes)
+        assertEquals("已移动会话", vm.activeUndo.value?.message)
+        assertFalse(vm.uiState.value.threads.any { it.key == personalThread.key })
+    }
+
+    @Test
+    fun batchActionsInvokeBatchGatewayMethodsOnceWithoutPerThreadLoops() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val setThreadsKeywordsCalls = AtomicInteger(0)
+        val setThreadKeywordsCalls = AtomicInteger(0)
+        val moveThreadsCalls = AtomicInteger(0)
+        val moveThreadCalls = AtomicInteger(0)
+        val moveEmailsBatchCalls = AtomicInteger(0)
+        val moveEmailsCalls = AtomicInteger(0)
+
+        val countingGateway = object : MailCoreGateway by delegate {
+            override suspend fun setThreadKeywords(
+                mailboxId: String,
+                threadId: String,
+                add: List<Keyword>,
+                remove: List<Keyword>,
+            ) {
+                setThreadKeywordsCalls.incrementAndGet()
+                delegate.setThreadKeywords(mailboxId, threadId, add, remove)
+            }
+
+            override suspend fun setThreadsKeywords(
+                threads: List<ThreadKey>,
+                add: List<Keyword>,
+                remove: List<Keyword>,
+            ): List<String> {
+                setThreadsKeywordsCalls.incrementAndGet()
+                return delegate.setThreadsKeywords(threads, add, remove)
+            }
+
+            override suspend fun moveThread(
+                mailboxId: String,
+                threadId: String,
+                destination: Destination,
+                holdMs: Int,
+            ): Relocation {
+                moveThreadCalls.incrementAndGet()
+                return delegate.moveThread(mailboxId, threadId, destination, holdMs)
+            }
+
+            override suspend fun moveThreads(
+                threads: List<ThreadKey>,
+                destination: Destination,
+                holdMs: Int,
+            ): List<ThreadRelocation> {
+                moveThreadsCalls.incrementAndGet()
+                return delegate.moveThreads(threads, destination, holdMs)
+            }
+
+            override suspend fun moveEmails(
+                emailIds: List<String>,
+                fromMailboxId: String,
+                destination: Destination,
+                holdMs: Int,
+            ): Relocation {
+                moveEmailsCalls.incrementAndGet()
+                return delegate.moveEmails(emailIds, fromMailboxId, destination, holdMs)
+            }
+
+            override suspend fun moveEmailsBatch(
+                moves: List<EmailMove>,
+                holdMs: Int,
+            ): List<Relocation> {
+                moveEmailsBatchCalls.incrementAndGet()
+                return delegate.moveEmailsBatch(moves, holdMs)
+            }
+        }
+
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = countingGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope, defaultHoldMs = 5_000L),
+            scope = backgroundScope,
+        )
+        repo.boot()
+
+        val vm = MailboxViewModel(repo, settings)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.threads.size >= 2)
+
+        vm.selectAll()
+        vm.batchMarkRead(markRead = true)
+        advanceUntilIdle()
+        assertEquals(1, setThreadsKeywordsCalls.get())
+        assertEquals(0, setThreadKeywordsCalls.get())
+
+        vm.selectAll()
+        vm.batchToggleFlag()
+        advanceUntilIdle()
+        assertEquals(2, setThreadsKeywordsCalls.get())
+        assertEquals(0, setThreadKeywordsCalls.get())
+
+        vm.selectAll()
+        vm.batchArchive()
+        advanceUntilIdle()
+        assertEquals(1, moveThreadsCalls.get())
+        assertEquals(0, moveThreadCalls.get())
+        vm.undoLastAction()
+        advanceUntilIdle()
+        assertEquals(1, moveEmailsBatchCalls.get())
+        assertEquals(0, moveEmailsCalls.get())
+
+        vm.selectAll()
+        vm.batchDelete()
+        advanceUntilIdle()
+        assertEquals(2, moveThreadsCalls.get())
+        assertEquals(0, moveThreadCalls.get())
+        vm.undoLastAction()
+        advanceUntilIdle()
+        assertEquals(2, moveEmailsBatchCalls.get())
+        assertEquals(0, moveEmailsCalls.get())
+
+        vm.selectAll()
+        vm.openMoveSheetForSelection()
+        vm.moveTargetsTo(Destination.Archive)
+        advanceUntilIdle()
+        assertEquals(3, moveThreadsCalls.get())
+        assertEquals(0, moveThreadCalls.get())
+    }
+
+    @Test
+    fun refreshPropagatesSyncNowFailureAndRetainsErrorUntilDismissOrRetry() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        var failSync = true
+        val failingGateway = object : MailCoreGateway by delegate {
+            override fun syncNow(accountId: String?) {
+                if (failSync) throw RuntimeException("IMAP connection timed out")
+                delegate.syncNow(accountId)
+            }
+        }
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = failingGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot()
+
+        val vm = MailboxViewModel(repo, settings)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.threads.isNotEmpty())
+
+        vm.refresh()
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isRefreshing)
+        assertEquals("IMAP connection timed out", vm.uiState.value.errorMessage)
+        assertNull(vm.uiState.value.errorMessageRes)
+        assertTrue(vm.uiState.value.threads.isNotEmpty())
+
+        // Error remains until explicitly dismissed or retried successfully
+        vm.clearError()
+        assertNull(vm.uiState.value.errorMessage)
+
+        // Blank exception message falls back to localized sync failed resource
+        val blankFailGateway = object : MailCoreGateway by delegate {
+            override fun syncNow(accountId: String?) {
+                throw RuntimeException("")
+            }
+        }
+        val blankRepo = MailRepository(
+            gateway = blankFailGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+        blankRepo.boot()
+        val blankVm = MailboxViewModel(blankRepo, settings)
+        advanceUntilIdle()
+        blankVm.refresh()
+        advanceUntilIdle()
+        assertNull(blankVm.uiState.value.errorMessage)
+        assertEquals(R.string.inbox_error_sync_failed, blankVm.uiState.value.errorMessageRes)
+
+        // Subsequent successful retry clears error
+        failSync = false
+        vm.refresh()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.errorMessage)
+        assertNull(vm.uiState.value.errorMessageRes)
+    }
+
+    @Test
+    fun refreshPropagatesSyncStatusFailedToUiState() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        var failSync = true
+        val statusFailingGateway = object : MailCoreGateway by delegate {
+            override fun syncNow(accountId: String?) {
+                val targetId = accountId ?: "acc-1"
+                delegate.emitEvent(CoreEvent.SyncState(targetId, SyncStatus.Syncing))
+                if (failSync) {
+                    delegate.emitEvent(CoreEvent.SyncState(targetId, SyncStatus.Failed(SyncErrorKind.AUTH, "Server rejected login")))
+                } else {
+                    delegate.emitEvent(CoreEvent.SyncState(targetId, SyncStatus.Idle()))
+                }
+            }
+        }
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = statusFailingGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot()
+
+        val vm = MailboxViewModel(repo, settings)
+        advanceUntilIdle()
+
+        vm.refresh()
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isRefreshing)
+        assertEquals("Server rejected login", vm.uiState.value.errorMessage)
+        assertNull(vm.uiState.value.errorMessageRes)
+
+        failSync = false
+        vm.refresh()
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isRefreshing)
+        assertNull(vm.uiState.value.errorMessage)
+        assertNull(vm.uiState.value.errorMessageRes)
     }
 }

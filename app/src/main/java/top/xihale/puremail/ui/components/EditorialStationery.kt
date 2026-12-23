@@ -3,52 +3,79 @@ package top.xihale.puremail.ui.components
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SheetState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TextFieldColors
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
 import top.xihale.puremail.R
 import top.xihale.puremail.feature.accounts.EmailProvider
 import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.ThingsTodayYellowDark
 import top.xihale.puremail.theme.ThingsTodayYellowLight
 import top.xihale.puremail.ui.motion.PureMailMotion
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
 /**
  * Shared Things 3 × PureMail tactile paper-on-tray design primitives aligned with `DESIGN.md`.
  */
-val StationeryDeckShape: Shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
 val StationeryFeaturedTileShape: Shape = RoundedCornerShape(24.dp)
 val StationeryTileShape: Shape = RoundedCornerShape(20.dp)
 val StationeryInputShape: Shape = RoundedCornerShape(16.dp)
 val StationeryIconBadgeShape: Shape = RoundedCornerShape(12.dp)
 val StationerySheetShape: Shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+val StationeryMinTouchTarget: Dp = 48.dp
 
 @Composable
 private fun isLightSurface(): Boolean =
@@ -96,6 +123,83 @@ fun thingsSheetContainerColor(): Color =
         MaterialTheme.colorScheme.surfaceContainerLow
     }
 
+/**
+ * Hoisted state holder for [StationeryModalBottomSheet] that guards animated dismissal
+ * against duplicate re-entrant hide calls while the hide coroutine is in flight.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Stable
+class StationerySheetState internal constructor(
+    internal val sheetState: SheetState?,
+    private val scope: CoroutineScope,
+    private val performHide: suspend () -> Unit,
+    private val isSheetVisible: () -> Boolean,
+) {
+    constructor(
+        sheetState: SheetState,
+        scope: CoroutineScope,
+    ) : this(
+        sheetState = sheetState,
+        scope = scope,
+        performHide = { sheetState.hide() },
+        isSheetVisible = { sheetState.isVisible },
+    )
+
+    var isDismissing: Boolean by mutableStateOf(false)
+        private set
+
+    fun hide(onHidden: () -> Unit) {
+        if (isDismissing) return
+        isDismissing = true
+        scope.launch { performHide() }.invokeOnCompletion {
+            if (!isSheetVisible()) {
+                onHidden()
+            } else {
+                isDismissing = false
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun rememberStationerySheetState(
+    skipPartiallyExpanded: Boolean = true,
+): StationerySheetState {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = skipPartiallyExpanded)
+    val scope = rememberCoroutineScope()
+    return remember(sheetState, scope) {
+        StationerySheetState(
+            sheetState = sheetState,
+            scope = scope,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun StationeryModalBottomSheet(
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    state: StationerySheetState = rememberStationerySheetState(),
+    animateOnDismissRequest: Boolean = true,
+    content: @Composable ColumnScope.(dismiss: (() -> Unit) -> Unit) -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = if (animateOnDismissRequest) {
+            { state.hide(onDismiss) }
+        } else {
+            onDismiss
+        },
+        modifier = modifier,
+        sheetState = requireNotNull(state.sheetState),
+        shape = StationerySheetShape,
+        containerColor = thingsSheetContainerColor(),
+    ) {
+        content(state::hide)
+    }
+}
+
 @Composable
 fun thingsSheetItemContainerColor(): Color =
     if (isLightSurface()) {
@@ -120,10 +224,6 @@ fun thingsDialogContainerColor(): Color =
 @Composable
 fun editorialHairlineColor(subtle: Boolean = false): Color =
     MaterialTheme.colorScheme.onSurface.copy(alpha = if (subtle) 0.06f else 0.10f)
-
-@Composable
-fun editorialHairlineBorder(subtle: Boolean = false): BorderStroke =
-    BorderStroke(width = 0.5.dp, color = editorialHairlineColor(subtle = subtle))
 
 /**
  * Subtle `0.5.dp` hairline separator. Prefer vertical spacing or tonal container grouping
@@ -168,6 +268,148 @@ fun stationeryTextFieldColors(): TextFieldColors = OutlinedTextFieldDefaults.col
     unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
     focusedBorderColor = MaterialTheme.colorScheme.primary,
 )
+
+/**
+ * Primary pill CTA backed by `MaterialTheme.colorScheme.primary` (Inbox Blue / Dynamic Color)
+ * with a minimum `52.dp` height per `DESIGN.md` §2 & §4.
+ */
+@Composable
+fun StationeryPrimaryButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: Shape = CircleShape,
+    colors: ButtonColors = ButtonDefaults.buttonColors(
+        containerColor = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+    ),
+    contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = shape,
+        colors = colors,
+        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
+        contentPadding = contentPadding,
+        modifier = modifier.heightIn(min = 52.dp),
+        content = content,
+    )
+}
+
+/**
+ * Tactile paper modal dialog enforcing `MaterialTheme.shapes.extraLarge` (`28.dp`) and
+ * [thingsDialogContainerColor] per `DESIGN.md` §4.
+ */
+@Composable
+fun StationeryDialog(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    dismissButton: (@Composable () -> Unit)? = null,
+    icon: (@Composable () -> Unit)? = null,
+    title: (@Composable () -> Unit)? = null,
+    text: (@Composable () -> Unit)? = null,
+    shape: Shape = MaterialTheme.shapes.extraLarge,
+    containerColor: Color = thingsDialogContainerColor(),
+    properties: DialogProperties = DialogProperties(),
+) {
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        confirmButton = confirmButton,
+        modifier = modifier,
+        dismissButton = dismissButton,
+        icon = icon,
+        title = title,
+        text = text,
+        shape = shape,
+        containerColor = containerColor,
+        properties = properties,
+    )
+}
+
+/**
+ * Tactile `OutlinedTextField` enforcing [StationeryInputShape] (`16.dp`) and
+ * [stationeryTextFieldColors] per `DESIGN.md` §4.
+ */
+@Composable
+fun StationeryTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    readOnly: Boolean = false,
+    textStyle: TextStyle = LocalTextStyle.current,
+    label: (@Composable () -> Unit)? = null,
+    placeholder: (@Composable () -> Unit)? = null,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    supportingText: (@Composable () -> Unit)? = null,
+    isError: Boolean = false,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    singleLine: Boolean = false,
+    maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
+    minLines: Int = 1,
+    shape: Shape = StationeryInputShape,
+    colors: TextFieldColors = stationeryTextFieldColors(),
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier,
+        enabled = enabled,
+        readOnly = readOnly,
+        textStyle = textStyle,
+        label = label,
+        placeholder = placeholder,
+        leadingIcon = leadingIcon,
+        trailingIcon = trailingIcon,
+        supportingText = supportingText,
+        isError = isError,
+        visualTransformation = visualTransformation,
+        keyboardOptions = keyboardOptions,
+        keyboardActions = keyboardActions,
+        singleLine = singleLine,
+        maxLines = maxLines,
+        minLines = minLines,
+        shape = shape,
+        colors = colors,
+    )
+}
+
+/**
+ * Accessible icon button guaranteeing at least a `48.dp × 48.dp` touch target and requiring
+ * a non-null screen reader [contentDescription] per `DESIGN.md` §8.
+ */
+@Composable
+fun StationeryIconButton(
+    onClick: () -> Unit,
+    imageVector: ImageVector,
+    contentDescription: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    iconSize: Dp = 20.dp,
+    tint: Color = LocalContentColor.current,
+) {
+    IconButton(
+        onClick = onClick,
+        enabled = enabled,
+        colors = IconButtonDefaults.iconButtonColors(contentColor = tint),
+        modifier = modifier.sizeIn(
+            minWidth = StationeryMinTouchTarget,
+            minHeight = StationeryMinTouchTarget,
+        ),
+    ) {
+        Icon(
+            imageVector = imageVector,
+            contentDescription = contentDescription,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
 
 /**
  * Subtle editorial postage-seal badge framing [PureMailLogo] with optional spring entrance.
@@ -230,57 +472,4 @@ fun EmailProvider.iconRes(): Int = when (this) {
     EmailProvider.FASTMAIL -> R.drawable.ic_provider_fastmail
     EmailProvider.ICLOUD -> R.drawable.ic_provider_icloud
     EmailProvider.CUSTOM -> R.drawable.ic_provider_custom_imap
-}
-
-/**
- * Maps an account's IMAP host or email address to its bespoke monochrome provider vector drawable.
- */
-@DrawableRes
-fun providerIconResForHostOrEmail(host: String?, email: String?): Int {
-    val h = host.orEmpty().lowercase()
-    val e = email.orEmpty().lowercase()
-    return when {
-        h.contains("gmail") || h.contains("google") || e.endsWith("@gmail.com") || e.endsWith("@googlemail.com") ->
-            R.drawable.ic_provider_google
-        h.contains("qq.com") || e.endsWith("@qq.com") || e.endsWith("@foxmail.com") ->
-            R.drawable.ic_provider_qq
-        h.contains("163.com") || h.contains("126.com") || h.contains("yeah.net") ||
-            e.endsWith("@163.com") || e.endsWith("@126.com") || e.endsWith("@yeah.net") ->
-            R.drawable.ic_provider_163
-        h.contains("outlook") || h.contains("office365") || h.contains("live.com") || h.contains("hotmail") ||
-            e.endsWith("@outlook.com") || e.endsWith("@hotmail.com") || e.endsWith("@live.com") ->
-            R.drawable.ic_provider_microsoft
-        h.contains("fastmail") || e.endsWith("@fastmail.com") || e.endsWith("@fastmail.fm") ->
-            R.drawable.ic_provider_fastmail
-        h.contains("icloud") || h.contains("me.com") || h.contains("mail.me.com") ||
-            e.endsWith("@icloud.com") || e.endsWith("@me.com") || e.endsWith("@mac.com") ->
-            R.drawable.ic_provider_icloud
-        else -> R.drawable.ic_provider_custom_imap
-    }
-}
-
-@Composable
-fun ProviderEmblemBadge(
-    @DrawableRes iconRes: Int,
-    modifier: Modifier = Modifier,
-    size: Dp = 40.dp,
-    iconSize: Dp = 20.dp,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    contentColor: Color = MaterialTheme.colorScheme.onSurface,
-    shape: Shape = StationeryIconBadgeShape,
-) {
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(shape)
-            .background(containerColor),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            painter = painterResource(iconRes),
-            contentDescription = null,
-            tint = contentColor,
-            modifier = Modifier.size(iconSize),
-        )
-    }
 }

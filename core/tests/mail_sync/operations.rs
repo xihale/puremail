@@ -309,5 +309,9 @@ fn uidvalidity_reset_invalidates_old_generation_uid_operations() {
         }]
     );
     assert!(waiting(&store, "delete").is_empty());
-    assert!(held_uids(&store, "alice", 10, Some(200)).unwrap().is_empty());
+    assert!(
+        held_uids(&store, "alice", 10, Some(200))
+            .unwrap()
+            .is_empty()
+    );
 }

@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use mail_model::{Keyword, Result};
-use mail_store::{MessageLocation, OperationRewrite, Store};
+use mail_store::{MessageLocation, OperationRewrite, Store, WriteTx};
 use serde::{Deserialize, Serialize};
 
 const BASE_BACKOFF_MS: i64 = 1_000;
@@ -64,6 +64,10 @@ pub enum Operation {
     },
     AppendDraft {
         raw: String,
+        #[serde(default)]
+        message_id: Option<String>,
+        #[serde(default)]
+        replaces_email_id: Option<i64>,
     },
 }
 
@@ -93,9 +97,19 @@ pub fn enqueue_keywords(
     add: Vec<Keyword>,
     remove: Vec<Keyword>,
 ) -> Result<()> {
+    store.write_tx(|tx| enqueue_keywords_tx(tx, account_id, email_ids, add, remove))
+}
+
+pub fn enqueue_keywords_tx(
+    tx: &mut WriteTx<'_>,
+    account_id: &str,
+    email_ids: Vec<i64>,
+    add: Vec<Keyword>,
+    remove: Vec<Keyword>,
+) -> Result<()> {
     let mut rewrites = Vec::new();
     let (mut add, mut remove) = (add, remove);
-    for waiting in store.waiting_operations(account_id, "set_keywords")? {
+    for waiting in tx.waiting_operations(account_id, "set_keywords")? {
         let Ok(Operation::SetKeywords {
             email_ids: previous_ids,
             add: previous_add,
@@ -124,7 +138,7 @@ pub fn enqueue_keywords(
         add,
         remove,
     };
-    store.enqueue_operation(
+    tx.enqueue_operation(
         account_id,
         operation.kind(),
         &serialize(&operation),
@@ -141,6 +155,18 @@ pub fn enqueue_relocation(
     target_mailbox_id: Option<i64>,
     not_before: i64,
 ) -> Result<()> {
+    store.write_tx(|tx| {
+        enqueue_relocation_tx(tx, account_id, sources, target_mailbox_id, not_before)
+    })
+}
+
+pub fn enqueue_relocation_tx(
+    tx: &mut WriteTx<'_>,
+    account_id: &str,
+    sources: Vec<MessageLocation>,
+    target_mailbox_id: Option<i64>,
+    not_before: i64,
+) -> Result<()> {
     let mut validities: HashMap<i64, Option<u32>> = HashMap::new();
     let mut sources: Vec<Source> = sources
         .into_iter()
@@ -148,8 +174,7 @@ pub fn enqueue_relocation(
             let mut source = Source::from(location);
             if source.uid.is_some() {
                 source.uidvalidity = *validities.entry(source.mailbox_id).or_insert_with(|| {
-                    store
-                        .mailbox_sync_state(source.mailbox_id)
+                    tx.mailbox_sync_state(source.mailbox_id)
                         .ok()
                         .and_then(|state| state.uidvalidity)
                 });
@@ -164,7 +189,7 @@ pub fn enqueue_relocation(
         .collect();
     let mut rewrites = Vec::new();
     if !unresolved.is_empty() {
-        for waiting in store.waiting_operations(account_id, "move")? {
+        for waiting in tx.waiting_operations(account_id, "move")? {
             let Ok(Operation::Move {
                 sources: waiting_sources,
                 target_mailbox_id: waiting_target,
@@ -178,11 +203,8 @@ pub fn enqueue_relocation(
             if taken.is_empty() {
                 continue;
             }
-            sources.retain(|source| {
-                !taken
-                    .iter()
-                    .any(|stolen| stolen.email_id == source.email_id)
-            });
+            let taken_ids: HashSet<i64> = taken.iter().map(|stolen| stolen.email_id).collect();
+            sources.retain(|source| !taken_ids.contains(&source.email_id));
             sources.extend(
                 taken
                     .into_iter()
@@ -201,7 +223,10 @@ pub fn enqueue_relocation(
             });
         }
     }
-    if sources.is_empty() && rewrites.is_empty() {
+    if sources.is_empty() {
+        if !rewrites.is_empty() {
+            tx.rewrite_operations(&rewrites)?;
+        }
         return Ok(());
     }
     let operation = match target_mailbox_id {
@@ -211,7 +236,7 @@ pub fn enqueue_relocation(
         },
         None => Operation::Delete { sources },
     };
-    store.enqueue_operation(
+    tx.enqueue_operation(
         account_id,
         operation.kind(),
         &serialize(&operation),
@@ -316,6 +341,62 @@ pub fn invalidate_mailbox_uids(
 
 pub fn update_payload(store: &Store, id: i64, operation: &Operation) -> Result<()> {
     store.update_operation_payload(id, &serialize(operation))
+}
+
+pub fn enqueue_draft(
+    store: &Store,
+    account_id: &str,
+    raw: String,
+    message_id: String,
+    replaces_email_id: Option<i64>,
+) -> Result<()> {
+    let mut rewrites = Vec::new();
+    for waiting in store.waiting_operations(account_id, "append_draft")? {
+        let Ok(Operation::AppendDraft {
+            replaces_email_id: waiting_replaces,
+            ..
+        }) = serde_json::from_str(&waiting.payload)
+        else {
+            continue;
+        };
+        if waiting_replaces == replaces_email_id {
+            rewrites.push(OperationRewrite::Remove { id: waiting.id });
+        }
+    }
+    let operation = Operation::AppendDraft {
+        raw,
+        message_id: Some(message_id),
+        replaces_email_id,
+    };
+    store.enqueue_operation(
+        account_id,
+        operation.kind(),
+        &serialize(&operation),
+        &rewrites,
+        0,
+    )?;
+    Ok(())
+}
+
+pub fn cancel_waiting_drafts(
+    store: &Store,
+    account_id: &str,
+    replaces_email_id: Option<i64>,
+) -> Result<()> {
+    let mut rewrites = Vec::new();
+    for waiting in store.waiting_operations(account_id, "append_draft")? {
+        let Ok(Operation::AppendDraft {
+            replaces_email_id: waiting_replaces,
+            ..
+        }) = serde_json::from_str(&waiting.payload)
+        else {
+            continue;
+        };
+        if waiting_replaces == replaces_email_id {
+            rewrites.push(OperationRewrite::Remove { id: waiting.id });
+        }
+    }
+    store.rewrite_operations(&rewrites)
 }
 
 pub fn enqueue(store: &Store, account_id: &str, operation: &Operation) -> Result<()> {

@@ -32,6 +32,7 @@ import top.xihale.puremail.feature.inbox.BurstDigestScreen
 import top.xihale.puremail.feature.inbox.MailboxScreen
 import top.xihale.puremail.feature.onboarding.OnboardingScreen
 import top.xihale.puremail.feature.onboarding.PermissionSetupScreen
+import top.xihale.puremail.feature.outbox.OutboxScreen
 import top.xihale.puremail.feature.settings.BackupImportDialogs
 import top.xihale.puremail.feature.settings.rememberBackupImportController
 import top.xihale.puremail.feature.search.SearchScreen
@@ -80,6 +81,9 @@ sealed interface Route {
     data object Mailbox : Route
 
     @Serializable
+    data object Outbox : Route
+
+    @Serializable
     data class Search(
         val mailboxId: String? = null,
     ) : Route
@@ -121,6 +125,7 @@ sealed interface Route {
         val mode: String = ComposeMode.NEW.name,
         val accountId: String? = null,
         val replyToEmailId: String? = null,
+        val draftEmailId: String? = null,
         val threadId: String? = null,
         val mailboxId: String? = null,
         val mailtoUri: String? = null,
@@ -181,6 +186,7 @@ sealed interface AppLaunchAction {
     data class OpenMessageFile(val filePath: String) : AppLaunchAction
     data class OpenSearch(val mailboxId: String? = null) : AppLaunchAction
     data object OpenInbox : AppLaunchAction
+    data object OpenOutbox : AppLaunchAction
 }
 
 /**
@@ -199,19 +205,35 @@ fun PureMailNavHost(
     modifier: Modifier = Modifier,
 ) {
     val reduceMotion = LocalReduceMotion.current
-    val accounts by mailRepository.accounts.collectAsStateWithLifecycle()
-    val settings by settingsRepository.settings.collectAsStateWithLifecycle()
     val settingsViewModelOwner = LocalViewModelStoreOwner.current
 
-    val initialStartDestination = remember {
-        when {
-            accounts.isEmpty() -> Route.Onboarding
-            !settings.setupGuideCompleted -> Route.PermissionSetup(fromSettings = false)
-            else -> Route.Mailbox
-        }
+    val navViewModel: PureMailNavViewModel = if (settingsViewModelOwner != null) {
+        viewModel(
+            viewModelStoreOwner = settingsViewModelOwner,
+            factory = PureMailNavViewModel.factory {
+                when {
+                    mailRepository.accounts.value.isEmpty() -> Route.Onboarding
+                    !settingsRepository.settings.value.setupGuideCompleted -> {
+                        Route.PermissionSetup(fromSettings = false)
+                    }
+                    else -> Route.Mailbox
+                }
+            },
+        )
+    } else {
+        viewModel(
+            factory = PureMailNavViewModel.factory {
+                when {
+                    mailRepository.accounts.value.isEmpty() -> Route.Onboarding
+                    !settingsRepository.settings.value.setupGuideCompleted -> {
+                        Route.PermissionSetup(fromSettings = false)
+                    }
+                    else -> Route.Mailbox
+                }
+            },
+        )
     }
-
-    val controller = remember { PureMailBackStackController(initialRoute = initialStartDestination) }
+    val controller = navViewModel.controller
 
     val navigateTo: (Route) -> Unit = remember(controller) {
         { route -> controller.push(route) }
@@ -230,6 +252,25 @@ fun PureMailNavHost(
             }
             controller.reset(target)
         }
+    }
+
+    val undoSendReopen by RouteLaunchState.pendingUndoSendReopen.collectAsStateWithLifecycle()
+    LaunchedEffect(undoSendReopen) {
+        val params = undoSendReopen ?: return@LaunchedEffect
+        RouteLaunchState.pendingUndoSendReopen.value = null
+        RouteLaunchState.pendingComposePrefill = params
+        navigateTo(
+            Route.Compose(
+                mode = params.mode.name,
+                accountId = params.accountId,
+                replyToEmailId = params.replyToEmailId,
+                threadId = params.threadId,
+                mailboxId = params.mailboxId,
+                mailtoUri = params.mailtoUri,
+                prefillSubject = params.prefillSubject,
+                prefillBody = params.prefillBody,
+            ),
+        )
     }
 
     LaunchedEffect(pendingAction) {
@@ -254,6 +295,7 @@ fun PureMailNavHost(
                             mode = action.params.mode.name,
                             accountId = action.params.accountId,
                             replyToEmailId = action.params.replyToEmailId,
+                            draftEmailId = action.params.draftEmailId,
                             threadId = action.params.threadId,
                             mailboxId = action.params.mailboxId,
                             mailtoUri = action.params.mailtoUri,
@@ -277,6 +319,11 @@ fun PureMailNavHost(
             AppLaunchAction.OpenInbox -> {
                 if (mailRepository.accounts.value.isNotEmpty()) {
                     resetToRoot()
+                }
+            }
+            AppLaunchAction.OpenOutbox -> {
+                if (mailRepository.accounts.value.isNotEmpty()) {
+                    navigateTo(Route.Outbox)
                 }
             }
         }
@@ -422,6 +469,18 @@ fun PureMailRouteContent(
                         RouteLaunchState.pendingComposePrefill = null
                         onNavigate(Route.Compose(accountId = accountId))
                     },
+                    onEditDraft = { draftEmailId, accountId, threadId, mailboxId ->
+                        RouteLaunchState.pendingComposePrefill = null
+                        onNavigate(
+                            Route.Compose(
+                                mode = ComposeMode.EDIT_DRAFT.name,
+                                accountId = accountId,
+                                draftEmailId = draftEmailId,
+                                threadId = threadId,
+                                mailboxId = mailboxId,
+                            ),
+                        )
+                    },
                     onAddAccount = {
                         onNavigate(Route.AddAccount(EmailProvider.GOOGLE.name))
                     },
@@ -430,6 +489,9 @@ fun PureMailRouteContent(
                     },
                     onOpenSettings = {
                         onNavigate(Route.Settings)
+                    },
+                    onOpenOutbox = {
+                        onNavigate(Route.Outbox)
                     },
                     onReply = { threadId, mailboxId, emailId, replyAll ->
                         RouteLaunchState.pendingComposePrefill = null
@@ -461,6 +523,39 @@ fun PureMailRouteContent(
                                 filename = attachment.filename,
                                 mimeType = attachment.mimeType,
                                 sizeBytes = attachment.size,
+                            ),
+                        )
+                    },
+                )
+            }
+
+            Route.Outbox -> {
+                OutboxScreen(
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    onBack = onNavigateBack,
+                    onOpenCompose = { accountId ->
+                        RouteLaunchState.pendingComposePrefill = null
+                        onNavigate(Route.Compose(accountId = accountId))
+                    },
+                    onEditDraft = { draft ->
+                        val params = ComposeInitialParams(
+                            mode = ComposeMode.NEW,
+                            accountId = draft.accountId,
+                            prefillTo = draft.to.map { it.email },
+                            prefillCc = draft.cc.map { it.email },
+                            prefillBcc = draft.bcc.map { it.email },
+                            prefillSubject = draft.subject,
+                            prefillBody = draft.bodyText,
+                            sharedAttachments = draft.attachments,
+                        )
+                        RouteLaunchState.pendingComposePrefill = params
+                        onNavigate(
+                            Route.Compose(
+                                mode = ComposeMode.NEW.name,
+                                accountId = draft.accountId,
+                                prefillSubject = draft.subject,
+                                prefillBody = draft.bodyText,
                             ),
                         )
                     },
@@ -503,6 +598,18 @@ fun PureMailRouteContent(
                             Route.Compose(
                                 mode = ComposeMode.FORWARD.name,
                                 replyToEmailId = emailId,
+                                threadId = route.threadId,
+                                mailboxId = route.mailboxId,
+                            ),
+                        )
+                    },
+                    onEditDraft = { draftEmailId, accountId ->
+                        RouteLaunchState.pendingComposePrefill = null
+                        onNavigate(
+                            Route.Compose(
+                                mode = ComposeMode.EDIT_DRAFT.name,
+                                accountId = accountId,
+                                draftEmailId = draftEmailId,
                                 threadId = route.threadId,
                                 mailboxId = route.mailboxId,
                             ),
@@ -595,6 +702,7 @@ fun PureMailRouteContent(
                     mode = mode,
                     accountId = route.accountId,
                     replyToEmailId = route.replyToEmailId,
+                    draftEmailId = route.draftEmailId,
                     threadId = route.threadId,
                     mailboxId = route.mailboxId,
                     mailtoUri = route.mailtoUri,

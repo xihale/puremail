@@ -193,6 +193,7 @@ pub struct EmailSummary {
     pub is_seen: bool,
     pub is_flagged: bool,
     pub is_answered: bool,
+    pub is_draft: bool,
     pub has_attachment: bool,
     pub original_sender: Option<String>,
     pub list_id: Option<String>,
@@ -452,6 +453,9 @@ impl From<BurstBundleConfig> for mail_model::BurstBundleConfig {
     }
 }
 
+// UniFFI 0.31 does not implement Lower/Lift for Box<Record> fields in #[derive(uniffi::Enum)],
+// so ThreadSummary must remain unboxed at the FFI boundary to preserve the generated Kotlin schema.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, uniffi::Enum)]
 pub enum InboxListItem {
     SingleThread {
@@ -476,7 +480,7 @@ impl From<mail_model::InboxListItem> for InboxListItem {
     fn from(item: mail_model::InboxListItem) -> Self {
         match item {
             mail_model::InboxListItem::SingleThread { thread } => InboxListItem::SingleThread {
-                thread: thread.into(),
+                thread: (*thread).into(),
             },
             mail_model::InboxListItem::BurstBundle {
                 bundle_id,
@@ -592,6 +596,81 @@ pub struct OutgoingAttachment {
     pub mime_type: String,
 }
 
+impl From<mail_model::OutgoingAttachment> for OutgoingAttachment {
+    fn from(attachment: mail_model::OutgoingAttachment) -> OutgoingAttachment {
+        OutgoingAttachment {
+            path: attachment.path,
+            filename: attachment.filename,
+            mime_type: attachment.mime_type,
+        }
+    }
+}
+
+impl From<mail_model::Draft> for Draft {
+    fn from(draft: mail_model::Draft) -> Draft {
+        Draft {
+            account_id: draft.account_id,
+            to: draft.to.into_iter().map(Into::into).collect(),
+            cc: draft.cc.into_iter().map(Into::into).collect(),
+            bcc: draft.bcc.into_iter().map(Into::into).collect(),
+            subject: draft.subject,
+            body_text: draft.body_text,
+            body_html: draft.body_html,
+            in_reply_to_email_id: draft.in_reply_to_email_id.map(|id| id.to_string()),
+            draft_email_id: draft.draft_email_id.map(|id| id.to_string()),
+            attachments: draft.attachments.into_iter().map(Into::into).collect(),
+            from: draft.from.map(Into::into),
+            calendar: draft.calendar,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum OutboxStatus {
+    Queued,
+    Sending,
+    Failed,
+}
+
+impl From<mail_model::OutboxStatus> for OutboxStatus {
+    fn from(status: mail_model::OutboxStatus) -> OutboxStatus {
+        match status {
+            mail_model::OutboxStatus::Queued => OutboxStatus::Queued,
+            mail_model::OutboxStatus::Sending => OutboxStatus::Sending,
+            mail_model::OutboxStatus::Failed => OutboxStatus::Failed,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct OutboxMessage {
+    pub id: String,
+    pub account_id: String,
+    pub recipients: Vec<String>,
+    pub subject: String,
+    pub created_at: i64,
+    pub status: OutboxStatus,
+    pub attempts: u32,
+    pub last_error: Option<String>,
+    pub in_flight: bool,
+}
+
+impl From<mail_model::OutboxMessage> for OutboxMessage {
+    fn from(message: mail_model::OutboxMessage) -> OutboxMessage {
+        OutboxMessage {
+            id: message.id.to_string(),
+            account_id: message.account_id,
+            recipients: message.recipients,
+            subject: message.subject,
+            created_at: message.created_at,
+            status: message.status.into(),
+            attempts: message.attempts,
+            last_error: message.last_error,
+            in_flight: message.in_flight,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, uniffi::Enum)]
 pub enum Keyword {
     Seen,
@@ -618,6 +697,25 @@ impl Destination {
             Destination::Archive => mail_sync::Destination::Archive,
             Destination::Junk => mail_sync::Destination::Junk,
             Destination::Trash => mail_sync::Destination::Trash,
+        })
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct EmailMove {
+    pub email_ids: Vec<String>,
+    pub from_mailbox_id: String,
+    pub destination: Destination,
+}
+
+impl TryFrom<EmailMove> for mail_sync::EmailMove {
+    type Error = CoreError;
+
+    fn try_from(item: EmailMove) -> CoreResult<Self> {
+        Ok(Self {
+            email_ids: parse_ids(&item.email_ids)?,
+            from_mailbox_id: parse_id(&item.from_mailbox_id)?,
+            destination: item.destination.into_engine()?,
         })
     }
 }
@@ -826,12 +924,24 @@ pub enum CoreEvent {
         account_id: String,
         message: String,
     },
+    OutboxChanged {
+        account_id: Option<String>,
+        failed_count: u32,
+        failed_op_id: Option<String>,
+        failed_subject: Option<String>,
+        failed_recipient: Option<String>,
+        error_message: Option<String>,
+    },
     SecretChanged {
         account_id: String,
         secret: String,
     },
     NewMail {
         account_id: String,
+    },
+    DraftSaved {
+        account_id: String,
+        email_id: String,
     },
 }
 
@@ -860,6 +970,22 @@ impl std::fmt::Debug for CoreEvent {
                 .field("account_id", account_id)
                 .field("message", message)
                 .finish(),
+            Self::OutboxChanged {
+                account_id,
+                failed_count,
+                failed_op_id,
+                failed_subject,
+                failed_recipient,
+                error_message,
+            } => f
+                .debug_struct("OutboxChanged")
+                .field("account_id", account_id)
+                .field("failed_count", failed_count)
+                .field("failed_op_id", failed_op_id)
+                .field("failed_subject", failed_subject)
+                .field("failed_recipient", failed_recipient)
+                .field("error_message", error_message)
+                .finish(),
             Self::SecretChanged { account_id, .. } => f
                 .debug_struct("SecretChanged")
                 .field("account_id", account_id)
@@ -868,6 +994,14 @@ impl std::fmt::Debug for CoreEvent {
             Self::NewMail { account_id } => f
                 .debug_struct("NewMail")
                 .field("account_id", account_id)
+                .finish(),
+            Self::DraftSaved {
+                account_id,
+                email_id,
+            } => f
+                .debug_struct("DraftSaved")
+                .field("account_id", account_id)
+                .field("email_id", email_id)
                 .finish(),
         }
     }
@@ -1051,6 +1185,7 @@ impl From<mail_model::EmailSummary> for EmailSummary {
             is_seen: email.is_seen,
             is_flagged: email.is_flagged,
             is_answered: email.is_answered,
+            is_draft: email.is_draft,
             has_attachment: email.has_attachment,
             original_sender: email.original_sender,
             list_id: email.list_id,
@@ -1186,10 +1321,32 @@ impl From<mail_model::CoreEvent> for CoreEvent {
                 account_id,
                 message,
             },
+            Event::OutboxChanged {
+                account_id,
+                failed_count,
+                failed_op_id,
+                failed_subject,
+                failed_recipient,
+                error_message,
+            } => CoreEvent::OutboxChanged {
+                account_id,
+                failed_count,
+                failed_op_id: failed_op_id.map(|id| id.to_string()),
+                failed_subject,
+                failed_recipient,
+                error_message,
+            },
             Event::SecretChanged { account_id, secret } => {
                 CoreEvent::SecretChanged { account_id, secret }
             }
             Event::NewMail { account_id } => CoreEvent::NewMail { account_id },
+            Event::DraftSaved {
+                account_id,
+                email_id,
+            } => CoreEvent::DraftSaved {
+                account_id,
+                email_id: email_id.to_string(),
+            },
         }
     }
 }
@@ -1337,7 +1494,7 @@ impl MailCore {
             .unwrap_or(2);
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(worker_threads)
-            .max_blocking_threads(8)
+            .max_blocking_threads(16)
             .thread_keep_alive(std::time::Duration::from_secs(15))
             .thread_name("mail-core")
             .enable_all()
@@ -1881,7 +2038,9 @@ impl MailCore {
     ) -> CoreResult<RemoteSearchResult> {
         let mailbox_ids = parse_ids(&mailbox_ids)?;
         let result = self
-            .asynchronous(async move |engine| engine.search_remote(&query, limit, &mailbox_ids).await)
+            .asynchronous(async move |engine| {
+                engine.search_remote(&query, limit, &mailbox_ids).await
+            })
             .await?;
         Ok(RemoteSearchResult {
             hits: result
@@ -2057,7 +2216,10 @@ impl MailCore {
         let relocations = self
             .blocking(move |engine| engine.move_threads(&threads, destination, hold))
             .await?;
-        Ok(relocations.into_iter().map(ThreadRelocation::from).collect())
+        Ok(relocations
+            .into_iter()
+            .map(ThreadRelocation::from)
+            .collect())
     }
 
     pub async fn move_emails(
@@ -2078,14 +2240,74 @@ impl MailCore {
         .await
     }
 
+    pub async fn move_emails_batch(
+        &self,
+        moves: Vec<EmailMove>,
+        hold_ms: u32,
+    ) -> CoreResult<Vec<Relocation>> {
+        let moves: Vec<mail_sync::EmailMove> = moves
+            .into_iter()
+            .map(mail_sync::EmailMove::try_from)
+            .collect::<CoreResult<_>>()?;
+        let hold = Duration::from_millis(hold_ms.into());
+        self.blocking(move |engine| {
+            engine
+                .move_emails_batch(&moves, hold)
+                .map(|relocations| relocations.into_iter().map(Relocation::from).collect())
+        })
+        .await
+    }
+
     pub async fn send(&self, draft: Draft) -> CoreResult<()> {
         let draft = model_draft(draft)?;
         self.blocking(move |engine| engine.send(draft)).await
     }
 
+    pub async fn list_outbox(&self, account_id: Option<String>) -> CoreResult<Vec<OutboxMessage>> {
+        self.blocking(move |engine| {
+            engine
+                .list_outbox(account_id.as_deref())
+                .map(|items| items.into_iter().map(OutboxMessage::from).collect())
+        })
+        .await
+    }
+
+    pub async fn retry_outbox_message(&self, op_id: String) -> CoreResult<()> {
+        let op_id = parse_id(&op_id)?;
+        self.blocking(move |engine| engine.retry_outbox_message(op_id))
+            .await
+    }
+
+    pub async fn cancel_outbox_message(&self, op_id: String) -> CoreResult<()> {
+        let op_id = parse_id(&op_id)?;
+        self.blocking(move |engine| engine.cancel_outbox_message(op_id))
+            .await
+    }
+
+    pub async fn edit_outbox_message(
+        &self,
+        op_id: String,
+        attachment_directory: String,
+    ) -> CoreResult<Draft> {
+        let op_id = parse_id(&op_id)?;
+        let directory = validated_directory(&attachment_directory)?;
+        self.blocking(move |engine| {
+            engine
+                .edit_outbox_message(op_id, &directory)
+                .map(Draft::from)
+        })
+        .await
+    }
+
     pub async fn save_draft(&self, draft: Draft) -> CoreResult<()> {
         let draft = model_draft(draft)?;
         self.blocking(move |engine| engine.save_draft(draft)).await
+    }
+
+    pub async fn delete_draft(&self, account_id: String, email_id: String) -> CoreResult<()> {
+        let email_id = parse_id(&email_id)?;
+        self.blocking(move |engine| engine.delete_draft(&account_id, email_id))
+            .await
     }
 
     pub fn sync_now(&self, account_id: Option<String>) {
@@ -2180,6 +2402,36 @@ mod tests {
     }
 
     #[test]
+    fn email_move_parses_ids_and_rejects_invalid() {
+        let parsed_move = mail_sync::EmailMove::try_from(EmailMove {
+            email_ids: vec!["10".into(), "20".into()],
+            from_mailbox_id: "4".into(),
+            destination: Destination::Mailbox {
+                mailbox_id: "1".into(),
+            },
+        })
+        .unwrap();
+        assert_eq!(
+            parsed_move,
+            mail_sync::EmailMove {
+                email_ids: vec![10, 20],
+                from_mailbox_id: 4,
+                destination: mail_sync::Destination::Mailbox(1),
+            }
+        );
+        assert!(
+            mail_sync::EmailMove::try_from(EmailMove {
+                email_ids: vec!["bad".into()],
+                from_mailbox_id: "4".into(),
+                destination: Destination::Mailbox {
+                    mailbox_id: "1".into(),
+                },
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
     fn open_cores_canonicalizes_paths_and_evicts_on_drop() {
         let base = std::env::temp_dir().join(format!(
             "mail-ffi-open-cores-{}-{}",
@@ -2193,7 +2445,10 @@ mod tests {
         let with_slash = format!("{}/", non_existent.display());
 
         // Non-existent path and its lexical variants resolve to the same canonical key.
-        assert_eq!(canonical_core_key(&non_existent), canonical_core_key(&with_dot));
+        assert_eq!(
+            canonical_core_key(&non_existent),
+            canonical_core_key(&with_dot)
+        );
         assert_eq!(
             canonical_core_key(&non_existent),
             canonical_core_key(Path::new(&with_slash))

@@ -34,25 +34,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,7 +72,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.launch
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Security
@@ -86,13 +80,14 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.segmentedItemShape
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
+import top.xihale.puremail.ui.components.StationeryIconButton
 import top.xihale.puremail.ui.components.StationeryInputShape
-import top.xihale.puremail.ui.components.StationerySheetShape
+import top.xihale.puremail.ui.components.StationeryModalBottomSheet
+import top.xihale.puremail.ui.components.StationeryPrimaryButton
 import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.iconRes
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
-import top.xihale.puremail.ui.components.thingsSheetContainerColor
 import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
 import top.xihale.puremail.ui.icons.AutoFixHigh
 import top.xihale.puremail.ui.icons.ErrorOutline
@@ -147,6 +142,7 @@ internal data class AddAccountFormCallbacks(
     val onSetShowManualServerFields: (Boolean) -> Unit = {},
     val onSwitchToAppPasswordFallback: () -> Unit = {},
 )
+
 
 /**
  * Step 1 of the Add Account flow, hosted in its own `RouteActivity` so navigation uses
@@ -759,25 +755,23 @@ internal fun EditorialCredentialsStep(
                                     },
                                 ),
                                 trailing = {
-                                    IconButton(
+                                    StationeryIconButton(
                                         onClick = onTogglePasswordVisible,
-                                        modifier = Modifier.size(36.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = if (passwordVisible) {
-                                                Icons.Rounded.VisibilityOff
+                                        imageVector = if (passwordVisible) {
+                                            Icons.Rounded.VisibilityOff
+                                        } else {
+                                            Icons.Rounded.Visibility
+                                        },
+                                        contentDescription = stringResource(
+                                            if (passwordVisible) {
+                                                R.string.account_hide_password_cd
                                             } else {
-                                                Icons.Rounded.Visibility
+                                                R.string.account_show_password_cd
                                             },
-                                            contentDescription = if (passwordVisible) {
-                                                stringResource(R.string.account_hide_password_cd)
-                                            } else {
-                                                stringResource(R.string.account_show_password_cd)
-                                            },
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                                            modifier = Modifier.size(19.dp),
-                                        )
-                                    }
+                                        ),
+                                        iconSize = 19.dp,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                    )
                                 },
                             )
                         }
@@ -1123,21 +1117,23 @@ internal fun EditorialCredentialsStep(
                                                     },
                                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                                                     trailing = {
-                                                        IconButton(
+                                                        StationeryIconButton(
                                                             onClick = onToggleSmtpPasswordVisible,
-                                                            modifier = Modifier.size(36.dp),
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = if (smtpPasswordVisible) {
-                                                                    Icons.Rounded.VisibilityOff
+                                                            imageVector = if (smtpPasswordVisible) {
+                                                                Icons.Rounded.VisibilityOff
+                                                            } else {
+                                                                Icons.Rounded.Visibility
+                                                            },
+                                                            contentDescription = stringResource(
+                                                                if (smtpPasswordVisible) {
+                                                                    R.string.account_hide_password_cd
                                                                 } else {
-                                                                    Icons.Rounded.Visibility
+                                                                    R.string.account_show_password_cd
                                                                 },
-                                                                contentDescription = null,
-                                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                                                                modifier = Modifier.size(19.dp),
-                                                            )
-                                                        }
+                                                            ),
+                                                            iconSize = 19.dp,
+                                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                                                        )
                                                     },
                                                 )
                                             }
@@ -1199,11 +1195,10 @@ internal fun EditorialCredentialsStep(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             if (showPrimaryOAuth && !state.showManualServerFields) {
-                Button(
+                StationeryPrimaryButton(
                     onClick = callbacks.onStartOAuthSignIn,
                     enabled = !state.isBusy,
                     shape = PrimaryActionShape,
-                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp),
@@ -1252,11 +1247,10 @@ internal fun EditorialCredentialsStep(
                     }
                 }
             } else {
-                Button(
+                StationeryPrimaryButton(
                     onClick = callbacks.onConnectManual,
                     enabled = !state.isBusy,
                     shape = PrimaryActionShape,
-                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp),
@@ -1358,7 +1352,12 @@ private fun GroupedInputRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 16.dp, end = if (trailing != null) 8.dp else 16.dp, top = 10.dp, bottom = 10.dp),
+            .padding(
+                start = 16.dp,
+                end = if (trailing != null) 4.dp else 16.dp,
+                top = if (trailing != null) 6.dp else 10.dp,
+                bottom = if (trailing != null) 6.dp else 10.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
@@ -1423,27 +1422,7 @@ private fun ProviderHelpBottomSheet(
         else -> null
     }
 
-    val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var isDismissing by remember { mutableStateOf(false) }
-    val hideSheet: (() -> Unit) -> Unit = { onHidden ->
-        if (!isDismissing) {
-            isDismissing = true
-            scope.launch { sheetState.hide() }.invokeOnCompletion {
-                if (!sheetState.isVisible) {
-                    onHidden()
-                } else {
-                    isDismissing = false
-                }
-            }
-        }
-    }
-    ModalBottomSheet(
-        onDismissRequest = { if (!isDismissing) hideSheet(onDismiss) },
-        sheetState = sheetState,
-        shape = StationerySheetShape,
-        containerColor = thingsSheetContainerColor(),
-    ) {
+    StationeryModalBottomSheet(onDismiss = onDismiss) { _ ->
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1527,13 +1506,10 @@ private fun ProviderHelpBottomSheet(
             }
 
             if (directLink != null) {
-                Button(
+                StationeryPrimaryButton(
                     onClick = { onOpenUrl(directLink.second) },
                     shape = PrimaryActionShape,
-                    elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp),
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.OpenInNew,

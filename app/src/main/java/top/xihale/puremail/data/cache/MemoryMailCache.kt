@@ -134,20 +134,9 @@ class MemoryMailCache(
         trimBodiesLocked()
     }
 
-    fun invalidateBody(emailId: String) = synchronized(lock) {
-        bodies.remove(emailId)?.let { removed ->
-            currentBodyBytes = (currentBodyBytes - removed.estimatedBytes).coerceAtLeast(0L)
-        }
-    }
-
     fun clearBodies() = synchronized(lock) {
         bodies.clear()
         currentBodyBytes = 0L
-    }
-
-    fun clearThreadPages() = synchronized(lock) {
-        threadPages.clear()
-        inboxPages.clear()
     }
 
     fun clearAll() = synchronized(lock) {

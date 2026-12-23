@@ -1,8 +1,11 @@
 package top.xihale.puremail.feature.inbox
 
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Address
+import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
+import top.xihale.puremail.core.SearchHit
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
@@ -16,6 +19,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -223,5 +227,66 @@ class SearchViewModelTest {
         advanceUntilIdle()
         assertTrue(secondVm.uiState.value.recentQueries.isEmpty())
         assertTrue(settings.settings.value.recentSearchQueries.isEmpty())
+    }
+
+    @Test
+    fun searchFailureSetsErrorPreservesPriorResultsAndRetryRecovers() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        var shouldFail = true
+        var failWithBlankMessage = false
+        val flakyGateway = object : MailCoreGateway by delegate {
+            override suspend fun search(
+                query: String,
+                limit: Int,
+                mailboxIds: List<String>,
+            ): List<SearchHit> {
+                if (shouldFail) {
+                    throw RuntimeException(if (failWithBlankMessage) "" else "FTS index unavailable")
+                }
+                return delegate.search(query, limit, mailboxIds)
+            }
+        }
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = flakyGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot()
+
+        val vm = SearchViewModel(repo, settings)
+
+        // Failure with empty results sets errorMessage
+        vm.submitQuery("Cerulean")
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isSearching)
+        assertTrue(vm.uiState.value.results.isEmpty())
+        assertNull(vm.uiState.value.errorMessage)
+        assertEquals(R.string.search_failed, vm.uiState.value.errorMessageResId)
+
+        // Retry succeeds and clears error
+        shouldFail = false
+        vm.submitQuery()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.results.isNotEmpty())
+        assertNull(vm.uiState.value.errorMessage)
+        assertNull(vm.uiState.value.errorMessageResId)
+
+        // Failure with stale results preserves results and uses localized fallback for blank message
+        shouldFail = true
+        failWithBlankMessage = true
+        vm.submitQuery("flight")
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.results.isNotEmpty())
+        assertNull(vm.uiState.value.errorMessage)
+        assertEquals(R.string.search_failed, vm.uiState.value.errorMessageResId)
+
+        // Dismissing error clears error fields without wiping results
+        vm.clearError()
+        assertNull(vm.uiState.value.errorMessage)
+        assertNull(vm.uiState.value.errorMessageResId)
+        assertTrue(vm.uiState.value.results.isNotEmpty())
     }
 }

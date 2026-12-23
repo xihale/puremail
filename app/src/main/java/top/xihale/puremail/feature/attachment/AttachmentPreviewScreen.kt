@@ -9,6 +9,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.util.Log
+import top.xihale.puremail.util.UserFacingErrorMapper
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
@@ -55,6 +57,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -81,7 +84,7 @@ import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.feature.inbox.formatFileSize
 import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
-import top.xihale.puremail.ui.components.EmptyState
+import top.xihale.puremail.ui.components.ErrorState
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
 import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.thingsPaperBorder
@@ -131,7 +134,7 @@ fun AttachmentPreviewScreen(
     var pdfFallback by remember(emailId, emlFilePath, attachmentIndex) { mutableStateOf<PdfOpenFailure?>(null) }
     var isLoading by remember(emailId, emlFilePath, attachmentIndex) { mutableStateOf(true) }
     var errorMessage by remember(emailId, emlFilePath, attachmentIndex) { mutableStateOf<String?>(null) }
-    var retryCount by remember(emailId, emlFilePath, attachmentIndex) { mutableStateOf(0) }
+    var retryAttempt by remember(emailId, emlFilePath, attachmentIndex) { mutableIntStateOf(0) }
 
     val isPdf = remember(filename, mimeType) { isPdfAttachment(filename, mimeType) }
     val effectiveMimeType = remember(isPdf, mimeType) {
@@ -143,7 +146,7 @@ fun AttachmentPreviewScreen(
         }
     }
 
-    LaunchedEffect(emailId, emlFilePath, attachmentIndex, retryCount) {
+    LaunchedEffect(emailId, emlFilePath, attachmentIndex, retryAttempt) {
         isLoading = true
         errorMessage = null
         pdfFallback = null
@@ -190,7 +193,11 @@ fun AttachmentPreviewScreen(
             textPreview = txt
             isLoading = false
         }.onFailure { err ->
-            errorMessage = err.message ?: resources.getString(R.string.attach_error_download_failed)
+            Log.w(TAG, "Attachment download/preview failed: ${err.message}", err)
+            errorMessage = UserFacingErrorMapper.map(
+                err,
+                fallbackRes = R.string.attach_error_download_failed,
+            ).resolve(resources)
             isLoading = false
         }
     }
@@ -263,8 +270,12 @@ fun AttachmentPreviewScreen(
                                             openUriExternally(context, uri, effectiveMimeType)
                                         }
                                     }.onFailure { err ->
+                                        Log.w(TAG, "Attachment save to Downloads failed: ${err.message}", err)
                                         snackbarHostState.showSnackbar(
-                                            err.message ?: resources.getString(R.string.attach_error_save_failed),
+                                            UserFacingErrorMapper.map(
+                                                err,
+                                                fallbackRes = R.string.attach_error_save_failed,
+                                            ).resolve(resources),
                                         )
                                     }
                                 }
@@ -306,12 +317,11 @@ fun AttachmentPreviewScreen(
                     }
 
                     is AttachmentPreviewUiState.Error -> {
-                        EmptyState(
+                        ErrorState(
                             icon = Icons.Outlined.ErrorOutline,
                             title = stringResource(R.string.attach_error_open_title),
-                            subtitle = screenState.message,
-                            actionLabel = stringResource(R.string.thread_retry),
-                            onAction = { retryCount += 1 },
+                            message = screenState.message,
+                            onRetry = { retryAttempt += 1 },
                             secondaryActionLabel = stringResource(R.string.attach_go_back),
                             onSecondaryAction = onBack,
                             modifier = Modifier.fillMaxSize(),
@@ -761,3 +771,5 @@ private fun saveToDownloads(
         target.name to uri
     }
 }
+
+private const val TAG = "AttachmentPreviewScreen"

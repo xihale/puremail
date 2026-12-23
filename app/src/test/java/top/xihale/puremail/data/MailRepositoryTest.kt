@@ -3,20 +3,40 @@ package top.xihale.puremail.data
 import app.cash.turbine.test
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.AccountConfig
+import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.CoreEvent
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
+import top.xihale.puremail.core.Draft
+import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreGateway
+import top.xihale.puremail.core.Mailbox
+import top.xihale.puremail.core.MailboxRole
+import top.xihale.puremail.core.Relocation
 import top.xihale.puremail.core.Security
 import top.xihale.puremail.core.ServerEndpoint
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.SyncStatus
+import top.xihale.puremail.core.ThreadFilter
+import top.xihale.puremail.core.ThreadPage
+import top.xihale.puremail.core.ThreadKey
+import top.xihale.puremail.core.ThreadRelocation
 import top.xihale.puremail.core.ThreadScope
+import top.xihale.puremail.data.cache.ThreadPageCacheKey
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import com.sun.net.httpserver.HttpServer
@@ -493,5 +513,543 @@ class MailRepositoryTest {
 
         repo.deleteStreamRule(saved.id)
         assertTrue(repo.streamRules.value.isEmpty())
+    }
+
+    @Test
+    fun `SyncState updates syncStates while slow listMailboxes is suspended`() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val eventsFlow = MutableSharedFlow<CoreEvent>(extraBufferCapacity = 64)
+        val refreshStarted = CompletableDeferred<Unit>()
+        val releaseRefresh = CompletableDeferred<Unit>()
+        var interceptNextListMailboxes = false
+
+        val gateway = object : MailCoreGateway by delegate {
+            override val events: SharedFlow<CoreEvent> = eventsFlow.asSharedFlow()
+
+            override suspend fun listMailboxes(accountId: String?): List<Mailbox> {
+                if (interceptNextListMailboxes) {
+                    interceptNextListMailboxes = false
+                    refreshStarted.complete(Unit)
+                    releaseRefresh.await()
+                }
+                return delegate.listMailboxes(accountId)
+            }
+        }
+        val repo = MailRepository(
+            gateway = gateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = InMemorySettingsRepository(),
+            undoManager = UndoManager(backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot()
+        runCurrent()
+
+        interceptNextListMailboxes = true
+        repo.mailboxChanges.test {
+            assertTrue(eventsFlow.tryEmit(CoreEvent.MailboxesChanged(listOf("1"))))
+            runCurrent()
+            assertTrue(refreshStarted.isCompleted)
+
+            // SyncState must be delivered immediately even though listMailboxes(null) is still suspended.
+            assertTrue(eventsFlow.tryEmit(CoreEvent.SyncState("acc-1", SyncStatus.Syncing)))
+            runCurrent()
+            assertEquals(SyncStatus.Syncing, repo.syncStates.value["acc-1"])
+
+            releaseRefresh.complete(Unit)
+            runCurrent()
+            assertEquals(setOf("1"), awaitItem())
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `20 rapid MailboxesChanged events coalesce into at most 2 listMailboxes calls and emit union of IDs`() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val eventsFlow = MutableSharedFlow<CoreEvent>(extraBufferCapacity = 64)
+        val listMailboxesCalls = AtomicInteger(0)
+        val firstRefreshStarted = CompletableDeferred<Unit>()
+        val releaseFirstRefresh = CompletableDeferred<Unit>()
+        var blockFirstCall = false
+
+        val gateway = object : MailCoreGateway by delegate {
+            override val events: SharedFlow<CoreEvent> = eventsFlow.asSharedFlow()
+
+            override suspend fun listMailboxes(accountId: String?): List<Mailbox> {
+                val callNum = listMailboxesCalls.incrementAndGet()
+                if (blockFirstCall && callNum == 1) {
+                    firstRefreshStarted.complete(Unit)
+                    releaseFirstRefresh.await()
+                }
+                return delegate.listMailboxes(accountId)
+            }
+        }
+        val repo = MailRepository(
+            gateway = gateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = InMemorySettingsRepository(),
+            undoManager = UndoManager(backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot()
+        runCurrent()
+        listMailboxesCalls.set(0)
+        blockFirstCall = true
+
+        val emitted = mutableListOf<Set<String>>()
+        val collector = backgroundScope.launch {
+            repo.mailboxChanges.collect { emitted += it }
+        }
+        runCurrent()
+
+        assertTrue(eventsFlow.tryEmit(CoreEvent.MailboxesChanged(listOf("mb-0"))))
+        runCurrent()
+        assertTrue(firstRefreshStarted.isCompleted)
+
+        for (i in 1 until 20) {
+            assertTrue(eventsFlow.tryEmit(CoreEvent.MailboxesChanged(listOf("mb-$i"))))
+        }
+        runCurrent()
+
+        releaseFirstRefresh.complete(Unit)
+        runCurrent()
+        collector.cancel()
+
+        assertTrue("Expected at most 2 listMailboxes calls, got ${listMailboxesCalls.get()}", listMailboxesCalls.get() <= 2)
+        assertEquals(2, listMailboxesCalls.get())
+        val expectedIds = (0 until 20).map { "mb-$it" }.toSet()
+        assertEquals(expectedIds, emitted.flatten().toSet())
+    }
+
+    @Test
+    fun `empty mailboxIds coalesced with non-empty sets invalidates all cached pages and emits emptySet`() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val eventsFlow = MutableSharedFlow<CoreEvent>(extraBufferCapacity = 64)
+        val firstRefreshStarted = CompletableDeferred<Unit>()
+        val releaseFirstRefresh = CompletableDeferred<Unit>()
+        var blockNextCall = false
+
+        val gateway = object : MailCoreGateway by delegate {
+            override val events: SharedFlow<CoreEvent> = eventsFlow.asSharedFlow()
+
+            override suspend fun listMailboxes(accountId: String?): List<Mailbox> {
+                if (blockNextCall) {
+                    blockNextCall = false
+                    firstRefreshStarted.complete(Unit)
+                    releaseFirstRefresh.await()
+                }
+                return delegate.listMailboxes(accountId)
+            }
+        }
+        val repo = MailRepository(
+            gateway = gateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = InMemorySettingsRepository(),
+            undoManager = UndoManager(backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot()
+        runCurrent()
+
+        val emptyPage = ThreadPage(threads = emptyList(), nextCursor = null)
+        val unifiedKey = ThreadPageCacheKey(ThreadScope.Unified, ThreadFilter(), null)
+        val mailbox1Key = ThreadPageCacheKey(ThreadScope.Mailbox("1"), ThreadFilter(), null)
+        val mailbox2Key = ThreadPageCacheKey(ThreadScope.Mailbox("2"), ThreadFilter(), null)
+        val mailbox4Key = ThreadPageCacheKey(ThreadScope.Mailbox("4"), ThreadFilter(), null)
+
+        val emitted = mutableListOf<Set<String>>()
+        val collector = backgroundScope.launch {
+            repo.mailboxChanges.collect { emitted += it }
+        }
+        runCurrent()
+
+        // Start a first in-flight refresh for mailbox "2", then queue non-empty + empty + non-empty.
+        blockNextCall = true
+        assertTrue(eventsFlow.tryEmit(CoreEvent.MailboxesChanged(listOf("2"))))
+        runCurrent()
+        assertTrue(firstRefreshStarted.isCompleted)
+
+        assertTrue(eventsFlow.tryEmit(CoreEvent.MailboxesChanged(listOf("4"))))
+        assertTrue(eventsFlow.tryEmit(CoreEvent.MailboxesChanged(emptyList())))
+        assertTrue(eventsFlow.tryEmit(CoreEvent.MailboxesChanged(listOf("2"))))
+        runCurrent()
+
+        // Populate cache right before releasing so we verify the coalesced wildcard pass clears all pages.
+        repo.memoryCache.putThreadPage(unifiedKey, emptyPage)
+        repo.memoryCache.putThreadPage(mailbox1Key, emptyPage)
+        repo.memoryCache.putThreadPage(mailbox2Key, emptyPage)
+        repo.memoryCache.putThreadPage(mailbox4Key, emptyPage)
+
+        releaseFirstRefresh.complete(Unit)
+        runCurrent()
+        collector.cancel()
+
+        assertEquals(listOf(setOf("2"), emptySet()), emitted)
+        assertNull(repo.memoryCache.getThreadPage(unifiedKey))
+        assertNull(repo.memoryCache.getThreadPage(mailbox1Key))
+        assertNull(repo.memoryCache.getThreadPage(mailbox2Key))
+        assertNull(repo.memoryCache.getThreadPage(mailbox4Key))
+    }
+
+    @Test
+    fun `stale listMailboxes started before AccountsChanged does not overwrite newer mailboxes`() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val eventsFlow = MutableSharedFlow<CoreEvent>(extraBufferCapacity = 64)
+        val staleRefreshStarted = CompletableDeferred<Unit>()
+        val staleRefreshResponse = CompletableDeferred<List<Mailbox>>()
+        val newerMailboxes = listOf(
+            Mailbox("99", "acc-1", "Inbox", 0, null, MailboxRole.INBOX, true, 10, 3),
+        )
+        val staleMailboxes = listOf(
+            Mailbox("1", "acc-1", "Stale Inbox", 0, null, MailboxRole.INBOX, true, 1, 1),
+        )
+        var mode = "boot"
+
+        val gateway = object : MailCoreGateway by delegate {
+            override val events: SharedFlow<CoreEvent> = eventsFlow.asSharedFlow()
+
+            override suspend fun listMailboxes(accountId: String?): List<Mailbox> = when (mode) {
+                "boot" -> delegate.listMailboxes(accountId)
+                "stale" -> {
+                    mode = "accountsChanged"
+                    staleRefreshStarted.complete(Unit)
+                    staleRefreshResponse.await()
+                }
+                else -> newerMailboxes
+            }
+        }
+        val repo = MailRepository(
+            gateway = gateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = InMemorySettingsRepository(),
+            undoManager = UndoManager(backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot()
+        runCurrent()
+
+        mode = "stale"
+        assertTrue(eventsFlow.tryEmit(CoreEvent.MailboxesChanged(listOf("1"))))
+        runCurrent()
+        assertTrue(staleRefreshStarted.isCompleted)
+
+        // AccountsChanged runs while the older MailboxesChanged refresh is still in flight.
+        assertTrue(eventsFlow.tryEmit(CoreEvent.AccountsChanged))
+        runCurrent()
+        assertEquals(newerMailboxes, repo.mailboxes.value)
+
+        // Complete the stale read and verify it does not clobber the newer mailbox list.
+        staleRefreshResponse.complete(staleMailboxes)
+        runCurrent()
+        assertEquals(newerMailboxes, repo.mailboxes.value)
+    }
+
+    @Test
+    fun `transient listMailboxes error does not cancel future mailbox refreshes`() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val eventsFlow = MutableSharedFlow<CoreEvent>(extraBufferCapacity = 64)
+        val updatedMailboxes = listOf(
+            Mailbox("2", "acc-1", "Sent", 0, null, MailboxRole.SENT, true, 5, 0),
+        )
+        var failNext = false
+        var returnUpdated = false
+
+        val gateway = object : MailCoreGateway by delegate {
+            override val events: SharedFlow<CoreEvent> = eventsFlow.asSharedFlow()
+
+            override suspend fun listMailboxes(accountId: String?): List<Mailbox> {
+                if (failNext) {
+                    failNext = false
+                    throw IllegalStateException("Transient SQLite busy error")
+                }
+                return if (returnUpdated) updatedMailboxes else delegate.listMailboxes(accountId)
+            }
+        }
+        val repo = MailRepository(
+            gateway = gateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = InMemorySettingsRepository(),
+            undoManager = UndoManager(backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot()
+        runCurrent()
+
+        failNext = true
+        returnUpdated = true
+        repo.mailboxChanges.test {
+            assertTrue(eventsFlow.tryEmit(CoreEvent.MailboxesChanged(listOf("1"))))
+            runCurrent()
+
+            assertTrue(eventsFlow.tryEmit(CoreEvent.MailboxesChanged(listOf("2"))))
+            runCurrent()
+            assertEquals(setOf("2"), awaitItem())
+            assertEquals(updatedMailboxes, repo.mailboxes.value)
+            cancelAndIgnoreRemainingEvents()
+        }
+    }
+
+    @Test
+    fun `benchmark 50 interleaved MailboxesChanged and SyncState events with 20ms listMailboxes delay`() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val eventsFlow = MutableSharedFlow<CoreEvent>(extraBufferCapacity = 256)
+        val listMailboxesCalls = AtomicInteger(0)
+        val gateway = object : MailCoreGateway by delegate {
+            override val events: SharedFlow<CoreEvent> = eventsFlow.asSharedFlow()
+
+            override suspend fun listMailboxes(accountId: String?): List<Mailbox> {
+                listMailboxesCalls.incrementAndGet()
+                delay(20)
+                return delegate.listMailboxes(accountId)
+            }
+        }
+        val testDispatcher = StandardTestDispatcher(testScheduler)
+        val repo = MailRepository(
+            gateway = gateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = InMemorySettingsRepository(),
+            undoManager = UndoManager(backgroundScope),
+            scope = backgroundScope,
+            ioDispatcher = testDispatcher,
+        )
+        repo.boot()
+        testScheduler.advanceTimeBy(100)
+        runCurrent()
+        listMailboxesCalls.set(0)
+
+        val startTime = currentTime
+        var lastSyncLatencyMs = -1L
+        val collector = backgroundScope.launch {
+            repo.syncStates.collect { states ->
+                val status = states["acc-1"] as? SyncStatus.Idle ?: return@collect
+                if (status.lastSyncedAt?.toInt() == 49 && lastSyncLatencyMs < 0L) {
+                    lastSyncLatencyMs = currentTime - startTime
+                }
+            }
+        }
+        runCurrent()
+
+        // Emit first MailboxesChanged and let its refresh start so the burst arrives while a query is in flight.
+        assertTrue(eventsFlow.tryEmit(CoreEvent.MailboxesChanged(listOf("mb-0"))))
+        runCurrent()
+        assertTrue(eventsFlow.tryEmit(CoreEvent.SyncState("acc-1", SyncStatus.Idle(0.0))))
+        for (i in 1 until 50) {
+            assertTrue(eventsFlow.tryEmit(CoreEvent.MailboxesChanged(listOf("mb-$i"))))
+            assertTrue(eventsFlow.tryEmit(CoreEvent.SyncState("acc-1", SyncStatus.Idle(i.toDouble()))))
+        }
+        testScheduler.advanceTimeBy(2_000)
+        runCurrent()
+        collector.cancel()
+
+        assertEquals(0L, lastSyncLatencyMs)
+        assertTrue("Expected at most 2 listMailboxes calls, got ${listMailboxesCalls.get()}", listMailboxesCalls.get() <= 2)
+        assertEquals(SyncStatus.Idle(49.0), repo.syncStates.value["acc-1"])
+    }
+
+    @Test
+    fun `boot transitions Loading to Failed on error and recovers to Ready on retry`() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        var shouldFail = true
+        val attempts = AtomicInteger(0)
+        val flakyGateway = object : MailCoreGateway by delegate {
+            override suspend fun listAccounts(): List<Account> {
+                attempts.incrementAndGet()
+                if (shouldFail) {
+                    throw IllegalStateException("SQLite storage unavailable")
+                }
+                return delegate.listAccounts()
+            }
+        }
+        val repo = MailRepository(
+            gateway = flakyGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = InMemorySettingsRepository(),
+            undoManager = UndoManager(backgroundScope),
+            scope = backgroundScope,
+        )
+
+        assertEquals(BootState.Loading, repo.bootState.value)
+        assertFalse(repo.isBooted.value)
+
+        // First boot fails
+        val firstResult = runCatching { repo.boot() }
+        assertTrue(firstResult.isFailure)
+        val failed = repo.bootState.value as? BootState.Failed
+        assertNotNull(failed)
+        assertEquals("SQLite storage unavailable", failed?.message)
+        assertFalse(repo.isBooted.value)
+
+        // Fault clears; concurrent retries are serialized by bootMutex and only one succeeds
+        shouldFail = false
+        listOf(
+            async { runCatching { repo.boot() } },
+            async { runCatching { repo.boot() } },
+            async { runCatching { repo.boot() } },
+        ).awaitAll()
+        runCurrent()
+
+        assertEquals(BootState.Ready, repo.bootState.value)
+        assertTrue(repo.isBooted.value)
+        assertEquals(2, attempts.get())
+        assertEquals(2, repo.accounts.value.size)
+    }
+
+    @Test
+    fun `moveThreadsWithUndo uses single batch calls for move and undo and reloads mailboxes once`() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val moveThreadsCalls = AtomicInteger(0)
+        val moveThreadCalls = AtomicInteger(0)
+        val moveEmailsBatchCalls = AtomicInteger(0)
+        val moveEmailsCalls = AtomicInteger(0)
+        val listMailboxesCalls = AtomicInteger(0)
+
+        val countingGateway = object : MailCoreGateway by delegate {
+            override suspend fun listMailboxes(accountId: String?): List<Mailbox> {
+                listMailboxesCalls.incrementAndGet()
+                return delegate.listMailboxes(accountId)
+            }
+
+            override suspend fun moveThread(
+                mailboxId: String,
+                threadId: String,
+                destination: Destination,
+                holdMs: Int,
+            ): Relocation {
+                moveThreadCalls.incrementAndGet()
+                return delegate.moveThread(mailboxId, threadId, destination, holdMs)
+            }
+
+            override suspend fun moveThreads(
+                threads: List<ThreadKey>,
+                destination: Destination,
+                holdMs: Int,
+            ): List<ThreadRelocation> {
+                moveThreadsCalls.incrementAndGet()
+                return delegate.moveThreads(threads, destination, holdMs)
+            }
+
+            override suspend fun moveEmails(
+                emailIds: List<String>,
+                fromMailboxId: String,
+                destination: Destination,
+                holdMs: Int,
+            ): Relocation {
+                moveEmailsCalls.incrementAndGet()
+                return delegate.moveEmails(emailIds, fromMailboxId, destination, holdMs)
+            }
+
+            override suspend fun moveEmailsBatch(
+                moves: List<EmailMove>,
+                holdMs: Int,
+            ): List<Relocation> {
+                moveEmailsBatchCalls.incrementAndGet()
+                return delegate.moveEmailsBatch(moves, holdMs)
+            }
+        }
+
+        val undo = UndoManager(backgroundScope)
+        val repo = MailRepository(
+            gateway = countingGateway,
+            secretStore = InMemorySecretStore(mapOf("acc-1" to "s1", "acc-2" to "s2")),
+            settingsRepository = InMemorySettingsRepository(),
+            undoManager = undo,
+            scope = backgroundScope,
+        )
+        repo.boot()
+        runCurrent()
+
+        val unifiedThreads = repo.listThreads(ThreadScope.Unified).threads
+        assertTrue(unifiedThreads.size >= 2)
+        assertTrue(unifiedThreads.map { it.accountId }.distinct().size >= 2)
+
+        val reloadsBeforeMove = listMailboxesCalls.get()
+        repo.moveThreadsWithUndo(
+            threads = unifiedThreads,
+            destination = Destination.Archive,
+        )
+        runCurrent()
+
+        assertEquals(1, moveThreadsCalls.get())
+        assertEquals(0, moveThreadCalls.get())
+        assertEquals(1, listMailboxesCalls.get() - reloadsBeforeMove)
+        assertTrue(repo.listThreads(ThreadScope.Unified).threads.isEmpty())
+
+        val reloadsBeforeUndo = listMailboxesCalls.get()
+        assertTrue(undo.undo())
+        runCurrent()
+
+        assertEquals(1, moveEmailsBatchCalls.get())
+        assertEquals(0, moveEmailsCalls.get())
+        assertEquals(1, listMailboxesCalls.get() - reloadsBeforeUndo)
+        assertEquals(
+            unifiedThreads.map { it.key }.toSet(),
+            repo.listThreads(ThreadScope.Unified).threads.map { it.key }.toSet(),
+        )
+    }
+
+    @Test
+    fun `sendWithUndo delays gateway send until hold expires and cancels on undo`() = runTest {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val secrets = InMemorySecretStore(mapOf("acc-1" to "s1"))
+        val settings = InMemorySettingsRepository()
+        val undo = UndoManager(backgroundScope)
+        val repo = MailRepository(gateway, secrets, settings, undo, backgroundScope)
+
+        repo.boot()
+        runCurrent()
+
+        val draft1 = Draft(
+            accountId = "acc-1",
+            to = listOf(Address(name = "Alice", email = "alice@example.com")),
+            subject = "Hold and send",
+            bodyText = "Hello",
+        )
+        repo.sendWithUndo(draft1, holdMs = 5_000L)
+        assertEquals(0, gateway.sentDrafts.size)
+        assertEquals(MailRepository.DEFAULT_SENDING_UNDO_MESSAGE, undo.activeEntry.value?.message)
+        assertTrue(undo.activeEntry.value?.showProgress == true)
+
+        advanceTimeBy(5_001L)
+        runCurrent()
+        assertEquals(1, gateway.sentDrafts.size)
+        assertEquals("Hold and send", gateway.sentDrafts.first().subject)
+
+        var undoInvoked = false
+        val draft2 = draft1.copy(subject = "Cancelled draft")
+        repo.sendWithUndo(draft2, holdMs = 5_000L) { undoInvoked = true }
+        assertTrue(undo.undo())
+        assertTrue(undoInvoked)
+
+        advanceTimeBy(6_000L)
+        runCurrent()
+        assertEquals(1, gateway.sentDrafts.size)
+    }
+
+    @Test
+    fun `onBackground commits pending sendWithUndo immediately`() = runTest {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val secrets = InMemorySecretStore(mapOf("acc-1" to "s1"))
+        val settings = InMemorySettingsRepository()
+        val undo = UndoManager(backgroundScope)
+        val repo = MailRepository(gateway, secrets, settings, undo, backgroundScope)
+
+        repo.boot()
+        runCurrent()
+
+        val draft = Draft(
+            accountId = "acc-1",
+            to = listOf(Address(name = null, email = "bg@example.com")),
+            subject = "Backgrounded send",
+            bodyText = "Should not be lost",
+        )
+        repo.sendWithUndo(draft, holdMs = 10_000L)
+        assertEquals(0, gateway.sentDrafts.size)
+
+        repo.onBackground()
+        runCurrent()
+
+        assertEquals(1, gateway.sentDrafts.size)
+        assertEquals("Backgrounded send", gateway.sentDrafts.first().subject)
+        assertNull(undo.activeEntry.value)
     }
 }

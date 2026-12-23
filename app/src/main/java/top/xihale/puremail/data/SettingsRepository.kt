@@ -8,18 +8,16 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.ThreadFilter
-import top.xihale.puremail.push.PushRelayConfig
 import top.xihale.puremail.push.PushTransportMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -126,6 +124,7 @@ data class UserSettings(
     val inviteAnswers: Map<String, String> = emptyMap(),
     val swipeLeft: SwipeAction = SwipeAction.ARCHIVE,
     val swipeRight: SwipeAction = SwipeAction.MARK_READ,
+    val undoSendDelaySeconds: Int = 5,
     // Security & Privacy
     val appLockEnabled: Boolean = false,
     val appLockTimeoutSeconds: Int = 0,
@@ -160,15 +159,7 @@ data class UserSettings(
     val streamCadences: Map<String, StreamDeliveryCadence> = emptyMap(),
     // Search History (local only, capped at 12)
     val recentSearchQueries: List<String> = emptyList(),
-) {
-    fun toPushRelayConfig(): PushRelayConfig = PushRelayConfig(
-        enabled = pushRelayEnabled,
-        serverUrl = pushRelayUrl,
-        mode = pushRelayMode,
-        unifiedPushEndpoint = unifiedPushEndpoint,
-        syncedAccountIds = pushRelayAccountIds,
-    )
-}
+)
 
 interface SettingsRepository {
     val settings: StateFlow<UserSettings>
@@ -267,8 +258,6 @@ interface SettingsRepository {
         current.copy(collapsedIds = updated)
     }
 
-    suspend fun setAccountOrder(order: List<String>) = update { it.copy(accountOrder = order) }
-
     suspend fun setFilter(criteria: FilterCriteria, enabled: Boolean = !criteria.isEmpty()) =
         update { it.copy(filterCriteria = criteria, filterEnabled = enabled && !criteria.isEmpty()) }
 
@@ -300,6 +289,9 @@ interface SettingsRepository {
 
     suspend fun setSwipeLeft(action: SwipeAction) = update { it.copy(swipeLeft = action) }
     suspend fun setSwipeRight(action: SwipeAction) = update { it.copy(swipeRight = action) }
+    suspend fun setUndoSendDelaySeconds(seconds: Int) = update {
+        it.copy(undoSendDelaySeconds = seconds.coerceIn(0, 30))
+    }
 
     // Virtual Burst Bundles & Per-Stream Delivery Cadence
     suspend fun unbundleBurst(bundleId: String) = update { current ->
@@ -332,12 +324,6 @@ interface SettingsRepository {
         update { it.copy(liveUpdatesEnabled = enabled) }
 
     // Self-Hosted Push Relay
-    suspend fun setPushRelayEnabled(enabled: Boolean) =
-        update { it.copy(pushRelayEnabled = enabled) }
-    suspend fun setPushRelayUrl(url: String) =
-        update { it.copy(pushRelayUrl = url.trim()) }
-    suspend fun setPushRelayMode(mode: PushTransportMode) =
-        update { it.copy(pushRelayMode = mode) }
     suspend fun setUnifiedPushEndpoint(endpoint: String) =
         update { it.copy(unifiedPushEndpoint = endpoint.trim()) }
     suspend fun setUnifiedPushDistributorPackage(packageName: String) =
@@ -349,8 +335,6 @@ interface SettingsRepository {
     }
     suspend fun setPushRelayAccountIds(accountIds: Set<String>) =
         update { it.copy(pushRelayAccountIds = accountIds) }
-    suspend fun setPushRelayAutoSyncNewAccounts(enabled: Boolean) =
-        update { it.copy(pushRelayAutoSyncNewAccounts = enabled) }
     suspend fun updatePushRelayConfig(
         enabled: Boolean,
         url: String,
@@ -404,18 +388,15 @@ class DataStoreSettingsRepository(
     private val _isLoaded = MutableStateFlow(false)
     override val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
 
-    @Suppress("unused")
-    private val loadedSettings: StateFlow<UserSettings?> = dataStore.data
-        .map { prefs -> decode(prefs[SETTINGS_JSON_KEY]) }
-        .onEach { persisted ->
-            _settings.value = persisted
-            _isLoaded.value = true
-        }
-        .stateIn(
-            scope = scope,
-            started = SharingStarted.Eagerly,
-            initialValue = null,
-        )
+    init {
+        dataStore.data
+            .map { prefs -> decode(prefs[SETTINGS_JSON_KEY]) }
+            .onEach { persisted ->
+                _settings.value = persisted
+                _isLoaded.value = true
+            }
+            .launchIn(scope)
+    }
 
     override suspend fun update(transform: (UserSettings) -> UserSettings) {
         dataStore.edit { prefs ->

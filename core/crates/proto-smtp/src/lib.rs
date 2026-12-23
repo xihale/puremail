@@ -100,9 +100,10 @@ fn build_tls_parameters(host: &str) -> Result<TlsParameters> {
 
 fn with_route(error: Error, endpoint: &ServerEndpoint, via: &str) -> Error {
     match error {
-        Error::Network(message) => {
-            Error::Network(format!("{message} [{}:{} via={via}]", endpoint.host, endpoint.port))
-        }
+        Error::Network(message) => Error::Network(format!(
+            "{message} [{}:{} via={via}]",
+            endpoint.host, endpoint.port
+        )),
         other => other,
     }
 }
@@ -153,7 +154,9 @@ async fn http_connect_tunnel(stream: &mut TcpStream, host: &str, port: u16) -> R
         .to_owned();
     let status_code = status_line.split_whitespace().nth(1).unwrap_or_default();
     if status_code != "200" {
-        return Err(Error::Network(format!("proxy CONNECT failed: {status_line}")));
+        return Err(Error::Network(format!(
+            "proxy CONNECT failed: {status_line}"
+        )));
     }
     Ok(())
 }
@@ -234,9 +237,10 @@ async fn connect_proxied_smtp(
                 .map_err(|error| with_route(map_error(error), endpoint, via))?
         }
         Security::StartTls => {
-            let mut connection = AsyncSmtpConnection::connect_with_transport(Box::new(stream), &hello)
-                .await
-                .map_err(|error| with_route(map_error(error), endpoint, via))?;
+            let mut connection =
+                AsyncSmtpConnection::connect_with_transport(Box::new(stream), &hello)
+                    .await
+                    .map_err(|error| with_route(map_error(error), endpoint, via))?;
             if !connection.can_starttls() {
                 return Err(with_route(
                     Error::Network("SMTP server does not support STARTTLS".into()),
@@ -590,7 +594,10 @@ mod security_tests {
         let err = connect_proxy_tunnel(&proxy, &endpoint).await.unwrap_err();
         let message = err.to_string();
         assert!(
-            message.contains(&format!("[smtp.example.com:465 via=proxy({}:{})]", proxy.host, proxy.port)),
+            message.contains(&format!(
+                "[smtp.example.com:465 via=proxy({}:{})]",
+                proxy.host, proxy.port
+            )),
             "unexpected error message: {message}"
         );
         server.await.unwrap();

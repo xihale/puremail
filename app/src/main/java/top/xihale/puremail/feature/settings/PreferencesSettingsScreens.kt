@@ -48,11 +48,8 @@ import top.xihale.puremail.push.isIgnoringBatteryOptimizations
 import top.xihale.puremail.push.isPromotedNotificationsSupported
 import top.xihale.puremail.push.openAppNotificationPromotionSettings
 import top.xihale.puremail.push.requestIgnoreBatteryOptimizations
-import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import top.xihale.puremail.ui.components.SyncIntervalSlider
+import top.xihale.puremail.ui.components.rememberOnResumeState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -79,6 +76,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import top.xihale.puremail.R
@@ -281,6 +280,7 @@ fun ReadingSettingsScreen(
     val settings = state.settings
     var pickingSwipeLeft by remember { mutableStateOf(false) }
     var pickingSwipeRight by remember { mutableStateOf(false) }
+    var pickingUndoSendDelay by remember { mutableStateOf(false) }
 
     if (pickingSwipeLeft) {
         SwipeActionPickerDialog(
@@ -303,6 +303,17 @@ fun ReadingSettingsScreen(
                 pickingSwipeRight = false
             },
             onDismiss = { pickingSwipeRight = false },
+        )
+    }
+
+    if (pickingUndoSendDelay) {
+        UndoSendDelayPickerDialog(
+            selectedSeconds = settings.undoSendDelaySeconds,
+            onSelect = { seconds ->
+                viewModel.setUndoSendDelaySeconds(seconds)
+                pickingUndoSendDelay = false
+            },
+            onDismiss = { pickingUndoSendDelay = false },
         )
     }
 
@@ -378,6 +389,19 @@ fun ReadingSettingsScreen(
                 }
             }
 
+            SectionHeader(stringResource(R.string.settings_reading_section_sending))
+            SectionCard(
+                itemCount = 1,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                SectionItem(
+                    title = stringResource(R.string.settings_reading_undo_send),
+                    subtitle = undoSendDelayLabel(settings.undoSendDelaySeconds),
+                    icon = Icons.Rounded.Schedule,
+                    onClick = { pickingUndoSendDelay = true },
+                )
+            }
+
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xxl))
         }
     }
@@ -437,6 +461,58 @@ private fun SwipeAction.displayLabel(): String = when (this) {
     SwipeAction.NONE -> stringResource(R.string.settings_swipe_none)
 }
 
+private val UNDO_SEND_DELAY_OPTIONS = listOf(0, 5, 10, 20, 30)
+
+@Composable
+private fun UndoSendDelayPickerDialog(
+    selectedSeconds: Int,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = thingsDialogContainerColor(),
+        title = { Text(stringResource(R.string.settings_reading_undo_send_dialog), style = MaterialTheme.typography.headlineSmall) },
+        text = {
+            Column {
+                UNDO_SEND_DELAY_OPTIONS.forEach { seconds ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(seconds) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = seconds == selectedSeconds,
+                            onClick = { onSelect(seconds) },
+                        )
+                        Text(
+                            text = undoSendDelayLabel(seconds),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(start = OpenMailboxSpacing.sm),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss, shape = CircleShape) {
+                Text(stringResource(R.string.settings_close))
+            }
+        },
+    )
+}
+
+@Composable
+private fun undoSendDelayLabel(seconds: Int): String = if (seconds <= 0) {
+    stringResource(R.string.settings_undo_send_off)
+} else {
+    stringResource(R.string.settings_undo_send_seconds, seconds)
+}
+
 /**
  * Notifications settings: master switch, background IMAP IDLE push,
  * category filters, and per-account silence toggles.
@@ -455,28 +531,22 @@ fun NotificationsSettingsScreen(
     ),
 ) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val settings = state.settings
     var pickingQuietStart by remember { mutableStateOf(false) }
     var pickingQuietEnd by remember { mutableStateOf(false) }
     var editingStreamRule by remember { mutableStateOf<StreamRule?>(null) }
-    var batteryIgnored by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
+    val batteryIgnored by rememberOnResumeState(context) {
+        isIgnoringBatteryOptimizations(context)
+    }
     val relayActive = settings.pushRelayEnabled && settings.unifiedPushEndpoint.isNotBlank()
     val showIntervalSlider = settings.notificationsEnabled && settings.backgroundSyncEnabled && !settings.pushEnabled && !relayActive
     var sliderMinutes by remember(settings.backgroundSyncIntervalMinutes) {
         mutableStateOf(settings.backgroundSyncIntervalMinutes)
     }
 
-    androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                batteryIgnored = isIgnoringBatteryOptimizations(context)
-                viewModel.refreshStreamRules()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshStreamRules()
     }
 
     editingStreamRule?.let { rule ->
@@ -614,7 +684,7 @@ fun NotificationsSettingsScreen(
             }
 
             val liveUpdatesSupported = isPromotedNotificationsSupported()
-            val canPromoteLiveUpdates = remember(context, settings.liveUpdatesEnabled) {
+            val canPromoteLiveUpdates by rememberOnResumeState(context, settings.liveUpdatesEnabled) {
                 canPostPromotedNotifications(context)
             }
             SectionHeader(stringResource(R.string.settings_notifications_section_behavior))

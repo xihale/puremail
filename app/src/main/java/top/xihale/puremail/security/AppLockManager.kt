@@ -23,8 +23,10 @@ class AppLockManager(
     private val _isLocked = MutableStateFlow(true)
     val isLocked: StateFlow<Boolean> = _isLocked.asStateFlow()
 
+    private val _hasUnlockedOnce = MutableStateFlow(false)
+    val hasUnlockedOnce: StateFlow<Boolean> = _hasUnlockedOnce.asStateFlow()
+
     private var lastBackgroundedAtMs: Long? = null
-    private var hasUnlockedOnce: Boolean = false
 
     fun onAppBackgrounded() {
         lastBackgroundedAtMs = clockMs()
@@ -44,7 +46,7 @@ class AppLockManager(
         val backgroundedAt = lastBackgroundedAtMs
         if (backgroundedAt == null) {
             // Cold start or lock newly enabled without an explicit unlock
-            if (!hasUnlockedOnce) {
+            if (!_hasUnlockedOnce.value) {
                 lockNow()
             }
             return
@@ -61,7 +63,7 @@ class AppLockManager(
 
     fun unlock() {
         _isLocked.value = false
-        hasUnlockedOnce = true
+        _hasUnlockedOnce.value = true
         lastBackgroundedAtMs = null
     }
 
@@ -86,13 +88,5 @@ class AppLockManager(
                 BiometricManager.Authenticators.DEVICE_CREDENTIAL
 
         val TIMEOUT_OPTIONS_SECONDS = listOf(0, 60, 300, 900)
-
-        fun timeoutLabel(seconds: Int): String = when (seconds) {
-            0 -> "Immediately"
-            60 -> "After 1 minute"
-            300 -> "After 5 minutes"
-            900 -> "After 15 minutes"
-            else -> "After ${seconds}s"
-        }
     }
 }

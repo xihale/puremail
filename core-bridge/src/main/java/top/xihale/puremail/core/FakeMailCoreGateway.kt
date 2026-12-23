@@ -1222,26 +1222,20 @@ class FakeMailCoreGateway(
         holdMs: Int,
     ): List<ThreadRelocation> {
         if (threads.isEmpty()) return emptyList()
-        val byMailbox = linkedMapOf<String, MutableList<ThreadKey>>()
-        threads.forEach { key ->
-            byMailbox.getOrPut(key.mailboxId) { mutableListOf() }.add(key)
-        }
-        val results = mutableListOf<ThreadRelocation>()
-        byMailbox.forEach { (mailboxId, keys) ->
-            val threadIdSet = keys.map { it.threadId }.toSet()
+        val moves = threads.map { key ->
             val ids = emails.values
-                .filter { it.threadId in threadIdSet && emailMailbox[it.id] == mailboxId }
+                .filter { it.threadId == key.threadId && emailMailbox[it.id] == key.mailboxId }
                 .map { it.id }
-            if (ids.isNotEmpty()) {
-                val rel = moveEmails(ids, mailboxId, destination, holdMs)
-                results += ThreadRelocation(
-                    mailboxId = mailboxId,
-                    emailIds = rel.emailIds,
-                    targetMailboxId = rel.targetMailboxId,
-                )
-            }
+            EmailMove(emailIds = ids, fromMailboxId = key.mailboxId, destination = destination)
         }
-        return results
+        val relocations = moveEmailsBatch(moves, holdMs)
+        return threads.zip(relocations).map { (key, rel) ->
+            ThreadRelocation(
+                mailboxId = key.mailboxId,
+                emailIds = rel.emailIds,
+                targetMailboxId = rel.targetMailboxId,
+            )
+        }
     }
 
     override suspend fun moveEmails(
@@ -1252,7 +1246,13 @@ class FakeMailCoreGateway(
     ): Relocation {
         val fromMb = mailboxes.firstOrNull { it.id == fromMailboxId }
         val targetId = when (destination) {
-            is Destination.Mailbox -> destination.mailboxId
+            is Destination.Mailbox -> {
+                val targetMb = mailboxes.firstOrNull { it.id == destination.mailboxId }
+                if (fromMb != null && targetMb != null && targetMb.accountId != fromMb.accountId) {
+                    throw MailCoreException.InvalidInput("destination mailbox belongs to a different account")
+                }
+                destination.mailboxId
+            }
             Destination.Inbox -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.INBOX }?.id
             Destination.Archive -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.ARCHIVE }?.id
             Destination.Junk -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.JUNK }?.id
@@ -1276,8 +1276,72 @@ class FakeMailCoreGateway(
         return Relocation(emailIds = moved, targetMailboxId = targetId)
     }
 
+    override suspend fun moveEmailsBatch(
+        moves: List<EmailMove>,
+        holdMs: Int,
+    ): List<Relocation> {
+        if (moves.isEmpty()) return emptyList()
+        val affected = LinkedHashSet<String>()
+        val relocations = moves.map { move ->
+            val fromMb = mailboxes.firstOrNull { it.id == move.fromMailboxId }
+            val targetId = resolveTargetMailboxId(fromMb, move.destination)
+            if (move.emailIds.isEmpty() || targetId == move.fromMailboxId) {
+                return@map Relocation(emailIds = move.emailIds, targetMailboxId = targetId)
+            }
+            val moved = mutableListOf<String>()
+            move.emailIds.forEach { id ->
+                if (id in emails && emailMailbox[id] == move.fromMailboxId) {
+                    if (targetId != null) {
+                        emailMailbox[id] = targetId
+                    } else {
+                        emails.remove(id)
+                        emailMailbox.remove(id)
+                    }
+                    moved += id
+                }
+            }
+            if (moved.isNotEmpty()) {
+                affected += move.fromMailboxId
+                if (targetId != null) affected += targetId
+            }
+            Relocation(emailIds = moved, targetMailboxId = targetId)
+        }
+        if (affected.isNotEmpty()) {
+            recomputeMailboxCounts()
+            _events.tryEmit(CoreEvent.MailboxesChanged(affected.toList()))
+        }
+        return relocations
+    }
+
+    private fun resolveTargetMailboxId(fromMb: Mailbox?, destination: Destination): String? =
+        when (destination) {
+            is Destination.Mailbox -> {
+                val targetMb = mailboxes.firstOrNull { it.id == destination.mailboxId }
+                if (fromMb != null && targetMb != null && targetMb.accountId != fromMb.accountId) {
+                    throw MailCoreException.InvalidInput("destination mailbox belongs to a different account")
+                }
+                destination.mailboxId
+            }
+            Destination.Inbox -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.INBOX }?.id
+            Destination.Archive -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.ARCHIVE }?.id
+            Destination.Junk -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.JUNK }?.id
+            Destination.Trash -> if (fromMb?.role == MailboxRole.TRASH) {
+                null
+            } else {
+                mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.TRASH }?.id
+            }
+        }
+
+    val deletedDraftIds = mutableListOf<String>()
+
     override suspend fun send(draft: Draft) {
         sentDrafts += draft
+        val affected = mutableListOf<String>()
+        draft.draftEmailId?.let { oldId ->
+            emailMailbox.remove(oldId)?.let { affected += it }
+            emails.remove(oldId)
+            bodies.remove(oldId)
+        }
         val sentMb = mailboxes.firstOrNull { it.accountId == draft.accountId && it.role == MailboxRole.SENT }
         if (sentMb != null) {
             val id = idCounter.incrementAndGet().toString()
@@ -1286,7 +1350,7 @@ class FakeMailCoreGateway(
             val email = EmailSummary(
                 id = id,
                 accountId = draft.accountId,
-                threadId = id,
+                threadId = draft.inReplyToEmailId?.let { emails[it]?.threadId } ?: id,
                 subject = draft.subject,
                 from = listOf(sender),
                 to = draft.to,
@@ -1298,13 +1362,185 @@ class FakeMailCoreGateway(
             emails[id] = email
             emailMailbox[id] = sentMb.id
             bodies[id] = RenderedBody(html = draft.bodyHtml, text = draft.bodyText)
-            recomputeMailboxCounts()
-            _events.tryEmit(CoreEvent.MailboxesChanged(listOf(sentMb.id)))
+            affected += sentMb.id
         }
+        if (affected.isNotEmpty()) {
+            recomputeMailboxCounts()
+            _events.tryEmit(CoreEvent.MailboxesChanged(affected.distinct()))
+        }
+    }
+
+    private data class FakeOutboxEntry(
+        val message: OutboxMessage,
+        val draft: Draft,
+    )
+
+    private val outboxEntries = mutableListOf<FakeOutboxEntry>()
+
+    fun enqueueFakeOutbox(
+        draft: Draft,
+        status: OutboxStatus = OutboxStatus.QUEUED,
+        lastError: String? = null,
+        inFlight: Boolean = false,
+    ): OutboxMessage {
+        val id = idCounter.incrementAndGet().toString()
+        val recipients = (draft.to + draft.cc + draft.bcc).map { it.email }
+        val message = OutboxMessage(
+            id = id,
+            accountId = draft.accountId,
+            recipients = recipients,
+            subject = draft.subject,
+            createdAt = System.currentTimeMillis(),
+            status = status,
+            attempts = if (status == OutboxStatus.FAILED) 1 else 0,
+            lastError = lastError,
+            inFlight = inFlight,
+        )
+        outboxEntries.add(FakeOutboxEntry(message = message, draft = draft))
+        val failedCount = outboxEntries.count { it.message.status == OutboxStatus.FAILED }
+        _events.tryEmit(
+            CoreEvent.OutboxChanged(
+                accountId = draft.accountId,
+                failedCount = failedCount,
+                failedOpId = if (status == OutboxStatus.FAILED) id else null,
+                failedSubject = if (status == OutboxStatus.FAILED) draft.subject else null,
+                failedRecipient = if (status == OutboxStatus.FAILED) recipients.firstOrNull() else null,
+                errorMessage = if (status == OutboxStatus.FAILED) lastError else null,
+            ),
+        )
+        return message
+    }
+
+    override suspend fun listOutbox(accountId: String?): List<OutboxMessage> =
+        outboxEntries
+            .asSequence()
+            .map { it.message }
+            .filter { accountId == null || it.accountId == accountId }
+            .sortedWith(
+                compareByDescending<OutboxMessage> { it.status == OutboxStatus.FAILED }
+                    .thenByDescending { it.createdAt },
+            )
+            .toList()
+
+    override suspend fun retryOutboxMessage(opId: String) {
+        val idx = outboxEntries.indexOfFirst { it.message.id == opId }
+        if (idx < 0) throw MailCoreException.NotFound()
+        val entry = outboxEntries[idx]
+        if (entry.message.inFlight) {
+            throw MailCoreException.InvalidInput("send is currently in progress")
+        }
+        outboxEntries[idx] = entry.copy(
+            message = entry.message.copy(
+                status = OutboxStatus.QUEUED,
+                attempts = 0,
+                lastError = null,
+            ),
+        )
+        val failedCount = outboxEntries.count { it.message.status == OutboxStatus.FAILED }
+        _events.tryEmit(
+            CoreEvent.OutboxChanged(
+                accountId = entry.message.accountId,
+                failedCount = failedCount,
+            ),
+        )
+    }
+
+    override suspend fun cancelOutboxMessage(opId: String) {
+        val idx = outboxEntries.indexOfFirst { it.message.id == opId }
+        if (idx < 0) throw MailCoreException.NotFound()
+        val entry = outboxEntries[idx]
+        if (entry.message.inFlight) {
+            throw MailCoreException.InvalidInput("send is currently in progress")
+        }
+        outboxEntries.removeAt(idx)
+        val failedCount = outboxEntries.count { it.message.status == OutboxStatus.FAILED }
+        _events.tryEmit(
+            CoreEvent.OutboxChanged(
+                accountId = entry.message.accountId,
+                failedCount = failedCount,
+            ),
+        )
+    }
+
+    override suspend fun editOutboxMessage(opId: String, attachmentDirectory: String): Draft {
+        val idx = outboxEntries.indexOfFirst { it.message.id == opId }
+        if (idx < 0) throw MailCoreException.NotFound()
+        val entry = outboxEntries[idx]
+        if (entry.message.inFlight) {
+            throw MailCoreException.InvalidInput("send is currently in progress")
+        }
+        outboxEntries.removeAt(idx)
+        val failedCount = outboxEntries.count { it.message.status == OutboxStatus.FAILED }
+        _events.tryEmit(
+            CoreEvent.OutboxChanged(
+                accountId = entry.message.accountId,
+                failedCount = failedCount,
+            ),
+        )
+        return entry.draft
     }
 
     override suspend fun saveDraft(draft: Draft) {
         savedDrafts += draft
+        val affected = mutableListOf<String>()
+        draft.draftEmailId?.let { oldId ->
+            emailMailbox.remove(oldId)?.let { affected += it }
+            emails.remove(oldId)
+            bodies.remove(oldId)
+        }
+        val draftsMb = mailboxes.firstOrNull { it.accountId == draft.accountId && it.role == MailboxRole.DRAFTS }
+        val id = idCounter.incrementAndGet().toString()
+        if (draftsMb != null) {
+            val account = accounts.firstOrNull { it.id == draft.accountId }
+            val sender = draft.from ?: Address(account?.displayName, account?.email ?: "me@example.com")
+            val threadId = draft.inReplyToEmailId?.let { emails[it]?.threadId } ?: id
+            val email = EmailSummary(
+                id = id,
+                accountId = draft.accountId,
+                threadId = threadId,
+                subject = draft.subject,
+                from = listOf(sender),
+                to = draft.to,
+                cc = draft.cc,
+                preview = draft.bodyText.take(120),
+                receivedAt = System.currentTimeMillis().toDouble(),
+                isSeen = true,
+                isDraft = true,
+                hasAttachment = draft.attachments.isNotEmpty(),
+            )
+            emails[id] = email
+            emailMailbox[id] = draftsMb.id
+            bodies[id] = RenderedBody(
+                html = draft.bodyHtml,
+                text = draft.bodyText,
+                bcc = draft.bcc,
+                attachments = draft.attachments.mapIndexed { idx, att ->
+                    Attachment(
+                        index = idx,
+                        filename = att.filename,
+                        mimeType = att.mimeType,
+                        size = 0.0,
+                    )
+                },
+            )
+            affected += draftsMb.id
+        }
+        if (affected.isNotEmpty()) {
+            recomputeMailboxCounts()
+            _events.tryEmit(CoreEvent.MailboxesChanged(affected.distinct()))
+        }
+        _events.tryEmit(CoreEvent.DraftSaved(draft.accountId, id))
+    }
+
+    override suspend fun deleteDraft(accountId: String, emailId: String) {
+        deletedDraftIds += emailId
+        val mbId = emailMailbox.remove(emailId)
+        emails.remove(emailId)
+        bodies.remove(emailId)
+        if (mbId != null) {
+            recomputeMailboxCounts()
+            _events.tryEmit(CoreEvent.MailboxesChanged(listOf(mbId)))
+        }
     }
 
     override fun syncNow(accountId: String?) {

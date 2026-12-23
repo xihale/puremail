@@ -30,16 +30,12 @@
     <string name="settings_notifications_category_off">Off</string>
     <string name="channel_push_service_name">Background Mail Sync</string>
     <string name="channel_push_service_description">Keeps an IMAP connection open for instant mail delivery</string>
-    <string name="channel_reminders_name">Reminders</string>
-    <string name="channel_reminders_description">Scheduled email follow-up reminders</string>
     <string name="channel_otp_live_updates_name">Verification code live updates</string>
     <string name="channel_otp_live_updates_description">Show verification codes in the status bar chip (Android 16+)</string>
     <string name="channel_pickup_live_updates_name">Parcel pickup live updates</string>
     <string name="channel_pickup_live_updates_description">Show parcel pickup codes in the status bar chip</string>
     <string name="channel_schedule_live_updates_name">Schedule countdown live updates</string>
     <string name="channel_schedule_live_updates_description">Show flight, train, and meeting countdowns in the status bar chip</string>
-    <string name="channel_progress_live_updates_name">Transfer progress live updates</string>
-    <string name="channel_progress_live_updates_description">Show attachment download or send progress</string>
     <string name="channel_digest_name">Scheduled Digest</string>
     <string name="channel_digest_description">Quiet scheduled summaries for automated and newsletter streams</string>
 
@@ -64,11 +60,9 @@
     <string name="notif_pickup_content_text">Pickup: %1$s · %2$s</string>
     <string name="notif_pickup_content_text_station">Pickup: %1$s · %2$s</string>
     <string name="notif_action_copy_pickup">Copy %1$s</string>
-    <string name="notif_reminder_chip">Remind</string>
     <string name="notif_summary_new_messages">%1$d new messages</string>
     <string name="notif_redacted_single">New email</string>
     <string name="notif_redacted_multiple">%1$d new emails</string>
-    <string name="notif_reminder_title">Reminder: %1$s</string>
     <string name="notif_action_move_to_digest">Digest</string>
     <string name="notif_action_silence_stream">Silence</string>
     <string name="notif_burst_summary_text">%1$d updates · %2$s</string>
@@ -159,7 +153,13 @@
     <string name="compose_discard_dialog_message">You have unsaved changes in this message.</string>
     <string name="compose_save_draft">Save draft</string>
     <string name="compose_discard">Discard</string>
+    <string name="compose_discard_draft">Discard draft</string>
+    <string name="compose_discard_draft_dialog_title">Discard draft?</string>
+    <string name="compose_discard_draft_dialog_message">This draft will be permanently deleted.</string>
     <string name="compose_keep_editing">Keep editing</string>
+    <string name="compose_status_saving">Saving…</string>
+    <string name="compose_status_saved">Saved</string>
+    <string name="compose_status_saved_locally">Saved locally</string>
     <string name="compose_title_new">Compose</string>
     <string name="compose_title_reply">Reply</string>
     <string name="compose_title_reply_all">Reply all</string>
@@ -251,6 +251,12 @@
     <string name="search_remote_partial_failure">Couldn\u2019t reach server for %1$s. Local results are kept.</string>
     <string name="search_remote_failed">Couldn\u2019t reach server. Check your connection and try again.</string>
 
+    <string name="search_error_title">Couldn\'t complete search</string>
+
+    <!-- Shared Error & Retry -->
+    <string name="error_action_retry">Retry</string>
+    <string name="error_dismiss">Dismiss error</string>
+
     <!-- Attachment Preview -->
     <string name="attach_default_name">Attachment</string>
     <string name="attach_back">Back</string>
@@ -335,11 +341,20 @@
     <string name="inbox_yesterday">Yesterday</string>
     <string name="inbox_unknown_sender">Unknown</string>
     <string name="inbox_error_load_conversations">Failed to load conversations</string>
+    <string name="inbox_error_title">Couldn\'t load inbox</string>
+    <string name="inbox_error_sync_failed">Sync failed. Check your connection and try again.</string>
     <string name="inbox_undo">Undo</string>
+    <string name="inbox_undo_sending">Sending...</string>
     <string name="inbox_undo_archived">Conversation archived</string>
     <string name="inbox_undo_archived_count">%1$d archived</string>
     <string name="inbox_undo_moved_to_trash">Moved to Trash</string>
     <string name="inbox_undo_moved_to_trash_count">%1$d moved to Trash</string>
+    <string name="inbox_undo_moved">Conversation moved</string>
+    <string name="inbox_undo_moved_count">%1$d moved</string>
+    <string name="inbox_undo_moved_to_inbox">Moved to Inbox</string>
+    <string name="inbox_undo_moved_to_inbox_count">%1$d moved to Inbox</string>
+    <string name="inbox_undo_moved_to_junk">Moved to Spam</string>
+    <string name="inbox_undo_moved_to_junk_count">%1$d moved to Spam</string>
     <string name="inbox_search_mail">Search mail</string>
     <string name="inbox_search_mailbox">Search %1$s</string>
     <string name="inbox_mailbox_fallback">mailbox</string>
@@ -375,6 +390,9 @@
     <string name="inbox_cd_cancel_selection">Cancel selection</string>
     <string name="inbox_cd_select_all">Select all</string>
     <string name="inbox_move_to_folder">Move to folder</string>
+    <string name="inbox_move_empty">No folders available</string>
+    <string name="inbox_move_multi_account_note">Selected conversations belong to multiple accounts. Only common folders are available.</string>
+    <string name="inbox_error_cross_account_move">Cannot move conversations from different accounts into one account\'s folder.</string>
     <string name="inbox_filter_recent">Recent</string>
     <string name="inbox_no_subject">(No subject)</string>
     <string name="inbox_cd_selected">Selected</string>
@@ -485,6 +503,8 @@
     <string name="thread_recipient_me">me</string>
     <string name="thread_cd_toggle_recipients">Toggle recipient details</string>
     <string name="thread_cd_view_options">Message view options</string>
+    <string name="thread_draft_badge">Draft</string>
+    <string name="thread_cd_edit_draft">Edit draft</string>
     <string name="thread_view_dark_email">Dark email view</string>
     <string name="thread_view_light_email">Light email view</string>
     <string name="thread_view_formatted">Formatted view</string>
@@ -635,6 +655,11 @@
     <string name="settings_swipe_flag">Star / Flag</string>
     <string name="settings_swipe_remind">Remind me</string>
     <string name="settings_swipe_none">None</string>
+    <string name="settings_reading_section_sending">Sending</string>
+    <string name="settings_reading_undo_send">Undo send</string>
+    <string name="settings_reading_undo_send_dialog">Undo send delay</string>
+    <string name="settings_undo_send_off">Off</string>
+    <string name="settings_undo_send_seconds">%1$d seconds</string>
     <string name="settings_notifications_quiet_start_dialog">Quiet hours start</string>
     <string name="settings_notifications_quiet_end_dialog">Quiet hours end</string>
     <string name="settings_notifications_section_delivery">Delivery</string>
@@ -689,6 +714,8 @@
     <string name="security_require_auth_unavailable">Set up a screen lock first</string>
     <string name="security_enable_lock_prompt_title">Enable App Lock</string>
     <string name="security_enable_lock_prompt_subtitle">Confirm your identity to turn on App Lock</string>
+    <string name="security_disable_lock_prompt_title">Disable App Lock</string>
+    <string name="security_disable_lock_prompt_subtitle">Confirm your identity to turn off App Lock</string>
     <string name="security_no_biometric_snackbar">No biometric or device screen lock configured</string>
     <string name="security_auto_lock_timeout_title">Auto-lock timeout</string>
     <string name="security_timeout_immediately">Immediately</string>
@@ -1033,4 +1060,66 @@
     <string name="burst_cadence_digest_subtitle">Batch into digest</string>
     <string name="burst_cadence_silent_title">Silent</string>
     <string name="burst_cadence_silent_subtitle">Inbox only</string>
+    <!-- Shared user-facing errors -->
+    <string name="error_network">Network connection failed. Check your connection and try again.</string>
+    <string name="error_auth">Authentication failed. Please sign in again or check your credentials.</string>
+    <string name="error_server">The mail server couldn\'t complete the request. Please try again later.</string>
+    <string name="error_storage">Unable to access local storage. Check available space and try again.</string>
+    <string name="error_not_found">The requested item could not be found.</string>
+    <string name="error_invalid_input">Invalid input. Please check the details and try again.</string>
+    <string name="error_cancelled">Operation was cancelled.</string>
+    <string name="error_account_exists">This account is already added.</string>
+    <string name="error_io">Couldn\'t read or write the file. Please try again.</string>
+    <string name="error_unknown">Something went wrong. Please try again.</string>
+    <string name="error_action_failed">Action failed. Please try again.</string>
+
+    <!-- Backup crypto & restore errors -->
+    <string name="backup_error_empty_passphrase">Passphrase cannot be empty.</string>
+    <string name="backup_error_corrupt_file">The backup file is invalid or corrupted.</string>
+    <string name="backup_restore_error_item">%1$s: %2$s</string>
+    <string name="backup_restore_error_update">Failed to update account.</string>
+    <string name="backup_restore_error_overwrite">Failed to overwrite account.</string>
+    <string name="backup_restore_error_missing_credentials">Credentials not included in backup.</string>
+    <string name="backup_restore_error_add_account">Failed to add account.</string>
+
+    <!-- Suspicious link dialog -->
+    <string name="thread_suspicious_link_title">Suspicious link</string>
+    <string name="thread_suspicious_link_body">This link points to a different or obfuscated destination:</string>
+    <string name="thread_suspicious_link_shown">Shown: %1$s</string>
+    <string name="thread_suspicious_link_actual">Actual: %1$s</string>
+    <string name="thread_suspicious_link_open">Open anyway</string>
+    <string name="thread_suspicious_link_cancel">Cancel</string>
+
+    <!-- Outbox & send failure recovery -->
+    <string name="channel_send_failures_name">Send Failures</string>
+    <string name="channel_send_failures_description">Alerts when an outgoing email cannot be delivered</string>
+    <string name="notification_send_failed_title">Message failed to send</string>
+    <string name="notification_send_failed_title_multiple">%1$d messages failed to send</string>
+    <string name="drawer_outbox">Outbox</string>
+    <string name="inbox_send_failed_banner_single">1 message failed to send</string>
+    <string name="inbox_send_failed_banner_multiple">%1$d messages failed to send</string>
+    <string name="inbox_send_failed_view_outbox">View Outbox</string>
+    <string name="compose_queued_snackbar">Sending…</string>
+    <string name="outbox_title">Outbox</string>
+    <string name="outbox_back">Back</string>
+    <string name="outbox_retry_all">Retry all</string>
+    <string name="outbox_empty_title">Outbox is clear</string>
+    <string name="outbox_empty_subtitle">Queued and failed messages will appear here</string>
+    <string name="outbox_status_failed">Failed to send</string>
+    <string name="outbox_status_sending">Sending…</string>
+    <string name="outbox_status_queued">Waiting to send</string>
+    <string name="outbox_to_prefix">To: %1$s</string>
+    <string name="outbox_unknown_recipient">Unknown recipient</string>
+    <string name="outbox_no_subject">(No subject)</string>
+    <string name="outbox_action_retry">Retry</string>
+    <string name="outbox_action_edit">Edit</string>
+    <string name="outbox_action_cancel">Cancel</string>
+    <string name="outbox_cancel_dialog_title">Cancel outgoing message?</string>
+    <string name="outbox_cancel_dialog_message">This message will be permanently removed from your Outbox and will not be sent.</string>
+    <string name="outbox_cancel_dialog_confirm">Cancel send</string>
+    <string name="outbox_cancel_dialog_keep">Keep</string>
+    <string name="outbox_snackbar_retrying">Retrying send…</string>
+    <string name="outbox_snackbar_retrying_all">Retrying all failed messages…</string>
+    <string name="outbox_snackbar_cancelled">Outgoing message cancelled</string>
+    <string name="outbox_snackbar_action_failed">Action failed</string>
 </resources>
