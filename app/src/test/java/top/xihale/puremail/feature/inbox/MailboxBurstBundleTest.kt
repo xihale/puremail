@@ -22,6 +22,7 @@ import top.xihale.puremail.core.AccountConfig
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.CoreEvent
+import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.InboxListItem
@@ -30,6 +31,7 @@ import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.Security
 import top.xihale.puremail.core.ServerEndpoint
+import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.ThreadFilter
 import top.xihale.puremail.core.ThreadKey
 import top.xihale.puremail.core.ThreadPage
@@ -38,7 +40,6 @@ import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
-import top.xihale.puremail.data.StreamDeliveryCadence
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.UndoManager
 
@@ -196,13 +197,48 @@ class MailboxBurstBundleTest {
         assertEquals(4, vm.uiState.value.displayItems.size)
         assertTrue(vm.uiState.value.displayItems.all { it is InboxListItem.SingleThread })
 
-        // Verify per-stream cadence persistence also forces individual display.
-        vm.setStreamCadence(bundle.streamKey, StreamDeliveryCadence.INSTANT)
+        // Verify per-stream cadence persistence writes to SQLite StreamRule.
+        vm.setStreamCadence(bundle.streamKey, DeliveryMode.INSTANT, accountId = bundle.accountId)
         advanceUntilIdle()
-        assertEquals(
-            StreamDeliveryCadence.INSTANT,
-            settings.settings.value.streamCadences[bundle.streamKey],
+        val savedRule = repo.streamRules.value.firstOrNull {
+            it.accountId == bundle.accountId &&
+                it.scopeKind == StreamScopeKind.STREAM &&
+                it.scopeValue == bundle.streamKey.lowercase()
+        }
+        assertEquals(DeliveryMode.INSTANT, savedRule?.deliveryMode)
+        assertTrue(settings.settings.value.streamCadences.isEmpty())
+    }
+
+    @Test
+    fun `setting stream to INSTANT via repository stream rule unbundles inbox automatically`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = false)
+        val inboxId = seedBurstScenario(gateway, count = 4)
+        val settings = InMemorySettingsRepository()
+        val undo = UndoManager(backgroundScope)
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, undo, backgroundScope, testDispatcher)
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = MailboxViewModel(repo, settings, ThreadScope.Mailbox(inboxId), testDispatcher)
+        vm.selectCategory(Category.UPDATES)
+        advanceUntilIdle()
+
+        val bundle = vm.uiState.value.displayItems.first() as InboxListItem.BurstBundle
+        assertEquals(1, vm.uiState.value.displayItems.size)
+
+        // Simulate ThreadViewModel.saveDeliveryCadence or Settings saving an INSTANT StreamRule.
+        repo.setStreamRule(
+            accountId = bundle.accountId,
+            scopeKind = StreamScopeKind.STREAM,
+            scopeValue = bundle.streamKey,
+            deliveryMode = DeliveryMode.INSTANT,
         )
+        advanceTimeBy(200)
+        advanceUntilIdle()
+
+        assertEquals(4, vm.uiState.value.rawThreadCount)
+        assertEquals(4, vm.uiState.value.displayItems.size)
+        assertTrue(vm.uiState.value.displayItems.all { it is InboxListItem.SingleThread })
     }
 
     @Test
