@@ -4,12 +4,15 @@ import app.cash.turbine.test
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.AccountConfig
 import top.xihale.puremail.core.Address
+import top.xihale.puremail.core.BurstBundleConfig
+import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.CoreEvent
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.FakeMailCoreGateway
+import top.xihale.puremail.core.InboxListPage
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.Mailbox
@@ -651,7 +654,7 @@ class MailRepositoryTest {
         repo.boot()
         runCurrent()
 
-        val emptyPage = ThreadPage(threads = emptyList(), nextCursor = null)
+        val emptyPage = InboxListPage(items = emptyList(), nextCursor = null)
         val unifiedKey = ThreadPageCacheKey(ThreadScope.Unified, ThreadFilter(), null)
         val mailbox1Key = ThreadPageCacheKey(ThreadScope.Mailbox("1"), ThreadFilter(), null)
         val mailbox2Key = ThreadPageCacheKey(ThreadScope.Mailbox("2"), ThreadFilter(), null)
@@ -675,20 +678,20 @@ class MailRepositoryTest {
         runCurrent()
 
         // Populate cache right before releasing so we verify the coalesced wildcard pass clears all pages.
-        repo.memoryCache.putThreadPage(unifiedKey, emptyPage)
-        repo.memoryCache.putThreadPage(mailbox1Key, emptyPage)
-        repo.memoryCache.putThreadPage(mailbox2Key, emptyPage)
-        repo.memoryCache.putThreadPage(mailbox4Key, emptyPage)
+        repo.memoryCache.putInboxListPage(unifiedKey, emptyPage)
+        repo.memoryCache.putInboxListPage(mailbox1Key, emptyPage)
+        repo.memoryCache.putInboxListPage(mailbox2Key, emptyPage)
+        repo.memoryCache.putInboxListPage(mailbox4Key, emptyPage)
 
         releaseFirstRefresh.complete(Unit)
         runCurrent()
         collector.cancel()
 
         assertEquals(listOf(setOf("2"), emptySet()), emitted)
-        assertNull(repo.memoryCache.getThreadPage(unifiedKey))
-        assertNull(repo.memoryCache.getThreadPage(mailbox1Key))
-        assertNull(repo.memoryCache.getThreadPage(mailbox2Key))
-        assertNull(repo.memoryCache.getThreadPage(mailbox4Key))
+        assertNull(repo.memoryCache.getInboxListPage(unifiedKey))
+        assertNull(repo.memoryCache.getInboxListPage(mailbox1Key))
+        assertNull(repo.memoryCache.getInboxListPage(mailbox2Key))
+        assertNull(repo.memoryCache.getInboxListPage(mailbox4Key))
     }
 
     @Test
@@ -1199,5 +1202,137 @@ class MailRepositoryTest {
         assertEquals(0, threadEmailsCalls.get())
         assertEquals(listOf(changedIds), handledBatches)
         assertNotNull(undo.activeEntry.value)
+    }
+
+    @Test
+    fun `boot with prefetchUi true prefetches inboxPages once with settings and skips listThreads`() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val listThreadsCalls = AtomicInteger(0)
+        val listInboxItemsCalls = AtomicInteger(0)
+        val capturedScope = AtomicReference<ThreadScope?>(null)
+        val capturedFilter = AtomicReference<ThreadFilter?>(null)
+        val capturedCategory = AtomicReference<Category?>(null)
+        val capturedLimit = AtomicInteger(-1)
+        val capturedConfig = AtomicReference<BurstBundleConfig?>(null)
+
+        val gateway = object : MailCoreGateway by delegate {
+            override suspend fun listThreads(
+                scope: ThreadScope,
+                filter: ThreadFilter,
+                category: Category?,
+                cursor: String?,
+                limit: Int,
+            ): ThreadPage {
+                listThreadsCalls.incrementAndGet()
+                return delegate.listThreads(scope, filter, category, cursor, limit)
+            }
+
+            override suspend fun listInboxItems(
+                scope: ThreadScope,
+                filter: ThreadFilter,
+                category: Category?,
+                cursor: String?,
+                limit: Int,
+                config: BurstBundleConfig,
+            ): InboxListPage {
+                listInboxItemsCalls.incrementAndGet()
+                capturedScope.set(scope)
+                capturedFilter.set(filter)
+                capturedCategory.set(category)
+                capturedLimit.set(limit)
+                capturedConfig.set(config)
+                return delegate.listInboxItems(scope, filter, category, cursor, limit, config)
+            }
+        }
+        val settings = InMemorySettingsRepository(
+            UserSettings(
+                categoriesEnabled = true,
+                filterEnabled = true,
+                filterCriteria = FilterCriteria(unread = true),
+                unbundledBundleIds = setOf("bundle-1"),
+                streamCadences = mapOf(
+                    "stream-instant" to StreamDeliveryCadence.INSTANT,
+                    "stream-digest" to StreamDeliveryCadence.SCHEDULED_DIGEST,
+                ),
+            ),
+        )
+        val repo = MailRepository(
+            gateway = gateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(backgroundScope),
+            scope = backgroundScope,
+        )
+
+        repo.boot(prefetchUi = true)
+        runCurrent()
+
+        val expectedFilter = ThreadFilter(unread = true)
+        val expectedConfig = BurstBundleConfig(
+            unbundledBundleIds = listOf("bundle-1"),
+            instantStreamKeys = listOf("stream-instant"),
+        )
+        assertEquals(1, listInboxItemsCalls.get())
+        assertEquals(0, listThreadsCalls.get())
+        assertEquals(ThreadScope.Unified, capturedScope.get())
+        assertEquals(expectedFilter, capturedFilter.get())
+        assertEquals(Category.PRIMARY, capturedCategory.get())
+        assertEquals(50, capturedLimit.get())
+        assertEquals(expectedConfig, capturedConfig.get())
+        assertEquals(expectedConfig, repo.defaultBurstBundleConfig())
+
+        val cached = repo.memoryCache.getInboxListPage(
+            ThreadPageCacheKey(ThreadScope.Unified, expectedFilter, Category.PRIMARY),
+        )
+        assertNotNull(cached)
+        assertEquals(cached, repo.getCachedInboxListPage(ThreadScope.Unified, expectedFilter, Category.PRIMARY))
+        assertEquals(1, repo.memoryCache.stats().threadPageCount)
+    }
+
+    @Test
+    fun `boot with prefetchUi false skips listInboxItems and listThreads`() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val listThreadsCalls = AtomicInteger(0)
+        val listInboxItemsCalls = AtomicInteger(0)
+
+        val gateway = object : MailCoreGateway by delegate {
+            override suspend fun listThreads(
+                scope: ThreadScope,
+                filter: ThreadFilter,
+                category: Category?,
+                cursor: String?,
+                limit: Int,
+            ): ThreadPage {
+                listThreadsCalls.incrementAndGet()
+                return delegate.listThreads(scope, filter, category, cursor, limit)
+            }
+
+            override suspend fun listInboxItems(
+                scope: ThreadScope,
+                filter: ThreadFilter,
+                category: Category?,
+                cursor: String?,
+                limit: Int,
+                config: BurstBundleConfig,
+            ): InboxListPage {
+                listInboxItemsCalls.incrementAndGet()
+                return delegate.listInboxItems(scope, filter, category, cursor, limit, config)
+            }
+        }
+        val repo = MailRepository(
+            gateway = gateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = InMemorySettingsRepository(),
+            undoManager = UndoManager(backgroundScope),
+            scope = backgroundScope,
+        )
+
+        repo.boot(prefetchUi = false)
+        runCurrent()
+
+        assertEquals(0, listInboxItemsCalls.get())
+        assertEquals(0, listThreadsCalls.get())
+        assertNull(repo.getCachedInboxListPage(ThreadScope.Unified, ThreadFilter(), Category.PRIMARY))
+        assertEquals(0, repo.memoryCache.stats().threadPageCount)
     }
 }

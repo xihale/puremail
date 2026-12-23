@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -1160,4 +1161,186 @@ func TestShutdownPersisterFlushesPendingAsyncUpdatesBeforeClose(t *testing.T) {
 	if !liveRec.LastSuccessAt.Equal(now) {
 		t.Fatalf("expected epLive LastSuccessAt=%v, got %v", now, liveRec.LastSuccessAt)
 	}
+}
+
+func TestWakeupAndHealthzDoNotBlockDuringStoreSave(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	statePath := filepath.Join(t.TempDir(), "state.enc")
+	encStore, err := store.NewEncryptedStore(statePath, strings.Repeat("66", 32))
+	if err != nil {
+		t.Fatalf("NewEncryptedStore: %v", err)
+	}
+
+	provider := &countingProvider{}
+	tokens := parseAuthTokens("alice:tok-alice,bob:tok-bob", "")
+	s := newRelayServer(ctx, tokens, encStore, imap.NewManager(fakeWatcher{}), provider)
+	s.wakeupDebounce = 0
+	s.ipLimiter = nil
+	s.userLimiter = nil
+	h := s.routes()
+
+	now := time.Now().UTC()
+	epAlice := "https://ntfy.example/alice-healthy"
+	epBob := "https://ntfy.example/bob-stale"
+	s.mu.Lock()
+	s.users["alice"] = store.UserState{
+		Devices: map[string]store.DeviceRecord{
+			epAlice: {
+				Endpoint:      epAlice,
+				Mode:          "unified_push",
+				RegisteredAt:  now.Add(-time.Hour),
+				LastSuccessAt: now,
+			},
+		},
+	}
+	s.users["bob"] = store.UserState{
+		Devices: map[string]store.DeviceRecord{
+			epBob: {
+				Endpoint:     epBob,
+				Mode:         "unified_push",
+				RegisteredAt: now.Add(-48 * time.Hour),
+			},
+		},
+	}
+	snapshot := s.cloneStateLocked()
+	s.mu.Unlock()
+
+	if err := encStore.Save(snapshot); err != nil {
+		t.Fatalf("warmup Save: %v", err)
+	}
+
+	// Continuously flush encrypted state to disk in the background to keep disk I/O active.
+	stopSaver := make(chan struct{})
+	saverStarted := make(chan struct{}, 1)
+	var saverWG sync.WaitGroup
+	saverWG.Add(1)
+	go func() {
+		defer saverWG.Done()
+		select {
+		case saverStarted <- struct{}{}:
+		default:
+		}
+		for {
+			select {
+			case <-stopSaver:
+				return
+			default:
+				_ = encStore.Save(snapshot)
+			}
+		}
+	}()
+	<-saverStarted
+
+	// Trigger runPersistLoop via bob's stale device delivery while background disk flushes are active.
+	if err := s.dispatchWakeup(ctx, "bob", relay.WakeupPayload{AccountID: "acc-bob", Mailbox: "INBOX"}); err != nil {
+		t.Fatalf("bob dispatchWakeup: %v", err)
+	}
+
+	// Healthy wakeups for alice and /healthz checks must complete without stalling on disk fsync.
+	const iterations = 20
+	start := time.Now()
+	for i := 0; i < iterations; i++ {
+		if err := s.dispatchWakeup(ctx, "alice", relay.WakeupPayload{AccountID: "acc-alice", Mailbox: "INBOX"}); err != nil {
+			t.Fatalf("alice dispatchWakeup #%d: %v", i, err)
+		}
+		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+		req.Header.Set("Authorization", "Bearer tok-alice")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("healthz #%d: expected 200, got %d (%s)", i, rec.Code, rec.Body.String())
+		}
+	}
+	elapsed := time.Since(start)
+	if elapsed > 200*time.Millisecond {
+		t.Fatalf("%d healthy wakeups + healthz stalled during active store saves (%s)", iterations, elapsed)
+	}
+
+	close(stopSaver)
+	saverWG.Wait()
+	s.shutdownPersister()
+	encStore.Close()
+
+	if encStore.Enabled() {
+		t.Fatal("expected encStore.Enabled() == false after Close()")
+	}
+	if err := encStore.Save(snapshot); err == nil || err.Error() != "store: closed" {
+		t.Fatalf("expected Save after Close to return \"store: closed\", got: %v", err)
+	}
+}
+
+func BenchmarkHealthyWakeupDuringActiveStoreSave(b *testing.B) {
+	prevLogOut := log.Writer()
+	log.SetOutput(io.Discard)
+	defer log.SetOutput(prevLogOut)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	statePath := filepath.Join(b.TempDir(), "state.enc")
+	encStore, err := store.NewEncryptedStore(statePath, strings.Repeat("77", 32))
+	if err != nil {
+		b.Fatalf("NewEncryptedStore: %v", err)
+	}
+	defer encStore.Close()
+
+	provider := &countingProvider{}
+	s := newRelayServer(ctx, parseAuthTokens("alice:tok-alice", ""), encStore, imap.NewManager(fakeWatcher{}), provider)
+	s.wakeupDebounce = 0
+
+	now := time.Now().UTC()
+	ep := "https://ntfy.example/healthy-bench"
+	s.mu.Lock()
+	s.users["alice"] = store.UserState{
+		Devices: map[string]store.DeviceRecord{
+			ep: {
+				Endpoint:      ep,
+				Mode:          "unified_push",
+				RegisteredAt:  now.Add(-time.Hour),
+				LastSuccessAt: now,
+			},
+		},
+	}
+	snapshot := s.cloneStateLocked()
+	s.mu.Unlock()
+
+	if err := encStore.Save(snapshot); err != nil {
+		b.Fatalf("warmup Save: %v", err)
+	}
+
+	stop := make(chan struct{})
+	started := make(chan struct{}, 1)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = encStore.Save(snapshot)
+			}
+		}
+	}()
+	<-started
+
+	payload := relay.WakeupPayload{AccountID: "acc-1", Mailbox: "INBOX"}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := s.dispatchWakeup(ctx, "alice", payload); err != nil {
+			b.Fatalf("dispatchWakeup: %v", err)
+		}
+	}
+	b.StopTimer()
+
+	close(stop)
+	wg.Wait()
 }
