@@ -73,4 +73,38 @@ class PushWakeupParserTest {
         assertNull(PushWakeupParser.parse(envelopeJson, wrongKeyHex))
         assertNull(PushWakeupParser.parse(envelopeJson, null))
     }
+
+    @Test
+    fun `rejects plaintext wakeup payloads when wakeup key is configured`() {
+        val keyHex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        val malformedKeyHex = "not-a-valid-64-char-hex-key"
+        val plaintextJson = """{"account_id":"acc-42","mailbox":"INBOX","uid":12345,"ts":1765900000}"""
+        val plaintextBytes = plaintextJson.toByteArray(Charsets.UTF_8)
+        val partialEnvelopeWithPlaintext =
+            """{"v":1,"n":"","ct":"","account_id":"acc-42","mailbox":"INBOX"}"""
+        val wrongVersionWithPlaintext =
+            """{"v":2,"n":"AAAA","ct":"BBBB","account_id":"acc-42","mailbox":"INBOX"}"""
+
+        // Configured key must fail closed on plaintext String and ByteArray payloads
+        assertNull(PushWakeupParser.parse(plaintextJson, keyHex))
+        assertNull(PushWakeupParser.parse(plaintextBytes, keyHex))
+        assertNull(PushWakeupParser.parse(partialEnvelopeWithPlaintext, keyHex))
+        assertNull(PushWakeupParser.parse(wrongVersionWithPlaintext, keyHex))
+
+        // Non-blank malformed key must also fail closed rather than falling back to plaintext
+        assertNull(PushWakeupParser.parse(plaintextJson, malformedKeyHex))
+        assertNull(PushWakeupParser.parse(plaintextBytes, malformedKeyHex))
+
+        // Legacy unencrypted relays (null or blank key) continue to parse plaintext payloads
+        val legacyNullKey = PushWakeupParser.parse(plaintextJson, null)
+        assertNotNull(legacyNullKey)
+        assertEquals("acc-42", legacyNullKey?.accountId)
+        assertEquals("INBOX", legacyNullKey?.mailbox)
+        assertEquals(12345L, legacyNullKey?.uid)
+        assertEquals(1765900000L, legacyNullKey?.ts)
+
+        val legacyBlankKey = PushWakeupParser.parse(plaintextBytes, "   ")
+        assertNotNull(legacyBlankKey)
+        assertEquals("acc-42", legacyBlankKey?.accountId)
+    }
 }

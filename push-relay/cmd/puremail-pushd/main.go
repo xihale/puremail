@@ -937,7 +937,7 @@ func (s *relayServer) recordDeliveryOutcome(userID, endpoint string, now time.Ti
 		dev.ConsecutiveFailures = 0
 		u.Devices[endpoint] = dev
 		s.users[userID] = u
-		needPersist = s.persistEnabled() && (hadFailures || staleSuccess)
+		needPersist = (hadFailures || staleSuccess) && s.persistEnabled()
 	} else {
 		var statusErr *relay.HTTPStatusError
 		if errors.As(sendErr, &statusErr) && (statusErr.StatusCode == http.StatusNotFound || statusErr.StatusCode == http.StatusGone) {
