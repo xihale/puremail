@@ -403,6 +403,21 @@ class HtmlBodyWebViewTest {
     }
 
     @Test
+    fun shouldWebViewClaimHorizontalDrag_claimsOnlyWhenHorizontalAndScrollableInDirection() {
+        // Horizontal drag with remaining scroll room -> WebView claims gesture
+        assertTrue(shouldWebViewClaimHorizontalDrag(dx = -30f, dy = 5f, canScrollInDragDirection = true))
+        assertTrue(shouldWebViewClaimHorizontalDrag(dx = 30f, dy = -4f, canScrollInDragDirection = true))
+
+        // Horizontal drag at horizontal scroll edge -> yield to HorizontalPager
+        assertFalse(shouldWebViewClaimHorizontalDrag(dx = -30f, dy = 5f, canScrollInDragDirection = false))
+        assertFalse(shouldWebViewClaimHorizontalDrag(dx = 30f, dy = 5f, canScrollInDragDirection = false))
+
+        // Vertical drag -> never claim horizontal intercept
+        assertFalse(shouldWebViewClaimHorizontalDrag(dx = 5f, dy = 40f, canScrollInDragDirection = true))
+        assertFalse(shouldWebViewClaimHorizontalDrag(dx = 0f, dy = 0f, canScrollInDragDirection = true))
+    }
+
+    @Test
     fun phase2Fixes_wideTablesPreWrapCtaContrastCalloutGuardMutedInkKvRowsAndHr() {
         val doc = buildStyledHtmlDocument(
             bodyHtml = """

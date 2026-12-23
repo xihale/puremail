@@ -2,9 +2,11 @@ package top.xihale.puremail.feature.inbox
 
 import app.cash.turbine.test
 import top.xihale.puremail.R
+import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
+import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.RenderedBody
@@ -13,6 +15,7 @@ import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.UndoManager
 import top.xihale.puremail.feature.thread.ThreadEvent
+import top.xihale.puremail.feature.thread.ThreadTriageAction
 import top.xihale.puremail.feature.thread.ThreadViewModel
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -405,5 +408,82 @@ class ThreadViewModelTest {
         advanceUntilIdle()
 
         assertEquals(R.string.error_network, vm.uiState.value.bodyErrors["102"])
+    }
+
+    @Test
+    fun preloadedInactivePageDoesNotMarkUnseenMessagesAsReadUntilSettled() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val seenMarkedEmailIds = mutableListOf<String>()
+        val trackingGateway = object : MailCoreGateway by delegate {
+            override suspend fun setKeywords(
+                emailIds: List<String>,
+                add: List<Keyword>,
+                remove: List<Keyword>,
+            ) {
+                if (Keyword.SEEN in add) {
+                    seenMarkedEmailIds.addAll(emailIds)
+                }
+                delegate.setKeywords(emailIds, add, remove)
+            }
+        }
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = trackingGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot()
+
+        // Thread 201 has unseen email(s); preload offscreen with initiallyActive = false
+        val vm = ThreadViewModel(
+            mailRepository = repo,
+            settingsRepository = settings,
+            threadId = "201",
+            mailboxId = "1",
+            initiallyActive = false,
+        )
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isLoading)
+        assertTrue(vm.uiState.value.emails.isNotEmpty())
+        assertTrue("Offscreen preloaded page must not mark unseen emails as read", seenMarkedEmailIds.isEmpty())
+
+        // Once the pager settles on this page, unseen messages are marked read
+        vm.setPageActive(true)
+        advanceUntilIdle()
+
+        assertTrue(seenMarkedEmailIds.isNotEmpty())
+        assertTrue(vm.uiState.value.emails.all { it.isSeen })
+    }
+
+    @Test
+    fun triageActionsEmitActionCompletedEventsInsteadOfUnconditionalNavigateBack() = runTest {
+        val (settings, repo) = createRepo(backgroundScope)
+        repo.boot()
+
+        val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+        advanceUntilIdle()
+
+        vm.events.test {
+            vm.markUnread()
+            advanceUntilIdle()
+            assertEquals(ThreadEvent.ActionCompleted(ThreadTriageAction.MARK_UNREAD), awaitItem())
+
+            vm.archive()
+            advanceUntilIdle()
+            assertEquals(ThreadEvent.ActionCompleted(ThreadTriageAction.ARCHIVE), awaitItem())
+
+            vm.delete()
+            advanceUntilIdle()
+            assertEquals(ThreadEvent.ActionCompleted(ThreadTriageAction.DELETE), awaitItem())
+
+            vm.moveThread(Destination.Archive)
+            advanceUntilIdle()
+            assertEquals(ThreadEvent.ActionCompleted(ThreadTriageAction.MOVE), awaitItem())
+
+            cancelAndIgnoreRemainingEvents()
+        }
     }
 }

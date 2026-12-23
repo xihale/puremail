@@ -605,6 +605,12 @@
     <string name="settings_swipe_flag">星标 / 标记</string>
     <string name="settings_swipe_remind">稍后提醒</string>
     <string name="settings_swipe_none">无操作</string>
+    <string name="settings_reading_section_navigation">会话操作</string>
+    <string name="settings_reading_auto_advance">自动前进</string>
+    <string name="settings_reading_auto_advance_dialog">归档或删除后</string>
+    <string name="settings_auto_advance_newer">较新的会话</string>
+    <string name="settings_auto_advance_older">较旧的会话</string>
+    <string name="settings_auto_advance_back_to_list">返回列表</string>
     <string name="settings_reading_section_sending">发送</string>
     <string name="settings_reading_undo_send">撤销发送</string>
     <string name="settings_reading_undo_send_dialog">撤销发送延迟</string>

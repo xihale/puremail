@@ -605,6 +605,12 @@
     <string name="settings_swipe_flag">Star / Flag</string>
     <string name="settings_swipe_remind">Remind me</string>
     <string name="settings_swipe_none">None</string>
+    <string name="settings_reading_section_navigation">Conversation actions</string>
+    <string name="settings_reading_auto_advance">Auto-advance</string>
+    <string name="settings_reading_auto_advance_dialog">After archiving or deleting</string>
+    <string name="settings_auto_advance_newer">Newer conversation</string>
+    <string name="settings_auto_advance_older">Older conversation</string>
+    <string name="settings_auto_advance_back_to_list">Back to list</string>
     <string name="settings_reading_section_sending">Sending</string>
     <string name="settings_reading_undo_send">Undo send</string>
     <string name="settings_reading_undo_send_dialog">Undo send delay</string>

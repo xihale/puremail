@@ -149,4 +149,19 @@ class SettingsRepositoryTest {
         repo.clearSearchHistory()
         assertTrue(repo.settings.value.recentSearchQueries.isEmpty())
     }
+
+    @Test
+    fun `auto-advance defaults to BACK_TO_LIST and persists updates`() = runTest {
+        val repo = InMemorySettingsRepository()
+        assertEquals(AutoAdvanceBehavior.BACK_TO_LIST, repo.settings.value.autoAdvance)
+
+        repo.setAutoAdvance(AutoAdvanceBehavior.OLDER)
+        assertEquals(AutoAdvanceBehavior.OLDER, repo.settings.value.autoAdvance)
+
+        repo.setAutoAdvance(AutoAdvanceBehavior.NEWER)
+        assertEquals(AutoAdvanceBehavior.NEWER, repo.settings.value.autoAdvance)
+
+        repo.setAutoAdvance(AutoAdvanceBehavior.BACK_TO_LIST)
+        assertEquals(AutoAdvanceBehavior.BACK_TO_LIST, repo.settings.value.autoAdvance)
+    }
 }

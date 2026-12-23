@@ -38,6 +38,13 @@ enum class SwipeAction {
     NONE,
 }
 
+@Serializable
+enum class AutoAdvanceBehavior {
+    NEWER,
+    OLDER,
+    BACK_TO_LIST,
+}
+
 enum class TimeFormatPreference {
     SYSTEM,
     H12,
@@ -124,6 +131,7 @@ data class UserSettings(
     val inviteAnswers: Map<String, String> = emptyMap(),
     val swipeLeft: SwipeAction = SwipeAction.ARCHIVE,
     val swipeRight: SwipeAction = SwipeAction.MARK_READ,
+    val autoAdvance: AutoAdvanceBehavior = AutoAdvanceBehavior.BACK_TO_LIST,
     val undoSendDelaySeconds: Int = 5,
     // Security & Privacy
     val appLockEnabled: Boolean = false,
@@ -289,6 +297,7 @@ interface SettingsRepository {
 
     suspend fun setSwipeLeft(action: SwipeAction) = update { it.copy(swipeLeft = action) }
     suspend fun setSwipeRight(action: SwipeAction) = update { it.copy(swipeRight = action) }
+    suspend fun setAutoAdvance(behavior: AutoAdvanceBehavior) = update { it.copy(autoAdvance = behavior) }
     suspend fun setUndoSendDelaySeconds(seconds: Int) = update {
         it.copy(undoSendDelaySeconds = seconds.coerceIn(0, 30))
     }

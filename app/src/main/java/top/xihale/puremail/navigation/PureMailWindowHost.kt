@@ -44,6 +44,7 @@ import top.xihale.puremail.data.BootState
 import top.xihale.puremail.data.ThemePreference
 import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.feature.compose.ComposeInitialParams
+import top.xihale.puremail.feature.thread.ThreadNavQueue
 import top.xihale.puremail.security.AppLockOverlay
 import top.xihale.puremail.shouldSecureWindow
 import top.xihale.puremail.theme.PureMailTheme
@@ -66,6 +67,26 @@ object RouteLaunchState {
 
     @Volatile
     var pendingBurstBundle: InboxListItem.BurstBundle? = null
+
+    private val threadQueuesLock = Any()
+    private val threadQueues = object : LinkedHashMap<String, ThreadNavQueue>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ThreadNavQueue>?): Boolean =
+            size > MAX_CACHED_THREAD_QUEUES
+    }
+    private var threadQueueSequence: Long = 0L
+
+    fun registerThreadQueue(queue: ThreadNavQueue): String = synchronized(threadQueuesLock) {
+        val id = "q_${++threadQueueSequence}"
+        threadQueues[id] = queue
+        id
+    }
+
+    fun getThreadQueue(queueId: String?): ThreadNavQueue? {
+        if (queueId == null) return null
+        return synchronized(threadQueuesLock) { threadQueues[queueId] }
+    }
+
+    private const val MAX_CACHED_THREAD_QUEUES = 8
 }
 
 /**

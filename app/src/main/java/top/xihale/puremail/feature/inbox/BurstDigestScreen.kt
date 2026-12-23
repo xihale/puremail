@@ -73,6 +73,8 @@ import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.StreamDeliveryCadence
 import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.feature.thread.ThreadNavQueue
+import top.xihale.puremail.feature.thread.ThreadQueueItem
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.SectionCard
@@ -106,7 +108,7 @@ fun BurstDigestScreen(
     bundle: InboxListItem.BurstBundle,
     mailRepository: MailRepository,
     settingsRepository: SettingsRepository,
-    onOpenThread: (threadId: String, mailboxId: String) -> Unit,
+    onOpenThread: (threadId: String, mailboxId: String, queue: ThreadNavQueue) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     showBackButton: Boolean = true,
@@ -383,7 +385,16 @@ fun BurstDigestScreen(
                         DigestThreadRow(
                             thread = thread,
                             timeFormat = settings.timeFormat,
-                            onClick = { onOpenThread(thread.threadId, thread.mailboxId) },
+                            onClick = {
+                                val queue = ThreadNavQueue.fromItems(
+                                    items = memberThreads.map {
+                                        ThreadQueueItem(threadId = it.threadId, mailboxId = it.mailboxId)
+                                    },
+                                    selectedThreadId = thread.threadId,
+                                    selectedMailboxId = thread.mailboxId,
+                                )
+                                onOpenThread(thread.threadId, thread.mailboxId, queue)
+                            },
                         )
                     }
                 }

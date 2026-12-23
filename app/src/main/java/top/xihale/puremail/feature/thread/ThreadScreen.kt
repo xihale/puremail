@@ -198,9 +198,17 @@ fun ThreadScreen(
     onEditDraft: ((draftEmailId: String, accountId: String) -> Unit)? = null,
     showBackButton: Boolean = true,
     showUndoSnackbar: Boolean = showBackButton,
+    isActivePage: Boolean = true,
+    onTriageActionCompleted: ((ThreadTriageAction) -> Unit)? = null,
     viewModel: ThreadViewModel = viewModel(
         key = "${threadId}_${mailboxId}",
-        factory = ThreadViewModel.Factory(mailRepository, settingsRepository, threadId, mailboxId),
+        factory = ThreadViewModel.Factory(
+            mailRepository = mailRepository,
+            settingsRepository = settingsRepository,
+            threadId = threadId,
+            mailboxId = mailboxId,
+            initiallyActive = isActivePage,
+        ),
     ),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -227,10 +235,22 @@ fun ThreadScreen(
         enabled = showUndoSnackbar,
     )
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(viewModel, isActivePage) {
+        viewModel.setPageActive(isActivePage)
+    }
+
+    LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
                 is ThreadEvent.NavigateBack -> onBack()
+                is ThreadEvent.ActionCompleted -> {
+                    val handler = onTriageActionCompleted
+                    if (handler != null) {
+                        handler(event.action)
+                    } else {
+                        onBack()
+                    }
+                }
                 is ThreadEvent.OpenUrl -> {
                     runCatching {
                         val intent = Intent(Intent.ACTION_VIEW, event.url.toUri())

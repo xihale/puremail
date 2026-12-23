@@ -12,6 +12,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.xihale.puremail.data.BootState
 import top.xihale.puremail.feature.compose.ComposeMode
+import top.xihale.puremail.feature.thread.ThreadNavQueue
+import top.xihale.puremail.feature.thread.ThreadQueueItem
 
 class PureMailNavViewModelTest {
 
@@ -176,5 +178,20 @@ class PureMailNavViewModelTest {
 
         assertTrue(shouldReportDrawn(BootState.Ready, settingsLoaded = true))
         assertTrue(shouldReportDrawn(BootState.Failed("disk error"), settingsLoaded = true))
+    }
+
+    @Test
+    fun `RouteLaunchState registers and retrieves ThreadNavQueue by id and ignores unknown ids`() {
+        val queue = ThreadNavQueue(
+            items = listOf(
+                ThreadQueueItem("t-1", "mb-1"),
+                ThreadQueueItem("t-2", "mb-1"),
+            ),
+            initialIndex = 1,
+        )
+        val queueId = RouteLaunchState.registerThreadQueue(queue)
+        assertEquals(queue, RouteLaunchState.getThreadQueue(queueId))
+        assertEquals(null, RouteLaunchState.getThreadQueue(null))
+        assertEquals(null, RouteLaunchState.getThreadQueue("non-existent-queue"))
     }
 }
