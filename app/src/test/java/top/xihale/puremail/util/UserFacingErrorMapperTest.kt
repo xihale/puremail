@@ -45,6 +45,21 @@ class UserFacingErrorMapperTest {
     }
 
     @Test
+    fun `maps InvalidInput attachment size limit to dedicated attachments too large resource`() {
+        val mapped = UserFacingErrorMapper.map(
+            MailCoreException.InvalidInput("attachments exceed 26214400 bytes"),
+        )
+        assertEquals(R.string.error_attachments_too_large, mapped.messageRes)
+        assertTrue(mapped.formatArgs.isEmpty())
+        assertEquals("attachments exceed 26214400 bytes", mapped.diagnosticDetail)
+
+        val generic = UserFacingErrorMapper.map(
+            MailCoreException.InvalidInput("invalid recipient address"),
+        )
+        assertEquals(R.string.error_invalid_input, generic.messageRes)
+    }
+
+    @Test
     fun `maps IOException to localized IO error resource`() {
         val mapped = UserFacingErrorMapper.map(IOException("ENOENT: /data/file"))
         assertEquals(R.string.error_io, mapped.messageRes)

@@ -183,6 +183,10 @@
     <string name="compose_error_send_failed">发送邮件失败。</string>
     <string name="compose_error_save_draft_failed">保存草稿失败。</string>
     <string name="compose_error_auth_required">此账号需要重新验证身份。</string>
+    <string name="compose_error_attachment_too_large">已跳过 %1$s。附件总大小不能超过 25 MB。</string>
+    <string name="compose_error_attachments_too_large_multiple">已跳过 %1$s 个文件。附件总大小不能超过 25 MB。</string>
+    <string name="compose_error_attachment_unreadable">无法添加 %1$s，读取文件失败。</string>
+    <string name="compose_error_attachments_unreadable_multiple">无法添加 %1$s 个文件，部分文件读取失败。</string>
 
     <!-- Search -->
     <string name="search_back">返回</string>
@@ -988,6 +992,7 @@
     <string name="error_storage">本地存储访问失败，请检查存储空间后重试。</string>
     <string name="error_not_found">未找到请求的内容。</string>
     <string name="error_invalid_input">输入信息无效，请检查后重试。</string>
+    <string name="error_attachments_too_large">附件总大小不能超过 25 MB。请移除部分文件后重试。</string>
     <string name="error_cancelled">操作已取消。</string>
     <string name="error_account_exists">该账号已添加。</string>
     <string name="error_io">无法读取或写入文件，请重试。</string>
@@ -1067,6 +1072,9 @@
     </plurals>
     <plurals name="burst_unread_count_pill">
         <item quantity="other">%1$d 未读</item>
+    </plurals>
+    <plurals name="compose_attachments_summary">
+        <item quantity="other">%1$d 个附件 · %2$s / 25 MB</item>
     </plurals>
     <plurals name="inbox_cd_more_attachments">
         <item quantity="other">查看另外 %1$d 个附件</item>
