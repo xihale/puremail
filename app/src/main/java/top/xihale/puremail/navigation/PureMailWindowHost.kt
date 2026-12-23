@@ -38,7 +38,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.data.AppContainer
 import top.xihale.puremail.data.BootState
 import top.xihale.puremail.data.ThemePreference
@@ -64,9 +63,6 @@ object RouteLaunchState {
     var pendingComposePrefill: ComposeInitialParams? = null
 
     val pendingUndoSendReopen = MutableStateFlow<ComposeInitialParams?>(null)
-
-    @Volatile
-    var pendingBurstBundle: InboxListItem.BurstBundle? = null
 
     private val threadQueuesLock = Any()
     private val threadQueues = object : LinkedHashMap<String, ThreadNavQueue>(8, 0.75f, true) {

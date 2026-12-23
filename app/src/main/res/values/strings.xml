@@ -1008,6 +1008,10 @@
     <string name="inbox_undo_marked_read_count">Marked %1$d as read</string>
     <string name="inbox_undo_marked_unread">Marked as unread</string>
     <string name="inbox_undo_marked_unread_count">Marked %1$d as unread</string>
+    <string name="inbox_undo_flagged">Flagged</string>
+    <string name="inbox_undo_flagged_count">Flagged %1$d</string>
+    <string name="inbox_undo_unflagged">Unflagged</string>
+    <string name="inbox_undo_unflagged_count">Unflagged %1$d</string>
     <string name="thread_menu_delivery_cadence">Delivery cadence</string>
     <string name="cadence_sheet_title">Delivery cadence</string>
     <string name="cadence_scope_stream">Stream</string>

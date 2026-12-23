@@ -1815,6 +1815,24 @@ impl MailCore {
         })
     }
 
+    pub async fn get_burst_bundle(
+        &self,
+        account_id: String,
+        mailbox_id: String,
+        stream_key: String,
+        bundle_id: String,
+        config: BurstBundleConfig,
+    ) -> CoreResult<Option<InboxListItem>> {
+        let mailbox_id = parse_id(&mailbox_id)?;
+        let config = mail_model::BurstBundleConfig::from(config);
+        let item = self
+            .blocking(move |engine| {
+                engine.get_burst_bundle(&account_id, mailbox_id, &stream_key, &bundle_id, &config)
+            })
+            .await?;
+        Ok(item.map(Into::into))
+    }
+
     pub async fn thread_emails(
         &self,
         thread_id: String,

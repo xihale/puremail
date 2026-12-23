@@ -238,6 +238,22 @@ class NativeMailCoreGateway private constructor(
         ).toDomain()
     }
 
+    override suspend fun getBurstBundle(
+        accountId: String,
+        mailboxId: String,
+        streamKey: String,
+        bundleId: String,
+        config: BurstBundleConfig,
+    ): InboxListItem.BurstBundle? = withIo {
+        core.getBurstBundle(
+            accountId = accountId,
+            mailboxId = mailboxId,
+            streamKey = streamKey,
+            bundleId = bundleId,
+            config = config.toFfi(),
+        )?.toDomain() as? InboxListItem.BurstBundle
+    }
+
     override suspend fun threadEmails(
         threadId: String,
         contextMailboxId: String?,

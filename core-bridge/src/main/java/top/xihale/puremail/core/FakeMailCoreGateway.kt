@@ -636,6 +636,34 @@ class FakeMailCoreGateway(
             .sortedByDescending { it.latestReceivedAt }
     }
 
+    override suspend fun getBurstBundle(
+        accountId: String,
+        mailboxId: String,
+        streamKey: String,
+        bundleId: String,
+        config: BurstBundleConfig,
+    ): InboxListItem.BurstBundle? {
+        if (bundleId in config.unbundledBundleIds || streamKey in config.instantStreamKeys) {
+            return null
+        }
+        val allItems = listInboxItems(
+            scope = ThreadScope.Mailbox(mailboxId),
+            filter = ThreadFilter(accountIds = listOf(accountId)),
+            category = null,
+            cursor = null,
+            limit = Int.MAX_VALUE,
+            config = config,
+        ).items
+        return allItems
+            .filterIsInstance<InboxListItem.BurstBundle>()
+            .firstOrNull {
+                it.accountId == accountId &&
+                    it.mailboxId == mailboxId &&
+                    it.streamKey == streamKey &&
+                    it.bundleId == bundleId
+            }
+    }
+
     override suspend fun listInboxItems(
         scope: ThreadScope,
         filter: ThreadFilter,

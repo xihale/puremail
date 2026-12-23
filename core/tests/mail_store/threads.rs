@@ -1696,3 +1696,221 @@ fn benchmark_list_threads_category_and_unread_queries() {
         Some(Category::Promotions),
     );
 }
+
+#[test]
+fn get_burst_bundle_reloads_beyond_100_newer_threads_and_reflects_live_updates() {
+    let (store, _directory, inbox, _) = setup();
+    let base_ts: i64 = 1_765_850_000_000;
+    let mut batch = Vec::new();
+
+    // Seed an older 4-thread burst bundle
+    for i in 0..4u32 {
+        batch.push(automated_message(
+            10 + i,
+            &format!("old-burst-{i}@builds.example.org"),
+            ("Build Pipeline", "notifications@builds.example.org"),
+            &format!("Build #{i} completed"),
+            base_ts + (i as i64) * 60_000,
+            Some("Build Pipeline <builds.lists.example.org>"),
+            i == 0,
+        ));
+    }
+
+    // Seed 120 newer unrelated threads so the burst sits well beyond the newest 100 threads
+    for i in 0..120u32 {
+        batch.push(message(
+            100 + i,
+            &format!("newer-{i}@example.com"),
+            &[],
+            base_ts + 60 * 60_000 + (i as i64) * 60_000,
+            false,
+        ));
+    }
+
+    store.insert_messages("alice", inbox, &batch).unwrap();
+
+    let stream_key = "list:builds.lists.example.org";
+    let bundle_id = format!("burst:alice:{inbox}:{stream_key}:{base_ts}");
+
+    // Even though the bundle is past the first 100 threads, get_burst_bundle loads all 4 members
+    let loaded = store
+        .get_burst_bundle(
+            "alice",
+            inbox,
+            stream_key,
+            &bundle_id,
+            &BurstBundleConfig::default(),
+        )
+        .unwrap()
+        .expect("expected burst bundle beyond 100 newer threads");
+
+    match loaded {
+        InboxListItem::BurstBundle {
+            bundle_id: loaded_id,
+            stream_key: loaded_stream,
+            total_count,
+            unread_count,
+            threads,
+            ..
+        } => {
+            assert_eq!(loaded_id, bundle_id);
+            assert_eq!(loaded_stream, stream_key);
+            assert_eq!(total_count, 4);
+            assert_eq!(unread_count, 3);
+            assert_eq!(threads.len(), 4);
+        }
+        other => panic!("expected BurstBundle, got {other:?}"),
+    }
+
+    // A newly synced thread in the same burst window is included on reload
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[automated_message(
+                500,
+                "old-burst-4@builds.example.org",
+                ("Build Pipeline", "notifications@builds.example.org"),
+                "Build #4 completed",
+                base_ts + 4 * 60_000,
+                Some("Build Pipeline <builds.lists.example.org>"),
+                false,
+            )],
+        )
+        .unwrap();
+
+    let reloaded = store
+        .get_burst_bundle(
+            "alice",
+            inbox,
+            stream_key,
+            &bundle_id,
+            &BurstBundleConfig::default(),
+        )
+        .unwrap()
+        .expect("expected reloaded burst bundle with new member");
+
+    match reloaded {
+        InboxListItem::BurstBundle {
+            total_count,
+            unread_count,
+            threads,
+            ..
+        } => {
+            assert_eq!(total_count, 5);
+            assert_eq!(unread_count, 4);
+            assert_eq!(threads.len(), 5);
+        }
+        other => panic!("expected BurstBundle, got {other:?}"),
+    }
+}
+
+#[test]
+fn get_burst_bundle_respects_bypass_unbundled_and_instant_cadence() {
+    let (store, _directory, inbox, _) = setup();
+    let base_ts: i64 = 1_765_850_000_000;
+    let mut batch = Vec::new();
+    for i in 0..3u32 {
+        batch.push(automated_message(
+            10 + i,
+            &format!("ci-{i}@builds.example.org"),
+            ("Build Pipeline", "notifications@builds.example.org"),
+            &format!("Deploy #{i} finished"),
+            base_ts + (i as i64) * 60_000,
+            Some("Build Pipeline <builds.lists.example.org>"),
+            false,
+        ));
+    }
+    // Bypassed OTP message in the same stream/window must be excluded
+    batch.push(automated_message(
+        20,
+        "otp@builds.example.org",
+        ("Build Pipeline", "notifications@builds.example.org"),
+        "Your verification code is 123456",
+        base_ts + 90_000,
+        Some("Build Pipeline <builds.lists.example.org>"),
+        false,
+    ));
+    store.insert_messages("alice", inbox, &batch).unwrap();
+
+    let stream_key = "list:builds.lists.example.org";
+    let bundle_id = format!("burst:alice:{inbox}:{stream_key}:{base_ts}");
+
+    let bundle = store
+        .get_burst_bundle(
+            "alice",
+            inbox,
+            stream_key,
+            &bundle_id,
+            &BurstBundleConfig::default(),
+        )
+        .unwrap()
+        .expect("bundle should load");
+    match bundle {
+        InboxListItem::BurstBundle {
+            total_count,
+            threads,
+            ..
+        } => {
+            assert_eq!(total_count, 3);
+            assert_eq!(threads.len(), 3);
+        }
+        other => panic!("expected BurstBundle, got {other:?}"),
+    }
+
+    // Respects unbundled_bundle_ids
+    let unbundled = store
+        .get_burst_bundle(
+            "alice",
+            inbox,
+            stream_key,
+            &bundle_id,
+            &BurstBundleConfig {
+                unbundled_bundle_ids: vec![bundle_id.clone()],
+                ..BurstBundleConfig::default()
+            },
+        )
+        .unwrap();
+    assert!(unbundled.is_none());
+
+    // Respects instant_stream_keys
+    let instant = store
+        .get_burst_bundle(
+            "alice",
+            inbox,
+            stream_key,
+            &bundle_id,
+            &BurstBundleConfig {
+                instant_stream_keys: vec![stream_key.to_owned()],
+                ..BurstBundleConfig::default()
+            },
+        )
+        .unwrap();
+    assert!(instant.is_none());
+
+    // Wrong account or unknown bundle_id returns None
+    assert!(
+        store
+            .get_burst_bundle(
+                "other-account",
+                inbox,
+                stream_key,
+                &bundle_id,
+                &BurstBundleConfig::default(),
+            )
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        store
+            .get_burst_bundle(
+                "alice",
+                inbox,
+                stream_key,
+                "burst:alice:1:list:builds.lists.example.org:999",
+                &BurstBundleConfig::default(),
+            )
+            .unwrap()
+            .is_none()
+    );
+}

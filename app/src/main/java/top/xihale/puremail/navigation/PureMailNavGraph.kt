@@ -473,7 +473,6 @@ fun PureMailRouteContent(
                         onNavigate(Route.Thread(threadId = threadId, mailboxId = mailboxId, queueId = queueId))
                     },
                     onOpenBurstDigest = { bundle ->
-                        RouteLaunchState.pendingBurstBundle = bundle
                         onNavigate(
                             Route.BurstDigest(
                                 bundleId = bundle.bundleId,
@@ -661,24 +660,14 @@ fun PureMailRouteContent(
             }
 
             is Route.BurstDigest -> {
-                val bundle = remember(route.bundleId) {
-                    RouteLaunchState.pendingBurstBundle?.takeIf { it.bundleId == route.bundleId }
-                        ?: InboxListItem.BurstBundle(
-                            bundleId = route.bundleId,
-                            streamKey = route.streamKey,
-                            streamLabel = route.streamLabel,
-                            accountId = route.accountId,
-                            mailboxId = route.mailboxId,
-                            windowStart = route.windowStart,
-                            windowEnd = route.windowEnd,
-                            totalCount = 0,
-                            unreadCount = 0,
-                            summaryRollup = "",
-                            threads = emptyList(),
-                        )
-                }
                 BurstDigestScreen(
-                    bundle = bundle,
+                    accountId = route.accountId,
+                    mailboxId = route.mailboxId,
+                    streamKey = route.streamKey,
+                    bundleId = route.bundleId,
+                    initialStreamLabel = route.streamLabel,
+                    initialWindowStart = route.windowStart,
+                    initialWindowEnd = route.windowEnd,
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
                     onOpenThread = { threadId, mailboxId, queue ->

@@ -18,6 +18,7 @@ import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.EmailSummary
+import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.InboxListPage
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreGateway
@@ -58,14 +59,23 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -781,6 +791,59 @@ class MailRepository(
             unbundledBundleIds = current.unbundledBundleIds.toList(),
             instantStreamKeys = instantStreams,
         )
+    }
+
+    suspend fun getBurstBundle(
+        accountId: String,
+        mailboxId: String,
+        streamKey: String,
+        bundleId: String,
+        burstConfig: BurstBundleConfig = defaultBurstBundleConfig(),
+    ): InboxListItem.BurstBundle? = withContext(ioDispatcher) {
+        gateway.getBurstBundle(
+            accountId = accountId,
+            mailboxId = mailboxId,
+            streamKey = streamKey,
+            bundleId = bundleId,
+            config = burstConfig,
+        )
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeBurstBundle(
+        accountId: String,
+        mailboxId: String,
+        streamKey: String,
+        bundleId: String,
+    ): Flow<InboxListItem.BurstBundle?> {
+        val mailboxTriggers = mailboxChanges
+            .filter { changed -> changed.isEmpty() || mailboxId in changed }
+            .map { Unit }
+            .onStart { emit(Unit) }
+        val configFlow = settingsRepository.settings
+            .map { current ->
+                BurstBundleConfig(
+                    unbundledBundleIds = current.unbundledBundleIds.toList(),
+                    instantStreamKeys = current.streamCadences
+                        .filterValues { it == StreamDeliveryCadence.INSTANT }
+                        .keys
+                        .toList(),
+                )
+            }
+            .distinctUntilChanged()
+        return combine(mailboxTriggers, configFlow) { _, config -> config }
+            .mapLatest { config ->
+                runSuspendCatching {
+                    gateway.getBurstBundle(
+                        accountId = accountId,
+                        mailboxId = mailboxId,
+                        streamKey = streamKey,
+                        bundleId = bundleId,
+                        config = config,
+                    )
+                }.getOrNull()
+            }
+            .flowOn(ioDispatcher)
     }
 
     suspend fun threadEmails(threadId: String, contextMailboxId: String? = null): List<EmailSummary> =
