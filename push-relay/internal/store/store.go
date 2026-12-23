@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/crypto/argon2"
@@ -78,16 +79,22 @@ type PersistentState struct {
 // EncryptedStore persists PersistentState encrypted with Argon2id + AES-256-GCM (PMST02).
 // When Path or Key is empty, Load/Save operate as clean in-memory no-ops.
 type EncryptedStore struct {
+	enabled atomic.Bool
+
 	mu              sync.RWMutex
-	kdfMu           sync.Mutex
-	path            string
-	dir             string
-	dirReady        bool
 	secret          []byte
 	cachedSalt      []byte
 	cachedKey       []byte
 	cachedSaves     uint64
 	maxSavesPerSalt uint64
+
+	kdfMu sync.Mutex
+
+	ioMu      sync.Mutex
+	path      string
+	dir       string
+	dirReady  bool
+	syncDirFn func(string) error // optional test hook; defaults to syncDir
 }
 
 // ValidateEncryptionKey rejects weak keys (<32 chars) and known example/placeholder keys.
@@ -131,12 +138,14 @@ func NewEncryptedStore(path, keySpec string) (*EncryptedStore, error) {
 		return nil, err
 	}
 
-	return &EncryptedStore{
+	st := &EncryptedStore{
 		path:            path,
 		dir:             filepath.Dir(path),
 		secret:          []byte(keySpec),
 		maxSavesPerSalt: defaultMaxSavesPerSalt,
-	}, nil
+	}
+	st.enabled.Store(true)
+	return st, nil
 }
 
 func buildStateAAD(headerPrefix []byte) []byte {
@@ -163,11 +172,12 @@ func newAESGCM(key []byte) (cipher.AEAD, error) {
 	return gcm, nil
 }
 
-// Close zeroizes in-memory key material held by the store.
+// Close clears the enabled flag and zeroizes in-memory key material held by the store.
 func (s *EncryptedStore) Close() {
 	if s == nil {
 		return
 	}
+	s.enabled.Store(false)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	clear(s.secret)
@@ -179,14 +189,9 @@ func (s *EncryptedStore) Close() {
 	s.cachedSaves = 0
 }
 
-// Enabled reports whether disk persistence is active.
+// Enabled reports whether disk persistence is active without acquiring any mutex.
 func (s *EncryptedStore) Enabled() bool {
-	if s == nil {
-		return false
-	}
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return s.path != "" && len(s.secret) >= 32
+	return s != nil && s.enabled.Load()
 }
 
 // Load reads and decrypts state from disk. Returns an empty PersistentState if the file
@@ -204,9 +209,10 @@ func (s *EncryptedStore) Load() (PersistentState, error) {
 	}
 	path := s.path
 	secret := bytes.Clone(s.secret)
-	raw, err := os.ReadFile(path)
 	s.mu.RUnlock()
 	defer clear(secret)
+
+	raw, err := os.ReadFile(path)
 
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -266,7 +272,7 @@ func (s *EncryptedStore) Load() (PersistentState, error) {
 	}
 	if !cacheHit {
 		s.mu.Lock()
-		if s.path != "" && len(s.secret) >= 32 {
+		if s.enabled.Load() && len(s.secret) >= 32 {
 			clear(s.cachedKey)
 			clear(s.cachedSalt)
 			s.cachedSalt = bytes.Clone(salt)
@@ -295,10 +301,13 @@ func (s *EncryptedStore) maxSavesLimitLocked() uint64 {
 }
 
 func (s *EncryptedStore) acquireEpochKey() (salt []byte, derivedKey []byte, enabled bool, err error) {
-	s.mu.Lock()
-	if s.path == "" || len(s.secret) < 32 {
-		s.mu.Unlock()
+	if s.path == "" {
 		return nil, nil, false, nil
+	}
+	s.mu.Lock()
+	if !s.enabled.Load() || len(s.secret) < 32 {
+		s.mu.Unlock()
+		return nil, nil, false, errors.New("store: closed")
 	}
 	limit := s.maxSavesLimitLocked()
 	if len(s.cachedKey) == aes256KeyLen && len(s.cachedSalt) == saltLen && s.cachedSaves < limit {
@@ -314,9 +323,9 @@ func (s *EncryptedStore) acquireEpochKey() (salt []byte, derivedKey []byte, enab
 	defer s.kdfMu.Unlock()
 
 	s.mu.Lock()
-	if s.path == "" || len(s.secret) < 32 {
+	if !s.enabled.Load() || len(s.secret) < 32 {
 		s.mu.Unlock()
-		return nil, nil, false, nil
+		return nil, nil, false, errors.New("store: closed")
 	}
 	limit = s.maxSavesLimitLocked()
 	if len(s.cachedKey) == aes256KeyLen && len(s.cachedSalt) == saltLen && s.cachedSaves < limit {
@@ -339,7 +348,7 @@ func (s *EncryptedStore) acquireEpochKey() (salt []byte, derivedKey []byte, enab
 	freshKey := deriveAES256Key(secret, freshSalt[:])
 
 	s.mu.Lock()
-	if s.path == "" || len(s.secret) < 32 {
+	if !s.enabled.Load() || len(s.secret) < 32 {
 		s.mu.Unlock()
 		clear(freshKey)
 		return nil, nil, true, errors.New("store: closed")
@@ -356,8 +365,11 @@ func (s *EncryptedStore) acquireEpochKey() (salt []byte, derivedKey []byte, enab
 
 // Save encrypts and atomically writes state to disk (0600 permissions).
 func (s *EncryptedStore) Save(st PersistentState) error {
-	if s == nil {
+	if s == nil || s.path == "" {
 		return nil
+	}
+	if !s.enabled.Load() {
+		return errors.New("store: closed")
 	}
 
 	salt, derivedKey, enabled, err := s.acquireEpochKey()
@@ -416,9 +428,9 @@ func (s *EncryptedStore) Save(st PersistentState) error {
 	// Zeroize plaintext buffer immediately after encryption.
 	releaseBuf()
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.path == "" || len(s.secret) < 32 {
+	s.ioMu.Lock()
+	defer s.ioMu.Unlock()
+	if !s.enabled.Load() {
 		return errors.New("store: closed")
 	}
 
@@ -468,7 +480,11 @@ func (s *EncryptedStore) Save(st PersistentState) error {
 		return fmt.Errorf("store: atomic rename: %w", err)
 	}
 	cleanup = false
-	if err := syncDir(s.dir); err != nil {
+	syncFn := s.syncDirFn
+	if syncFn == nil {
+		syncFn = syncDir
+	}
+	if err := syncFn(s.dir); err != nil {
 		return fmt.Errorf("store: sync directory: %w", err)
 	}
 	return nil
