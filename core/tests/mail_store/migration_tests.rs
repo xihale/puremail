@@ -491,15 +491,15 @@ fn migration_0031_body_cache_covering_index_uses_covering_plan() {
 }
 
 #[test]
-fn migration_0033_migrates_legacy_stream_notification_state_and_drops_delivery_mode() {
-    let directory = std::env::temp_dir().join(format!("mail-store-mig33-{}", std::process::id()));
+fn migration_0034_migrates_legacy_stream_notification_state_and_drops_delivery_mode() {
+    let directory = std::env::temp_dir().join(format!("mail-store-mig34-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&directory);
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("mail.db");
 
     {
         let connection = Connection::open(&path).unwrap();
-        migrate_with(&connection, &MIGRATIONS[..32]).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..33]).unwrap();
         connection
             .execute_batch(
                 r#"INSERT INTO account (id, email, display_name, username, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, color, created_at)
