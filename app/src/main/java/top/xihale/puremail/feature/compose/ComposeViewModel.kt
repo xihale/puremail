@@ -23,6 +23,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Address
@@ -41,6 +44,7 @@ import top.xihale.puremail.util.isValidEmailAddress
 import top.xihale.puremail.util.runSuspendCatching
 import java.io.File
 import java.net.URLDecoder
+import java.util.UUID
 
 internal const val MAX_COMPOSE_ATTACHMENT_BYTES = 26_214_400L // Matches core mail_model::MAX_ATTACHMENTS_BYTES (25 MiB)
 
@@ -119,6 +123,7 @@ data class ComposeUiState(
     val quotedText: String? = null,
     val attachments: List<OutgoingAttachment> = emptyList(),
     val attachmentSizes: Map<String, Long> = emptyMap(),
+    val missingAttachmentNames: List<String> = emptyList(),
     val inReplyToEmailId: String? = null,
     val draftEmailId: String? = null,
     val draftSaveStatus: DraftSaveStatus = DraftSaveStatus.IDLE,
@@ -140,6 +145,8 @@ data class ComposeUiState(
         get() = attachments.sumOf { attachmentSizes[it.path] ?: 0L }
     val isAttachmentsOverLimit: Boolean
         get() = totalAttachmentBytes > MAX_COMPOSE_ATTACHMENT_BYTES
+    val isAutosaveBlockedByMissingAttachments: Boolean
+        get() = missingAttachmentNames.isNotEmpty()
 
     val hasContentOrDraft: Boolean
         get() = draftEmailId != null ||
@@ -198,10 +205,17 @@ class ComposeViewModel(
     private var pendingResave = false
     private var lastSavedFingerprint: String? = null
     private var isInitialized = false
+    private val sessionId: String = UUID.randomUUID().toString()
+    private val sessionStagedPaths = mutableSetOf<String>()
 
     init {
         observeDraftSavedEvents()
         initialize()
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        ComposeAttachmentStaging.clearActivePaths(sessionId)
     }
 
     private fun observeDraftSavedEvents() {
@@ -266,35 +280,61 @@ class ComposeViewModel(
                 val isEditDraft = initialParams.mode == ComposeMode.EDIT_DRAFT
                 val signature = if (isEditDraft) "" else accountId?.let { settings.signatures[it].orEmpty() }.orEmpty()
                 val includeFooter = if (isEditDraft) false else settings.sentFromFooter
-
-                _uiState.update {
-                    it.copy(
-                        accounts = accounts,
-                        selectedAccountId = accountId,
-                        availableFromIdentities = allIdentities,
-                        selectedFrom = matchedFrom,
-                        to = toList,
-                        cc = ccList,
-                        bcc = bccList,
-                        toInput = toInput,
-                        ccInput = ccInput,
-                        bccInput = bccInput,
-                        showCcBcc = showCcBcc,
-                        subject = subject,
-                        body = body,
-                        bodyValue = TextFieldValue(text = body, selection = TextRange(body.length)),
-                        signature = signature,
-                        includeSentFromFooter = includeFooter,
-                        quotedText = quotedText,
-                        inReplyToEmailId = inReplyToId,
-                        draftEmailId = draftEmailId,
-                        draftSaveStatus = if (hasUnsaved) DraftSaveStatus.SAVED_LOCALLY else if (draftEmailId != null) DraftSaveStatus.SAVED else DraftSaveStatus.IDLE,
-                        hasUnsavedChanges = hasUnsaved,
-                        status = ComposeStatus.Editing,
-                    )
+                val hasSavedAttachmentsKey = savedStateHandle.contains(KEY_ATTACHMENTS)
+                val restoredAttachments = if (hasSavedAttachmentsKey) {
+                    decodePersistedAttachments(savedStateHandle.get<String>(KEY_ATTACHMENTS))
+                } else {
+                    initialParams.sharedAttachments
                 }
+                val priorMissingNames = savedStateHandle.get<ArrayList<String>>(KEY_MISSING_ATTACHMENTS).orEmpty()
+                val recovery = recoverRestoredAttachments(
+                    restoredAttachments = restoredAttachments,
+                    hasSavedAttachmentsKey = hasSavedAttachmentsKey,
+                    draftEmailId = draftEmailId,
+                    mode = initialParams.mode,
+                    priorMissingNames = priorMissingNames,
+                )
+                val restoredAttachmentSizes = resolveAttachmentSizes(recovery.attachments, recovery.knownSizes)
+                val isBlockedByMissing = recovery.missingNames.isNotEmpty()
+                val restoredState = _uiState.value.copy(
+                    accounts = accounts,
+                    selectedAccountId = accountId,
+                    availableFromIdentities = allIdentities,
+                    selectedFrom = matchedFrom,
+                    to = toList,
+                    cc = ccList,
+                    bcc = bccList,
+                    toInput = toInput,
+                    ccInput = ccInput,
+                    bccInput = bccInput,
+                    showCcBcc = showCcBcc,
+                    subject = subject,
+                    body = body,
+                    bodyValue = TextFieldValue(text = body, selection = TextRange(body.length)),
+                    signature = signature,
+                    includeSentFromFooter = includeFooter,
+                    quotedText = quotedText,
+                    attachments = recovery.attachments,
+                    attachmentSizes = restoredAttachmentSizes,
+                    missingAttachmentNames = recovery.missingNames,
+                    inReplyToEmailId = inReplyToId,
+                    draftEmailId = draftEmailId,
+                    draftSaveStatus = when {
+                        hasUnsaved || isBlockedByMissing -> DraftSaveStatus.SAVED_LOCALLY
+                        draftEmailId != null -> DraftSaveStatus.SAVED
+                        else -> DraftSaveStatus.IDLE
+                    },
+                    error = recovery.error?.message ?: _uiState.value.error,
+                    errorResId = recovery.error?.resId ?: _uiState.value.errorResId,
+                    errorArg = recovery.error?.arg ?: _uiState.value.errorArg,
+                    hasUnsavedChanges = hasUnsaved,
+                    status = ComposeStatus.Editing,
+                )
+                _uiState.value = restoredState
+                syncActiveStagedPaths(restoredState.attachments)
+                persistState(restoredState)
                 isInitialized = true
-                if (hasUnsaved) {
+                if (hasUnsaved && !isBlockedByMissing) {
                     scheduleAutosave()
                 }
                 return@launch
@@ -511,15 +551,113 @@ class ComposeViewModel(
             if (isEditDraft && draftEmailId != null) {
                 lastSavedFingerprint = computeFingerprint(nextState)
             }
+            syncActiveStagedPaths(nextState.attachments)
             persistState(nextState)
             isInitialized = true
         }
+    }
+
+    private data class RestoredAttachmentsResult(
+        val attachments: List<OutgoingAttachment>,
+        val knownSizes: Map<String, Long> = emptyMap(),
+        val missingNames: List<String> = emptyList(),
+        val error: ErrorInfo? = null,
+    )
+
+    private suspend fun recoverRestoredAttachments(
+        restoredAttachments: List<OutgoingAttachment>,
+        hasSavedAttachmentsKey: Boolean,
+        draftEmailId: String?,
+        mode: ComposeMode,
+        priorMissingNames: List<String>,
+    ): RestoredAttachmentsResult {
+        if (!hasSavedAttachmentsKey && mode == ComposeMode.EDIT_DRAFT && draftEmailId != null) {
+            val draftBody = runSuspendCatching { mailRepository.body(draftEmailId) }.getOrNull()
+            if (draftBody == null) {
+                val missing = priorMissingNames.ifEmpty { listOf("draft attachments") }
+                return RestoredAttachmentsResult(
+                    attachments = emptyList(),
+                    missingNames = missing,
+                    error = buildMissingAttachmentError(missing),
+                )
+            }
+            if (draftBody.attachments.isNotEmpty()) {
+                val extracted = extractAttachmentsToCache(
+                    emailId = draftEmailId,
+                    attachments = draftBody.attachments,
+                    cacheSubdir = ComposeAttachmentStaging.SUBDIR_DRAFT_ATTACHMENTS,
+                )
+                val missing = (priorMissingNames + extracted.failedFilenames).distinct()
+                return RestoredAttachmentsResult(
+                    attachments = extracted.attachments,
+                    knownSizes = extracted.knownSizes,
+                    missingNames = missing,
+                    error = buildMissingAttachmentError(missing),
+                )
+            }
+            val missing = priorMissingNames.distinct()
+            return RestoredAttachmentsResult(
+                attachments = emptyList(),
+                missingNames = missing,
+                error = buildMissingAttachmentError(missing),
+            )
+        }
+
+        val (present, missingOnDisk) = restoredAttachments.partition { isAttachmentFilePresent(it.path) }
+        val recovered = mutableListOf<OutgoingAttachment>()
+        val knownSizes = mutableMapOf<String, Long>()
+        val unresolvedMissing = mutableListOf<String>()
+
+        if (missingOnDisk.isNotEmpty()) {
+            val draftBody = if (draftEmailId != null) {
+                runSuspendCatching { mailRepository.body(draftEmailId) }.getOrNull()
+            } else {
+                null
+            }
+            if (draftEmailId != null && draftBody != null && draftBody.attachments.isNotEmpty()) {
+                val remainingServer = draftBody.attachments.toMutableList()
+                val toExtract = mutableListOf<Attachment>()
+                for (missing in missingOnDisk) {
+                    val matchIdx = remainingServer.indexOfFirst {
+                        it.filename == missing.filename && it.mimeType.equals(missing.mimeType, ignoreCase = true)
+                    }.takeIf { it >= 0 }
+                        ?: remainingServer.indexOfFirst { it.filename == missing.filename }
+                    if (matchIdx >= 0) {
+                        toExtract += remainingServer.removeAt(matchIdx)
+                    } else {
+                        unresolvedMissing += missing.filename
+                    }
+                }
+                if (toExtract.isNotEmpty()) {
+                    val extracted = extractAttachmentsToCache(
+                        emailId = draftEmailId,
+                        attachments = toExtract,
+                        cacheSubdir = ComposeAttachmentStaging.SUBDIR_DRAFT_ATTACHMENTS,
+                    )
+                    recovered += extracted.attachments
+                    knownSizes.putAll(extracted.knownSizes)
+                    unresolvedMissing += extracted.failedFilenames
+                }
+            } else {
+                unresolvedMissing += missingOnDisk.map { it.filename }
+            }
+        }
+
+        val finalAttachments = (present + recovered).distinctBy { it.path }
+        val finalMissingNames = (priorMissingNames + unresolvedMissing).distinct()
+        return RestoredAttachmentsResult(
+            attachments = finalAttachments,
+            knownSizes = knownSizes,
+            missingNames = finalMissingNames,
+            error = buildMissingAttachmentError(finalMissingNames),
+        )
     }
 
     private data class ExtractedAttachmentsResult(
         val attachments: List<OutgoingAttachment>,
         val failedCount: Int,
         val knownSizes: Map<String, Long> = emptyMap(),
+        val failedFilenames: List<String> = emptyList(),
     )
 
     private suspend fun extractAttachmentsToCache(
@@ -534,6 +672,7 @@ class ComposeViewModel(
         ).apply { mkdirs() }
         val extracted = mutableListOf<OutgoingAttachment>()
         val knownSizes = mutableMapOf<String, Long>()
+        val failedFilenames = mutableListOf<String>()
         var failedCount = 0
         for (att in attachments) {
             val savedPath = runSuspendCatching {
@@ -555,12 +694,14 @@ class ComposeViewModel(
                 knownSizes[savedPath] = if (diskSize > 0L) diskSize else att.size.toLong().coerceAtLeast(0L)
             } else {
                 failedCount++
+                failedFilenames += att.filename
             }
         }
         return ExtractedAttachmentsResult(
             attachments = extracted,
             failedCount = failedCount,
             knownSizes = knownSizes,
+            failedFilenames = failedFilenames,
         )
     }
 
@@ -909,6 +1050,7 @@ class ComposeViewModel(
             state.copy(
                 attachments = updatedAttachments,
                 attachmentSizes = updatedSizes,
+                missingAttachmentNames = if (accepted.isNotEmpty()) emptyList() else state.missingAttachmentNames,
                 hasUnsavedChanges = state.hasUnsavedChanges || accepted.isNotEmpty(),
                 draftSaveStatus = if (accepted.isNotEmpty() && state.draftSaveStatus == DraftSaveStatus.SAVED) {
                     DraftSaveStatus.IDLE
@@ -933,6 +1075,7 @@ class ComposeViewModel(
             )
         }
         if (accepted.isNotEmpty()) {
+            syncActiveStagedPaths(_uiState.value.attachments)
             onDraftContentMutated()
         }
     }
@@ -954,6 +1097,7 @@ class ComposeViewModel(
                 errorArg = if (clearLimitError) null else state.errorArg,
             )
         }
+        syncActiveStagedPaths(_uiState.value.attachments)
         onDraftContentMutated()
     }
 
@@ -971,7 +1115,7 @@ class ComposeViewModel(
     private fun scheduleAutosave() {
         autosaveJob?.cancel()
         val current = _uiState.value
-        if (current.status !is ComposeStatus.Editing) return
+        if (!isInitialized || current.status !is ComposeStatus.Editing || current.isAutosaveBlockedByMissingAttachments) return
         autosaveJob = viewModelScope.launch {
             delay(autosaveDebounceMs)
             performAutosave()
@@ -986,7 +1130,7 @@ class ComposeViewModel(
         autosaveJob?.cancel()
         val state = _uiState.value
         persistState(state)
-        if (state.status !is ComposeStatus.Editing || !state.hasUnsavedChanges) return
+        if (!isInitialized || state.status !is ComposeStatus.Editing || !state.hasUnsavedChanges || state.isAutosaveBlockedByMissingAttachments) return
         operationScope.launch(start = CoroutineStart.UNDISPATCHED) {
             performAutosave()
         }
@@ -1003,7 +1147,8 @@ class ComposeViewModel(
                 do {
                     pendingResave = false
                     val state = _uiState.value
-                    if (state.status !is ComposeStatus.Editing) break
+                    if (!isInitialized || state.status !is ComposeStatus.Editing) break
+                    if (state.isAutosaveBlockedByMissingAttachments) break
                     val accountId = state.selectedAccountId ?: break
                     if (state.error != null) break
                     if (state.isAttachmentsOverLimit) break
@@ -1084,8 +1229,17 @@ class ComposeViewModel(
         }
 
         val draft = buildDraft(state, accountId)
+        val attachmentsSnapshot = state.attachments
         val undoDelaySeconds = settingsRepository.settings.value.undoSendDelaySeconds
-        _uiState.update { it.copy(status = ComposeStatus.Sending, error = null, errorResId = null, errorArg = null) }
+        _uiState.update {
+            it.copy(
+                status = ComposeStatus.Sending,
+                missingAttachmentNames = emptyList(),
+                error = null,
+                errorResId = null,
+                errorArg = null,
+            )
+        }
         if (undoDelaySeconds > 0) {
             val restoreParams = snapshotToInitialParams(state, accountId)
             operationScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -1094,6 +1248,7 @@ class ComposeViewModel(
                         draft = draft,
                         holdMs = undoDelaySeconds * 1_000L,
                         onUndo = { onUndoSend(restoreParams) },
+                        onCommitted = { cleanupStagedAttachments(attachmentsSnapshot) },
                     )
                 }
                     .onSuccess {
@@ -1124,6 +1279,7 @@ class ComposeViewModel(
                 runSuspendCatching { mailRepository.send(draft) }
                     .onSuccess {
                         clearSavedState()
+                        cleanupStagedAttachments(attachmentsSnapshot)
                         _uiState.update {
                             it.copy(
                                 status = ComposeStatus.Queued,
@@ -1186,6 +1342,7 @@ class ComposeViewModel(
         _uiState.update {
             it.copy(
                 draftSaveStatus = DraftSaveStatus.SAVING,
+                missingAttachmentNames = emptyList(),
                 error = null,
                 errorResId = null,
                 errorArg = null,
@@ -1227,6 +1384,7 @@ class ComposeViewModel(
         val state = _uiState.value
         val accountId = state.selectedAccountId
         val draftId = state.draftEmailId
+        val attachmentsSnapshot = state.attachments
         clearSavedState()
         _uiState.update {
             it.copy(
@@ -1234,14 +1392,18 @@ class ComposeViewModel(
                 hasUnsavedChanges = false,
                 draftEmailId = null,
                 draftSaveStatus = DraftSaveStatus.IDLE,
+                missingAttachmentNames = emptyList(),
             )
         }
         if (accountId != null && draftId != null) {
             operationScope.launch(start = CoroutineStart.UNDISPATCHED) {
                 saveMutex.withLock {
                     runSuspendCatching { mailRepository.deleteDraft(accountId, draftId) }
+                        .onSuccess { cleanupStagedAttachments(attachmentsSnapshot) }
                 }
             }
+        } else {
+            cleanupStagedAttachments(attachmentsSnapshot)
         }
     }
 
@@ -1303,6 +1465,8 @@ class ComposeViewModel(
         savedStateHandle[KEY_IN_REPLY_TO_EMAIL_ID] = state.inReplyToEmailId
         savedStateHandle[KEY_QUOTED_TEXT] = state.quotedText
         savedStateHandle[KEY_HAS_UNSAVED_CHANGES] = state.hasUnsavedChanges
+        savedStateHandle[KEY_ATTACHMENTS] = encodePersistedAttachments(state.attachments)
+        savedStateHandle[KEY_MISSING_ATTACHMENTS] = ArrayList(state.missingAttachmentNames)
     }
 
     private fun clearSavedState() {
@@ -1322,6 +1486,25 @@ class ComposeViewModel(
         savedStateHandle.remove<String>(KEY_IN_REPLY_TO_EMAIL_ID)
         savedStateHandle.remove<String>(KEY_QUOTED_TEXT)
         savedStateHandle.remove<Boolean>(KEY_HAS_UNSAVED_CHANGES)
+        savedStateHandle.remove<String>(KEY_ATTACHMENTS)
+        savedStateHandle.remove<ArrayList<String>>(KEY_MISSING_ATTACHMENTS)
+    }
+
+    private fun syncActiveStagedPaths(attachments: List<OutgoingAttachment>) {
+        val paths = attachments.map { it.path }
+        paths.forEach { path ->
+            if (ComposeAttachmentStaging.isManagedPath(path, attachmentCacheDir)) {
+                sessionStagedPaths += path
+            }
+        }
+        ComposeAttachmentStaging.updateActivePaths(sessionId, paths)
+    }
+
+    private fun cleanupStagedAttachments(attachments: List<OutgoingAttachment>) {
+        val pathsToDelete = (sessionStagedPaths + attachments.map { it.path }).toSet()
+        ComposeAttachmentStaging.clearActivePaths(sessionId)
+        ComposeAttachmentStaging.deleteManagedFiles(pathsToDelete, attachmentCacheDir)
+        sessionStagedPaths.clear()
     }
 
     private fun buildDraft(state: ComposeUiState, accountId: String): Draft {
@@ -1420,6 +1603,20 @@ class ComposeViewModel(
         else -> null
     }
 
+    private fun buildMissingAttachmentError(missingFilenames: List<String>): ErrorInfo? = when {
+        missingFilenames.size == 1 -> ErrorInfo(
+            message = "Couldn't restore attachment ${missingFilenames.first()}. Autosave is paused—re-attach the file to continue.",
+            resId = R.string.compose_error_missing_attachment_restored,
+            arg = missingFilenames.first(),
+        )
+        missingFilenames.size > 1 -> ErrorInfo(
+            message = "Couldn't restore ${missingFilenames.size} attachments. Autosave is paused—re-attach the missing files to continue.",
+            resId = R.string.compose_error_missing_attachments_restored_multiple,
+            arg = missingFilenames.size.toString(),
+        )
+        else -> null
+    }
+
     private fun friendlyError(
         error: Throwable,
         @StringRes fallbackResId: Int,
@@ -1465,6 +1662,8 @@ class ComposeViewModel(
         private const val KEY_IN_REPLY_TO_EMAIL_ID = "compose_in_reply_to_email_id"
         private const val KEY_QUOTED_TEXT = "compose_quoted_text"
         private const val KEY_HAS_UNSAVED_CHANGES = "compose_has_unsaved_changes"
+        internal const val KEY_ATTACHMENTS = "compose_attachments"
+        internal const val KEY_MISSING_ATTACHMENTS = "compose_missing_attachments"
         fun factory(
             mailRepository: MailRepository,
             settingsRepository: SettingsRepository,
@@ -1483,6 +1682,37 @@ class ComposeViewModel(
         }
     }
 }
+
+@Serializable
+private data class PersistedAttachment(
+    val path: String,
+    val filename: String,
+    val mimeType: String,
+)
+
+private val attachmentMetadataJson = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+}
+
+private fun encodePersistedAttachments(attachments: List<OutgoingAttachment>): String =
+    attachmentMetadataJson.encodeToString(
+        attachments.map { PersistedAttachment(path = it.path, filename = it.filename, mimeType = it.mimeType) },
+    )
+
+private fun decodePersistedAttachments(raw: String?): List<OutgoingAttachment> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return runCatching {
+        attachmentMetadataJson.decodeFromString<List<PersistedAttachment>>(raw)
+            .map { OutgoingAttachment(path = it.path, filename = it.filename, mimeType = it.mimeType) }
+    }.getOrDefault(emptyList())
+}
+
+private fun isAttachmentFilePresent(path: String): Boolean =
+    runCatching {
+        val file = File(path)
+        file.exists() && file.isFile
+    }.getOrDefault(false)
 
 private fun resolveAttachmentSize(path: String): Long =
     runCatching {

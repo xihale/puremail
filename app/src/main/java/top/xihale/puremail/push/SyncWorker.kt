@@ -63,6 +63,7 @@ class SyncWorker(
                 )
                 container.notificationRouter.processPendingNotifications(accountId = targetAccountId)
                 container.mailRepository.surfaceDueReminders()
+                runSuspendCatching { container.cacheManager.pruneOrphanedComposeStaging() }
                 PureMailWidgetUpdater.requestUpdate(applicationContext)
                 Result.success()
             }.getOrElse { err ->

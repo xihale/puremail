@@ -1,6 +1,8 @@
 package top.xihale.puremail.feature.compose
 
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.cancel
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Attachment
@@ -1092,5 +1094,379 @@ class ComposeViewModelTest {
         )
         assertEquals(R.string.compose_error_attachment_unreadable, vm.uiState.value.errorResId)
         assertEquals("secret.pdf", vm.uiState.value.errorArg)
+    }
+
+    @Test
+    fun `process death in NEW mode restores local staged attachments and preserves them on autosave and send`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val stagingRoot = createTempDirectory("puremail-new-process-death").toFile()
+        try {
+            val pickedDir = File(stagingRoot, ComposeAttachmentStaging.SUBDIR_PICKED).apply { mkdirs() }
+            val stagedFile = File(pickedDir, "proposal.pdf").apply { writeBytes(ByteArray(2048) { 1 }) }
+            val att = OutgoingAttachment(stagedFile.absolutePath, "proposal.pdf", "application/pdf")
+
+            val handle = SavedStateHandle()
+            val firstVm = ComposeViewModel(
+                mailRepository = repo,
+                settingsRepository = settings,
+                initialParams = ComposeInitialParams(mode = ComposeMode.NEW),
+                savedStateHandle = handle,
+                attachmentCacheDir = stagingRoot,
+                autosaveDebounceMs = 500L,
+            )
+            advanceUntilIdle()
+
+            firstVm.updateRecipientInput(RecipientField.TO, "maya@design.studio,")
+            firstVm.updateSubject("Project proposal")
+            firstVm.updateBody("See attached PDF.")
+            firstVm.addAttachments(listOf(att))
+            assertTrue(handle.contains(ComposeViewModel.KEY_ATTACHMENTS))
+
+            // Simulate process death BEFORE first autosave completes.
+            firstVm.viewModelScope.cancel()
+            val recoveredVm = ComposeViewModel(
+                mailRepository = repo,
+                settingsRepository = settings,
+                initialParams = ComposeInitialParams(mode = ComposeMode.NEW),
+                savedStateHandle = handle,
+                attachmentCacheDir = stagingRoot,
+                autosaveDebounceMs = 500L,
+            )
+            advanceUntilIdle()
+
+            val recovered = recoveredVm.uiState.value
+            assertEquals(listOf(att), recovered.attachments)
+            assertEquals(2048L, recovered.attachmentSizes[att.path])
+            assertFalse(recovered.isAutosaveBlockedByMissingAttachments)
+            assertNull(recovered.error)
+
+            // Autosave fires with the restored attachment intact.
+            assertEquals(1, gateway.savedDrafts.size)
+            assertEquals(listOf(att), gateway.savedDrafts.last().attachments)
+
+            // Sending preserves the attachment, clears SavedStateHandle, and deletes staged file.
+            recoveredVm.send()
+            advanceUntilIdle()
+            assertTrue(recoveredVm.uiState.value.sentSuccess)
+            assertEquals(1, gateway.sentDrafts.size)
+            assertEquals(listOf(att), gateway.sentDrafts.first().attachments)
+            assertFalse(handle.contains(ComposeViewModel.KEY_ATTACHMENTS))
+            assertFalse(stagedFile.exists())
+        } finally {
+            stagingRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `process death in REPLY mode restores staged attachments alongside reply metadata`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val stagingRoot = createTempDirectory("puremail-reply-process-death").toFile()
+        try {
+            val pickedDir = File(stagingRoot, ComposeAttachmentStaging.SUBDIR_PICKED).apply { mkdirs() }
+            val stagedFile = File(pickedDir, "notes.txt").apply { writeText("reply attachment") }
+            val att = OutgoingAttachment(stagedFile.absolutePath, "notes.txt", "text/plain")
+
+            val handle = SavedStateHandle()
+            val firstVm = ComposeViewModel(
+                mailRepository = repo,
+                settingsRepository = settings,
+                initialParams = ComposeInitialParams(
+                    mode = ComposeMode.REPLY,
+                    replyToEmailId = "105",
+                    threadId = "204",
+                    mailboxId = "11",
+                ),
+                savedStateHandle = handle,
+                attachmentCacheDir = stagingRoot,
+                autosaveDebounceMs = 500L,
+            )
+            advanceUntilIdle()
+
+            firstVm.updateBody("Replying with notes attached.")
+            firstVm.addAttachments(listOf(att))
+            firstVm.viewModelScope.cancel()
+
+            val recoveredVm = ComposeViewModel(
+                mailRepository = repo,
+                settingsRepository = settings,
+                initialParams = ComposeInitialParams(
+                    mode = ComposeMode.REPLY,
+                    replyToEmailId = "105",
+                    threadId = "204",
+                    mailboxId = "11",
+                ),
+                savedStateHandle = handle,
+                attachmentCacheDir = stagingRoot,
+                autosaveDebounceMs = 500L,
+            )
+            advanceUntilIdle()
+
+            val recovered = recoveredVm.uiState.value
+            assertEquals("105", recovered.inReplyToEmailId)
+            assertEquals(listOf(att), recovered.attachments)
+            assertEquals(1, gateway.savedDrafts.size)
+            assertEquals(listOf(att), gateway.savedDrafts.last().attachments)
+        } finally {
+            stagingRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `process death in EDIT_DRAFT mode re-extracts server draft attachments when staged files are deleted before resume`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val stagingRoot = createTempDirectory("puremail-edit-draft-process-death").toFile()
+        try {
+            val draftsMailbox = gateway.listMailboxes("acc-1").first { it.role == MailboxRole.DRAFTS }
+            val initialAttachment = OutgoingAttachment("/tmp/server-copy.pdf", "server-copy.pdf", "application/pdf")
+            gateway.saveDraft(
+                Draft(
+                    accountId = "acc-1",
+                    to = listOf(Address("Maya", "maya@design.studio")),
+                    subject = "Draft with attachment",
+                    bodyText = "Initial server body",
+                    attachments = listOf(initialAttachment),
+                ),
+            )
+            val draftThread = gateway.listThreads(
+                scope = top.xihale.puremail.core.ThreadScope.Mailbox(draftsMailbox.id),
+            ).threads.first()
+            val savedDraftId = draftThread.latest.id
+            val initialSavedCount = gateway.savedDrafts.size
+
+            val handle = SavedStateHandle()
+            val firstVm = ComposeViewModel(
+                mailRepository = repo,
+                settingsRepository = settings,
+                initialParams = ComposeInitialParams(
+                    mode = ComposeMode.EDIT_DRAFT,
+                    accountId = "acc-1",
+                    draftEmailId = savedDraftId,
+                    threadId = draftThread.threadId,
+                    mailboxId = draftsMailbox.id,
+                ),
+                savedStateHandle = handle,
+                attachmentCacheDir = stagingRoot,
+                autosaveDebounceMs = 500L,
+            )
+            advanceUntilIdle()
+
+            assertEquals(listOf("server-copy.pdf"), firstVm.uiState.value.attachments.map { it.filename })
+            firstVm.updateBody("Edited body before process death")
+
+            // Wipe all staged files on disk before simulating process death.
+            firstVm.viewModelScope.cancel()
+            stagingRoot.listFiles()?.forEach { it.deleteRecursively() }
+
+            val recoveredVm = ComposeViewModel(
+                mailRepository = repo,
+                settingsRepository = settings,
+                initialParams = ComposeInitialParams(
+                    mode = ComposeMode.EDIT_DRAFT,
+                    accountId = "acc-1",
+                    draftEmailId = savedDraftId,
+                    threadId = draftThread.threadId,
+                    mailboxId = draftsMailbox.id,
+                ),
+                savedStateHandle = handle,
+                attachmentCacheDir = stagingRoot,
+                autosaveDebounceMs = 500L,
+            )
+            advanceUntilIdle()
+
+            val recovered = recoveredVm.uiState.value
+            assertEquals("Edited body before process death", recovered.body)
+            assertEquals(listOf("server-copy.pdf"), recovered.attachments.map { it.filename })
+            assertFalse(recovered.isAutosaveBlockedByMissingAttachments)
+            assertNull(recovered.error)
+
+            // Autosave ran only after re-extracting and preserved the attachment instead of wiping it.
+            assertEquals(initialSavedCount + 1, gateway.savedDrafts.size)
+            assertEquals(listOf("server-copy.pdf"), gateway.savedDrafts.last().attachments.map { it.filename })
+        } finally {
+            stagingRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `process death with missing local-only attachment blocks autosave and surfaces error until re-attached`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val stagingRoot = createTempDirectory("puremail-missing-local").toFile()
+        try {
+            val pickedDir = File(stagingRoot, ComposeAttachmentStaging.SUBDIR_PICKED).apply { mkdirs() }
+            val localFile = File(pickedDir, "local-only.pdf").apply { writeBytes(ByteArray(512)) }
+            val localAtt = OutgoingAttachment(localFile.absolutePath, "local-only.pdf", "application/pdf")
+
+            val handle = SavedStateHandle()
+            val firstVm = ComposeViewModel(
+                mailRepository = repo,
+                settingsRepository = settings,
+                initialParams = ComposeInitialParams(mode = ComposeMode.NEW),
+                savedStateHandle = handle,
+                attachmentCacheDir = stagingRoot,
+                autosaveDebounceMs = 500L,
+            )
+            advanceUntilIdle()
+
+            // First autosave creates a server draft without the local-only file.
+            firstVm.updateSubject("Important draft")
+            firstVm.updateBody("Draft text")
+            advanceTimeBy(600L)
+            advanceUntilIdle()
+            assertEquals(1, gateway.savedDrafts.size)
+            val draftId = firstVm.uiState.value.draftEmailId
+            assertNotNull(draftId)
+
+            // User attaches a local-only file and process dies before autosave runs, and the file vanishes.
+            firstVm.addAttachments(listOf(localAtt))
+            firstVm.viewModelScope.cancel()
+            assertTrue(localFile.delete())
+
+            val recoveredVm = ComposeViewModel(
+                mailRepository = repo,
+                settingsRepository = settings,
+                initialParams = ComposeInitialParams(mode = ComposeMode.NEW),
+                savedStateHandle = handle,
+                attachmentCacheDir = stagingRoot,
+                autosaveDebounceMs = 500L,
+            )
+            advanceTimeBy(2_000L)
+            advanceUntilIdle()
+
+            val recovered = recoveredVm.uiState.value
+            assertTrue(recovered.isAutosaveBlockedByMissingAttachments)
+            assertEquals(listOf("local-only.pdf"), recovered.missingAttachmentNames)
+            assertEquals(R.string.compose_error_missing_attachment_restored, recovered.errorResId)
+            assertEquals("local-only.pdf", recovered.errorArg)
+            assertEquals(DraftSaveStatus.SAVED_LOCALLY, recovered.draftSaveStatus)
+            // Autosave MUST NOT have overwritten the server draft.
+            assertEquals(1, gateway.savedDrafts.size)
+
+            // Even after dismissing the banner, editing text, and onScreenStop(), autosave stays blocked.
+            recoveredVm.clearError()
+            recoveredVm.updateBody("More edits while missing file")
+            recoveredVm.onScreenStop()
+            advanceTimeBy(2_000L)
+            advanceUntilIdle()
+            assertEquals(1, gateway.savedDrafts.size)
+            assertTrue(recoveredVm.uiState.value.isAutosaveBlockedByMissingAttachments)
+
+            // Re-attaching a file unblocks autosave and saves cleanly.
+            val replacementFile = File(pickedDir, "local-only-v2.pdf").apply { writeBytes(ByteArray(1024)) }
+            val replacementAtt = OutgoingAttachment(replacementFile.absolutePath, "local-only-v2.pdf", "application/pdf")
+            recoveredVm.addAttachments(listOf(replacementAtt))
+            advanceTimeBy(600L)
+            advanceUntilIdle()
+
+            assertFalse(recoveredVm.uiState.value.isAutosaveBlockedByMissingAttachments)
+            assertEquals(2, gateway.savedDrafts.size)
+            assertEquals(listOf(replacementAtt), gateway.savedDrafts.last().attachments)
+        } finally {
+            stagingRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `discardDraft clears attachment metadata in SavedStateHandle and deletes staged files`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val stagingRoot = createTempDirectory("puremail-discard-cleanup").toFile()
+        try {
+            val pickedDir = File(stagingRoot, ComposeAttachmentStaging.SUBDIR_PICKED).apply { mkdirs() }
+            val stagedFile = File(pickedDir, "discard-me.pdf").apply { writeBytes(ByteArray(256)) }
+            val att = OutgoingAttachment(stagedFile.absolutePath, "discard-me.pdf", "application/pdf")
+
+            val handle = SavedStateHandle()
+            val vm = ComposeViewModel(
+                mailRepository = repo,
+                settingsRepository = settings,
+                savedStateHandle = handle,
+                attachmentCacheDir = stagingRoot,
+                autosaveDebounceMs = 300L,
+            )
+            advanceUntilIdle()
+
+            vm.updateSubject("Throwaway with attachment")
+            vm.addAttachments(listOf(att))
+            advanceTimeBy(400L)
+            advanceUntilIdle()
+            assertTrue(handle.contains(ComposeViewModel.KEY_ATTACHMENTS))
+            assertTrue(stagedFile.exists())
+
+            vm.discardDraft()
+            advanceUntilIdle()
+
+            assertTrue(vm.uiState.value.isDiscarded)
+            assertFalse(handle.contains(ComposeViewModel.KEY_ATTACHMENTS))
+            assertFalse(stagedFile.exists())
+        } finally {
+            stagingRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `sendWithUndo keeps staged files during undo hold and deletes them after commit`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 5))
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val stagingRoot = createTempDirectory("puremail-undo-send-cleanup").toFile()
+        try {
+            val pickedDir = File(stagingRoot, ComposeAttachmentStaging.SUBDIR_PICKED).apply { mkdirs() }
+            val stagedFile = File(pickedDir, "invoice.pdf").apply { writeBytes(ByteArray(1024)) }
+            val att = OutgoingAttachment(stagedFile.absolutePath, "invoice.pdf", "application/pdf")
+
+            val handle = SavedStateHandle()
+            val vm = ComposeViewModel(
+                mailRepository = repo,
+                settingsRepository = settings,
+                savedStateHandle = handle,
+                attachmentCacheDir = stagingRoot,
+            )
+            advanceUntilIdle()
+
+            vm.updateRecipientInput(RecipientField.TO, "maya@design.studio,")
+            vm.updateSubject("Invoice")
+            vm.addAttachments(listOf(att))
+
+            vm.send()
+            runCurrent()
+            // During the 5s undo hold window, the staged file must remain on disk in case user taps Undo.
+            assertTrue(stagedFile.exists())
+            assertFalse(handle.contains(ComposeViewModel.KEY_ATTACHMENTS))
+
+            // Once the undo hold expires and send commits, the staged file is deleted.
+            advanceTimeBy(5_001L)
+            advanceUntilIdle()
+            assertEquals(1, gateway.sentDrafts.size)
+            assertFalse(stagedFile.exists())
+        } finally {
+            stagingRoot.deleteRecursively()
+        }
     }
 }
