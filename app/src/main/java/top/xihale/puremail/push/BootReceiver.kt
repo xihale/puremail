@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import top.xihale.puremail.PureMailApp
+import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.util.runSuspendCatching
 
 /**
@@ -50,10 +51,11 @@ class BootReceiver : BroadcastReceiver() {
                     return@launch
                 }
 
-                if (action == Intent.ACTION_MY_PACKAGE_REPLACED &&
-                    settings.pushRelayEnabled &&
-                    settings.unifiedPushEndpoint.isNotBlank() &&
-                    container.secretStore.getUnifiedPushInstanceToken() == null
+                if (shouldMigrateLegacyRegistrationOnUpgrade(
+                        action = action,
+                        settings = settings,
+                        existingInstanceToken = container.secretStore.getUnifiedPushInstanceToken(),
+                    )
                 ) {
                     val newToken = container.secretStore.getOrCreateUnifiedPushInstanceToken()
                     val pkg = UnifiedPushReceiver.migrateLegacyRegistration(
@@ -85,5 +87,15 @@ class BootReceiver : BroadcastReceiver() {
             action == Intent.ACTION_BOOT_COMPLETED ||
                 action == Intent.ACTION_MY_PACKAGE_REPLACED ||
                 isTimeChangeAction(action)
+
+        internal fun shouldMigrateLegacyRegistrationOnUpgrade(
+            action: String,
+            settings: UserSettings,
+            existingInstanceToken: String?,
+        ): Boolean = action == Intent.ACTION_MY_PACKAGE_REPLACED &&
+            settings.pushRelayEnabled &&
+            settings.pushRelayMode == PushTransportMode.UNIFIED_PUSH &&
+            settings.unifiedPushEndpoint.isNotBlank() &&
+            existingInstanceToken == null
     }
 }
