@@ -791,6 +791,7 @@ impl Store {
         self.write(|transaction| {
             let (
                 previous_has_attachment,
+                previous_has_calendar,
                 previous_bypass_signals,
                 thread_id,
                 search_key,
@@ -799,6 +800,7 @@ impl Store {
                 to_json,
                 cc_json,
             ): (
+                bool,
                 bool,
                 i64,
                 i64,
@@ -809,7 +811,7 @@ impl Store {
                 String,
             ) = transaction
                 .prepare_cached(
-                    "SELECT has_attachment, bypass_signals, thread_id, search_key, subject, from_json, to_json, cc_json
+                    "SELECT has_attachment, has_calendar, bypass_signals, thread_id, search_key, subject, from_json, to_json, cc_json
                      FROM email WHERE id = ?1",
                 )
                 .storage()?
@@ -823,11 +825,13 @@ impl Store {
                         row.get(5)?,
                         row.get(6)?,
                         row.get(7)?,
+                        row.get(8)?,
                     ))
                 })
                 .storage()?;
             let has_attachment = !body.attachments.is_empty();
-            let next_bypass_signals = if body.calendar.is_some() {
+            let has_calendar = previous_has_calendar || body.calendar.is_some();
+            let next_bypass_signals = if has_calendar {
                 previous_bypass_signals | BypassSignals::HAS_CALENDAR_BIT
             } else {
                 previous_bypass_signals
@@ -867,13 +871,19 @@ impl Store {
                 .storage()?;
             transaction
                 .prepare_cached(
-                    "UPDATE email SET body_state = 2, has_attachment = ?2, attachment_verified = 1, bypass_signals = ?3 WHERE id = ?1",
+                    "UPDATE email SET body_state = 2, has_attachment = ?2, attachment_verified = 1, has_calendar = ?3, bypass_signals = ?4 WHERE id = ?1",
                 )
                 .storage()?
-                .execute(params![email_id, has_attachment, next_bypass_signals])
+                .execute(params![
+                    email_id,
+                    has_attachment,
+                    has_calendar,
+                    next_bypass_signals
+                ])
                 .storage()?;
             let mut changed_mailboxes = Vec::new();
             if previous_has_attachment != has_attachment
+                || previous_has_calendar != has_calendar
                 || previous_bypass_signals != next_bypass_signals
             {
                 let mut touched = HashSet::new();
@@ -975,88 +985,30 @@ impl Store {
     }
 
     pub fn search(&self, query: &str, limit: u32, mailbox_ids: &[i64]) -> Result<Vec<SearchHit>> {
-        let parsed = ParsedSearchQuery::parse(query);
-        let match_expression = fts_query_terms(&parsed.terms);
-        if match_expression.is_empty() && !parsed.has_structured_filters() {
+        let Some((sql, values)) = build_search_query(query, limit, mailbox_ids) else {
             return Ok(Vec::new());
-        }
+        };
         let connection = self.read();
-        let map_row = |row: &rusqlite::Row<'_>| {
-            Ok(SearchHit {
-                email: email_from_row(row, 0)?,
-                mailbox_id: row.get(20)?,
-            })
-        };
-
-        let mut values: Vec<Value> = Vec::new();
-        values.push(Value::Integer(i64::from(limit)));
-
-        let (cte, hit_scope_clause, exists_scope_clause) = if mailbox_ids.is_empty() {
-            ("", "", "")
-        } else {
-            let scope = serde_json::to_string(mailbox_ids).unwrap_or_else(|_| "[]".to_owned());
-            values.push(Value::Text(scope));
-            (
-                "WITH scoped_mailboxes(id) AS MATERIALIZED (SELECT value FROM json_each(?2)) ",
-                "AND em.mailbox_id IN (SELECT id FROM scoped_mailboxes)",
-                "AND em.mailbox_id IN (SELECT id FROM scoped_mailboxes)",
-            )
-        };
-
-        let sql = if !match_expression.is_empty() {
-            values.push(Value::Text(match_expression));
-            let fts_param = values.len();
-            let structured = build_structured_predicates("fe", &parsed, &mut values);
-            format!(
-                "{cte}SELECT * FROM (
-                   SELECT {EMAIL_COLUMNS}, e.search_key,
-                     (SELECT em.mailbox_id FROM email_mailbox em JOIN mailbox m ON m.id = em.mailbox_id
-                      WHERE em.email_id = e.id {hit_scope_clause}
-                      ORDER BY m.role = 'inbox' DESC LIMIT 1) AS hit_mailbox_id
-                   FROM email e
-                   WHERE e.search_key IN (
-                     SELECT email_fts.rowid
-                     FROM email_fts
-                     CROSS JOIN email fe ON fe.search_key = email_fts.rowid
-                     WHERE email_fts MATCH ?{fts_param}
-                       {structured}
-                       AND EXISTS (
-                         SELECT 1 FROM email_mailbox em
-                         WHERE em.email_id = fe.id {exists_scope_clause}
-                       )
-                     ORDER BY email_fts.rowid DESC
-                     LIMIT ?1))
-                 WHERE hit_mailbox_id IS NOT NULL
-                 ORDER BY search_key DESC LIMIT ?1"
-            )
-        } else {
-            let structured = build_structured_predicates("e", &parsed, &mut values);
-            format!(
-                "{cte}SELECT * FROM (
-                   SELECT {EMAIL_COLUMNS}, e.search_key,
-                     (SELECT em.mailbox_id FROM email_mailbox em JOIN mailbox m ON m.id = em.mailbox_id
-                      WHERE em.email_id = e.id {hit_scope_clause}
-                      ORDER BY m.role = 'inbox' DESC LIMIT 1) AS hit_mailbox_id
-                   FROM email e
-                   WHERE 1 = 1
-                     {structured}
-                     AND EXISTS (
-                       SELECT 1 FROM email_mailbox em
-                       WHERE em.email_id = e.id {exists_scope_clause}
-                     )
-                   ORDER BY e.search_key DESC
-                   LIMIT ?1)
-                 WHERE hit_mailbox_id IS NOT NULL
-                 ORDER BY search_key DESC LIMIT ?1"
-            )
-        };
-
         let mut statement = connection.prepare_cached(&sql).storage()?;
-        statement
-            .query_map(params_from_iter(values), map_row)
-            .storage()?
-            .collect::<rusqlite::Result<_>>()
-            .storage()
+        let rows = statement
+            .query_map(params_from_iter(values), |row| {
+                let mailbox_id: Option<i64> = row.get(19)?;
+                match mailbox_id {
+                    Some(mailbox_id) => Ok(Some(SearchHit {
+                        email: email_from_row(row, 0)?,
+                        mailbox_id,
+                    })),
+                    None => Ok(None),
+                }
+            })
+            .storage()?;
+        let mut hits = Vec::new();
+        for row in rows {
+            if let Some(hit) = row.storage()? {
+                hits.push(hit);
+            }
+        }
+        Ok(hits)
     }
 }
 
@@ -1652,6 +1604,80 @@ fn adjust_counts(
     Ok(())
 }
 
+const MAX_SEARCH_KEY_MILLIS: i64 = i64::MAX >> 20;
+
+pub(crate) fn build_search_query(
+    query: &str,
+    limit: u32,
+    mailbox_ids: &[i64],
+) -> Option<(String, Vec<Value>)> {
+    let parsed = ParsedSearchQuery::parse(query);
+    let match_expression = fts_query_terms(&parsed.terms);
+    if match_expression.is_empty() && !parsed.has_structured_filters() {
+        return None;
+    }
+
+    let mut values: Vec<Value> = Vec::new();
+    values.push(Value::Integer(i64::from(limit)));
+
+    let (cte_prefix, scope_clause) = if mailbox_ids.is_empty() {
+        ("WITH ", "")
+    } else {
+        let scope = serde_json::to_string(mailbox_ids).unwrap_or_else(|_| "[]".to_owned());
+        values.push(Value::Text(scope));
+        (
+            "WITH scoped_mailboxes(id) AS MATERIALIZED (SELECT value FROM json_each(?2)), ",
+            "AND em.mailbox_id IN (SELECT id FROM scoped_mailboxes)",
+        )
+    };
+
+    let matched_subquery = if !match_expression.is_empty() {
+        values.push(Value::Text(match_expression));
+        let fts_param = values.len();
+        let structured = build_structured_predicates("fe", &parsed, &mut values);
+        format!(
+            "SELECT email_fts.rowid
+             FROM email_fts
+             CROSS JOIN email fe ON fe.search_key = email_fts.rowid
+             WHERE email_fts MATCH ?{fts_param}
+               {structured}
+               AND EXISTS (
+                 SELECT 1 FROM email_mailbox em
+                 WHERE em.email_id = fe.id {scope_clause}
+               )
+             ORDER BY email_fts.rowid DESC
+             LIMIT ?1"
+        )
+    } else {
+        let structured = build_structured_predicates("e", &parsed, &mut values);
+        format!(
+            "SELECT e.search_key
+             FROM email e
+             WHERE 1 = 1
+               {structured}
+               AND EXISTS (
+                 SELECT 1 FROM email_mailbox em
+                 WHERE em.email_id = e.id {scope_clause}
+               )
+             ORDER BY e.search_key DESC
+             LIMIT ?1"
+        )
+    };
+
+    let sql = format!(
+        "{cte_prefix}matched(search_key) AS MATERIALIZED ({matched_subquery})
+         SELECT {EMAIL_COLUMNS},
+           (SELECT em.mailbox_id FROM email_mailbox em JOIN mailbox m ON m.id = em.mailbox_id
+            WHERE em.email_id = e.id {scope_clause}
+            ORDER BY m.role = 'inbox' DESC LIMIT 1) AS hit_mailbox_id
+         FROM matched
+         JOIN email e ON e.search_key = matched.search_key
+         ORDER BY matched.search_key DESC"
+    );
+
+    Some((sql, values))
+}
+
 fn build_structured_predicates(
     alias: &str,
     parsed: &ParsedSearchQuery,
@@ -1672,22 +1698,36 @@ fn build_structured_predicates(
         clauses.push_str(&format!(" AND {alias}.has_attachment = 1"));
     }
     if let Some(unread) = parsed.is_unread {
-        values.push(Value::Integer(if unread { 0 } else { 1 }));
-        let idx = values.len();
-        clauses.push_str(&format!(" AND {alias}.is_seen = ?{idx}"));
+        if unread {
+            clauses.push_str(&format!(" AND {alias}.is_seen = 0"));
+        } else {
+            clauses.push_str(&format!(" AND {alias}.is_seen = 1"));
+        }
     }
     if parsed.is_starred {
         clauses.push_str(&format!(" AND {alias}.is_flagged = 1"));
     }
     if let Some(after) = parsed.after {
-        values.push(Value::Integer(after.to_utc_millis()));
+        let millis = after.to_utc_millis();
+        values.push(Value::Integer(millis));
         let idx = values.len();
         clauses.push_str(&format!(" AND {alias}.received_at >= ?{idx}"));
+        if (0..=MAX_SEARCH_KEY_MILLIS).contains(&millis) {
+            values.push(Value::Integer(millis << 20));
+            let key_idx = values.len();
+            clauses.push_str(&format!(" AND {alias}.search_key >= ?{key_idx}"));
+        }
     }
     if let Some(before) = parsed.before {
-        values.push(Value::Integer(before.to_utc_millis()));
+        let millis = before.to_utc_millis();
+        values.push(Value::Integer(millis));
         let idx = values.len();
         clauses.push_str(&format!(" AND {alias}.received_at < ?{idx}"));
+        if (0..=MAX_SEARCH_KEY_MILLIS).contains(&millis) {
+            values.push(Value::Integer(millis << 20));
+            let key_idx = values.len();
+            clauses.push_str(&format!(" AND {alias}.search_key < ?{key_idx}"));
+        }
     }
     clauses
 }

@@ -48,19 +48,28 @@ object PushWakeupParser {
     }
 
     /**
-     * Parses [raw] JSON into a [PushWakeupPayload]. If [raw] is a v1 encrypted envelope,
-     * [wakeupKeyHex] (32-byte hex key) is used to decrypt it with AES-256-GCM.
+     * Parses [raw] JSON into a [PushWakeupPayload].
+     *
+     * When [wakeupKeyHex] is non-blank, only valid v1 AES-256-GCM encrypted envelopes are
+     * accepted (failing closed on plaintext or unauthenticated payloads). Plaintext payloads
+     * are only parsed when [wakeupKeyHex] is null or blank.
      */
     fun parse(raw: String, wakeupKeyHex: String? = null): PushWakeupPayload? {
         val trimmed = raw.trim()
         if (trimmed.isEmpty() || !trimmed.startsWith("{")) return null
+        val requireEncrypted = !wakeupKeyHex.isNullOrBlank()
         val envelope = runCatching {
             json.decodeFromString<EncryptedWakeupEnvelope>(trimmed)
         }.getOrNull()
-        if (envelope != null && envelope.v == 1 && envelope.n.isNotBlank() && envelope.ct.isNotBlank()) {
+        val isV1Envelope = envelope != null &&
+            envelope.v == 1 &&
+            envelope.n.isNotBlank() &&
+            envelope.ct.isNotBlank()
+        if (isV1Envelope) {
             val decrypted = decryptEnvelope(envelope, wakeupKeyHex) ?: return null
             return parsePlaintext(decrypted)
         }
+        if (requireEncrypted) return null
         return parsePlaintext(trimmed)
     }
 

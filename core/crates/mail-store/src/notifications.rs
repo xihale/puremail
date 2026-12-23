@@ -725,9 +725,9 @@ mod tests {
     }
 
     #[test]
-    fn migration_0034_upgrades_preexisting_stream_state_without_data_loss() {
+    fn migration_0037_upgrades_preexisting_stream_state_without_data_loss() {
         let dir = std::env::temp_dir().join(format!(
-            "puremail-mig-0034-{}-{}",
+            "puremail-mig-0037-{}-{}",
             std::process::id(),
             now_millis()
         ));
@@ -737,8 +737,8 @@ mod tests {
         {
             let conn = rusqlite::Connection::open(&db_path).unwrap();
             conn.pragma_update(None, "foreign_keys", "ON").unwrap();
-            let pre_0034_count = crate::MIGRATIONS.len() - 1;
-            for (idx, sql) in crate::MIGRATIONS.iter().take(pre_0034_count).enumerate() {
+            let pre_0037_count = crate::MIGRATIONS.len() - 1;
+            for (idx, sql) in crate::MIGRATIONS.iter().take(pre_0037_count).enumerate() {
                 conn.execute_batch(sql).unwrap();
                 conn.pragma_update(None, "user_version", (idx + 1) as i64)
                     .unwrap();
@@ -762,7 +762,7 @@ mod tests {
         let migrated = store
             .stream_notification_state("acc-legacy", "list:alerts.example.test")
             .unwrap()
-            .expect("legacy stream state row must survive migration 0034");
+            .expect("legacy stream state row must survive migration 0037");
         assert_eq!(migrated.burst_count, 2);
         assert_eq!(migrated.summary_notification_id, 204_321);
         assert!(migrated.recent_subjects.is_empty());

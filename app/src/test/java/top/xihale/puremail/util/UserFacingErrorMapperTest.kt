@@ -121,6 +121,51 @@ class UserFacingErrorMapperTest {
     }
 
     @Test
+    fun `maps outbox raw lastError strings to localized resource IDs without exposing raw text`() {
+        val cases = listOf(
+            null to R.string.outbox_error_send_failed,
+            "   " to R.string.outbox_error_send_failed,
+            "send interrupted while in progress" to R.string.outbox_error_send_interrupted,
+            "network: tcp connect timed out" to R.string.error_network,
+            "TLS handshake timeout" to R.string.error_network,
+            "authentication failed" to R.string.error_auth,
+            "535 5.7.8 Authentication credentials invalid" to R.string.error_auth,
+            "invalid input: attachments exceed 26214400 bytes" to R.string.error_attachments_too_large,
+            "invalid input: invalid recipient address" to R.string.error_invalid_input,
+            "server: 550 5.1.1 user unknown" to R.string.error_server,
+            "SMTP rejected recipient 554" to R.string.error_server,
+            "storage: SQLITE_FULL" to R.string.error_storage,
+            "not found" to R.string.error_not_found,
+            "cancelled" to R.string.error_cancelled,
+            "unreadable operation" to R.string.outbox_error_send_failed,
+            "unexpected internal panic" to R.string.outbox_error_send_failed,
+        )
+
+        for ((rawError, expectedRes) in cases) {
+            val mapped = UserFacingErrorMapper.mapOutboxError(rawError)
+            assertEquals(
+                "Unexpected resource ID for raw outbox error '$rawError'",
+                expectedRes,
+                mapped.messageRes,
+            )
+            assertTrue(
+                "Primary formatArgs must stay empty for '$rawError'",
+                mapped.formatArgs.isEmpty(),
+            )
+        }
+
+        val redacted = UserFacingErrorMapper.mapOutboxError(
+            "server: login failed password=topsecret token=xyz987",
+        )
+        assertEquals(R.string.error_server, redacted.messageRes)
+        val redactedDetail = redacted.diagnosticDetail
+        assertNotNull(redactedDetail)
+        assertFalse(redactedDetail!!.contains("topsecret"))
+        assertFalse(redactedDetail.contains("xyz987"))
+        assertTrue(redactedDetail.contains("[redacted]"))
+    }
+
+    @Test
     fun `sanitizeDiagnostic strips prefixes, multiline stack traces, and credentials`() {
         assertNull(UserFacingErrorMapper.sanitizeDiagnostic(null))
         assertNull(UserFacingErrorMapper.sanitizeDiagnostic("   \n  "))
@@ -158,6 +203,34 @@ class UserFacingErrorMapperTest {
             val zhSpecs = formatSpecifierRegex.findAll(zhValue).map { it.value }.sorted().toList()
             assertEquals("Format specifiers mismatch for key '$key'", enSpecs, zhSpecs)
         }
+
+        val enPlurals = parsePluralResources(enFile)
+        val zhPlurals = parsePluralResources(zhFile)
+
+        val missingPluralsInZh = enPlurals.keys - zhPlurals.keys
+        val extraPluralsInZh = zhPlurals.keys - enPlurals.keys
+        assertEquals("Plurals missing in values-zh/strings.xml", emptySet<String>(), missingPluralsInZh)
+        assertEquals("Extra plurals in values-zh/strings.xml", emptySet<String>(), extraPluralsInZh)
+
+        for ((key, enItems) in enPlurals) {
+            val zhItems = zhPlurals.getValue(key)
+            val enOther = enItems["other"] ?: enItems.values.first()
+            val zhOther = zhItems["other"] ?: zhItems.values.first()
+            val enSpecs = formatSpecifierRegex.findAll(enOther).map { it.value }.sorted().toList()
+            for ((quantity, enItemValue) in enItems) {
+                val itemSpecs = formatSpecifierRegex.findAll(enItemValue).map { it.value }.sorted().toList()
+                assertEquals("EN plural '$key' quantity '$quantity' format specifiers mismatch", enSpecs, itemSpecs)
+            }
+            for ((quantity, zhItemValue) in zhItems) {
+                val zhSpecs = formatSpecifierRegex.findAll(zhItemValue).map { it.value }.sorted().toList()
+                assertEquals("ZH plural '$key' quantity '$quantity' format specifiers mismatch", enSpecs, zhSpecs)
+            }
+            assertEquals(
+                "Plurals format specifiers mismatch for key '$key'",
+                enSpecs,
+                formatSpecifierRegex.findAll(zhOther).map { it.value }.sorted().toList(),
+            )
+        }
     }
 
     private fun resolveStringsFile(relativePath: String): File {
@@ -176,6 +249,23 @@ class UserFacingErrorMapperTest {
         for (i in 0 until nodes.length) {
             val element = nodes.item(i) as org.w3c.dom.Element
             map[element.getAttribute("name")] = element.textContent
+        }
+        return map
+    }
+
+    private fun parsePluralResources(file: File): Map<String, Map<String, String>> {
+        val doc = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(file)
+        val nodes = doc.getElementsByTagName("plurals")
+        val map = LinkedHashMap<String, Map<String, String>>(nodes.length)
+        for (i in 0 until nodes.length) {
+            val pluralElement = nodes.item(i) as org.w3c.dom.Element
+            val itemNodes = pluralElement.getElementsByTagName("item")
+            val items = LinkedHashMap<String, String>(itemNodes.length)
+            for (j in 0 until itemNodes.length) {
+                val itemElement = itemNodes.item(j) as org.w3c.dom.Element
+                items[itemElement.getAttribute("quantity")] = itemElement.textContent
+            }
+            map[pluralElement.getAttribute("name")] = items
         }
         return map
     }
