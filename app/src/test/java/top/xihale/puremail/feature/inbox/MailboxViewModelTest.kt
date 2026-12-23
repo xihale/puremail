@@ -953,6 +953,14 @@ class MailboxViewModelTest {
             ) {
                 throw failureToThrow
             }
+
+            override suspend fun setThreadsKeywords(
+                threads: List<ThreadKey>,
+                add: List<Keyword>,
+                remove: List<Keyword>,
+            ): List<String> {
+                throw failureToThrow
+            }
         }
         val settings = InMemorySettingsRepository()
         val repo = MailRepository(
