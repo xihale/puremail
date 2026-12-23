@@ -843,17 +843,14 @@ class MailRepository(
         page
     }
 
-    fun defaultBurstBundleConfig(): BurstBundleConfig =
-        burstBundleConfigFrom(settingsRepository.settings.value)
+    fun defaultBurstBundleConfig(accountId: String? = null): BurstBundleConfig =
+        burstBundleConfigFrom(settingsRepository.settings.value, accountId)
 
-    private fun burstBundleConfigFrom(settings: UserSettings): BurstBundleConfig {
-        val instantStreams = _streamRules.value
-            .asSequence()
-            .filter { it.scopeKind == StreamScopeKind.STREAM && it.deliveryMode == DeliveryMode.INSTANT }
-            .map { it.scopeValue.trim().lowercase() }
-            .filter { it.isNotEmpty() }
-            .distinct()
-            .toList()
+    private fun burstBundleConfigFrom(
+        settings: UserSettings,
+        accountId: String? = null,
+    ): BurstBundleConfig {
+        val instantStreams = instantStreamKeysFrom(_streamRules.value, accountId)
         return BurstBundleConfig(
             unbundledBundleIds = settings.activeUnbundledStreamKeys(settingsRepository.nowMs()),
             instantStreamKeys = instantStreams,
@@ -1260,6 +1257,19 @@ class MailRepository(
         deleted
     }
 
+    /**
+     * One-time idempotent migration from legacy DataStore [UserSettings.streamCadences]
+     * into SQLite `stream_rule`. Existing SQLite rules are never overwritten.
+     */
+    internal suspend fun migrateLegacyStreamCadences() = withContext(ioDispatcher) {
+        val existingRules = runSuspendCatching { gateway.listStreamRules(accountId = null) }
+            .getOrDefault(_streamRules.value)
+        migrateLegacyStreamCadencesIfNeeded(
+            existingRules = existingRules,
+            legacyCadences = settingsRepository.settings.value.streamCadences,
+        )
+    }
+
     private suspend fun migrateLegacyStreamCadencesIfNeeded(
         existingRules: List<StreamRule>,
         legacyCadences: Map<String, StreamDeliveryCadence>,
@@ -1268,19 +1278,18 @@ class MailRepository(
         val existingStreamKeys = existingRules
             .asSequence()
             .filter { it.scopeKind == StreamScopeKind.STREAM }
-            .map { it.scopeValue.trim().lowercase() }
-            .filter { it.isNotEmpty() }
+            .mapNotNull { canonicalizeLegacyStreamKey(it.scopeValue) }
             .toMutableSet()
 
         var migratedAny = false
         val migrationResult = runSuspendCatching {
             for ((rawKey, legacyCadence) in legacyCadences) {
-                val normalizedKey = rawKey.trim().lowercase()
-                if (normalizedKey.isEmpty() || !existingStreamKeys.add(normalizedKey)) continue
+                val canonicalKey = canonicalizeLegacyStreamKey(rawKey) ?: continue
+                if (!existingStreamKeys.add(canonicalKey)) continue
                 gateway.setStreamRule(
                     accountId = null,
                     scopeKind = StreamScopeKind.STREAM,
-                    scopeValue = normalizedKey,
+                    scopeValue = canonicalKey,
                     deliveryMode = legacyCadence.toDeliveryMode(),
                 )
                 migratedAny = true
@@ -1655,12 +1664,6 @@ class MailRepository(
         state: top.xihale.puremail.core.StreamNotificationState,
     ) = withContext(ioDispatcher) { gateway.upsertStreamNotificationState(state) }
 
-    suspend fun setStreamDeliveryMode(
-        accountId: String,
-        streamKey: String,
-        mode: top.xihale.puremail.core.StreamDeliveryMode,
-    ) = withContext(ioDispatcher) { gateway.setStreamDeliveryMode(accountId, streamKey, mode) }
-
     suspend fun hasScheduledDigestActivity(): Boolean =
         withContext(ioDispatcher) { gateway.hasScheduledDigestActivity() }
 
@@ -1752,6 +1755,56 @@ class MailRepository(
             } else {
                 Dispatchers.IO
             }
+        }
+
+        internal fun canonicalizeLegacyStreamKey(rawKey: String): String? {
+            val trimmed = rawKey.trim().lowercase()
+            if (trimmed.isEmpty()) return null
+            return when {
+                trimmed.startsWith("list:") -> {
+                    val rest = trimmed.removePrefix("list:").trim()
+                    if (rest.isNotEmpty()) "list:$rest" else null
+                }
+                trimmed.startsWith("sender:") -> {
+                    val rest = trimmed.removePrefix("sender:").substringBefore('|').trim()
+                    if (rest.isNotEmpty()) "sender:$rest" else null
+                }
+                trimmed.startsWith("stream:") -> {
+                    val rest = trimmed.removePrefix("stream:").substringBefore(':').trim()
+                    if (rest.isNotEmpty()) "sender:$rest" else null
+                }
+                else -> trimmed
+            }
+        }
+
+        internal fun instantStreamKeysFrom(
+            rules: List<StreamRule>,
+            accountId: String? = null,
+        ): List<String> {
+            val streamRules = rules.filter { it.scopeKind == StreamScopeKind.STREAM }
+            if (accountId != null) {
+                val effective = LinkedHashMap<String, DeliveryMode>()
+                for (rule in streamRules) {
+                    if (rule.accountId == null) {
+                        val key = rule.scopeValue.trim()
+                        if (key.isNotEmpty()) effective[key] = rule.deliveryMode
+                    }
+                }
+                for (rule in streamRules) {
+                    if (rule.accountId == accountId) {
+                        val key = rule.scopeValue.trim()
+                        if (key.isNotEmpty()) effective[key] = rule.deliveryMode
+                    }
+                }
+                return effective.filterValues { it == DeliveryMode.INSTANT }.keys.toList()
+            }
+            return streamRules
+                .asSequence()
+                .filter { it.deliveryMode == DeliveryMode.INSTANT }
+                .map { it.scopeValue.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .toList()
         }
     }
 }

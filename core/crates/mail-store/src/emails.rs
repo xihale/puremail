@@ -45,12 +45,12 @@ fn new_mail(connection: &Connection, account_id: &str) -> Result<Vec<NewMessage>
             let bypass_signals = email.bypass_signals;
             Ok(NewMessage {
                 email,
-                mailbox_id: row.get(19)?,
-                category: Category::from_code(row.get(20)?),
+                mailbox_id: row.get(20)?,
+                category: Category::from_code(row.get(21)?),
                 list_id,
                 stream_key,
                 bypass_signals,
-                signals: SendingSignals::from_bits(row.get(21)?),
+                signals: SendingSignals::from_bits(row.get(22)?),
             })
         })
         .storage()?
@@ -992,7 +992,7 @@ impl Store {
         let mut statement = connection.prepare_cached(&sql).storage()?;
         let rows = statement
             .query_map(params_from_iter(values), |row| {
-                let mailbox_id: Option<i64> = row.get(19)?;
+                let mailbox_id: Option<i64> = row.get(20)?;
                 match mailbox_id {
                     Some(mailbox_id) => Ok(Some(SearchHit {
                         email: email_from_row(row, 0)?,

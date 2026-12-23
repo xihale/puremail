@@ -47,7 +47,6 @@ import uniffi.mail_ffi.SendingSignals as FfiSendingSignals
 import uniffi.mail_ffi.ServerConfig as FfiServerConfig
 import uniffi.mail_ffi.ServerEndpoint as FfiServerEndpoint
 import uniffi.mail_ffi.SignInRequest as FfiSignInRequest
-import uniffi.mail_ffi.StreamDeliveryMode as FfiStreamDeliveryMode
 import uniffi.mail_ffi.StreamNotificationState as FfiStreamNotificationState
 import uniffi.mail_ffi.StreamRule as FfiStreamRule
 import uniffi.mail_ffi.StreamScopeKind as FfiStreamScopeKind
@@ -302,15 +301,8 @@ class NativeMailCoreGateway private constructor(
     override suspend fun upsertStreamNotificationState(state: StreamNotificationState) =
         withIo { core.upsertStreamNotificationState(state.toFfi()) }
 
-    override suspend fun setStreamDeliveryMode(
-        accountId: String,
-        streamKey: String,
-        mode: StreamDeliveryMode,
-    ) = withIo { core.setStreamDeliveryMode(accountId, streamKey, mode.toFfi()) }
-
     override suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> =
         withIo { core.resolveStaleStreamSummaryIds(handledEmailIds) }
-
     override suspend fun hasScheduledDigestActivity(): Boolean =
         withIo { core.hasScheduledDigestActivity() }
 
@@ -700,6 +692,7 @@ private fun FfiEmailSummary.toDomain(): EmailSummary = EmailSummary(
     listId = listId,
     streamKey = streamKey,
     bypassSignals = bypassSignals.toDomain(),
+    category = category.toDomain(),
 )
 
 private fun FfiBurstStreamSummary.toDomain(): BurstStreamSummary = BurstStreamSummary(
@@ -779,24 +772,9 @@ private fun FfiSendingSignals.toDomain(): SendingSignals = SendingSignals(
     oneClick = oneClick,
 )
 
-private fun FfiStreamDeliveryMode.toDomain(): StreamDeliveryMode = when (this) {
-    FfiStreamDeliveryMode.INSTANT -> StreamDeliveryMode.INSTANT
-    FfiStreamDeliveryMode.BURST_COALESCED -> StreamDeliveryMode.BURST_COALESCED
-    FfiStreamDeliveryMode.SCHEDULED_DIGEST -> StreamDeliveryMode.SCHEDULED_DIGEST
-    FfiStreamDeliveryMode.SILENT -> StreamDeliveryMode.SILENT
-}
-
-private fun StreamDeliveryMode.toFfi(): FfiStreamDeliveryMode = when (this) {
-    StreamDeliveryMode.INSTANT -> FfiStreamDeliveryMode.INSTANT
-    StreamDeliveryMode.BURST_COALESCED -> FfiStreamDeliveryMode.BURST_COALESCED
-    StreamDeliveryMode.SCHEDULED_DIGEST -> FfiStreamDeliveryMode.SCHEDULED_DIGEST
-    StreamDeliveryMode.SILENT -> FfiStreamDeliveryMode.SILENT
-}
-
 private fun FfiStreamNotificationState.toDomain(): StreamNotificationState = StreamNotificationState(
     accountId = accountId,
     streamKey = streamKey,
-    deliveryMode = deliveryMode.toDomain(),
     windowStartedAt = windowStartedAt,
     lastAlertedAt = lastAlertedAt,
     burstCount = burstCount.toInt(),
@@ -808,7 +786,6 @@ private fun FfiStreamNotificationState.toDomain(): StreamNotificationState = Str
 private fun StreamNotificationState.toFfi(): FfiStreamNotificationState = FfiStreamNotificationState(
     accountId = accountId,
     streamKey = streamKey,
-    deliveryMode = deliveryMode.toFfi(),
     windowStartedAt = windowStartedAt,
     lastAlertedAt = lastAlertedAt,
     burstCount = burstCount.coerceAtLeast(0).toUInt(),

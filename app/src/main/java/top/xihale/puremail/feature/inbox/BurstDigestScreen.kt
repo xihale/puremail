@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -180,6 +181,10 @@ fun BurstDigestScreen(
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
+    LaunchedEffect(bundleId) {
+        runSuspendCatching { mailRepository.refreshStreamRules() }
+    }
+
     val loadState by remember(mailRepository, accountId, mailboxId, streamKey, bundleId) {
         mailRepository.observeBurstBundle(
             accountId = accountId,
@@ -195,7 +200,6 @@ fun BurstDigestScreen(
         ?: initialStreamLabel.ifBlank { streamKey }
     val windowStart = liveBundle?.windowStart ?: initialWindowStart
     val windowEnd = liveBundle?.windowEnd ?: initialWindowEnd
-
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showCadenceSheet by remember { mutableStateOf(false) }
     val hasStreamControls = streamKey.isNotBlank()

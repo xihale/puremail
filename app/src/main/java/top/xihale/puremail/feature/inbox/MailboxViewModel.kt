@@ -276,6 +276,13 @@ class MailboxViewModel(
                     loadThreads(showLoading = false, resetToHead = true)
                 }
         }
+        viewModelScope.launch {
+            mailRepository.streamRules
+                .drop(1)
+                .collect {
+                    loadThreads(showLoading = false)
+                }
+        }
         val initialFilter = currentThreadFilter()
         val initialCategory = activeCategoryOrNull()
         val initialBurstConfig = currentBurstConfig()
@@ -1052,8 +1059,13 @@ class MailboxViewModel(
     private fun activeCategoryOrNull(): Category? =
         activeCategoryFor(_uiState.value.scope, _uiState.value.selectedCategory)
 
-    private fun currentBurstConfig(): BurstBundleConfig =
-        mailRepository.defaultBurstBundleConfig()
+    private fun currentBurstConfig(): BurstBundleConfig {
+        val scopedAccountId = when (val scope = _uiState.value.scope) {
+            is ThreadScope.Mailbox -> mailboxes.value.firstOrNull { it.id == scope.mailboxId }?.accountId
+            is ThreadScope.Unified, is ThreadScope.Snoozed -> null
+        }
+        return mailRepository.defaultBurstBundleConfig(scopedAccountId)
+    }
 
     private fun deriveTailCursor(state: MailboxUiState): String? {
         state.nextCursor?.let { return it }

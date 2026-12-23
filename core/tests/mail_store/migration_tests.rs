@@ -637,3 +637,98 @@ fn migration_0036_splits_pending_op_raw_into_blob_and_cascades_on_delete() {
     drop(store);
     std::fs::remove_dir_all(&directory).ok();
 }
+
+#[test]
+fn migration_0038_migrates_legacy_stream_notification_state_and_drops_delivery_mode() {
+    let directory = std::env::temp_dir().join(format!("mail-store-mig38-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("mail.db");
+
+    {
+        let connection = Connection::open(&path).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..36]).unwrap();
+        connection
+            .execute_batch(
+                r#"INSERT INTO account (id, email, display_name, username, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, color, created_at)
+                     VALUES ('acc-1', 'a@x.org', 'A', 'a', 'h', 993, 'tls', 'h', 465, 'tls', 0, 0);
+                   INSERT INTO stream_notification_state
+                     (account_id, stream_key, delivery_mode, window_started_at, last_alerted_at, burst_count, summary_notification_id)
+                   VALUES
+                     ('acc-1', 'list:eng.example.org', 'SCHEDULED_DIGEST', 1000, 1500, 4, 200100),
+                     ('acc-1', 'sender:alerts@ci.example.org|updates|auto', 'SILENT', 2000, 2500, 2, 200101),
+                     ('acc-1', 'sender:ops@ci.example.org|updates|auto|stem:deploy', 'INSTANT', 3000, 3500, 1, 200102),
+                     ('acc-1', 'sender:noisy@ci.example.org|updates|auto', 'BURST_COALESCED', 4000, 4500, 3, 200103);
+                   INSERT INTO stream_rule (account_id, scope_kind, scope_value, delivery_mode, updated_at)
+                   VALUES
+                     ('acc-1', 'stream', 'stream:legacy@example.org', 'ScheduledDigest', 5000);"#,
+            )
+            .unwrap();
+    }
+
+    let store = Store::open(&path).unwrap();
+
+    // 1. Verify stream_notification_state no longer has delivery_mode column and retains burst window fields.
+    let conn = store.read();
+    let columns: Vec<String> = conn
+        .prepare("PRAGMA table_info('stream_notification_state')")
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(1))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(
+        columns,
+        vec![
+            "account_id",
+            "stream_key",
+            "window_started_at",
+            "last_alerted_at",
+            "burst_count",
+            "summary_notification_id",
+            "recent_subjects_json",
+            "burst_email_ids_json",
+        ]
+    );
+    drop(conn);
+
+    let burst_state = store
+        .stream_notification_state("acc-1", "list:eng.example.org")
+        .unwrap()
+        .expect("runtime burst state should be preserved");
+    assert_eq!(burst_state.window_started_at, 1000);
+    assert_eq!(burst_state.last_alerted_at, 1500);
+    assert_eq!(burst_state.burst_count, 4);
+    assert_eq!(burst_state.summary_notification_id, 200100);
+    assert!(burst_state.recent_subjects.is_empty());
+    assert!(burst_state.burst_email_ids.is_empty());
+
+    // 2. Verify non-default overrides migrated into stream_rule with canonical keys,
+    //    default BURST_COALESCED was skipped, and legacy stream: rule was canonicalized.
+    let rules = store.list_stream_rules(Some("acc-1")).unwrap();
+    let by_key: std::collections::HashMap<String, mail_model::DeliveryMode> = rules
+        .into_iter()
+        .map(|r| (r.scope_value, r.delivery_mode))
+        .collect();
+    assert_eq!(
+        by_key.get("list:eng.example.org"),
+        Some(&mail_model::DeliveryMode::ScheduledDigest)
+    );
+    assert_eq!(
+        by_key.get("sender:alerts@ci.example.org"),
+        Some(&mail_model::DeliveryMode::SilentInInbox)
+    );
+    assert_eq!(
+        by_key.get("sender:ops@ci.example.org#deploy"),
+        Some(&mail_model::DeliveryMode::Instant)
+    );
+    assert_eq!(
+        by_key.get("sender:legacy@example.org"),
+        Some(&mail_model::DeliveryMode::ScheduledDigest)
+    );
+    assert!(!by_key.contains_key("sender:noisy@ci.example.org"));
+    assert!(!by_key.contains_key("stream:legacy@example.org"));
+
+    drop(store);
+    std::fs::remove_dir_all(&directory).ok();
+}

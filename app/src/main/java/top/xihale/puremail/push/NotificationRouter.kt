@@ -9,7 +9,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.NewMessage
-import top.xihale.puremail.core.StreamDeliveryMode
 import top.xihale.puremail.core.StreamNotificationState
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
@@ -90,6 +89,7 @@ class NotificationRouter internal constructor(
                     mailRepository.gateway.listAccounts()
                 }
                 val accountsById = accounts.associateBy { it.id }
+                val streamRules = mailRepository.listStreamRules(accountId = null)
                 val acknowledgedIds = mutableListOf<String>()
                 var scheduledAnyDigest = false
 
@@ -98,8 +98,12 @@ class NotificationRouter internal constructor(
                     val currentHour = Calendar.getInstance().apply { timeInMillis = nowMs }
                         .get(Calendar.HOUR_OF_DAY)
                     val msgAccountId = message.email.accountId
-                    val streamKey = StreamKeyResolver.resolve(message)
-                    val existingState = mailRepository.streamNotificationState(msgAccountId, streamKey)
+                    val streamKey = NotificationPolicy.canonicalStreamKey(message)
+                    val existingState = if (!streamKey.isNullOrBlank()) {
+                        mailRepository.streamNotificationState(msgAccountId, streamKey)
+                    } else {
+                        null
+                    }
 
                     val decision = NotificationPolicy.decideNotification(
                         message = message,
@@ -108,6 +112,7 @@ class NotificationRouter internal constructor(
                         nowMs = nowMs,
                         currentHour = currentHour,
                         sdkInt = Build.VERSION.SDK_INT,
+                        streamRules = streamRules,
                     )
 
                     when (decision) {
@@ -128,6 +133,9 @@ class NotificationRouter internal constructor(
                             )
                         }
                         is NotificationDecision.CoalesceSummary -> {
+                            val stateStreamKey = decision.streamKey.ifBlank {
+                                NotificationPolicy.senderEmailFor(message.email) ?: message.email.threadId
+                            }
                             val subject = message.email.subject?.takeIf { it.isNotBlank() } ?: "(No subject)"
                             val recentLines = updateRecentSubjects(
                                 existing = existingState?.recentSubjects.orEmpty(),
@@ -141,8 +149,7 @@ class NotificationRouter internal constructor(
                             )
                             val updatedState = StreamNotificationState(
                                 accountId = msgAccountId,
-                                streamKey = decision.streamKey,
-                                deliveryMode = existingState?.deliveryMode ?: StreamDeliveryMode.BURST_COALESCED,
+                                streamKey = stateStreamKey,
                                 windowStartedAt = decision.windowStartedAtMs,
                                 lastAlertedAt = if (decision.isInitialAlert) {
                                     nowMs
@@ -157,7 +164,7 @@ class NotificationRouter internal constructor(
                             mailRepository.upsertStreamNotificationState(updatedState)
                             val recentThreadIds = recordRecentThreadId(
                                 accountId = msgAccountId,
-                                streamKey = decision.streamKey,
+                                streamKey = stateStreamKey,
                                 threadId = message.email.threadId,
                                 reset = decision.isInitialAlert,
                             )

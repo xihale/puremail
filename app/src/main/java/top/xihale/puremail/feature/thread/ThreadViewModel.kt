@@ -205,7 +205,9 @@ class ThreadViewModel(
                             }
                         }
                         val resolvedCategory = categoryDeferred.await()
+                            ?: latest?.category?.takeIf { it != Category.PRIMARY }
                             ?: StreamScopeFormatter.parseCategoryFromStreamKey(latest?.streamKey)
+                            ?: latest?.category
                             ?: Category.PRIMARY
                         ThreadLoadResult(
                             emails = emails,
@@ -538,7 +540,7 @@ class ThreadViewModel(
     fun scopeValueFor(scopeKind: StreamScopeKind): String? {
         val email = _uiState.value.latestEmail ?: return null
         return when (scopeKind) {
-            StreamScopeKind.STREAM -> NotificationPolicy.streamKeyFor(email)
+            StreamScopeKind.STREAM -> NotificationPolicy.canonicalStreamKey(email)
             StreamScopeKind.SENDER -> NotificationPolicy.senderEmailFor(email)
             StreamScopeKind.DOMAIN -> NotificationPolicy.senderDomainFor(NotificationPolicy.senderEmailFor(email))
             StreamScopeKind.CATEGORY -> NotificationPolicy.categoryScopeValue(_uiState.value.threadCategory)

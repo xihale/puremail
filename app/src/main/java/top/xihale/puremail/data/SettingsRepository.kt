@@ -358,6 +358,10 @@ interface SettingsRepository {
     fun activeUnbundledStreamKeys(): List<String> =
         settings.value.activeUnbundledStreamKeys(nowMs())
 
+    /**
+     * Clears legacy DataStore-backed per-stream cadence overrides after they have been migrated
+     * into SQLite `stream_rule`.
+     */
     suspend fun clearLegacyStreamCadences() = update { current ->
         if (current.streamCadences.isEmpty()) current else current.copy(streamCadences = emptyMap())
     }

@@ -576,12 +576,12 @@ class MailRepositoryTest {
         // Existing SQLite rules must NOT be overwritten.
         assertEquals(DeliveryMode.SILENT_IN_INBOX, rulesByKey[null to "stream:existing-global"]?.deliveryMode)
         assertEquals(DeliveryMode.SCHEDULED_DIGEST, rulesByKey["acc-1" to "stream:existing-account"]?.deliveryMode)
-        assertEquals(null, rulesByKey[null to "stream:existing-account"])
-        // Migrated entries are imported as global (accountId = null) STREAM rules.
-        assertEquals(DeliveryMode.INSTANT, rulesByKey[null to "stream:migrated-instant"]?.deliveryMode)
-        assertEquals(DeliveryMode.SCHEDULED_DIGEST, rulesByKey[null to "stream:migrated-digest"]?.deliveryMode)
-        assertEquals(DeliveryMode.SILENT_IN_INBOX, rulesByKey[null to "stream:migrated-silent"]?.deliveryMode)
-        assertEquals(DeliveryMode.BURST_COALESCED, rulesByKey[null to "stream:migrated-burst"]?.deliveryMode)
+        assertEquals(null, rulesByKey[null to "sender:existing-account"])
+        // Migrated legacy stream: entries are canonicalized to sender: and imported as global (accountId = null) STREAM rules.
+        assertEquals(DeliveryMode.INSTANT, rulesByKey[null to "sender:migrated-instant"]?.deliveryMode)
+        assertEquals(DeliveryMode.SCHEDULED_DIGEST, rulesByKey[null to "sender:migrated-digest"]?.deliveryMode)
+        assertEquals(DeliveryMode.SILENT_IN_INBOX, rulesByKey[null to "sender:migrated-silent"]?.deliveryMode)
+        assertEquals(DeliveryMode.BURST_COALESCED, rulesByKey[null to "sender:migrated-burst"]?.deliveryMode)
 
         // Subsequent boot with a fresh repository instance skips migration cleanly and still loads SQLite rules.
         val repoSecondBoot = MailRepository(countingGateway, InMemorySecretStore(), settings, undo, backgroundScope)
@@ -1634,5 +1634,63 @@ class MailRepositoryTest {
         assertEquals(0, listThreadsCalls.get())
         assertNull(repo.getCachedInboxListPage(ThreadScope.Unified, ThreadFilter(), Category.PRIMARY))
         assertEquals(0, repo.memoryCache.stats().threadPageCount)
+    }
+
+    @Test
+    fun `boot migrates legacy DataStore streamCadences into stream_rule and clears DataStore`() = runTest {
+        val gateway = FakeMailCoreGateway(seedSampleData = false)
+        // Pre-seed an existing global rule that must NOT be overwritten by legacy DataStore data.
+        gateway.setStreamRule(
+            accountId = null,
+            scopeKind = top.xihale.puremail.core.StreamScopeKind.STREAM,
+            scopeValue = "list:existing.example.org",
+            deliveryMode = top.xihale.puremail.core.DeliveryMode.INSTANT,
+        )
+        val settings = InMemorySettingsRepository(
+            initial = UserSettings(
+                streamCadences = mapOf(
+                    "list:existing.example.org" to StreamDeliveryCadence.SILENT_IN_INBOX,
+                    "list:ci.example.org" to StreamDeliveryCadence.SCHEDULED_DIGEST,
+                    "sender:alerts@example.com|updates|stem:deploy" to StreamDeliveryCadence.INSTANT,
+                    "stream:noreply@builds.example.org:pipeline" to StreamDeliveryCadence.SILENT_IN_INBOX,
+                ),
+            ),
+        )
+        val repo = MailRepository(
+            gateway = gateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(backgroundScope),
+            scope = backgroundScope,
+        )
+
+        repo.boot()
+        runCurrent()
+
+        // Legacy DataStore map is cleared once migrated.
+        assertTrue(settings.settings.value.streamCadences.isEmpty())
+
+        val rulesByValue = repo.streamRules.value.associateBy { it.scopeValue }
+        // Existing SQLite rule was preserved.
+        assertEquals(
+            top.xihale.puremail.core.DeliveryMode.INSTANT,
+            rulesByValue["list:existing.example.org"]?.deliveryMode,
+        )
+        // Legacy entries were canonicalized and copied into stream_rule.
+        assertEquals(
+            top.xihale.puremail.core.DeliveryMode.SCHEDULED_DIGEST,
+            rulesByValue["list:ci.example.org"]?.deliveryMode,
+        )
+        assertEquals(
+            top.xihale.puremail.core.DeliveryMode.INSTANT,
+            rulesByValue["sender:alerts@example.com"]?.deliveryMode,
+        )
+        assertEquals(
+            top.xihale.puremail.core.DeliveryMode.SILENT_IN_INBOX,
+            rulesByValue["sender:noreply@builds.example.org"]?.deliveryMode,
+        )
+        // Re-running migration is a safe no-op.
+        repo.migrateLegacyStreamCadences()
+        assertEquals(4, repo.streamRules.value.size)
     }
 }

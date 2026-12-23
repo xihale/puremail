@@ -14,7 +14,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, TryLockError};
 
-use mail_model::{Address, BypassSignals, EmailSummary, Error, Result};
+use mail_model::{Address, BypassSignals, Category, EmailSummary, Error, Result};
 use rusqlite::{Connection, Row, Transaction};
 
 pub use emails::{MessageLocation, ReplyContext};
@@ -59,6 +59,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0035_search_indexes.sql"),
     include_str!("migrations/0036_pending_op_blob.sql"),
     include_str!("migrations/0037_stream_burst_state.sql"),
+    include_str!("migrations/0038_unify_stream_rules.sql"),
 ];
 
 pub struct Store {
@@ -215,12 +216,14 @@ impl<T> StorageResult<T> for rusqlite::Result<T> {
 
 pub(crate) const EMAIL_COLUMNS: &str = "e.id, e.account_id, e.thread_id, e.subject, e.from_json, e.to_json, \
      e.cc_json, e.preview, e.received_at, e.is_seen, e.is_flagged, e.is_answered, e.has_attachment, \
-     e.original_sender, e.reply_to_json, e.list_id, e.stream_key, e.bypass_signals, e.is_draft";
+     e.original_sender, e.reply_to_json, e.list_id, e.stream_key, e.bypass_signals, e.is_draft, \
+     COALESCE(e.category, 0)";
 
 pub(crate) const SCOPED_EMAIL_COLUMNS: &str = "e.id, e.account_id, e.thread_id, e.subject, e.from_json, e.to_json, \
      e.cc_json, e.preview, e.received_at, COALESCE(em.is_seen, e.is_seen), COALESCE(em.is_flagged, e.is_flagged), \
      COALESCE(em.is_answered, e.is_answered), e.has_attachment, e.original_sender, e.reply_to_json, \
-     e.list_id, e.stream_key, e.bypass_signals, COALESCE(em.is_draft, e.is_draft)";
+     e.list_id, e.stream_key, e.bypass_signals, COALESCE(em.is_draft, e.is_draft), \
+     COALESCE(e.category, 0)";
 
 pub(crate) fn email_from_row(row: &Row, offset: usize) -> rusqlite::Result<EmailSummary> {
     Ok(EmailSummary {
@@ -243,6 +246,7 @@ pub(crate) fn email_from_row(row: &Row, offset: usize) -> rusqlite::Result<Email
         list_id: row.get(offset + 15)?,
         stream_key: row.get(offset + 16)?,
         bypass_signals: BypassSignals::from_bits(row.get(offset + 17)?),
+        category: Category::from_code(row.get(offset + 19)?),
     })
 }
 

@@ -4,7 +4,6 @@ import top.xihale.puremail.core.BurstStreamSummary
 import top.xihale.puremail.core.BypassSignals
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.NewMessage
-import top.xihale.puremail.core.StreamDeliveryMode
 import top.xihale.puremail.core.StreamNotificationState
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.EmailSummary
@@ -138,9 +137,10 @@ object NotificationPolicy {
      *    (with persisted [BypassSignals] bypassing category suppression).
      * 2. Urgent safety escape hatch (persisted OTP/security/calendar/starred-or-replied signals,
      *    code/schedule extractors for Live Update promotion, and flag/keyword fallbacks).
-     * 3. Per-stream delivery mode override (SILENT, SCHEDULED_DIGEST, INSTANT, BURST_COALESCED),
-     *    giving explicit SILENT and SCHEDULED_DIGEST overrides precedence over generic HUMAN_PRIMARY.
-     * 4. Sliding burst window check using persisted [StreamNotificationState].
+     * 3. Effective delivery mode resolved from `stream_rule` in strict precedence order
+     *    (`stream` -> `sender` -> `domain` -> `category`, account-specific before global),
+     *    giving explicit SILENT_IN_INBOX and SCHEDULED_DIGEST overrides precedence over generic HUMAN_PRIMARY.
+     * 4. Sliding burst window check using runtime-only [StreamNotificationState].
      */
     fun decideNotification(
         message: NewMessage,
@@ -150,8 +150,10 @@ object NotificationPolicy {
         currentHour: Int,
         sdkInt: Int = 36,
         timeZone: TimeZone = TimeZone.getDefault(),
+        streamRules: List<StreamRule> = emptyList(),
     ): NotificationDecision {
-        val streamKey = StreamKeyResolver.resolve(message)
+        val canonicalKey = canonicalStreamKey(message)
+        val streamKey = canonicalKey.orEmpty()
 
         // 1. Master toggle, silenced account, and allowed category check.
         if (!shouldNotifyAccount(
@@ -179,22 +181,29 @@ object NotificationPolicy {
             return urgentDecision
         }
 
-        // 3. Per-stream delivery mode override.
+        // 3. Per-stream delivery mode override from unified `stream_rule`.
         // Only default to BURST_COALESCED when the message is genuinely automated or a mailing list;
-        // normal/human emails default to INSTANT, while explicit SILENT/SCHEDULED_DIGEST overrides
-        // take precedence over generic HUMAN_PRIMARY.
+        // normal/human emails default to INSTANT, while explicit SILENT_IN_INBOX/SCHEDULED_DIGEST
+        // overrides take precedence over generic HUMAN_PRIMARY.
         val isAutomatedStream = message.signals.hasAnyAutomatedSignal() || !message.listId.isNullOrBlank()
         val isHumanPrimary = message.category == Category.PRIMARY && !isAutomatedStream
-        val effectiveMode = streamState?.deliveryMode
-            ?: if (isAutomatedStream) StreamDeliveryMode.BURST_COALESCED else StreamDeliveryMode.INSTANT
+        val matchedRuleMode = resolveDeliveryModeOverride(
+            accountId = message.email.accountId,
+            streamKey = canonicalKey,
+            senderEmail = senderEmailFor(message.email),
+            category = message.category,
+            rules = streamRules,
+        )
+        val effectiveMode = matchedRuleMode
+            ?: if (isAutomatedStream) DeliveryMode.BURST_COALESCED else DeliveryMode.INSTANT
         when (effectiveMode) {
-            StreamDeliveryMode.SILENT -> {
+            DeliveryMode.SILENT_IN_INBOX -> {
                 return NotificationDecision.SuppressSilent(
                     streamKey = streamKey,
                     reason = "stream_silent",
                 )
             }
-            StreamDeliveryMode.SCHEDULED_DIGEST -> {
+            DeliveryMode.SCHEDULED_DIGEST -> {
                 return NotificationDecision.EnqueueDigest(
                     streamKey = streamKey,
                     scheduledForMs = nextDigestTriggerMillis(
@@ -204,14 +213,14 @@ object NotificationPolicy {
                     ),
                 )
             }
-            StreamDeliveryMode.INSTANT -> {
+            DeliveryMode.INSTANT -> {
                 return NotificationDecision.ImmediateAlert(
                     streamKey = streamKey,
                     silent = quietNow,
                     urgentReason = if (isHumanPrimary) UrgentReason.HUMAN_PRIMARY else null,
                 )
             }
-            StreamDeliveryMode.BURST_COALESCED -> {
+            DeliveryMode.BURST_COALESCED -> {
                 if (isHumanPrimary) {
                     return NotificationDecision.ImmediateAlert(
                         streamKey = streamKey,
@@ -225,8 +234,9 @@ object NotificationPolicy {
 
         // 4. Sliding burst window check across arrivals.
         val windowMs = settings.notificationBurstWindowMinutes.coerceIn(1, 120) * 60_000L
+        val summaryKey = streamKey.ifEmpty { senderEmailFor(message.email) ?: message.email.threadId }
         val summaryId = streamState?.summaryNotificationId?.takeIf { it > 0 }
-            ?: streamSummaryNotificationId(message.email.accountId, streamKey)
+            ?: streamSummaryNotificationId(message.email.accountId, summaryKey)
 
         val withinActiveWindow = streamState != null &&
             streamState.windowStartedAt > 0L &&
@@ -499,32 +509,16 @@ object NotificationPolicy {
     }
 
     /**
-     * Derives a vendor-agnostic normalized stream identifier from generic RFC signals:
-     * 1. Explicit RFC `List-Id` header (when available)
-     * 2. Generic `originalSender` header
-     * 3. First `From` sender address
+     * Returns the canonical Rust-derived `StreamKey` provided over FFI, if present.
      */
-    fun streamKeyFor(email: EmailSummary, listId: String? = null): String? {
-        val normalizedListId = listId
-            ?.trim()
-            ?.removePrefix("<")
-            ?.removeSuffix(">")
-            ?.trim()
-            ?.lowercase()
-            ?.takeIf { it.isNotEmpty() }
-        if (normalizedListId != null) {
-            return "list:$normalizedListId"
-        }
-        val normalizedOriginal = email.originalSender
-            ?.trim()
-            ?.lowercase()
-            ?.takeIf { it.isNotEmpty() }
-        if (normalizedOriginal != null) {
-            return "stream:$normalizedOriginal"
-        }
-        val sender = senderEmailFor(email) ?: return null
-        return "stream:$sender"
-    }
+    fun canonicalStreamKey(email: EmailSummary): String? =
+        email.streamKey?.trim()?.takeIf { it.isNotEmpty() }
+
+    /**
+     * Returns the canonical Rust-derived `StreamKey` provided over FFI, if present.
+     */
+    fun canonicalStreamKey(message: NewMessage): String? =
+        message.streamKey?.trim()?.takeIf { it.isNotEmpty() } ?: canonicalStreamKey(message.email)
 
     fun senderEmailFor(email: EmailSummary): String? =
         email.from.firstOrNull()?.email?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
@@ -544,23 +538,23 @@ object NotificationPolicy {
     }
 
     /**
-     * Resolves the effective [DeliveryMode] in strict precedence order:
-     * 1. `stream` (stream key)
+     * Resolves an explicit [DeliveryMode] override from [rules] in strict precedence order:
+     * 1. `stream` (canonical Rust stream key)
      * 2. `sender` (exact sender email)
      * 3. `domain` (sender domain)
      * 4. `category` (email category)
-     * 5. default [DeliveryMode.INSTANT]
      *
      * At each precedence tier, a rule scoped to [accountId] takes precedence over a global
      * all-accounts rule (`accountId == null`). Rules scoped to other accounts are ignored.
+     * Returns `null` when no rule matches.
      */
-    fun resolveDeliveryMode(
+    fun resolveDeliveryModeOverride(
         accountId: String,
         streamKey: String?,
         senderEmail: String?,
         category: Category,
         rules: List<StreamRule>,
-    ): DeliveryMode {
+    ): DeliveryMode? {
         val normalizedStream = streamKey?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         val normalizedSender = senderEmail?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
         val normalizedDomain = senderDomainFor(normalizedSender)
@@ -588,17 +582,37 @@ object NotificationPolicy {
         if (normalizedDomain != null) {
             findMatch(StreamScopeKind.DOMAIN, normalizedDomain)?.let { return it }
         }
-        findMatch(StreamScopeKind.CATEGORY, normalizedCategory)?.let { return it }
-        return DeliveryMode.INSTANT
+        return findMatch(StreamScopeKind.CATEGORY, normalizedCategory)
     }
+
+    /**
+     * Resolves the effective [DeliveryMode] in strict precedence order:
+     * 1. `stream` (canonical Rust stream key)
+     * 2. `sender` (exact sender email)
+     * 3. `domain` (sender domain)
+     * 4. `category` (email category)
+     * 5. default [DeliveryMode.INSTANT]
+     */
+    fun resolveDeliveryMode(
+        accountId: String,
+        streamKey: String?,
+        senderEmail: String?,
+        category: Category,
+        rules: List<StreamRule>,
+    ): DeliveryMode = resolveDeliveryModeOverride(
+        accountId = accountId,
+        streamKey = streamKey,
+        senderEmail = senderEmail,
+        category = category,
+        rules = rules,
+    ) ?: DeliveryMode.INSTANT
 
     fun resolveDeliveryMode(
         message: NewMessage,
         rules: List<StreamRule>,
-        listId: String? = null,
     ): DeliveryMode = resolveDeliveryMode(
         accountId = message.email.accountId,
-        streamKey = streamKeyFor(message.email, listId),
+        streamKey = canonicalStreamKey(message),
         senderEmail = senderEmailFor(message.email),
         category = message.category,
         rules = rules,
@@ -617,10 +631,9 @@ object NotificationPolicy {
         message: NewMessage,
         settings: UserSettings,
         rules: List<StreamRule> = emptyList(),
-        listId: String? = null,
     ): Boolean {
         if (!shouldNotifyAccount(message.email.accountId, message.category, settings)) return false
-        val mode = resolveDeliveryMode(message, rules, listId)
+        val mode = resolveDeliveryMode(message, rules)
         return shouldNotifyImmediately(mode)
     }
 
@@ -669,7 +682,7 @@ object NotificationPolicy {
     }
 
     fun streamKeyFor(message: NewMessage): String? =
-        message.streamKey ?: message.email.streamKey
+        canonicalStreamKey(message)
 
     fun listIdFor(message: NewMessage): String? =
         message.listId ?: message.email.listId

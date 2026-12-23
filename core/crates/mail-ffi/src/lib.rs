@@ -199,6 +199,7 @@ pub struct EmailSummary {
     pub list_id: Option<String>,
     pub stream_key: Option<String>,
     pub bypass_signals: BypassSignals,
+    pub category: Category,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Record)]
@@ -316,41 +317,10 @@ impl From<mail_model::SendingSignals> for SendingSignals {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
-pub enum StreamDeliveryMode {
-    Instant,
-    BurstCoalesced,
-    ScheduledDigest,
-    Silent,
-}
-
-impl From<mail_model::StreamDeliveryMode> for StreamDeliveryMode {
-    fn from(mode: mail_model::StreamDeliveryMode) -> StreamDeliveryMode {
-        match mode {
-            mail_model::StreamDeliveryMode::Instant => StreamDeliveryMode::Instant,
-            mail_model::StreamDeliveryMode::BurstCoalesced => StreamDeliveryMode::BurstCoalesced,
-            mail_model::StreamDeliveryMode::ScheduledDigest => StreamDeliveryMode::ScheduledDigest,
-            mail_model::StreamDeliveryMode::Silent => StreamDeliveryMode::Silent,
-        }
-    }
-}
-
-impl From<StreamDeliveryMode> for mail_model::StreamDeliveryMode {
-    fn from(mode: StreamDeliveryMode) -> mail_model::StreamDeliveryMode {
-        match mode {
-            StreamDeliveryMode::Instant => mail_model::StreamDeliveryMode::Instant,
-            StreamDeliveryMode::BurstCoalesced => mail_model::StreamDeliveryMode::BurstCoalesced,
-            StreamDeliveryMode::ScheduledDigest => mail_model::StreamDeliveryMode::ScheduledDigest,
-            StreamDeliveryMode::Silent => mail_model::StreamDeliveryMode::Silent,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct StreamNotificationState {
     pub account_id: String,
     pub stream_key: String,
-    pub delivery_mode: StreamDeliveryMode,
     pub window_started_at: i64,
     pub last_alerted_at: i64,
     pub burst_count: u32,
@@ -364,7 +334,6 @@ impl From<mail_model::StreamNotificationState> for StreamNotificationState {
         StreamNotificationState {
             account_id: state.account_id,
             stream_key: state.stream_key,
-            delivery_mode: state.delivery_mode.into(),
             window_started_at: state.window_started_at,
             last_alerted_at: state.last_alerted_at,
             burst_count: state.burst_count,
@@ -384,7 +353,6 @@ impl From<StreamNotificationState> for mail_model::StreamNotificationState {
         mail_model::StreamNotificationState {
             account_id: state.account_id,
             stream_key: state.stream_key,
-            delivery_mode: state.delivery_mode.into(),
             window_started_at: state.window_started_at,
             last_alerted_at: state.last_alerted_at,
             burst_count: state.burst_count,
@@ -1206,6 +1174,7 @@ impl From<mail_model::EmailSummary> for EmailSummary {
             list_id: email.list_id,
             stream_key: email.stream_key,
             bypass_signals: email.bypass_signals.into(),
+            category: email.category.into(),
         }
     }
 }
@@ -1952,19 +1921,6 @@ impl MailCore {
             .await
     }
 
-    pub async fn set_stream_delivery_mode(
-        &self,
-        account_id: String,
-        stream_key: String,
-        mode: StreamDeliveryMode,
-    ) -> CoreResult<()> {
-        let model_mode: mail_model::StreamDeliveryMode = mode.into();
-        self.blocking(move |engine| {
-            engine.set_stream_delivery_mode(&account_id, &stream_key, model_mode)
-        })
-        .await
-    }
-
     pub async fn resolve_stale_stream_summary_ids(
         &self,
         handled_email_ids: Vec<String>,
@@ -1979,7 +1935,6 @@ impl MailCore {
         self.blocking(move |engine| engine.resolve_stale_stream_summary_ids(&ids))
             .await
     }
-
     pub async fn has_scheduled_digest_activity(&self) -> CoreResult<bool> {
         self.blocking(|engine| engine.has_scheduled_digest_activity())
             .await

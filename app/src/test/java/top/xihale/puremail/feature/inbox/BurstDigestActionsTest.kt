@@ -107,7 +107,7 @@ class BurstDigestActionsTest {
         val repo = MailRepository(gateway, InMemorySecretStore(), settings, undo, backgroundScope, testDispatcher)
         repo.boot()
 
-        val streamKey = "stream:ci@example.org"
+        val streamKey = "sender:ci@example.org"
         var confirmCount = 0
         var backCalled = false
 
@@ -142,7 +142,9 @@ class BurstDigestActionsTest {
                 from = listOf(Address("CI", "ci@example.org")),
                 receivedAt = 1_700_000_000_000.0,
                 preview = "Logs",
+                streamKey = streamKey,
             ),
+            streamKey = streamKey,
         )
         val resolvedMode = NotificationPolicy.resolveDeliveryMode(incoming, repo.streamRules.value)
         assertEquals(DeliveryMode.SCHEDULED_DIGEST, resolvedMode)

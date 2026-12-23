@@ -39,6 +39,7 @@ class NotificationRouterTest {
             receivedAt = receivedAt,
         ),
         listId = "<ci.example.test>",
+        streamKey = "list:ci.example.test",
         signals = SendingSignals(automated = true, bulk = true),
     )
 

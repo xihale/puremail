@@ -3,15 +3,14 @@ mod proxy;
 mod stream;
 
 pub use category::{
-    BypassSignals, CLASSIFIER_VERSION, Category, SendingSignals, StreamIdentity, classify,
-    derive_stream_identity, detect_bypass_signals, is_burst_bypass_subject,
-    is_burst_bypass_subject_or_preview,
+    BypassSignals, CLASSIFIER_VERSION, Category, SendingSignals, classify, detect_bypass_signals,
+    is_burst_bypass_subject, is_burst_bypass_subject_or_preview,
 };
 pub use proxy::{HttpProxy, http_proxy_for, http_proxy_url_for, set_http_proxy};
 pub use stream::{
     DEFAULT_BURST_THRESHOLD, DEFAULT_BURST_WINDOW_MINUTES, MAX_BURST_WINDOW_MINUTES,
     MIN_BURST_WINDOW_MINUTES, StreamKey, extract_structural_subject_token, normalize_list_id,
-    normalize_mailing_list,
+    normalize_mailing_list, stream_display_label,
 };
 
 use serde::{Deserialize, Serialize};
@@ -290,6 +289,7 @@ pub struct EmailSummary {
     pub list_id: Option<String>,
     pub stream_key: Option<String>,
     pub bypass_signals: BypassSignals,
+    pub category: Category,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -368,39 +368,10 @@ pub struct BurstStreamSummary {
     pub window_start_at: i64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StreamDeliveryMode {
-    Instant,
-    BurstCoalesced,
-    ScheduledDigest,
-    Silent,
-}
-
-impl StreamDeliveryMode {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            StreamDeliveryMode::Instant => "INSTANT",
-            StreamDeliveryMode::BurstCoalesced => "BURST_COALESCED",
-            StreamDeliveryMode::ScheduledDigest => "SCHEDULED_DIGEST",
-            StreamDeliveryMode::Silent => "SILENT",
-        }
-    }
-
-    pub fn parse(value: &str) -> StreamDeliveryMode {
-        match value {
-            "INSTANT" => StreamDeliveryMode::Instant,
-            "SCHEDULED_DIGEST" => StreamDeliveryMode::ScheduledDigest,
-            "SILENT" => StreamDeliveryMode::Silent,
-            _ => StreamDeliveryMode::BurstCoalesced,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StreamNotificationState {
     pub account_id: String,
     pub stream_key: String,
-    pub delivery_mode: StreamDeliveryMode,
     pub window_started_at: i64,
     pub last_alerted_at: i64,
     pub burst_count: u32,

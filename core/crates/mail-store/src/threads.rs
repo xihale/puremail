@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use mail_model::{
     BurstBundleConfig, BypassSignals, Category, EmailSummary, InboxListItem, InboxListPage, Result,
-    SendingSignals, ThreadAttachmentPreview, ThreadFilter, ThreadPage, ThreadScope, ThreadSummary,
-    derive_stream_identity, is_burst_bypass_subject_or_preview, stream_unbundle_key,
+    SendingSignals, StreamKey, ThreadAttachmentPreview, ThreadFilter, ThreadPage, ThreadScope,
+    ThreadSummary, is_burst_bypass_subject_or_preview, stream_display_label, stream_unbundle_key,
 };
 use rusqlite::{ToSql, Transaction, params, params_from_iter};
 use serde::Deserialize;
@@ -732,56 +732,72 @@ impl Store {
                 Ok(())
             };
 
-        let entry_burst_identity = |entry: &RawBurstEntry,
-                                    instant_streams: &HashSet<&str>|
-         -> Option<mail_model::StreamIdentity> {
-            let thread = &entry.thread;
-            let has_calendar_attachment = thread.attachments.iter().any(|att| {
-                let mime = att.mime_type.to_ascii_lowercase();
-                let name = att.filename.to_ascii_lowercase();
-                mime == "text/calendar" || mime == "application/ics" || name.ends_with(".ics")
-            });
+        let entry_burst_identity =
+            |entry: &RawBurstEntry, instant_streams: &HashSet<&str>| -> Option<(String, String)> {
+                let thread = &entry.thread;
+                let has_calendar_attachment = thread.attachments.iter().any(|att| {
+                    let mime = att.mime_type.to_ascii_lowercase();
+                    let name = att.filename.to_ascii_lowercase();
+                    mime == "text/calendar" || mime == "application/ics" || name.ends_with(".ics")
+                });
 
-            // Strict bypass rules: never bundle Primary, persisted bypass signals
-            // (OTP/verification, security alerts, calendar invites, human correspondents,
-            // flagged, or user-replied threads), reminded threads, or calendar attachments.
-            let bypass = thread.category == Category::Primary
-                || thread.bypass_signals.any()
-                || thread.is_flagged
-                || thread.remind_at.is_some()
-                || thread.reminded
-                || thread.latest.is_answered
-                || has_calendar_attachment
-                || is_burst_bypass_subject_or_preview(
-                    thread.latest.subject.as_deref(),
-                    thread.latest.preview.as_deref(),
+                // Strict bypass rules: never bundle Primary, persisted bypass signals
+                // (OTP/verification, security alerts, calendar invites, human correspondents,
+                // flagged, or user-replied threads), reminded threads, or calendar attachments.
+                let bypass = thread.category == Category::Primary
+                    || thread.bypass_signals.any()
+                    || thread.is_flagged
+                    || thread.remind_at.is_some()
+                    || thread.reminded
+                    || thread.latest.is_answered
+                    || has_calendar_attachment
+                    || is_burst_bypass_subject_or_preview(
+                        thread.latest.subject.as_deref(),
+                        thread.latest.preview.as_deref(),
+                    );
+                if bypass {
+                    return None;
+                }
+
+                let primary_from = thread.latest.from.first();
+                let sender_email = thread
+                    .latest
+                    .original_sender
+                    .as_deref()
+                    .or_else(|| primary_from.map(|addr| addr.email.as_str()));
+                let sender_name = primary_from.and_then(|addr| addr.name.as_deref());
+
+                let stream_key = thread
+                    .latest
+                    .stream_key
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        StreamKey::derive(
+                            entry.list_id.as_deref(),
+                            None,
+                            sender_email,
+                            thread.latest.subject.as_deref(),
+                            entry.signals,
+                        )
+                        .map(StreamKey::into_string)
+                    })?;
+
+                if instant_streams.contains(stream_key.as_str()) {
+                    return None;
+                }
+
+                let stream_label = stream_display_label(
+                    &stream_key,
+                    entry.list_id.as_deref(),
+                    sender_name,
+                    sender_email,
                 );
-            if bypass {
-                return None;
-            }
 
-            let primary_from = thread.latest.from.first();
-            let sender_email = thread
-                .latest
-                .original_sender
-                .as_deref()
-                .or_else(|| primary_from.map(|addr| addr.email.as_str()));
-            let sender_name = primary_from.and_then(|addr| addr.name.as_deref());
-
-            let identity = derive_stream_identity(
-                entry.list_id.as_deref(),
-                sender_email,
-                sender_name,
-                thread.latest.subject.as_deref(),
-                entry.signals,
-            )?;
-
-            if instant_streams.contains(identity.key.as_str()) {
-                return None;
-            }
-
-            Some(identity)
-        };
+                Some((stream_key, stream_label))
+            };
 
         let connection = self.read();
         let initial_cursor = parse_cursor(scope, cursor);
@@ -810,14 +826,15 @@ impl Store {
         let mut clusters: Vec<BurstCluster> = Vec::new();
 
         for (index, entry) in entries.iter().enumerate() {
-            let Some(identity) = entry_burst_identity(entry, &instant_streams) else {
+            let Some((stream_key, stream_label)) = entry_burst_identity(entry, &instant_streams)
+            else {
                 continue;
             };
             let thread = &entry.thread;
             let group_key = (
                 thread.account_id.clone(),
                 thread.mailbox_id,
-                identity.key.clone(),
+                stream_key.clone(),
             );
             let ts = thread.last_received_at;
 
@@ -832,8 +849,8 @@ impl Store {
 
             let new_idx = clusters.len();
             clusters.push(BurstCluster {
-                stream_key: identity.key,
-                stream_label: identity.label,
+                stream_key,
+                stream_label,
                 account_id: thread.account_id.clone(),
                 mailbox_id: thread.mailbox_id,
                 window_end: ts,
@@ -890,11 +907,11 @@ impl Store {
                     break;
                 }
                 let matches_open = entry_burst_identity(candidate, &instant_streams)
-                    .and_then(|identity| {
+                    .and_then(|(stream_key, _)| {
                         let group_key = (
                             candidate.thread.account_id.clone(),
                             candidate.thread.mailbox_id,
-                            identity.key,
+                            stream_key,
                         );
                         open_clusters
                             .get(&group_key)
@@ -908,11 +925,13 @@ impl Store {
                 if matches_open {
                     for (j, entry) in lookahead_candidates[consumed_len..=i].iter().enumerate() {
                         let entry_idx = base_len + consumed_len + j;
-                        if let Some(identity) = entry_burst_identity(entry, &instant_streams) {
+                        if let Some((stream_key, stream_label)) =
+                            entry_burst_identity(entry, &instant_streams)
+                        {
                             let group_key = (
                                 entry.thread.account_id.clone(),
                                 entry.thread.mailbox_id,
-                                identity.key.clone(),
+                                stream_key.clone(),
                             );
                             let entry_ts = entry.thread.last_received_at;
                             let joined = if let Some(&cluster_idx) = active_clusters.get(&group_key)
@@ -931,8 +950,8 @@ impl Store {
                             if !joined {
                                 let new_idx = clusters.len();
                                 clusters.push(BurstCluster {
-                                    stream_key: identity.key,
-                                    stream_label: identity.label,
+                                    stream_key,
+                                    stream_label,
                                     account_id: entry.thread.account_id.clone(),
                                     mailbox_id: entry.thread.mailbox_id,
                                     window_end: entry_ts,
@@ -1323,14 +1342,30 @@ fn entry_stream_identity(entry: &RawBurstEntry) -> Option<(String, String)> {
         .or_else(|| primary_from.map(|addr| addr.email.as_str()));
     let sender_name = primary_from.and_then(|addr| addr.name.as_deref());
 
-    derive_stream_identity(
+    let stream_key = thread
+        .latest
+        .stream_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            StreamKey::derive(
+                entry.list_id.as_deref(),
+                None,
+                sender_email,
+                thread.latest.subject.as_deref(),
+                entry.signals,
+            )
+            .map(StreamKey::into_string)
+        })?;
+    let stream_label = stream_display_label(
+        &stream_key,
         entry.list_id.as_deref(),
-        sender_email,
         sender_name,
-        thread.latest.subject.as_deref(),
-        entry.signals,
-    )
-    .map(|identity| (identity.key, identity.label))
+        sender_email,
+    );
+    Some((stream_key, stream_label))
 }
 
 fn build_burst_bundle(

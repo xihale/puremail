@@ -26,7 +26,6 @@ import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.Keyword
-import top.xihale.puremail.core.StreamDeliveryMode
 import top.xihale.puremail.core.StreamScopeKind
 import java.util.concurrent.TimeUnit
 
@@ -283,6 +282,8 @@ class NotificationActionWorker(
             val accountId = inputData.getString(NotificationActionReceiver.KEY_ACCOUNT_ID)
                 ?: return Result.failure()
             val streamKey = inputData.getString(NotificationActionReceiver.KEY_STREAM_KEY)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
                 ?: return Result.failure()
             val notificationId = inputData.getInt(
                 NotificationActionReceiver.KEY_NOTIFICATION_ID,
@@ -293,12 +294,17 @@ class NotificationActionWorker(
                     container.mailRepository.boot(prefetchUi = false)
                 }
                 val targetMode = if (action == NotificationActionReceiver.ACTION_STREAM_TO_DIGEST) {
-                    StreamDeliveryMode.SCHEDULED_DIGEST
+                    DeliveryMode.SCHEDULED_DIGEST
                 } else {
-                    StreamDeliveryMode.SILENT
+                    DeliveryMode.SILENT_IN_INBOX
                 }
-                container.mailRepository.setStreamDeliveryMode(accountId, streamKey, targetMode)
-                if (targetMode == StreamDeliveryMode.SCHEDULED_DIGEST) {
+                container.mailRepository.setStreamRule(
+                    accountId = accountId,
+                    scopeKind = StreamScopeKind.STREAM,
+                    scopeValue = streamKey,
+                    deliveryMode = targetMode,
+                )
+                if (targetMode == DeliveryMode.SCHEDULED_DIGEST) {
                     val settings = container.settingsRepository.settings.value
                     if (settings.notificationsEnabled) {
                         DigestAlarmReceiver.scheduleNext(applicationContext, settings)
@@ -315,6 +321,8 @@ class NotificationActionWorker(
             action == NotificationActionReceiver.ACTION_MARK_STREAM_READ
         ) {
             val streamKey = inputData.getString(NotificationActionReceiver.KEY_STREAM_KEY)
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
             val accountId = inputData.getString(NotificationActionReceiver.KEY_ACCOUNT_ID)
             val emailIds = inputData.getNullableStringArray(NotificationActionReceiver.KEY_EMAIL_IDS)
                 ?.filterNotNull()
@@ -338,6 +346,10 @@ class NotificationActionWorker(
                                 scopeValue = streamKey,
                                 deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
                             )
+                            val settings = container.settingsRepository.settings.value
+                            if (settings.notificationsEnabled) {
+                                DigestAlarmReceiver.scheduleNext(applicationContext, settings)
+                            }
                         }
                     }
                     NotificationActionReceiver.ACTION_MARK_STREAM_READ -> {

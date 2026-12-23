@@ -604,7 +604,7 @@ class MailboxBurstBundleTest {
         repo.boot()
         advanceUntilIdle()
 
-        val streamKey = "stream:noreply@builds.example.org"
+        val streamKey = "sender:noreply@builds.example.org"
         val bundleId = "burst:${inbox.accountId}:$inboxId:$streamKey:${baseTime.toLong()}"
 
         val emissions = mutableListOf<InboxListItem.BurstBundle?>()
@@ -925,7 +925,7 @@ class MailboxBurstBundleTest {
         assertEquals(503, state.rawThreadCount)
         val straddleBundles = state.displayItems
             .filterIsInstance<InboxListItem.BurstBundle>()
-            .filter { it.streamKey == "stream:ci@builds.example.org" }
+            .filter { it.streamKey == "sender:ci@builds.example.org" }
         assertEquals(
             "Straddling burst across 500-thread cursor boundary must merge into 1 bundle",
             1,
