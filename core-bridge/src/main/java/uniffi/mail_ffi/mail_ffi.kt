@@ -717,6 +717,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_evict_bodies(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_get_burst_bundle(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_has_scheduled_digest_activity(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_list_accounts(
@@ -915,6 +917,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_empty_mailbox(`ptr`: Long,`mailb
 external fun uniffi_mail_ffi_fn_method_mailcore_enqueue_digest_item(`ptr`: Long,`accountId`: RustBuffer.ByValue,`emailId`: RustBuffer.ByValue,`streamKey`: RustBuffer.ByValue,`threadId`: RustBuffer.ByValue,`mailboxId`: RustBuffer.ByValue,`category`: RustBuffer.ByValue,`scheduledFor`: Long,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_evict_bodies(`ptr`: Long,`maxBytes`: RustBuffer.ByValue,`maxAgeDays`: RustBuffer.ByValue,`preserveFlaggedAndUnread`: Byte,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_get_burst_bundle(`ptr`: Long,`accountId`: RustBuffer.ByValue,`mailboxId`: RustBuffer.ByValue,`streamKey`: RustBuffer.ByValue,`bundleId`: RustBuffer.ByValue,`config`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_has_scheduled_digest_activity(`ptr`: Long,
 ): Long
@@ -1229,6 +1233,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_evict_bodies() != 8041) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_get_burst_bundle() != 30212) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_has_scheduled_digest_activity() != 3735) {
@@ -2309,6 +2316,8 @@ public interface MailCoreInterface {
     
     suspend fun `evictBodies`(`maxBytes`: kotlin.ULong?, `maxAgeDays`: kotlin.UInt?, `preserveFlaggedAndUnread`: kotlin.Boolean): kotlin.ULong
     
+    suspend fun `getBurstBundle`(`accountId`: kotlin.String, `mailboxId`: kotlin.String, `streamKey`: kotlin.String, `bundleId`: kotlin.String, `config`: BurstBundleConfig): InboxListItem?
+    
     suspend fun `hasScheduledDigestActivity`(): kotlin.Boolean
     
     suspend fun `listAccounts`(): List<Account>
@@ -3015,6 +3024,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
         { future -> UniffiLib.ffi_mail_ffi_rust_future_free_u64(future) },
         // lift function
         { FfiConverterULong.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `getBurstBundle`(`accountId`: kotlin.String, `mailboxId`: kotlin.String, `streamKey`: kotlin.String, `bundleId`: kotlin.String, `config`: BurstBundleConfig) : InboxListItem? {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_get_burst_bundle(
+                uniffiHandle,
+                FfiConverterString.lower(`accountId`),FfiConverterString.lower(`mailboxId`),FfiConverterString.lower(`streamKey`),FfiConverterString.lower(`bundleId`),FfiConverterTypeBurstBundleConfig.lower(`config`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterOptionalTypeInboxListItem.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
     )
@@ -7870,6 +7900,38 @@ public object FfiConverterOptionalTypeCategory: FfiConverterRustBuffer<Category?
         } else {
             buf.put(1)
             FfiConverterTypeCategory.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterOptionalTypeInboxListItem: FfiConverterRustBuffer<InboxListItem?> {
+    override fun read(buf: ByteBuffer): InboxListItem? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeInboxListItem.read(buf)
+    }
+
+    override fun allocationSize(value: InboxListItem?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeInboxListItem.allocationSize(value)
+        }
+    }
+
+    override fun write(value: InboxListItem?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeInboxListItem.write(value, buf)
         }
     }
 }

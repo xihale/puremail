@@ -1031,7 +1031,9 @@
     <string name="inbox_undo_marked_unread">已标为未读</string>
     <string name="inbox_undo_marked_unread_count">已将 %1$d 封标为未读</string>
     <string name="inbox_undo_flagged">已标星</string>
+    <string name="inbox_undo_flagged_count">已为 %1$d 封添加星标</string>
     <string name="inbox_undo_unflagged">已取消标星</string>
+    <string name="inbox_undo_unflagged_count">已为 %1$d 封取消星标</string>
     <string name="thread_menu_delivery_cadence">送达频率</string>
     <string name="cadence_sheet_title">送达频率</string>
     <string name="cadence_scope_stream">消息流</string>

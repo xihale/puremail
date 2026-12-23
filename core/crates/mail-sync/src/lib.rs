@@ -1054,6 +1054,18 @@ impl Engine {
             .list_inbox_items(scope, filter, category, cursor, limit, config)
     }
 
+    pub fn get_burst_bundle(
+        &self,
+        account_id: &str,
+        mailbox_id: i64,
+        stream_key: &str,
+        bundle_id: &str,
+        config: &mail_model::BurstBundleConfig,
+    ) -> Result<Option<mail_model::InboxListItem>> {
+        self.store
+            .get_burst_bundle(account_id, mailbox_id, stream_key, bundle_id, config)
+    }
+
     pub fn set_sender_category(&self, sender: &str, category: Category) -> Result<()> {
         let mailbox_ids = self.store.set_sender_category(sender, category)?;
         self.events.mailboxes_changed(mailbox_ids);

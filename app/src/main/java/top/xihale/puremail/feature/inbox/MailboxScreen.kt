@@ -108,6 +108,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import top.xihale.puremail.core.Attachment
 import top.xihale.puremail.core.InboxListItem
@@ -185,10 +186,67 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
-private sealed interface DetailPaneTarget {
+internal sealed interface DetailPaneTarget {
     data class Thread(val threadId: String, val mailboxId: String) : DetailPaneTarget
-    data class Burst(val bundle: InboxListItem.BurstBundle) : DetailPaneTarget
+    data class Burst(
+        val accountId: String,
+        val mailboxId: String,
+        val streamKey: String,
+        val bundleId: String,
+        val streamLabel: String = "",
+        val windowStart: Double = 0.0,
+        val windowEnd: Double = 0.0,
+    ) : DetailPaneTarget
 }
+
+internal val DetailPaneTargetSaver: Saver<DetailPaneTarget?, List<String>> = Saver(
+    save = { target ->
+        when (target) {
+            null -> emptyList()
+            is DetailPaneTarget.Thread -> listOf(
+                "thread",
+                target.threadId,
+                target.mailboxId,
+            )
+            is DetailPaneTarget.Burst -> listOf(
+                "burst",
+                target.accountId,
+                target.mailboxId,
+                target.streamKey,
+                target.bundleId,
+                target.streamLabel,
+                target.windowStart.toString(),
+                target.windowEnd.toString(),
+            )
+        }
+    },
+    restore = { saved ->
+        when (saved.firstOrNull()) {
+            "thread" -> if (saved.size >= 3) {
+                DetailPaneTarget.Thread(
+                    threadId = saved[1],
+                    mailboxId = saved[2],
+                )
+            } else {
+                null
+            }
+            "burst" -> if (saved.size >= 5) {
+                DetailPaneTarget.Burst(
+                    accountId = saved[1],
+                    mailboxId = saved[2],
+                    streamKey = saved[3],
+                    bundleId = saved[4],
+                    streamLabel = saved.getOrElse(5) { "" },
+                    windowStart = saved.getOrNull(6)?.toDoubleOrNull() ?: 0.0,
+                    windowEnd = saved.getOrNull(7)?.toDoubleOrNull() ?: 0.0,
+                )
+            } else {
+                null
+            }
+            else -> null
+        }
+    },
+)
 
 /**
  * Primary Mailbox / Unified Inbox screen with ModalNavigationDrawer,
@@ -260,7 +318,9 @@ fun MailboxScreen(
     val selectionBackProgress = remember { Animatable(0f) }
     val selectionCancelSpec = PureMailMotion.noBounceSpatialSpec<Float>()
     val isTwoPane = isTwoPaneLayout() && onReply != null && onForward != null && onOpenAttachment != null
-    var selectedDetailTarget by remember { mutableStateOf<DetailPaneTarget?>(null) }
+    var selectedDetailTarget by rememberSaveable(stateSaver = DetailPaneTargetSaver) {
+        mutableStateOf<DetailPaneTarget?>(null)
+    }
     var lastSelectedThreadIndex by remember { mutableIntStateOf(-1) }
     var lastAutoAdvancedFromTarget by remember { mutableStateOf<DetailPaneTarget.Thread?>(null) }
     var attachmentSheetThread by remember { mutableStateOf<ThreadSummary?>(null) }
@@ -1031,7 +1091,10 @@ fun MailboxScreen(
                                                 item.threads.all { it.key in uiState.selectedThreadKeys }
                                             val activeBurst = selectedDetailTarget as? DetailPaneTarget.Burst
                                             val isActiveDetail = isTwoPane && !isSelectionMode &&
-                                                activeBurst?.bundle?.bundleId == item.bundleId
+                                                activeBurst?.bundleId == item.bundleId &&
+                                                activeBurst.mailboxId == item.mailboxId &&
+                                                activeBurst.accountId == item.accountId &&
+                                                activeBurst.streamKey == item.streamKey
                                             val dotColor = if (showAccountDot) {
                                                 accountColorById[item.accountId]
                                             } else {
@@ -1042,7 +1105,15 @@ fun MailboxScreen(
                                                     if (isSelectionMode) {
                                                         viewModel.toggleBundleSelection(item)
                                                     } else if (isTwoPane) {
-                                                        selectedDetailTarget = DetailPaneTarget.Burst(item)
+                                                        selectedDetailTarget = DetailPaneTarget.Burst(
+                                                            accountId = item.accountId,
+                                                            mailboxId = item.mailboxId,
+                                                            streamKey = item.streamKey,
+                                                            bundleId = item.bundleId,
+                                                            streamLabel = item.streamLabel,
+                                                            windowStart = item.windowStart,
+                                                            windowEnd = item.windowEnd,
+                                                        )
                                                     } else {
                                                         onOpenBurstDigest(item)
                                                     }
@@ -1066,6 +1137,22 @@ fun MailboxScreen(
                                                             item.threadCount,
                                                             item.threadCount,
                                                         ),
+                                                        markReadUndoMessage = { markRead, count ->
+                                                            when {
+                                                                markRead && count == 1 -> resources.getString(R.string.inbox_undo_marked_read)
+                                                                markRead -> resources.getString(R.string.inbox_undo_marked_read_count, count)
+                                                                count == 1 -> resources.getString(R.string.inbox_undo_marked_unread)
+                                                                else -> resources.getString(R.string.inbox_undo_marked_unread_count, count)
+                                                            }
+                                                        },
+                                                        flagUndoMessage = { flagged, count ->
+                                                            when {
+                                                                flagged && count == 1 -> resources.getString(R.string.inbox_undo_flagged)
+                                                                flagged -> resources.getString(R.string.inbox_undo_flagged_count, count)
+                                                                count == 1 -> resources.getString(R.string.inbox_undo_unflagged)
+                                                                else -> resources.getString(R.string.inbox_undo_unflagged_count, count)
+                                                            }
+                                                        },
                                                     )
                                                 }
                                             }
@@ -1425,9 +1512,15 @@ fun MailboxScreen(
                     }
 
                     is DetailPaneTarget.Burst -> {
-                        key(detail.bundle.bundleId) {
+                        key(detail.accountId, detail.mailboxId, detail.streamKey, detail.bundleId) {
                             BurstDigestScreen(
-                                bundle = detail.bundle,
+                                accountId = detail.accountId,
+                                mailboxId = detail.mailboxId,
+                                streamKey = detail.streamKey,
+                                bundleId = detail.bundleId,
+                                initialStreamLabel = detail.streamLabel,
+                                initialWindowStart = detail.windowStart,
+                                initialWindowEnd = detail.windowEnd,
                                 mailRepository = mailRepository,
                                 settingsRepository = settingsRepository,
                                 showBackButton = false,

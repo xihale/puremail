@@ -342,7 +342,6 @@ fun PureMailNavHost(
                         streamKey = action.streamKey,
                         threadIds = action.threadIds,
                     )
-                    RouteLaunchState.pendingBurstBundle = null
                     navigateTo(
                         Route.BurstDigest(
                             bundleId = bundleId,
@@ -507,7 +506,6 @@ fun PureMailRouteContent(
                         onNavigate(Route.Thread(threadId = threadId, mailboxId = mailboxId, queueId = queueId))
                     },
                     onOpenBurstDigest = { bundle ->
-                        RouteLaunchState.pendingBurstBundle = bundle
                         onNavigate(
                             Route.BurstDigest(
                                 bundleId = bundle.bundleId,
@@ -698,24 +696,14 @@ fun PureMailRouteContent(
                 val fallbackLabel = route.streamLabel.ifBlank {
                     stringResource(top.xihale.puremail.R.string.notif_digest_default_label)
                 }
-                val bundle = remember(route.bundleId, fallbackLabel) {
-                    RouteLaunchState.pendingBurstBundle?.takeIf { it.bundleId == route.bundleId }
-                        ?: InboxListItem.BurstBundle(
-                            bundleId = route.bundleId,
-                            streamKey = route.streamKey,
-                            streamLabel = fallbackLabel,
-                            accountId = route.accountId,
-                            mailboxId = route.mailboxId,
-                            windowStart = route.windowStart,
-                            windowEnd = route.windowEnd,
-                            totalCount = route.memberThreadIds.size,
-                            unreadCount = 0,
-                            summaryRollup = "",
-                            threads = emptyList(),
-                        )
-                }
                 BurstDigestScreen(
-                    bundle = bundle,
+                    accountId = route.accountId,
+                    mailboxId = route.mailboxId,
+                    streamKey = route.streamKey,
+                    bundleId = route.bundleId,
+                    initialStreamLabel = fallbackLabel,
+                    initialWindowStart = route.windowStart,
+                    initialWindowEnd = route.windowEnd,
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
                     initialMemberThreadIds = route.memberThreadIds,
