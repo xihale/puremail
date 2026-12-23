@@ -119,8 +119,9 @@ class UnifiedPushReceiver : BroadcastReceiver() {
                         if (parsed == null) {
                             Log.w(
                                 TAG,
-                                "Ignoring UnifiedPush MESSAGE: failed to parse wake-up payload " +
-                                    "(bytesLen=${bytes?.size ?: -1}, hasText=${!textMessage.isNullOrBlank()})",
+                                "Ignoring UnifiedPush MESSAGE: rejected invalid or unauthenticated wake-up payload " +
+                                    "(bytesLen=${bytes?.size ?: -1}, hasText=${!textMessage.isNullOrBlank()}, " +
+                                    "wakeupKeyConfigured=${!wakeupKey.isNullOrBlank()})",
                             )
                         } else if (!getWakeupRateLimiter(context.applicationContext).tryAcquire()) {
                             Log.w(TAG, "Ignoring UnifiedPush MESSAGE: wake-up rate limited")
