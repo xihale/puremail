@@ -182,7 +182,7 @@ fun ComposeScreen(
             mailRepository = mailRepository,
             settingsRepository = settingsRepository,
             initialParams = initialParams,
-            attachmentCacheDir = LocalContext.current.cacheDir,
+            attachmentCacheDir = ComposeAttachmentStaging.rootDir(LocalContext.current),
         ),
         extras = composeViewModelExtras(),
     ),
@@ -1575,7 +1575,7 @@ private fun copyUriToAttachmentCache(context: Context, uri: Uri): AttachmentCopy
         return AttachmentCopyResult.Oversized(filename)
     }
 
-    val dir = File(context.cacheDir, "compose_attachments").apply { mkdirs() }
+    val dir = ComposeAttachmentStaging.pickedDir(context)
     val dest = File(dir, "${UUID.randomUUID()}_$filename")
     return try {
         var total = 0L

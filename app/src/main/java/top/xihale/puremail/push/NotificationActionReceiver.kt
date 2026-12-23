@@ -46,30 +46,6 @@ class NotificationActionReceiver : BroadcastReceiver() {
             return
         }
 
-        if (action == ACTION_STREAM_TO_DIGEST || action == ACTION_STREAM_TO_SILENT) {
-            val accountId = intent.getStringExtra(NotificationHelper.EXTRA_ACCOUNT_ID) ?: return
-            val streamKey = intent.getStringExtra(NotificationHelper.EXTRA_STREAM_KEY) ?: return
-            val notificationId = intent.getIntExtra(
-                NotificationHelper.EXTRA_NOTIFICATION_ID,
-                NotificationPolicy.streamSummaryNotificationId(accountId, streamKey),
-            )
-            val inputData = buildStreamModeWorkData(
-                action = action,
-                accountId = accountId,
-                streamKey = streamKey,
-                notificationId = notificationId,
-            )
-            enqueueWorker(context, action, inputData)
-            return
-        }
-
-        val emailId = intent.getStringExtra(NotificationHelper.EXTRA_EMAIL_ID) ?: return
-        val mailboxId = intent.getStringExtra(NotificationHelper.EXTRA_MAILBOX_ID)
-        val notificationId = intent.getIntExtra(
-            NotificationHelper.EXTRA_NOTIFICATION_ID,
-            NotificationHelper.notificationIdForEmail(emailId),
-        )
-
         val replyText = if (action == ACTION_INLINE_REPLY) {
             RemoteInput.getResultsFromIntent(intent)
                 ?.getCharSequence(NotificationHelper.KEY_TEXT_REPLY)
@@ -79,20 +55,25 @@ class NotificationActionReceiver : BroadcastReceiver() {
         } else {
             null
         }
-        if (action == ACTION_INLINE_REPLY && replyText.isNullOrEmpty()) return
 
-        val inputData = buildWorkData(
+        val inputData = resolveWorkerInputData(
             action = action,
-            emailId = emailId,
-            mailboxId = mailboxId,
-            notificationId = notificationId,
+            emailId = intent.getStringExtra(NotificationHelper.EXTRA_EMAIL_ID),
+            mailboxId = intent.getStringExtra(NotificationHelper.EXTRA_MAILBOX_ID),
             accountId = intent.getStringExtra(NotificationHelper.EXTRA_ACCOUNT_ID),
+            streamKey = intent.getStringExtra(NotificationHelper.EXTRA_STREAM_KEY),
+            streamEmailIds = intent.getStringArrayExtra(NotificationHelper.EXTRA_STREAM_EMAIL_IDS),
+            notificationId = if (intent.hasExtra(NotificationHelper.EXTRA_NOTIFICATION_ID)) {
+                intent.getIntExtra(NotificationHelper.EXTRA_NOTIFICATION_ID, NotificationHelper.SUMMARY_NOTIFICATION_ID)
+            } else {
+                null
+            },
             threadId = intent.getStringExtra(NotificationHelper.EXTRA_THREAD_ID),
             senderEmail = intent.getStringExtra(NotificationHelper.EXTRA_SENDER_EMAIL),
             senderName = intent.getStringExtra(NotificationHelper.EXTRA_SENDER_NAME),
             subject = intent.getStringExtra(NotificationHelper.EXTRA_SUBJECT),
             replyText = replyText,
-        )
+        ) ?: return
 
         enqueueWorker(context, action, inputData)
     }
@@ -171,6 +152,64 @@ class NotificationActionReceiver : BroadcastReceiver() {
         internal const val KEY_SUBJECT = "subject"
         internal const val KEY_REPLY_TEXT = "reply_text"
         internal const val KEY_EMAIL_IDS = "email_ids"
+
+        internal fun resolveWorkerInputData(
+            action: String,
+            emailId: String? = null,
+            mailboxId: String? = null,
+            accountId: String? = null,
+            streamKey: String? = null,
+            streamEmailIds: Array<String>? = null,
+            notificationId: Int? = null,
+            threadId: String? = null,
+            senderEmail: String? = null,
+            senderName: String? = null,
+            subject: String? = null,
+            replyText: String? = null,
+        ): Data? {
+            if (action == ACTION_STREAM_TO_DIGEST || action == ACTION_STREAM_TO_SILENT) {
+                val resolvedAccountId = accountId ?: return null
+                val resolvedStreamKey = streamKey ?: return null
+                return buildStreamModeWorkData(
+                    action = action,
+                    accountId = resolvedAccountId,
+                    streamKey = resolvedStreamKey,
+                    notificationId = notificationId
+                        ?: NotificationPolicy.streamSummaryNotificationId(resolvedAccountId, resolvedStreamKey),
+                )
+            }
+
+            if (action == ACTION_DIGEST_STREAM || action == ACTION_MARK_STREAM_READ) {
+                val filteredIds = streamEmailIds
+                    ?.filter { it.isNotBlank() }
+                    ?.toTypedArray()
+                    ?: emptyArray()
+                if (action == ACTION_DIGEST_STREAM && streamKey.isNullOrBlank()) return null
+                if (action == ACTION_MARK_STREAM_READ && filteredIds.isEmpty()) return null
+                return buildStreamWorkData(
+                    action = action,
+                    accountId = accountId,
+                    streamKey = streamKey,
+                    emailIds = filteredIds,
+                    notificationId = notificationId ?: NotificationHelper.SUMMARY_NOTIFICATION_ID,
+                )
+            }
+
+            val resolvedEmailId = emailId ?: return null
+            if (action == ACTION_INLINE_REPLY && replyText.isNullOrEmpty()) return null
+            return buildWorkData(
+                action = action,
+                emailId = resolvedEmailId,
+                mailboxId = mailboxId,
+                notificationId = notificationId ?: NotificationHelper.notificationIdForEmail(resolvedEmailId),
+                accountId = accountId,
+                threadId = threadId,
+                senderEmail = senderEmail,
+                senderName = senderName,
+                subject = subject,
+                replyText = replyText,
+            )
+        }
 
         internal fun buildStreamWorkData(
             action: String,

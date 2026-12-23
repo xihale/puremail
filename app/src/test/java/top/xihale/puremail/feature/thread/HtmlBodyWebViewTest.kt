@@ -195,12 +195,14 @@ class HtmlBodyWebViewTest {
 
         assertTrue(doc.contains("script-src 'none'"))
         assertTrue(doc.contains("""data-om-mode="original""""))
+        assertTrue(doc.contains("""data-om-dark="0""""))
         assertTrue(doc.contains("""<meta name="color-scheme" content="light" />"""))
         assertTrue(doc.contains("margin: 0 !important;"))
         assertTrue(doc.contains("padding: 14px 16px !important;"))
         assertTrue(doc.contains("background-color: #ffffff;"))
         assertTrue(doc.contains("color: #1c1b1f;"))
         assertFalse(doc.contains("""<style id="om-md3-theme">"""))
+        assertFalse(doc.contains("""<style id="om-original-dark">"""))
         assertTrue(doc.contains("""img[src^="http://" i]"""))
         assertTrue(doc.contains("""<div style="background:#ffeeaa"><p>Newsletter</p></div>"""))
     }
@@ -216,6 +218,7 @@ class HtmlBodyWebViewTest {
 
         assertTrue(doc.contains("script-src 'none'"))
         assertTrue(doc.contains("""data-om-mode="original""""))
+        assertTrue(doc.contains("""data-om-dark="1""""))
         assertTrue(doc.contains("""<meta name="color-scheme" content="dark" />"""))
         assertTrue(doc.contains("margin: 0 !important;"))
         assertTrue(doc.contains("padding: 14px 16px !important;"))
@@ -223,8 +226,18 @@ class HtmlBodyWebViewTest {
         assertTrue(doc.contains("color: #F2F4F8;"))
         assertFalse(doc.contains("""<style id="om-md3-theme">"""))
         assertTrue(doc.contains("""<style id="om-original-dark">"""))
-        assertTrue(doc.contains("background-color: #242932 !important;"))
-        assertTrue(doc.contains("color: #F2F4F8 !important;"))
+        val originalDarkStyleStart = doc.indexOf("""<style id="om-original-dark">""")
+        val originalDarkStyleEnd = doc.indexOf("</style>", originalDarkStyleStart)
+        val originalDarkStyle = doc.substring(originalDarkStyleStart, originalDarkStyleEnd)
+        assertTrue(originalDarkStyle.contains("color-scheme: dark;"))
+        assertTrue(originalDarkStyle.contains("--om-surface: #242932;"))
+        assertTrue(originalDarkStyle.contains("--om-on-surface: #F2F4F8;"))
+        assertTrue(originalDarkStyle.contains("--om-primary: #4C96FF;"))
+        assertTrue(originalDarkStyle.contains("--om-outline-variant: #313844;"))
+        assertTrue(originalDarkStyle.contains("background-color: #242932 !important;"))
+        assertTrue(originalDarkStyle.contains("color: #F2F4F8 !important;"))
+        assertFalse(originalDarkStyle.contains("background-color: transparent !important;"))
+        assertFalse(originalDarkStyle.contains("color: inherit !important;"))
         assertTrue(doc.contains("""img[src^="http://" i]"""))
         assertTrue(doc.contains("""<div style="background:#ffeeaa"><p>Newsletter</p></div>"""))
     }
@@ -238,7 +251,7 @@ class HtmlBodyWebViewTest {
             palette = darkPalette,
         )
 
-        assertTrue(doc.contains("""<body><div id="puremail-body-root" data-om-mode="clean" data-om-remote-images="0">"""))
+        assertTrue(doc.contains("""<body><div id="puremail-body-root" data-om-mode="clean" data-om-remote-images="0" data-om-dark="1">"""))
         assertTrue(doc.contains("display: flow-root !important;"))
         assertTrue(doc.contains("height: auto !important;"))
         assertTrue(doc.contains("min-height: 0 !important;"))
@@ -577,5 +590,23 @@ class HtmlBodyWebViewTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun layoutNormalizeAndMeasureJs_originalDarkModeContrastPassPreservesFillsAndFixesContrast() {
+        val js = LAYOUT_NORMALIZE_AND_MEASURE_JS
+        assertTrue(js.contains("getAttribute('data-om-dark') === '1'"))
+        assertTrue(js.contains("if (mode === 'original' && isDark)"))
+        assertTrue(js.contains("parseCssColor"))
+        assertTrue(js.contains("compositeOver"))
+        assertTrue(js.contains("contrastRatio"))
+        assertTrue(js.contains("isNeutralWhiteBg"))
+        assertTrue(js.contains("getAttribute('bgcolor')"))
+        assertTrue(js.contains("webkitTextFillColor"))
+        assertTrue(js.contains("contrastRatio(effFg, effBg) >= 4.5"))
+        assertTrue(js.contains("oTag === 'SVG'"))
+        assertTrue(js.contains("oTag === 'IMG'"))
+        // Original dark pass must live after // 8. so Clean-mode passes 6 & 7 stay untouched.
+        assertTrue(js.indexOf("if (mode === 'original' && isDark)") > js.indexOf("// 8."))
     }
 }

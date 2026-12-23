@@ -791,6 +791,7 @@ impl Store {
         self.write(|transaction| {
             let (
                 previous_has_attachment,
+                previous_has_calendar,
                 previous_bypass_signals,
                 thread_id,
                 search_key,
@@ -799,6 +800,7 @@ impl Store {
                 to_json,
                 cc_json,
             ): (
+                bool,
                 bool,
                 i64,
                 i64,
@@ -809,7 +811,7 @@ impl Store {
                 String,
             ) = transaction
                 .prepare_cached(
-                    "SELECT has_attachment, bypass_signals, thread_id, search_key, subject, from_json, to_json, cc_json
+                    "SELECT has_attachment, has_calendar, bypass_signals, thread_id, search_key, subject, from_json, to_json, cc_json
                      FROM email WHERE id = ?1",
                 )
                 .storage()?
@@ -823,11 +825,13 @@ impl Store {
                         row.get(5)?,
                         row.get(6)?,
                         row.get(7)?,
+                        row.get(8)?,
                     ))
                 })
                 .storage()?;
             let has_attachment = !body.attachments.is_empty();
-            let next_bypass_signals = if body.calendar.is_some() {
+            let has_calendar = previous_has_calendar || body.calendar.is_some();
+            let next_bypass_signals = if has_calendar {
                 previous_bypass_signals | BypassSignals::HAS_CALENDAR_BIT
             } else {
                 previous_bypass_signals
@@ -867,13 +871,19 @@ impl Store {
                 .storage()?;
             transaction
                 .prepare_cached(
-                    "UPDATE email SET body_state = 2, has_attachment = ?2, attachment_verified = 1, bypass_signals = ?3 WHERE id = ?1",
+                    "UPDATE email SET body_state = 2, has_attachment = ?2, attachment_verified = 1, has_calendar = ?3, bypass_signals = ?4 WHERE id = ?1",
                 )
                 .storage()?
-                .execute(params![email_id, has_attachment, next_bypass_signals])
+                .execute(params![
+                    email_id,
+                    has_attachment,
+                    has_calendar,
+                    next_bypass_signals
+                ])
                 .storage()?;
             let mut changed_mailboxes = Vec::new();
             if previous_has_attachment != has_attachment
+                || previous_has_calendar != has_calendar
                 || previous_bypass_signals != next_bypass_signals
             {
                 let mut touched = HashSet::new();

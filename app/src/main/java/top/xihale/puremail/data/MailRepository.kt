@@ -18,6 +18,7 @@ import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.EmailSummary
+import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.InboxListPage
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreGateway
@@ -59,14 +60,23 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -114,6 +124,7 @@ class MailRepository(
     private val onBeforeUnlock: (() -> Unit)? = null,
     private val pushRelayClient: PushRelayClient = PushRelayClient(),
     private val onEmailsHandled: ((Collection<String>) -> Unit)? = null,
+    private val onStreamNotificationsHandled: ((Collection<Int>) -> Unit)? = null,
     private val onSendFailureAlert: ((SendFailureAlert) -> Unit)? = null,
     private val onSendFailuresCleared: (() -> Unit)? = null,
     private val diagnosticLogStore: DiagnosticLogStore? = null,
@@ -238,8 +249,19 @@ class MailRepository(
                         val localDraftsDeferred = async {
                             runSuspendCatching { localDraftFallbackStore.load() }
                         }
+                        val streamRulesDeferred = async {
+                            runSuspendCatching { gateway.listStreamRules(accountId = null) }
+                        }
 
                         val currentSettings = settingsDeferred.await()
+                        val loadedStreamRules = streamRulesDeferred.await().getOrNull()
+                        if (loadedStreamRules != null) {
+                            _streamRules.value = loadedStreamRules
+                            migrateLegacyStreamCadencesIfNeeded(
+                                existingRules = loadedStreamRules,
+                                legacyCadences = currentSettings.streamCadences,
+                            )
+                        }
                         val loadedAccounts = accountsDeferred.await()
                         val orderedAccounts = applyAccountOrder(loadedAccounts, currentSettings.accountOrder)
                         _accounts.value = orderedAccounts
@@ -751,6 +773,13 @@ class MailRepository(
         gateway.listThreads(scope, filter, category, cursor, limit)
     }
 
+    suspend fun unreadCategories(
+        scope: ThreadScope,
+        filter: ThreadFilter = ThreadFilter(),
+    ): Set<Category> = withContext(ioDispatcher) {
+        gateway.unreadCategories(scope, filter).toSet()
+    }
+
     suspend fun listActiveBursts(
         accountId: String,
         mailboxId: String,
@@ -784,14 +813,70 @@ class MailRepository(
         burstBundleConfigFrom(settingsRepository.settings.value)
 
     private fun burstBundleConfigFrom(settings: UserSettings): BurstBundleConfig {
-        val instantStreams = settings.streamCadences
-            .filterValues { it == StreamDeliveryCadence.INSTANT }
-            .keys
+        val instantStreams = _streamRules.value
+            .asSequence()
+            .filter { it.scopeKind == StreamScopeKind.STREAM && it.deliveryMode == DeliveryMode.INSTANT }
+            .map { it.scopeValue.trim().lowercase() }
+            .filter { it.isNotEmpty() }
+            .distinct()
             .toList()
         return BurstBundleConfig(
             unbundledBundleIds = settings.unbundledBundleIds.toList(),
             instantStreamKeys = instantStreams,
         )
+    }
+
+    suspend fun getBurstBundle(
+        accountId: String,
+        mailboxId: String,
+        streamKey: String,
+        bundleId: String,
+        burstConfig: BurstBundleConfig = defaultBurstBundleConfig(),
+    ): InboxListItem.BurstBundle? = withContext(ioDispatcher) {
+        gateway.getBurstBundle(
+            accountId = accountId,
+            mailboxId = mailboxId,
+            streamKey = streamKey,
+            bundleId = bundleId,
+            config = burstConfig,
+        )
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun observeBurstBundle(
+        accountId: String,
+        mailboxId: String,
+        streamKey: String,
+        bundleId: String,
+    ): Flow<InboxListItem.BurstBundle?> {
+        val mailboxTriggers = mailboxChanges
+            .filter { changed -> changed.isEmpty() || mailboxId in changed }
+            .map { Unit }
+            .onStart { emit(Unit) }
+        val configFlow = settingsRepository.settings
+            .map { current ->
+                BurstBundleConfig(
+                    unbundledBundleIds = current.unbundledBundleIds.toList(),
+                    instantStreamKeys = current.streamCadences
+                        .filterValues { it == StreamDeliveryCadence.INSTANT }
+                        .keys
+                        .toList(),
+                )
+            }
+            .distinctUntilChanged()
+        return combine(mailboxTriggers, configFlow) { _, config -> config }
+            .mapLatest { config ->
+                runSuspendCatching {
+                    gateway.getBurstBundle(
+                        accountId = accountId,
+                        mailboxId = mailboxId,
+                        streamKey = streamKey,
+                        bundleId = bundleId,
+                        config = config,
+                    )
+                }.getOrNull()
+            }
+            .flowOn(ioDispatcher)
     }
 
     suspend fun threadEmails(threadId: String, contextMailboxId: String? = null): List<EmailSummary> =
@@ -910,10 +995,20 @@ class MailRepository(
 
     // --- Reversible Mutations & Undo ---
 
-    private fun notifyEmailsHandled(emailIds: Collection<String>) {
+    private suspend fun notifyEmailsHandled(emailIds: Collection<String>) {
         if (emailIds.isEmpty()) return
-        val callback = onEmailsHandled ?: return
-        runCatching { callback(emailIds) }
+        val uniqueIds = emailIds.distinct()
+        onEmailsHandled?.let { callback ->
+            runCatching { callback(uniqueIds) }
+        }
+        val staleStreamIds = runSuspendCatching {
+            gateway.resolveStaleStreamSummaryIds(uniqueIds)
+        }.getOrDefault(emptyList())
+        if (staleStreamIds.isNotEmpty()) {
+            onStreamNotificationsHandled?.let { callback ->
+                runCatching { callback(staleStreamIds) }
+            }
+        }
     }
 
     suspend fun moveThreadWithUndo(
@@ -1031,7 +1126,7 @@ class MailRepository(
         remove: List<Keyword> = emptyList(),
     ) = withContext(ioDispatcher) {
         gateway.setThreadKeywords(mailboxId, threadId, add, remove)
-        if (Keyword.SEEN in add && onEmailsHandled != null) {
+        if (Keyword.SEEN in add && (onEmailsHandled != null || onStreamNotificationsHandled != null)) {
             val threadEmailIds = runSuspendCatching {
                 gateway.threadEmails(threadId, mailboxId).map { it.id }
             }.getOrDefault(emptyList())
@@ -1125,6 +1220,7 @@ class MailRepository(
         deliveryMode: DeliveryMode,
     ): StreamRule = withContext(ioDispatcher) {
         val rule = gateway.setStreamRule(accountId, scopeKind, scopeValue, deliveryMode)
+        memoryCache.invalidateThreadPages(emptySet())
         _streamRules.value = gateway.listStreamRules(accountId = null)
         rule
     }
@@ -1132,9 +1228,62 @@ class MailRepository(
     suspend fun deleteStreamRule(ruleId: String): Boolean = withContext(ioDispatcher) {
         val deleted = gateway.deleteStreamRule(ruleId)
         if (deleted) {
+            memoryCache.invalidateThreadPages(emptySet())
             _streamRules.value = gateway.listStreamRules(accountId = null)
         }
         deleted
+    }
+
+    private suspend fun migrateLegacyStreamCadencesIfNeeded(
+        existingRules: List<StreamRule>,
+        legacyCadences: Map<String, StreamDeliveryCadence>,
+    ) {
+        if (legacyCadences.isEmpty()) return
+        val existingStreamKeys = existingRules
+            .asSequence()
+            .filter { it.scopeKind == StreamScopeKind.STREAM }
+            .map { it.scopeValue.trim().lowercase() }
+            .filter { it.isNotEmpty() }
+            .toMutableSet()
+
+        var migratedAny = false
+        val migrationResult = runSuspendCatching {
+            for ((rawKey, legacyCadence) in legacyCadences) {
+                val normalizedKey = rawKey.trim().lowercase()
+                if (normalizedKey.isEmpty() || !existingStreamKeys.add(normalizedKey)) continue
+                gateway.setStreamRule(
+                    accountId = null,
+                    scopeKind = StreamScopeKind.STREAM,
+                    scopeValue = normalizedKey,
+                    deliveryMode = legacyCadence.toDeliveryMode(),
+                )
+                migratedAny = true
+            }
+        }
+        if (migrationResult.isSuccess) {
+            if (migratedAny) {
+                runSuspendCatching { gateway.listStreamRules(accountId = null) }
+                    .onSuccess { _streamRules.value = it }
+            }
+            runSuspendCatching { settingsRepository.clearLegacyStreamCadences() }
+                .onFailure { err ->
+                    Log.w(TAG, "Failed to clear legacy streamCadences after migration: ${err.message}")
+                }
+        } else {
+            val err = migrationResult.exceptionOrNull()
+            Log.w(TAG, "Failed to migrate legacy streamCadences to SQLite: ${err?.message}")
+            if (migratedAny) {
+                runSuspendCatching { gateway.listStreamRules(accountId = null) }
+                    .onSuccess { _streamRules.value = it }
+            }
+        }
+    }
+
+    private fun StreamDeliveryCadence.toDeliveryMode(): DeliveryMode = when (this) {
+        StreamDeliveryCadence.INSTANT -> DeliveryMode.INSTANT
+        StreamDeliveryCadence.BURST_COALESCED -> DeliveryMode.BURST_COALESCED
+        StreamDeliveryCadence.SCHEDULED_DIGEST -> DeliveryMode.SCHEDULED_DIGEST
+        StreamDeliveryCadence.SILENT_IN_INBOX -> DeliveryMode.SILENT_IN_INBOX
     }
 
     // --- Reminders ---
@@ -1206,6 +1355,7 @@ class MailRepository(
         holdMs: Long = UndoManager.DEFAULT_HOLD_MS,
         undoMessage: String = DEFAULT_SENDING_UNDO_MESSAGE,
         localDraftId: String? = null,
+        onCommitted: suspend () -> Unit = {},
         onUndo: suspend () -> Unit = {},
     ): UndoEntry {
         if (localDraftId != null || draft.draftEmailId != null) {
@@ -1223,6 +1373,7 @@ class MailRepository(
             showProgress = true,
             onCommit = {
                 send(draft, localDraftId = localDraftId)
+                onCommitted()
             },
             onUndo = onUndo,
         )

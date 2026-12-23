@@ -49,6 +49,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.data.BootState
+import top.xihale.puremail.feature.compose.ComposeAttachmentStaging
 import top.xihale.puremail.feature.compose.ComposeInitialParams
 import top.xihale.puremail.feature.compose.ComposeMode
 import top.xihale.puremail.feature.compose.MAX_COMPOSE_ATTACHMENT_BYTES
@@ -133,7 +134,11 @@ class MainActivity : FragmentActivity() {
                             pendingAction = action,
                             onActionConsumed = { pendingAction.value = null },
                             onSetupGuideCompleted = {
-                                container.reconcileBackgroundSync(container.settingsRepository.settings.value)
+                                container.applicationScope.launch(Dispatchers.IO) {
+                                    runSuspendCatching {
+                                        container.reconcileBackgroundSync(container.settingsRepository.settings.value)
+                                    }
+                                }
                             },
                         )
                     }
@@ -201,6 +206,10 @@ class MainActivity : FragmentActivity() {
             }
             NotificationHelper.ACTION_OPEN_OUTBOX -> {
                 pendingAction.value = AppLaunchAction.OpenOutbox
+            }
+            NotificationHelper.ACTION_OPEN_DIGEST -> {
+                val digestAction = parseDigestLaunchAction(intent) ?: return
+                pendingAction.value = digestAction
             }
             NotificationHelper.ACTION_OPEN_THREAD -> {
                 val threadId = intent.getStringExtra(NotificationHelper.EXTRA_THREAD_ID) ?: return
@@ -329,7 +338,7 @@ class MainActivity : FragmentActivity() {
         if (!IncomingIntentUriValidator.isAllowedUri(this, uri)) return null
         val rawName = resolveDisplayName(uri) ?: fallbackName
         val safeName = File(rawName).name.takeIf { it.isNotBlank() && it != "." && it != ".." } ?: "shared_file"
-        val dir = File(cacheDir, "shared_intents").apply { mkdirs() }
+        val dir = ComposeAttachmentStaging.sharedDir(this)
         val target = File(dir, "${UUID.randomUUID()}_$safeName")
         val copied = IncomingIntentUriValidator.copyValidatedUriToTempFile(
             context = this,
@@ -366,6 +375,29 @@ class MainActivity : FragmentActivity() {
             "top.xihale.puremail",
             "com.googleusercontent.apps.894628345620-n02dmit6km3lipioghk4r6unjnmr5l98",
         )
+
+        internal fun parseDigestLaunchAction(intent: Intent): AppLaunchAction.OpenDigest? {
+            if (intent.action != NotificationHelper.ACTION_OPEN_DIGEST) return null
+            val accountId = intent.getStringExtra(NotificationHelper.EXTRA_ACCOUNT_ID).orEmpty().trim()
+            val mailboxId = intent.getStringExtra(NotificationHelper.EXTRA_MAILBOX_ID).orEmpty().trim()
+            val streamKey = intent.getStringExtra(NotificationHelper.EXTRA_STREAM_KEY).orEmpty().trim()
+            val streamLabel = intent.getStringExtra(NotificationHelper.EXTRA_STREAM_LABEL).orEmpty().trim()
+            val threadIds = NotificationHelper.boundedThreadIds(
+                intent.getStringArrayListExtra(NotificationHelper.EXTRA_THREAD_IDS).orEmpty(),
+            )
+            if (accountId.isBlank() && mailboxId.isBlank() && threadIds.isEmpty()) return null
+            val windowStart = intent.getDoubleExtra(NotificationHelper.EXTRA_WINDOW_START, 0.0)
+            val windowEnd = intent.getDoubleExtra(NotificationHelper.EXTRA_WINDOW_END, windowStart)
+            return AppLaunchAction.OpenDigest(
+                accountId = accountId,
+                mailboxId = mailboxId,
+                streamKey = streamKey,
+                streamLabel = streamLabel,
+                threadIds = threadIds,
+                windowStart = windowStart,
+                windowEnd = windowEnd,
+            )
+        }
     }
 }
 

@@ -63,6 +63,7 @@
     <string name="notif_action_move_to_digest">Digest</string>
     <string name="notif_action_silence_stream">Silence</string>
     <string name="notif_digest_title">Mail Digest · %1$s</string>
+    <string name="notif_digest_default_label">Mail Digest</string>
     <string name="notif_inline_reply_failed_title">Reply couldn\'t be sent</string>
     <string name="notif_inline_reply_failed_draft_saved">Your reply to %1$s was saved to Drafts.</string>
     <string name="notif_inline_reply_failed_body">Your reply to %1$s couldn\'t be sent. Tap to open PureMail.</string>
@@ -199,6 +200,8 @@
     <string name="compose_error_attachments_unreadable_multiple">Couldn\'t attach %1$s files. Some files could not be read.</string>
     <string name="compose_error_forward_attachment_failed_one">1 attachment could not be loaded for forwarding.</string>
     <string name="compose_error_forward_attachment_failed_many">%1$s attachments could not be loaded for forwarding.</string>
+    <string name="compose_error_missing_attachment_restored">Couldn\'t restore attachment %1$s. Autosave is paused—re-attach the file to continue.</string>
+    <string name="compose_error_missing_attachments_restored_multiple">Couldn\'t restore %1$s attachments. Autosave is paused—re-attach the missing files to continue.</string>
 
     <!-- Search -->
     <string name="search_back">Back</string>
@@ -719,6 +722,14 @@
     <string name="settings_notifications_live_updates_subtitle">Show OTP codes in the status bar chip</string>
     <string name="settings_notifications_live_updates_subtitle_permission">Tap to allow promoted notifications in system settings</string>
     <string name="settings_notifications_live_updates_subtitle_privacy">Paused while lock-screen content hiding is on</string>
+    <string name="settings_notifications_section_digest">Digest &amp; burst coalescing</string>
+    <string name="settings_notifications_digest_title">Scheduled digest</string>
+    <string name="settings_notifications_digest_subtitle_on">Daily summary at %1$s</string>
+    <string name="settings_notifications_digest_subtitle_off">Deliver queued digest streams in a daily summary</string>
+    <string name="settings_notifications_digest_time_title">Digest delivery time</string>
+    <string name="settings_notifications_digest_time_dialog">Digest delivery time</string>
+    <string name="settings_notifications_burst_window_title">Burst coalescing window</string>
+    <string name="settings_notifications_burst_window_dialog">Burst coalescing window</string>
     <string name="settings_notifications_section_quiet">Quiet hours</string>
     <string name="settings_notifications_quiet_title">Silence during quiet hours</string>
     <string name="settings_notifications_quiet_subtitle_off">Deliver notifications silently during scheduled hours</string>
@@ -793,7 +804,18 @@
     <string name="account_auth_type_server">Server OAuth</string>
     <string name="account_display_name_label">Display name</string>
     <string name="account_color_label">Account color</string>
-    <string name="account_color_selected_cd">Selected color</string>
+    <string name="account_color_blue">Blue</string>
+    <string name="account_color_green">Green</string>
+    <string name="account_color_orange">Orange</string>
+    <string name="account_color_purple">Purple</string>
+    <string name="account_color_pink">Pink</string>
+    <string name="account_color_cyan">Cyan</string>
+    <string name="account_color_yellow">Yellow</string>
+    <string name="account_color_grey">Grey</string>
+    <string name="account_color_indigo">Indigo</string>
+    <string name="account_color_red">Red</string>
+    <string name="account_color_brown">Brown</string>
+    <string name="account_color_mint">Mint</string>
     <string name="account_section_configuration">Configuration</string>
     <string name="account_identity_title">Identity &amp; Signature</string>
     <string name="account_identity_subtitle">Edit signature &amp; send-as aliases</string>
@@ -1018,6 +1040,10 @@
     <string name="inbox_undo_marked_read_count">Marked %1$d as read</string>
     <string name="inbox_undo_marked_unread">Marked as unread</string>
     <string name="inbox_undo_marked_unread_count">Marked %1$d as unread</string>
+    <string name="inbox_undo_flagged">Flagged</string>
+    <string name="inbox_undo_flagged_count">Flagged %1$d</string>
+    <string name="inbox_undo_unflagged">Unflagged</string>
+    <string name="inbox_undo_unflagged_count">Unflagged %1$d</string>
     <string name="thread_menu_delivery_cadence">Delivery cadence</string>
     <string name="cadence_sheet_title">Delivery cadence</string>
     <string name="cadence_scope_stream">Stream</string>
@@ -1145,6 +1171,8 @@
     <string name="outbox_snackbar_retrying_all">Retrying all failed messages…</string>
     <string name="outbox_snackbar_cancelled">Outgoing message cancelled</string>
     <string name="outbox_snackbar_action_failed">Action failed</string>
+    <string name="outbox_error_send_interrupted">Sending was interrupted before completion. Tap Retry to send again.</string>
+    <string name="outbox_error_send_failed">Couldn\'t send this message. Please try again.</string>
     <plurals name="account_switcher_cd_unread">
         <item quantity="one">%1$d unread</item>
         <item quantity="other">%1$d unread</item>
@@ -1209,6 +1237,14 @@
         <item quantity="one">%1$d archived</item>
         <item quantity="other">%1$d archived</item>
     </plurals>
+    <plurals name="inbox_undo_flagged_count">
+        <item quantity="one">Flagged %1$d conversation</item>
+        <item quantity="other">Flagged %1$d conversations</item>
+    </plurals>
+    <plurals name="inbox_undo_unflagged_count">
+        <item quantity="one">Unflagged %1$d conversation</item>
+        <item quantity="other">Unflagged %1$d conversations</item>
+    </plurals>
     <plurals name="inbox_undo_moved_count">
         <item quantity="one">%1$d moved</item>
         <item quantity="other">%1$d moved</item>
@@ -1232,6 +1268,10 @@
     <plurals name="notif_digest_summary_text">
         <item quantity="one">%1$d digest message</item>
         <item quantity="other">%1$d digest messages</item>
+    </plurals>
+    <plurals name="settings_notifications_burst_window_minutes">
+        <item quantity="one">%1$d minute</item>
+        <item quantity="other">%1$d minutes</item>
     </plurals>
     <plurals name="notif_redacted_multiple">
         <item quantity="one">%1$d new email</item>

@@ -86,6 +86,11 @@ interface MailCoreGateway {
         limit: Int = 50,
     ): ThreadPage
 
+    suspend fun unreadCategories(
+        scope: ThreadScope,
+        filter: ThreadFilter = ThreadFilter(),
+    ): List<Category>
+
     suspend fun listActiveBursts(
         accountId: String,
         mailboxId: String,
@@ -108,6 +113,14 @@ interface MailCoreGateway {
             rawThreadCount = page.threads.size,
         )
     }
+
+    suspend fun getBurstBundle(
+        accountId: String,
+        mailboxId: String,
+        streamKey: String,
+        bundleId: String,
+        config: BurstBundleConfig = BurstBundleConfig(),
+    ): InboxListItem.BurstBundle? = null
 
     suspend fun threadEmails(
         threadId: String,
@@ -141,6 +154,8 @@ interface MailCoreGateway {
         streamKey: String,
         mode: StreamDeliveryMode,
     ) = Unit
+
+    suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> = emptyList()
 
     suspend fun hasScheduledDigestActivity(): Boolean = false
 
