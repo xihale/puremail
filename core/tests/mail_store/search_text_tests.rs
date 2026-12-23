@@ -251,8 +251,8 @@ fn search_query_plans_evaluate_hit_mailbox_once_and_use_partial_and_date_indexes
 }
 
 #[test]
-fn migration_0034_rebuilds_fts5_with_prefixes_and_resets_cjk_reindex() {
-    let directory = std::env::temp_dir().join(format!("mail-store-mig34-{}", std::process::id()));
+fn migration_0035_rebuilds_fts5_with_prefixes_and_resets_cjk_reindex() {
+    let directory = std::env::temp_dir().join(format!("mail-store-mig35-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("mail.db");
     let _ = std::fs::remove_file(&path);
@@ -263,7 +263,7 @@ fn migration_0034_rebuilds_fts5_with_prefixes_and_resets_cjk_reindex() {
     let key_latin = ((ts + 1_000) << 20) | 8;
     {
         let connection = Connection::open(&path).unwrap();
-        migrate_with(&connection, &MIGRATIONS[..33]).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..34]).unwrap();
         connection
             .execute_batch(&format!(
                 r#"INSERT INTO account (id, email, display_name, username, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, color, created_at)
