@@ -250,11 +250,17 @@ class FakeMailCoreGateway(
     }
 
     private fun recomputeMailboxCounts() {
+        val snoozedThreadIds = reminders.keys.mapNotNull { emails[it]?.threadId }.toSet()
         mailboxes.replaceAll { mb ->
             val inMb = emails.values.filter { emailMailbox[it.id] == mb.id }
+            val unread = if (mb.role == MailboxRole.INBOX) {
+                inMb.count { !it.isSeen && it.threadId !in snoozedThreadIds }
+            } else {
+                inMb.count { !it.isSeen }
+            }
             mb.copy(
                 totalCount = inMb.size,
-                unreadCount = inMb.count { !it.isSeen },
+                unreadCount = unread,
             )
         }
     }
@@ -500,15 +506,17 @@ class FakeMailCoreGateway(
         cursor: String?,
         limit: Int,
     ): ThreadPage {
+        val inboxMailboxIds = mailboxes.filter { it.role == MailboxRole.INBOX }.map { it.id }.toSet()
         val targetMailboxIds = when (scope) {
-            is ThreadScope.Unified -> mailboxes.filter { it.role == MailboxRole.INBOX }.map { it.id }.toSet()
+            is ThreadScope.Unified -> inboxMailboxIds
             is ThreadScope.Mailbox -> setOf(scope.mailboxId)
+            is ThreadScope.Snoozed -> mailboxes.map { it.id }.toSet()
         }
         val grouped = emails.values
             .filter { emailMailbox[it.id] in targetMailboxIds }
             .groupBy { "${emailMailbox[it.id]}:${it.threadId}" }
 
-        val allThreads = grouped.map { (key, msgs) ->
+        val rawThreads = grouped.map { (key, msgs) ->
             val sorted = msgs.sortedBy { it.receivedAt }
             val latest = sorted.last()
             val mbId = emailMailbox[latest.id]!!
@@ -543,7 +551,25 @@ class FakeMailCoreGateway(
                 remindAt = remindAt,
                 reminded = reminded,
             )
-        }.filter { thread ->
+        }
+        val scopedThreads = when (scope) {
+            is ThreadScope.Unified -> rawThreads.filter { it.remindAt == null }
+            is ThreadScope.Mailbox -> {
+                if (scope.mailboxId in inboxMailboxIds) {
+                    rawThreads.filter { it.remindAt == null }
+                } else {
+                    rawThreads
+                }
+            }
+            is ThreadScope.Snoozed -> rawThreads
+                .filter { it.remindAt != null }
+                .groupBy { it.threadId }
+                .values
+                .map { candidates ->
+                    candidates.firstOrNull { it.mailboxId in inboxMailboxIds } ?: candidates.first()
+                }
+        }
+        val filteredThreads = scopedThreads.filter { thread ->
             if (category != null && thread.category != category) return@filter false
             if (filter.unread && thread.unreadCount == 0 && thread.threadId !in filter.keepThreadIds) return@filter false
             if (filter.flagged && !thread.isFlagged && thread.threadId !in filter.keepThreadIds) return@filter false
@@ -551,7 +577,11 @@ class FakeMailCoreGateway(
             if (filter.accountIds.isNotEmpty() && thread.accountId !in filter.accountIds) return@filter false
             if (filter.since != null && thread.lastReceivedAt < filter.since) return@filter false
             true
-        }.sortedByDescending { it.lastReceivedAt }
+        }
+        val allThreads = when (scope) {
+            is ThreadScope.Snoozed -> filteredThreads.sortedBy { it.remindAt ?: Double.MAX_VALUE }
+            is ThreadScope.Unified, is ThreadScope.Mailbox -> filteredThreads.sortedByDescending { it.lastReceivedAt }
+        }
 
         val offset = cursor?.toIntOrNull() ?: 0
         val pageSlice = allThreads.drop(offset).take(limit)
@@ -1156,9 +1186,13 @@ class FakeMailCoreGateway(
     }
 
     override suspend fun setReminder(emailId: String, remindAt: Double) {
-        if (emailId !in emails) throw MailCoreException.NotFound()
+        val target = emails[emailId] ?: throw MailCoreException.NotFound()
+        emails.values.filter { it.threadId == target.threadId }.forEach {
+            reminders.remove(it.id)
+            remindedEmailIds.remove(it.id)
+        }
         reminders[emailId] = remindAt
-        remindedEmailIds.remove(emailId)
+        recomputeMailboxCounts()
         emailMailbox[emailId]?.let { _events.tryEmit(CoreEvent.MailboxesChanged(listOf(it))) }
     }
 
@@ -1167,6 +1201,7 @@ class FakeMailCoreGateway(
             reminders.remove(it) != null || remindedEmailIds.remove(it)
         }
         if (cleared.isNotEmpty()) {
+            recomputeMailboxCounts()
             _events.tryEmit(CoreEvent.MailboxesChanged(mailboxes.map { it.id }))
         }
         return cleared
@@ -1178,6 +1213,10 @@ class FakeMailCoreGateway(
         due.forEach {
             reminders.remove(it)
             remindedEmailIds += it
+        }
+        if (due.isNotEmpty()) {
+            recomputeMailboxCounts()
+            _events.tryEmit(CoreEvent.MailboxesChanged(mailboxes.map { it.id }))
         }
         return due
     }
@@ -1334,19 +1373,7 @@ class FakeMailCoreGateway(
         holdMs: Int,
     ): Relocation {
         val fromMb = mailboxes.firstOrNull { it.id == fromMailboxId }
-        val targetId = when (destination) {
-            is Destination.Mailbox -> {
-                val targetMb = mailboxes.firstOrNull { it.id == destination.mailboxId }
-                if (fromMb != null && targetMb != null && targetMb.accountId != fromMb.accountId) {
-                    throw MailCoreException.InvalidInput("destination mailbox belongs to a different account")
-                }
-                destination.mailboxId
-            }
-            Destination.Inbox -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.INBOX }?.id
-            Destination.Archive -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.ARCHIVE }?.id
-            Destination.Junk -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.JUNK }?.id
-            Destination.Trash -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.TRASH }?.id
-        }
+        val targetId = resolveTargetMailboxId(fromMb, destination)
         val moved = mutableListOf<String>()
         emailIds.forEach { id ->
             if (id in emails) {
@@ -1402,6 +1429,21 @@ class FakeMailCoreGateway(
         return relocations
     }
 
+    override suspend fun emptyMailbox(mailboxId: String) {
+        val mailbox = mailboxes.firstOrNull { it.id == mailboxId }
+            ?: throw MailCoreException.NotFound()
+        if (mailbox.role != MailboxRole.TRASH && mailbox.role != MailboxRole.JUNK) {
+            throw MailCoreException.InvalidInput("only trash or junk mailboxes can be emptied")
+        }
+        val toRemove = emailMailbox.filterValues { it == mailboxId }.keys.toList()
+        toRemove.forEach { id ->
+            emails.remove(id)
+            emailMailbox.remove(id)
+        }
+        recomputeMailboxCounts()
+        _events.tryEmit(CoreEvent.MailboxesChanged(listOf(mailboxId)))
+    }
+
     private fun resolveTargetMailboxId(fromMb: Mailbox?, destination: Destination): String? =
         when (destination) {
             is Destination.Mailbox -> {
@@ -1414,7 +1456,7 @@ class FakeMailCoreGateway(
             Destination.Inbox -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.INBOX }?.id
             Destination.Archive -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.ARCHIVE }?.id
             Destination.Junk -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.JUNK }?.id
-            Destination.Trash -> if (fromMb?.role == MailboxRole.TRASH) {
+            Destination.Trash -> if (fromMb?.role == MailboxRole.TRASH || fromMb?.role == MailboxRole.JUNK) {
                 null
             } else {
                 mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.TRASH }?.id

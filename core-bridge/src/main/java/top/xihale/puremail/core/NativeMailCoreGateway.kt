@@ -476,6 +476,10 @@ class NativeMailCoreGateway private constructor(
         core.moveEmailsBatch(moves.map { it.toFfi() }, holdMs.toUInt()).map { it.toDomain() }
     }
 
+    override suspend fun emptyMailbox(mailboxId: String) = withIo {
+        core.emptyMailbox(mailboxId)
+    }
+
     override suspend fun send(draft: Draft) = withIo { core.send(draft.toFfi()) }
 
     override suspend fun listOutbox(accountId: String?): List<OutboxMessage> =
@@ -975,6 +979,7 @@ private fun FfiThreadRelocation.toDomain(): ThreadRelocation = ThreadRelocation(
 private fun ThreadScope.toFfi(): FfiThreadScope = when (this) {
     ThreadScope.Unified -> FfiThreadScope.Unified
     is ThreadScope.Mailbox -> FfiThreadScope.Mailbox(mailboxId)
+    ThreadScope.Snoozed -> FfiThreadScope.Snoozed
 }
 
 private fun ThreadFilter.toFfi(): FfiThreadFilter = FfiThreadFilter(

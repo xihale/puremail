@@ -208,6 +208,17 @@ impl Store {
                     |row| row.get(0),
                 )
                 .storage()?;
+            let mailbox_role: Option<String> = transaction
+                .query_row("SELECT role FROM mailbox WHERE id = ?1", [mailbox_id], |row| {
+                    row.get(0)
+                })
+                .optional()
+                .storage()?
+                .flatten();
+            let wakes_snoozed = !matches!(
+                mailbox_role.as_deref(),
+                Some("trash" | "junk" | "drafts")
+            );
             let mut existing_link = transaction
                 .prepare_cached(
                     "SELECT uid FROM email_mailbox WHERE mailbox_id = ?1 AND email_id = ?2",
@@ -275,6 +286,9 @@ impl Store {
                             &message.headers.from,
                             message.internal_date.unwrap_or_default(),
                         )?;
+                        if wakes_snoozed {
+                            wake_snoozed_thread_on_reply(transaction, inserted.1, inserted.0)?;
+                        }
                         inserted
                     }
                 };
@@ -409,6 +423,10 @@ impl Store {
             }
             remove_orphans(transaction, &email_ids)
         })
+    }
+
+    pub fn clear_mailbox(&self, mailbox_id: i64) -> Result<()> {
+        self.write(|transaction| clear_mailbox_tx(transaction, mailbox_id))
     }
 
     pub fn clear_unconfirmed_links(&self, mailbox_id: i64) -> Result<bool> {
@@ -1111,6 +1129,58 @@ fn sync_email_flag_projection(transaction: &Transaction, email_id: i64) -> Resul
     Ok(())
 }
 
+fn wake_snoozed_thread_on_reply(
+    transaction: &Transaction,
+    thread_id: i64,
+    new_email_id: i64,
+) -> Result<()> {
+    let new_received_at: i64 = transaction
+        .prepare_cached("SELECT received_at FROM email WHERE id = ?1")
+        .storage()?
+        .query_row([new_email_id], |row| row.get(0))
+        .storage()?;
+    let has_older_pending: bool = transaction
+        .prepare_cached(
+            "SELECT EXISTS(
+               SELECT 1 FROM reminder r
+               JOIN email e ON e.id = r.email_id
+               WHERE e.thread_id = ?1
+                 AND r.surfaced_at IS NULL
+                 AND r.email_id != ?2
+                 AND (e.received_at < ?3 OR (e.received_at = ?3 AND e.id < ?2))
+             )",
+        )
+        .storage()?
+        .query_row(params![thread_id, new_email_id, new_received_at], |row| {
+            row.get(0)
+        })
+        .storage()?;
+    if !has_older_pending {
+        return Ok(());
+    }
+    transaction
+        .prepare_cached(
+            "DELETE FROM reminder
+             WHERE surfaced_at IS NULL
+               AND email_id IN (SELECT id FROM email WHERE thread_id = ?1)",
+        )
+        .storage()?
+        .execute([thread_id])
+        .storage()?;
+    transaction
+        .prepare_cached(
+            "INSERT INTO reminder (email_id, remind_at, surfaced_at)
+             VALUES (?1, ?2, ?2)
+             ON CONFLICT (email_id) DO UPDATE SET
+               remind_at = excluded.remind_at,
+               surfaced_at = excluded.surfaced_at",
+        )
+        .storage()?
+        .execute(params![new_email_id, new_received_at])
+        .storage()?;
+    Ok(())
+}
+
 fn insert_email(
     transaction: &Transaction,
     account_id: &str,
@@ -1314,6 +1384,38 @@ impl WriteTx<'_> {
     ) -> Result<Vec<MessageLocation>> {
         move_emails_tx(self.transaction, email_ids, from_mailbox_id, to_mailbox_id)
     }
+
+    pub fn clear_mailbox(&mut self, mailbox_id: i64) -> Result<()> {
+        clear_mailbox_tx(self.transaction, mailbox_id)
+    }
+}
+
+fn clear_mailbox_tx(transaction: &Transaction, mailbox_id: i64) -> Result<()> {
+    let email_ids: Vec<i64> = transaction
+        .prepare_cached("DELETE FROM email_mailbox WHERE mailbox_id = ?1 RETURNING email_id")
+        .storage()?
+        .query_map([mailbox_id], |row| row.get(0))
+        .storage()?
+        .collect::<rusqlite::Result<_>>()
+        .storage()?;
+    transaction
+        .execute(
+            "DELETE FROM ignored_uid WHERE mailbox_id = ?1",
+            [mailbox_id],
+        )
+        .storage()?;
+    transaction
+        .execute(
+            "UPDATE mailbox
+             SET total_count = 0, unread_count = 0, remote_unfetched_unread = 0
+             WHERE id = ?1",
+            [mailbox_id],
+        )
+        .storage()?;
+    if !email_ids.is_empty() {
+        remove_orphans(transaction, &email_ids)?;
+    }
+    Ok(())
 }
 
 fn set_keywords_tx(

@@ -1352,6 +1352,30 @@ impl Worker {
                 }
                 Ok(())
             }
+            Operation::EmptyMailbox { mailbox_id } => {
+                let mailbox_id = *mailbox_id;
+                let store = self.store.clone();
+                let remote_name = run_bg_blocking(&self.bg_blocking, move || {
+                    let mailbox = store.mailbox(mailbox_id)?;
+                    if !matches!(mailbox.role, Some(MailboxRole::Trash | MailboxRole::Junk)) {
+                        return Err(Error::InvalidInput(
+                            "only trash or junk mailboxes can be emptied".into(),
+                        ));
+                    }
+                    Ok(mailbox.remote_name)
+                })
+                .await?;
+                self.with_imap(None, async |connection| {
+                    let selected = connection.select(&remote_name).await?;
+                    if selected.messages > 0 {
+                        connection.purge_mailbox().await?;
+                    }
+                    Ok(())
+                })
+                .await?;
+                changed_mailboxes.insert(mailbox_id);
+                Ok(())
+            }
             Operation::Send { .. } => {
                 let store = self.store.clone();
                 let store_for_sent = self.store.clone();

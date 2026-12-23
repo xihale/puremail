@@ -26,18 +26,23 @@ import kotlinx.coroutines.sync.withLock
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Address
+import top.xihale.puremail.core.Attachment
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
+import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.feature.inbox.formatFullDateTime
 import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.navigation.RouteLaunchState
 import top.xihale.puremail.util.isValidEmailAddress
 import top.xihale.puremail.util.runSuspendCatching
 import java.io.File
 import java.net.URLDecoder
+
+internal const val MAX_COMPOSE_ATTACHMENT_BYTES = 26_214_400L // Matches core mail_model::MAX_ATTACHMENTS_BYTES (25 MiB)
 
 enum class ComposeMode {
     NEW,
@@ -113,6 +118,7 @@ data class ComposeUiState(
     val includeSentFromFooter: Boolean = false,
     val quotedText: String? = null,
     val attachments: List<OutgoingAttachment> = emptyList(),
+    val attachmentSizes: Map<String, Long> = emptyMap(),
     val inReplyToEmailId: String? = null,
     val draftEmailId: String? = null,
     val draftSaveStatus: DraftSaveStatus = DraftSaveStatus.IDLE,
@@ -130,6 +136,10 @@ data class ComposeUiState(
     val sentSuccess: Boolean get() = status is ComposeStatus.Sent || status is ComposeStatus.Queued
     val draftSaved: Boolean get() = status is ComposeStatus.DraftSaved || draftSaveStatus == DraftSaveStatus.SAVED
     val isDiscarded: Boolean get() = status is ComposeStatus.Discarded
+    val totalAttachmentBytes: Long
+        get() = attachments.sumOf { attachmentSizes[it.path] ?: 0L }
+    val isAttachmentsOverLimit: Boolean
+        get() = totalAttachmentBytes > MAX_COMPOSE_ATTACHMENT_BYTES
 
     val hasContentOrDraft: Boolean
         get() = draftEmailId != null ||
@@ -174,6 +184,7 @@ class ComposeViewModel(
             mode = initialParams.mode,
             draftEmailId = initialParams.draftEmailId,
             attachments = initialParams.sharedAttachments,
+            attachmentSizes = resolveAttachmentSizes(initialParams.sharedAttachments),
         ),
     )
     val uiState: StateFlow<ComposeUiState> = _uiState.asStateFlow()
@@ -313,6 +324,8 @@ class ComposeViewModel(
             var draftEmailId: String? = initialParams.draftEmailId
             var preferredFrom: Address? = null
             var loadedAttachments: List<OutgoingAttachment> = initialParams.sharedAttachments
+            val draftKnownSizes = mutableMapOf<String, Long>()
+            var initialError: ErrorInfo? = null
 
             if (initialParams.mode == ComposeMode.EDIT_DRAFT && draftEmailId != null) {
                 val threadEmails = if (initialParams.threadId != null) {
@@ -342,26 +355,14 @@ class ComposeViewModel(
                     body = draftBody.text.takeIf { it.isNotBlank() }
                         ?: draftBody.html?.let(::stripHtmlToPlainText).orEmpty()
                     if (draftBody.attachments.isNotEmpty()) {
-                        val cacheDir = File(
-                            attachmentCacheDir ?: File(System.getProperty("java.io.tmpdir"), "puremail"),
-                            "draft-attachments/$draftEmailId",
-                        ).apply { mkdirs() }
-                        val extracted = draftBody.attachments.mapNotNull { att ->
-                            runSuspendCatching {
-                                val path = mailRepository.saveAttachment(
-                                    emailId = draftEmailId,
-                                    index = att.index,
-                                    directory = cacheDir.absolutePath,
-                                )
-                                OutgoingAttachment(
-                                    path = path,
-                                    filename = att.filename,
-                                    mimeType = att.mimeType,
-                                )
-                            }.getOrNull()
-                        }
-                        if (extracted.isNotEmpty()) {
-                            loadedAttachments = extracted
+                        val result = extractAttachmentsToCache(
+                            emailId = draftEmailId,
+                            attachments = draftBody.attachments,
+                            cacheSubdir = "draft-attachments",
+                        )
+                        if (result.attachments.isNotEmpty()) {
+                            loadedAttachments = result.attachments
+                            draftKnownSizes.putAll(result.knownSizes)
                         }
                     }
                 }
@@ -411,7 +412,39 @@ class ComposeViewModel(
                                 toList = emptyList()
                                 ccList = emptyList()
                                 subject = prefixSubject(refEmail.subject.orEmpty(), "Fwd:")
-                                quotedText = buildForwardedBlock(refEmail, refBody?.text.orEmpty())
+                                val forwardedBodyText = refBody?.text?.takeIf { it.isNotBlank() }
+                                    ?: refBody?.html?.let(::stripHtmlToPlainText).orEmpty()
+                                quotedText = buildForwardedBlock(
+                                    email = refEmail,
+                                    originalText = forwardedBodyText,
+                                    timeFormat = settings.timeFormat,
+                                )
+                                if (refBody != null && refBody.attachments.isNotEmpty()) {
+                                    val result = extractAttachmentsToCache(
+                                        emailId = refEmailId,
+                                        attachments = refBody.attachments,
+                                        cacheSubdir = "forward-attachments",
+                                    )
+                                    if (result.attachments.isNotEmpty()) {
+                                        loadedAttachments = (loadedAttachments + result.attachments)
+                                            .distinctBy { it.path }
+                                        draftKnownSizes.putAll(result.knownSizes)
+                                    }
+                                    if (result.failedCount > 0) {
+                                        initialError = if (result.failedCount == 1) {
+                                            ErrorInfo(
+                                                message = "1 attachment could not be loaded for forwarding.",
+                                                resId = R.string.compose_error_forward_attachment_failed_one,
+                                            )
+                                        } else {
+                                            ErrorInfo(
+                                                message = "${result.failedCount} attachments could not be loaded for forwarding.",
+                                                resId = R.string.compose_error_forward_attachment_failed_many,
+                                                arg = result.failedCount.toString(),
+                                            )
+                                        }
+                                    }
+                                }
                             }
                             ComposeMode.NEW,
                             ComposeMode.EDIT_DRAFT,
@@ -437,6 +470,17 @@ class ComposeViewModel(
             val signature = if (isEditDraft) "" else accountId?.let { settings.signatures[it].orEmpty() }.orEmpty()
             val includeFooter = if (isEditDraft) false else settings.sentFromFooter
 
+            val loadedAttachmentSizes = resolveAttachmentSizes(loadedAttachments, draftKnownSizes)
+            val loadedTotalAttachmentBytes = loadedAttachments.sumOf { loadedAttachmentSizes[it.path] ?: 0L }
+            val initialAttachmentError = if (loadedTotalAttachmentBytes > MAX_COMPOSE_ATTACHMENT_BYTES) {
+                ErrorInfo(
+                    message = "Attachments cannot exceed 25 MB total. Remove a file to continue.",
+                    resId = R.string.error_attachments_too_large,
+                )
+            } else {
+                null
+            }
+
             val nextState = _uiState.value.copy(
                 accounts = accounts,
                 selectedAccountId = accountId,
@@ -453,9 +497,13 @@ class ComposeViewModel(
                 includeSentFromFooter = includeFooter,
                 quotedText = quotedText,
                 attachments = loadedAttachments,
+                attachmentSizes = loadedAttachmentSizes,
                 inReplyToEmailId = inReplyToId,
                 draftEmailId = draftEmailId,
                 draftSaveStatus = if (isEditDraft && draftEmailId != null) DraftSaveStatus.SAVED else DraftSaveStatus.IDLE,
+                error = initialAttachmentError?.message ?: initialError?.message ?: _uiState.value.error,
+                errorResId = initialAttachmentError?.resId ?: initialError?.resId ?: _uiState.value.errorResId,
+                errorArg = initialAttachmentError?.arg ?: initialError?.arg ?: _uiState.value.errorArg,
                 hasUnsavedChanges = initialParams.restoreExactPrefill,
                 status = ComposeStatus.Editing,
             )
@@ -466,6 +514,54 @@ class ComposeViewModel(
             persistState(nextState)
             isInitialized = true
         }
+    }
+
+    private data class ExtractedAttachmentsResult(
+        val attachments: List<OutgoingAttachment>,
+        val failedCount: Int,
+        val knownSizes: Map<String, Long> = emptyMap(),
+    )
+
+    private suspend fun extractAttachmentsToCache(
+        emailId: String,
+        attachments: List<Attachment>,
+        cacheSubdir: String,
+    ): ExtractedAttachmentsResult {
+        if (attachments.isEmpty()) return ExtractedAttachmentsResult(emptyList(), 0)
+        val cacheDir = File(
+            attachmentCacheDir ?: File(System.getProperty("java.io.tmpdir"), "puremail"),
+            "$cacheSubdir/$emailId",
+        ).apply { mkdirs() }
+        val extracted = mutableListOf<OutgoingAttachment>()
+        val knownSizes = mutableMapOf<String, Long>()
+        var failedCount = 0
+        for (att in attachments) {
+            val savedPath = runSuspendCatching {
+                mailRepository.saveAttachment(
+                    emailId = emailId,
+                    index = att.index,
+                    directory = cacheDir.absolutePath,
+                )
+            }.onFailure { error ->
+                Log.w(TAG, "Failed to extract attachment ${att.filename} for email $emailId", error)
+            }.getOrNull()
+            if (savedPath != null) {
+                extracted += OutgoingAttachment(
+                    path = savedPath,
+                    filename = att.filename,
+                    mimeType = att.mimeType,
+                )
+                val diskSize = resolveAttachmentSize(savedPath)
+                knownSizes[savedPath] = if (diskSize > 0L) diskSize else att.size.toLong().coerceAtLeast(0L)
+            } else {
+                failedCount++
+            }
+        }
+        return ExtractedAttachmentsResult(
+            attachments = extracted,
+            failedCount = failedCount,
+            knownSizes = knownSizes,
+        )
     }
 
     private suspend fun findReferenceEmail(
@@ -770,26 +866,92 @@ class ComposeViewModel(
         bodyHistory.addLast(snapshot)
     }
 
-    fun addAttachments(newAttachments: List<OutgoingAttachment>) {
-        if (newAttachments.isEmpty()) return
+    fun addAttachments(
+        newAttachments: List<OutgoingAttachment>,
+        knownSizes: Map<String, Long> = emptyMap(),
+        oversizedFilenames: List<String> = emptyList(),
+        unreadableFilenames: List<String> = emptyList(),
+    ) {
+        if (newAttachments.isEmpty() && oversizedFilenames.isEmpty() && unreadableFilenames.isEmpty()) return
+
+        val currentState = _uiState.value
+        val existingPaths = currentState.attachments.map { it.path }.toSet()
+        val deduped = newAttachments.filterNot { it.path in existingPaths }
+
+        var runningTotal = currentState.totalAttachmentBytes
+        val accepted = mutableListOf<OutgoingAttachment>()
+        val acceptedSizes = mutableMapOf<String, Long>()
+        val rejectedOversized = oversizedFilenames.toMutableList()
+
+        for (attachment in deduped) {
+            val sizeBytes = knownSizes[attachment.path]?.coerceAtLeast(0L) ?: resolveAttachmentSize(attachment.path)
+            if (sizeBytes > MAX_COMPOSE_ATTACHMENT_BYTES || runningTotal + sizeBytes > MAX_COMPOSE_ATTACHMENT_BYTES) {
+                rejectedOversized += attachment.filename
+                runCatching { File(attachment.path).delete() }
+            } else {
+                runningTotal += sizeBytes
+                accepted += attachment
+                acceptedSizes[attachment.path] = sizeBytes
+            }
+        }
+
+        val errorInfo = buildAttachmentError(
+            rejectedOversized = rejectedOversized,
+            unreadableFilenames = unreadableFilenames,
+        )
+
+        if (accepted.isEmpty() && errorInfo == null) return
+
         _uiState.update { state ->
-            val existingPaths = state.attachments.map { it.path }.toSet()
-            val deduped = newAttachments.filterNot { it.path in existingPaths }
+            val updatedAttachments = if (accepted.isNotEmpty()) state.attachments + accepted else state.attachments
+            val updatedSizes = if (acceptedSizes.isNotEmpty()) state.attachmentSizes + acceptedSizes else state.attachmentSizes
+            val clearPreviousError = errorInfo == null && accepted.isNotEmpty()
             state.copy(
-                attachments = state.attachments + deduped,
-                hasUnsavedChanges = true,
-                draftSaveStatus = if (state.draftSaveStatus == DraftSaveStatus.SAVED) DraftSaveStatus.IDLE else state.draftSaveStatus,
+                attachments = updatedAttachments,
+                attachmentSizes = updatedSizes,
+                hasUnsavedChanges = state.hasUnsavedChanges || accepted.isNotEmpty(),
+                draftSaveStatus = if (accepted.isNotEmpty() && state.draftSaveStatus == DraftSaveStatus.SAVED) {
+                    DraftSaveStatus.IDLE
+                } else {
+                    state.draftSaveStatus
+                },
+                error = when {
+                    errorInfo != null -> errorInfo.message
+                    clearPreviousError -> null
+                    else -> state.error
+                },
+                errorResId = when {
+                    errorInfo != null -> errorInfo.resId
+                    clearPreviousError -> null
+                    else -> state.errorResId
+                },
+                errorArg = when {
+                    errorInfo != null -> errorInfo.arg
+                    clearPreviousError -> null
+                    else -> state.errorArg
+                },
             )
         }
-        onDraftContentMutated()
+        if (accepted.isNotEmpty()) {
+            onDraftContentMutated()
+        }
     }
 
     fun removeAttachment(path: String) {
         _uiState.update { state ->
+            val updatedAttachments = state.attachments.filterNot { it.path == path }
+            val updatedSizes = state.attachmentSizes - path
+            val updatedTotal = updatedAttachments.sumOf { updatedSizes[it.path] ?: 0L }
+            val clearLimitError = updatedTotal <= MAX_COMPOSE_ATTACHMENT_BYTES &&
+                state.errorResId in ATTACHMENT_LIMIT_ERROR_RES_IDS
             state.copy(
-                attachments = state.attachments.filterNot { it.path == path },
+                attachments = updatedAttachments,
+                attachmentSizes = updatedSizes,
                 hasUnsavedChanges = true,
                 draftSaveStatus = if (state.draftSaveStatus == DraftSaveStatus.SAVED) DraftSaveStatus.IDLE else state.draftSaveStatus,
+                error = if (clearLimitError) null else state.error,
+                errorResId = if (clearLimitError) null else state.errorResId,
+                errorArg = if (clearLimitError) null else state.errorArg,
             )
         }
         onDraftContentMutated()
@@ -844,6 +1006,7 @@ class ComposeViewModel(
                     if (state.status !is ComposeStatus.Editing) break
                     val accountId = state.selectedAccountId ?: break
                     if (state.error != null) break
+                    if (state.isAttachmentsOverLimit) break
                     if (hasInvalidPendingRecipientInput(state)) break
                     if (!hasMeaningfulDraftContent(state)) break
 
@@ -904,6 +1067,16 @@ class ComposeViewModel(
                 it.copy(
                     error = "Add at least one recipient.",
                     errorResId = R.string.compose_error_no_recipient,
+                    errorArg = null,
+                )
+            }
+            return
+        }
+        if (state.totalAttachmentBytes > MAX_COMPOSE_ATTACHMENT_BYTES) {
+            _uiState.update {
+                it.copy(
+                    error = "Attachments cannot exceed 25 MB total. Remove a file to continue.",
+                    errorResId = R.string.error_attachments_too_large,
                     errorArg = null,
                 )
             }
@@ -1220,6 +1393,33 @@ class ComposeViewModel(
         val arg: String? = null,
     )
 
+    private fun buildAttachmentError(
+        rejectedOversized: List<String>,
+        unreadableFilenames: List<String>,
+    ): ErrorInfo? = when {
+        rejectedOversized.size == 1 -> ErrorInfo(
+            message = "Skipped ${rejectedOversized.first()}. Attachments cannot exceed 25 MB total.",
+            resId = R.string.compose_error_attachment_too_large,
+            arg = rejectedOversized.first(),
+        )
+        rejectedOversized.size > 1 -> ErrorInfo(
+            message = "Skipped ${rejectedOversized.size} files. Attachments cannot exceed 25 MB total.",
+            resId = R.string.compose_error_attachments_too_large_multiple,
+            arg = rejectedOversized.size.toString(),
+        )
+        unreadableFilenames.size == 1 -> ErrorInfo(
+            message = "Couldn't attach ${unreadableFilenames.first()}. The file could not be read.",
+            resId = R.string.compose_error_attachment_unreadable,
+            arg = unreadableFilenames.first(),
+        )
+        unreadableFilenames.size > 1 -> ErrorInfo(
+            message = "Couldn't attach ${unreadableFilenames.size} files. Some files could not be read.",
+            resId = R.string.compose_error_attachments_unreadable_multiple,
+            arg = unreadableFilenames.size.toString(),
+        )
+        else -> null
+    }
+
     private fun friendlyError(
         error: Throwable,
         @StringRes fallbackResId: Int,
@@ -1243,6 +1443,11 @@ class ComposeViewModel(
     companion object {
         private const val TAG = "ComposeViewModel"
         const val DEFAULT_AUTOSAVE_DEBOUNCE_MS = 1_800L
+        private val ATTACHMENT_LIMIT_ERROR_RES_IDS = setOf(
+            R.string.error_attachments_too_large,
+            R.string.compose_error_attachment_too_large,
+            R.string.compose_error_attachments_too_large_multiple,
+        )
 
         private const val KEY_HAS_SAVED_STATE = "compose_has_saved_state"
         private const val KEY_ACCOUNT_ID = "compose_account_id"
@@ -1277,6 +1482,19 @@ class ComposeViewModel(
             }
         }
     }
+}
+
+private fun resolveAttachmentSize(path: String): Long =
+    runCatching {
+        val file = File(path)
+        if (file.isFile) file.length().coerceAtLeast(0L) else 0L
+    }.getOrDefault(0L)
+
+private fun resolveAttachmentSizes(
+    attachments: List<OutgoingAttachment>,
+    knownSizes: Map<String, Long> = emptyMap(),
+): Map<String, Long> = attachments.associate { attachment ->
+    attachment.path to (knownSizes[attachment.path]?.coerceAtLeast(0L) ?: resolveAttachmentSize(attachment.path))
 }
 
 private fun formatAddressForStorage(address: Address): String =
@@ -1365,13 +1583,25 @@ private fun buildQuotedBlock(email: EmailSummary, originalText: String): String 
     return "On earlier message, $sender wrote:\n$quotedLines"
 }
 
-private fun buildForwardedBlock(email: EmailSummary, originalText: String): String {
-    val sender = email.from.firstOrNull()?.email.orEmpty()
+private fun buildForwardedBlock(
+    email: EmailSummary,
+    originalText: String,
+    timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
+): String {
+    val sender = email.from.joinToString(", ", transform = ::formatAddressForStorage)
+    val date = if (email.receivedAt > 0.0 && email.receivedAt.isFinite()) {
+        formatFullDateTime(email.receivedAt, timeFormat = timeFormat)
+    } else {
+        ""
+    }
     val subject = email.subject.orEmpty()
+    val to = email.to.joinToString(", ", transform = ::formatAddressForStorage)
     return buildString {
         append("---------- Forwarded message ---------\n")
         if (sender.isNotBlank()) append("From: $sender\n")
+        if (date.isNotBlank()) append("Date: $date\n")
         if (subject.isNotBlank()) append("Subject: $subject\n")
+        if (to.isNotBlank()) append("To: $to\n")
         append("\n")
         append(originalText)
     }

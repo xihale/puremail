@@ -711,6 +711,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_edit_outbox_message(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_empty_mailbox(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_enqueue_digest_item(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_evict_bodies(
@@ -903,6 +905,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_discover(`ptr`: Long,`email`: Ru
 external fun uniffi_mail_ffi_fn_method_mailcore_drain_due_digest_items(`ptr`: Long,`nowMs`: Long,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_edit_outbox_message(`ptr`: Long,`opId`: RustBuffer.ByValue,`attachmentDirectory`: RustBuffer.ByValue,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_empty_mailbox(`ptr`: Long,`mailboxId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_enqueue_digest_item(`ptr`: Long,`accountId`: RustBuffer.ByValue,`emailId`: RustBuffer.ByValue,`streamKey`: RustBuffer.ByValue,`threadId`: RustBuffer.ByValue,`mailboxId`: RustBuffer.ByValue,`category`: RustBuffer.ByValue,`scheduledFor`: Long,
 ): Long
@@ -1208,6 +1212,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_edit_outbox_message() != 50965) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_empty_mailbox() != 8620) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_enqueue_digest_item() != 37816) {
@@ -2282,6 +2289,8 @@ public interface MailCoreInterface {
     
     suspend fun `editOutboxMessage`(`opId`: kotlin.String, `attachmentDirectory`: kotlin.String): Draft
     
+    suspend fun `emptyMailbox`(`mailboxId`: kotlin.String)
+    
     suspend fun `enqueueDigestItem`(`accountId`: kotlin.String, `emailId`: kotlin.String, `streamKey`: kotlin.String, `threadId`: kotlin.String, `mailboxId`: kotlin.String, `category`: Category, `scheduledFor`: kotlin.Long)
     
     suspend fun `evictBodies`(`maxBytes`: kotlin.ULong?, `maxAgeDays`: kotlin.UInt?, `preserveFlaggedAndUnread`: kotlin.Boolean): kotlin.ULong
@@ -2923,6 +2932,28 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
         { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterTypeDraft.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `emptyMailbox`(`mailboxId`: kotlin.String) {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_empty_mailbox(
+                uniffiHandle,
+                FfiConverterString.lower(`mailboxId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_void(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_void(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_void(future) },
+        // lift function
+        { Unit },
+        
         // Error FFI converter
         CoreException.ErrorHandler,
     )
@@ -7341,6 +7372,9 @@ sealed class ThreadScope {
         companion object
     }
     
+    object Snoozed : ThreadScope()
+    
+    
 
     
 
@@ -7361,6 +7395,7 @@ public object FfiConverterTypeThreadScope : FfiConverterRustBuffer<ThreadScope>{
             2 -> ThreadScope.Mailbox(
                 FfiConverterString.read(buf),
                 )
+            3 -> ThreadScope.Snoozed
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -7379,6 +7414,12 @@ public object FfiConverterTypeThreadScope : FfiConverterRustBuffer<ThreadScope>{
                 + FfiConverterString.allocationSize(value.`mailboxId`)
             )
         }
+        is ThreadScope.Snoozed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: ThreadScope, buf: ByteBuffer) {
@@ -7390,6 +7431,10 @@ public object FfiConverterTypeThreadScope : FfiConverterRustBuffer<ThreadScope>{
             is ThreadScope.Mailbox -> {
                 buf.putInt(2)
                 FfiConverterString.write(value.`mailboxId`, buf)
+                Unit
+            }
+            is ThreadScope.Snoozed -> {
+                buf.putInt(3)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

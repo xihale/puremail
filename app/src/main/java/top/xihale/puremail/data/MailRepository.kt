@@ -36,7 +36,11 @@ import top.xihale.puremail.core.ServerEndpoint
 import top.xihale.puremail.core.SignInRequest
 import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
+import top.xihale.puremail.core.SyncErrorKind
 import top.xihale.puremail.core.SyncStatus
+import top.xihale.puremail.data.diagnostics.DiagnosticCategory
+import top.xihale.puremail.data.diagnostics.DiagnosticLevel
+import top.xihale.puremail.data.diagnostics.DiagnosticLogStore
 import top.xihale.puremail.core.ThreadFilter
 import top.xihale.puremail.core.ThreadKey
 import top.xihale.puremail.core.ThreadPage
@@ -111,6 +115,7 @@ class MailRepository(
     private val onEmailsHandled: ((Collection<String>) -> Unit)? = null,
     private val onSendFailureAlert: ((SendFailureAlert) -> Unit)? = null,
     private val onSendFailuresCleared: (() -> Unit)? = null,
+    private val diagnosticLogStore: DiagnosticLogStore? = null,
 ) {
     internal val applicationScope: CoroutineScope
         get() = scope
@@ -127,6 +132,9 @@ class MailRepository(
 
     private val _mailboxes = MutableStateFlow<List<Mailbox>>(emptyList())
     val mailboxes: StateFlow<List<Mailbox>> = _mailboxes.asStateFlow()
+
+    private val _snoozedCount = MutableStateFlow(0)
+    val snoozedCount: StateFlow<Int> = _snoozedCount.asStateFlow()
 
     private val _syncStates = MutableStateFlow<Map<String, SyncStatus>>(emptyMap())
     val syncStates: StateFlow<Map<String, SyncStatus>> = _syncStates.asStateFlow()
@@ -219,6 +227,9 @@ class MailRepository(
                         val outboxDeferred = async {
                             runSuspendCatching { gateway.listOutbox(null) }.getOrDefault(emptyList())
                         }
+                        val snoozedDeferred = async {
+                            runSuspendCatching { gateway.pendingReminders().size }.getOrDefault(0)
+                        }
 
                         val currentSettings = settingsDeferred.await()
                         val loadedAccounts = accountsDeferred.await()
@@ -258,6 +269,7 @@ class MailRepository(
                         val loadedMailboxes = mailboxesDeferred.await()
                         updateMailboxesIfCurrent(bootGeneration, loadedMailboxes)
                         updateOutboxSnapshot(outboxDeferred.await())
+                        _snoozedCount.value = snoozedDeferred.await()
                         val prefetched = initialPageDeferred?.await()
                         if (prefetched != null) {
                             val (filter, category, page) = prefetched
@@ -285,6 +297,11 @@ class MailRepository(
 
                     _isBooted.value = true
                     _bootState.value = BootState.Ready
+                    diagnosticLogStore?.record(
+                        category = DiagnosticCategory.APP,
+                        level = DiagnosticLevel.DEBUG,
+                        message = "Mail core booted (${ordered.size} accounts)",
+                    )
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -293,6 +310,11 @@ class MailRepository(
                 _bootState.value = BootState.Failed(
                     message = e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName,
                     cause = e,
+                )
+                diagnosticLogStore?.record(
+                    category = DiagnosticCategory.APP,
+                    level = DiagnosticLevel.ERROR,
+                    message = "Mail core boot failed: ${e.message ?: e.javaClass.simpleName}",
                 )
                 throw e
             }
@@ -337,6 +359,7 @@ class MailRepository(
                 memoryCache.clearAll()
                 refreshAccountsAndMailboxes(unlockSecrets = false)
                 refreshOutbox()
+                refreshSnoozedCount()
                 _mailboxChanges.tryEmit(emptySet())
             }
             is CoreEvent.MailboxesChanged -> {
@@ -344,11 +367,49 @@ class MailRepository(
             }
             is CoreEvent.SyncState -> {
                 val status = event.status
-                if (status is SyncStatus.Failed) {
-                    Log.w(
-                        TAG,
-                        "Sync failed for account=${event.accountId} kind=${status.kind}: ${status.message}",
-                    )
+                val accountIndex = accountIndexFor(event.accountId)
+                when (status) {
+                    is SyncStatus.Failed -> {
+                        Log.w(
+                            TAG,
+                            "Sync failed for account=${event.accountId} kind=${status.kind}: ${status.message}",
+                        )
+                        val category = when (status.kind) {
+                            SyncErrorKind.NETWORK -> DiagnosticCategory.NETWORK
+                            SyncErrorKind.AUTH -> DiagnosticCategory.AUTH
+                            SyncErrorKind.SERVER -> DiagnosticCategory.SYNC
+                        }
+                        diagnosticLogStore?.record(
+                            category = category,
+                            level = DiagnosticLevel.ERROR,
+                            message = "Sync failed (${status.kind.name}): ${status.message}",
+                            accountIndex = accountIndex,
+                        )
+                    }
+                    is SyncStatus.Offline -> {
+                        diagnosticLogStore?.record(
+                            category = DiagnosticCategory.NETWORK,
+                            level = DiagnosticLevel.WARN,
+                            message = "Sync offline",
+                            accountIndex = accountIndex,
+                        )
+                    }
+                    is SyncStatus.Syncing -> {
+                        diagnosticLogStore?.record(
+                            category = DiagnosticCategory.SYNC,
+                            level = DiagnosticLevel.DEBUG,
+                            message = "Sync started",
+                            accountIndex = accountIndex,
+                        )
+                    }
+                    is SyncStatus.Idle -> {
+                        diagnosticLogStore?.record(
+                            category = DiagnosticCategory.SYNC,
+                            level = DiagnosticLevel.DEBUG,
+                            message = "Sync completed",
+                            accountIndex = accountIndex,
+                        )
+                    }
                 }
                 _syncStates.update { current ->
                     if (current[event.accountId] == status) current
@@ -357,6 +418,12 @@ class MailRepository(
             }
             is CoreEvent.AuthRequired -> {
                 Log.w(TAG, "Auth required for account=${event.accountId}")
+                diagnosticLogStore?.record(
+                    category = DiagnosticCategory.AUTH,
+                    level = DiagnosticLevel.WARN,
+                    message = "Authentication required",
+                    accountIndex = accountIndexFor(event.accountId),
+                )
                 _authRequiredAccountIds.update { current ->
                     if (event.accountId in current) current else current + event.accountId
                 }
@@ -365,12 +432,24 @@ class MailRepository(
                 withContext(ioDispatcher) {
                     secretStore.putAccountSecret(event.accountId, event.secret)
                 }
+                diagnosticLogStore?.record(
+                    category = DiagnosticCategory.AUTH,
+                    level = DiagnosticLevel.DEBUG,
+                    message = "Account credentials updated",
+                    accountIndex = accountIndexFor(event.accountId),
+                )
                 _authRequiredAccountIds.update { current ->
                     if (event.accountId !in current) current else current - event.accountId
                 }
             }
             is CoreEvent.OpFailed -> {
                 Log.w(TAG, "OpFailed: ${event.message}")
+                diagnosticLogStore?.record(
+                    category = DiagnosticCategory.SYNC,
+                    level = DiagnosticLevel.ERROR,
+                    message = "Operation failed: ${event.message}",
+                    accountIndex = accountIndexFor(event.accountId),
+                )
                 _lastError.tryEmit(event.message)
             }
             is CoreEvent.OutboxChanged -> {
@@ -379,6 +458,12 @@ class MailRepository(
                 }
                 updateOutboxSnapshot(updatedOutbox)
                 if (event.failedOpId != null) {
+                    diagnosticLogStore?.record(
+                        category = DiagnosticCategory.SYNC,
+                        level = DiagnosticLevel.ERROR,
+                        message = "Outgoing send failed: ${event.errorMessage ?: "unknown error"}",
+                        accountIndex = event.accountId?.let(::accountIndexFor),
+                    )
                     val count = maxOf(event.failedCount, _failedSendCount.value, 1)
                     onSendFailureAlert?.invoke(
                         SendFailureAlert(
@@ -447,6 +532,8 @@ class MailRepository(
             .getOrNull() ?: return
 
         val effectiveMailboxes = updateMailboxesIfCurrent(startGeneration, updatedMailboxes)
+        _snoozedCount.value = runSuspendCatching { gateway.pendingReminders().size }
+            .getOrDefault(_snoozedCount.value)
         val inboxIds = effectiveMailboxes
             .asSequence()
             .filter { it.role == MailboxRole.INBOX }
@@ -852,6 +939,10 @@ class MailRepository(
         relocations.map { Relocation(emailIds = it.emailIds, targetMailboxId = it.targetMailboxId) }
     }
 
+    suspend fun emptyMailbox(mailboxId: String) = withContext(ioDispatcher) {
+        gateway.emptyMailbox(mailboxId)
+    }
+
     suspend fun moveEmailsWithUndo(
         emailIds: List<String>,
         fromMailboxId: String,
@@ -986,14 +1077,44 @@ class MailRepository(
 
     // --- Reminders ---
 
+    private suspend fun refreshSnoozedCount() {
+        _snoozedCount.value = runSuspendCatching { gateway.pendingReminders().size }
+            .getOrDefault(_snoozedCount.value)
+    }
+
+    private suspend fun refreshMailboxesAndSnoozedCount() {
+        val generation = synchronized(mailboxStateLock) { ++mailboxGeneration }
+        runSuspendCatching { gateway.listMailboxes(null) }
+            .onSuccess { updateMailboxesIfCurrent(generation, it) }
+        refreshSnoozedCount()
+        val inboxIds = _mailboxes.value
+            .asSequence()
+            .filter { it.role == MailboxRole.INBOX }
+            .mapTo(HashSet()) { it.id }
+        memoryCache.invalidateThreadPages(emptySet(), inboxIds)
+    }
+
     suspend fun setReminder(emailId: String, remindAt: Double) =
-        withContext(ioDispatcher) { gateway.setReminder(emailId, remindAt) }
+        withContext(ioDispatcher) {
+            gateway.setReminder(emailId, remindAt)
+            refreshMailboxesAndSnoozedCount()
+        }
 
     suspend fun clearThreadReminders(threadId: String): List<String> =
-        withContext(ioDispatcher) { gateway.clearThreadReminders(threadId) }
+        withContext(ioDispatcher) {
+            val cleared = gateway.clearThreadReminders(threadId)
+            refreshMailboxesAndSnoozedCount()
+            cleared
+        }
 
     suspend fun surfaceDueReminders(): List<String> =
-        withContext(ioDispatcher) { gateway.surfaceDueReminders() }
+        withContext(ioDispatcher) {
+            val surfaced = gateway.surfaceDueReminders()
+            if (surfaced.isNotEmpty()) {
+                refreshMailboxesAndSnoozedCount()
+            }
+            surfaced
+        }
 
     suspend fun threadReminder(mailboxId: String, threadId: String): ThreadReminder =
         withContext(ioDispatcher) { gateway.threadReminder(mailboxId, threadId) }
@@ -1261,6 +1382,11 @@ class MailRepository(
         } else {
             setBackgroundWatch(enabled)
         }
+    }
+
+    private fun accountIndexFor(accountId: String): Int? {
+        val idx = _accounts.value.indexOfFirst { it.id == accountId }
+        return if (idx >= 0) idx + 1 else null
     }
 
     private fun defaultMoveUndoMessage(destination: Destination): String = when (destination) {

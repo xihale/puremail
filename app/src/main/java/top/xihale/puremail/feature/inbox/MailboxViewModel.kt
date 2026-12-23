@@ -99,6 +99,8 @@ data class MailboxUiState(
     val selectedThreadKeys: Set<String> = emptySet(),
     val unreadCategories: Set<Category> = emptySet(),
     val activeSheet: MailboxSheet? = null,
+    val showEmptyMailboxDialog: Boolean = false,
+    val isEmptyingMailbox: Boolean = false,
 ) {
     val isSelectionMode: Boolean get() = selectedThreadKeys.isNotEmpty()
     val isLoadingMore: Boolean
@@ -132,6 +134,7 @@ class MailboxViewModel(
     val accounts: StateFlow<List<Account>> = mailRepository.accounts
     val accountAvatars: StateFlow<Map<String, String>> = mailRepository.accountAvatars
     val mailboxes: StateFlow<List<Mailbox>> = mailRepository.mailboxes
+    val snoozedCount: StateFlow<Int> = mailRepository.snoozedCount
     val syncStates: StateFlow<Map<String, SyncStatus>> = mailRepository.syncStates
     val authRequiredAccountIds: StateFlow<Set<String>> = mailRepository.authRequiredAccountIds
     val settings: StateFlow<UserSettings> = settingsRepository.settings
@@ -148,6 +151,7 @@ class MailboxViewModel(
         when (scope) {
             is ThreadScope.Unified -> true
             is ThreadScope.Mailbox -> mailboxRoles[scope.mailboxId] == MailboxRole.INBOX
+            is ThreadScope.Snoozed -> false
         }
     }.distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
@@ -165,7 +169,7 @@ class MailboxViewModel(
     ) { scope, mailboxAccounts, accountIds, states, authRequiredIds ->
         val scopedAccountIds = when (scope) {
             is ThreadScope.Mailbox -> mailboxAccounts[scope.mailboxId]?.let { listOf(it) }.orEmpty()
-            is ThreadScope.Unified -> {
+            is ThreadScope.Unified, is ThreadScope.Snoozed -> {
                 if (accountIds.isNotEmpty()) {
                     accountIds
                 } else {
@@ -290,6 +294,7 @@ class MailboxViewModel(
         if (changedIds.isEmpty()) return true
         return when (val scope = _uiState.value.scope) {
             is ThreadScope.Mailbox -> scope.mailboxId in changedIds
+            is ThreadScope.Snoozed -> true
             is ThreadScope.Unified -> {
                 val knownMailboxes = mailboxes.value
                 if (knownMailboxes.isEmpty()) return true
@@ -352,6 +357,7 @@ class MailboxViewModel(
             it.copy(
                 scope = scope,
                 selectedCategory = category,
+                showEmptyMailboxDialog = false,
                 displayItems = cached?.items ?: it.displayItems,
                 threads = cachedThreads ?: it.threads,
                 rawThreadCount = cached?.rawThreadCount ?: it.rawThreadCount,
@@ -370,7 +376,7 @@ class MailboxViewModel(
     fun refresh() {
         val targetScope = _uiState.value.scope
         val accountId = when (targetScope) {
-            is ThreadScope.Unified -> null
+            is ThreadScope.Unified, is ThreadScope.Snoozed -> null
             is ThreadScope.Mailbox -> mailboxes.value.firstOrNull { it.id == targetScope.mailboxId }?.accountId
         }
         performRefresh(accountId)
@@ -405,6 +411,7 @@ class MailboxViewModel(
                     accounts.value.map { it.id }
                 }
                 invalidateUnreadCategoriesCache()
+                runSuspendCatching { mailRepository.surfaceDueReminders() }
                 val syncResult = runSuspendCatching { mailRepository.syncNowOrThrow(accountId) }
                 if (syncResult.isFailure) {
                     if (scopeGeneration == expectedGeneration) {
@@ -586,10 +593,12 @@ class MailboxViewModel(
         val targetMailboxes = when (targetScope) {
             is ThreadScope.Mailbox -> mailboxes.value.filter { it.id == targetScope.mailboxId }
             is ThreadScope.Unified -> mailboxes.value.filter { it.role == MailboxRole.INBOX }
+            is ThreadScope.Snoozed -> emptyList()
         }
         val targetMailboxIds = when (targetScope) {
             is ThreadScope.Mailbox -> listOf(targetScope.mailboxId)
             is ThreadScope.Unified -> targetMailboxes.map { it.id }
+            is ThreadScope.Snoozed -> emptyList()
         }
         if (targetMailboxIds.isEmpty()) {
             _uiState.update { it.copy(pagination = PaginationState.ReachedServerEnd) }
@@ -905,6 +914,7 @@ class MailboxViewModel(
             .firstOrNull { it.id == scope.mailboxId }
             ?.let { listOf(it.id to it.unreadCount) }
             ?: emptyList()
+        is ThreadScope.Snoozed -> emptyList()
     }
 
     private fun isInboxScope(scope: ThreadScope): Boolean = when (scope) {
@@ -912,6 +922,7 @@ class MailboxViewModel(
         is ThreadScope.Mailbox -> {
             mailboxes.value.firstOrNull { it.id == scope.mailboxId }?.role == MailboxRole.INBOX
         }
+        is ThreadScope.Snoozed -> false
     }
 
     private fun currentThreadFilter() =
@@ -1185,6 +1196,50 @@ class MailboxViewModel(
         _uiState.update { it.copy(selectedThreadKeys = emptySet()) }
     }
 
+    fun openEmptyMailboxDialog() {
+        val current = _uiState.value
+        if (current.isEmptyingMailbox) return
+        val mailbox = currentEmptyableMailbox() ?: return
+        if (current.threads.isEmpty() && mailbox.totalCount == 0) return
+        _uiState.update { it.copy(showEmptyMailboxDialog = true) }
+    }
+
+    fun dismissEmptyMailboxDialog() {
+        _uiState.update { it.copy(showEmptyMailboxDialog = false) }
+    }
+
+    fun emptyCurrentMailbox() {
+        if (_uiState.value.isEmptyingMailbox) return
+        val mailbox = currentEmptyableMailbox() ?: run {
+            _uiState.update { it.copy(showEmptyMailboxDialog = false) }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                showEmptyMailboxDialog = false,
+                isEmptyingMailbox = true,
+                selectedThreadKeys = emptySet(),
+            )
+        }
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.emptyMailbox(mailbox.id)
+            }.onSuccess {
+                _uiState.update { it.copy(isEmptyingMailbox = false) }
+                requestSoftReload()
+            }.onFailure { err ->
+                _uiState.update { it.copy(isEmptyingMailbox = false) }
+                reportError(err, R.string.mailbox_error_empty)
+            }
+        }
+    }
+
+    private fun currentEmptyableMailbox(): Mailbox? {
+        val scope = _uiState.value.scope as? ThreadScope.Mailbox ?: return null
+        val mailbox = mailboxes.value.firstOrNull { it.id == scope.mailboxId } ?: return null
+        return mailbox.takeIf { it.role == MailboxRole.TRASH || it.role == MailboxRole.JUNK }
+    }
+
     fun batchArchive(
         undoMessage: ((Int) -> String)? = null,
     ) {
@@ -1420,12 +1475,25 @@ class MailboxViewModel(
         _uiState.update { it.copy(activeSheet = MailboxSheet.Remind(thread)) }
     }
 
-    fun setReminder(remindAtEpochMillis: Double) {
+    fun setReminder(remindAtEpochMillis: Double, undoMessage: String? = null) {
         val target = (_uiState.value.activeSheet as? MailboxSheet.Remind)?.thread ?: return
+        val previousRemindAt = target.remindAt
         _uiState.update { it.copy(activeSheet = null) }
         viewModelScope.launch {
             runSuspendCatching {
                 mailRepository.setReminder(target.latest.id, remindAtEpochMillis)
+                if (undoMessage != null) {
+                    mailRepository.undoManager.enqueue(
+                        message = undoMessage,
+                        onUndo = {
+                            if (previousRemindAt != null) {
+                                mailRepository.setReminder(target.latest.id, previousRemindAt)
+                            } else {
+                                mailRepository.clearThreadReminders(target.threadId)
+                            }
+                        },
+                    )
+                }
             }.onSuccess { requestSoftReload() }
                 .onFailure { err -> reportError(err, R.string.thread_error_set_reminder) }
         }
@@ -1434,9 +1502,22 @@ class MailboxViewModel(
     fun clearReminder() {
         val target = (_uiState.value.activeSheet as? MailboxSheet.Remind)?.thread ?: return
         _uiState.update { it.copy(activeSheet = null) }
+        unsnoozeThread(target)
+    }
+
+    fun unsnoozeThread(thread: ThreadSummary, undoMessage: String? = null) {
+        val previousRemindAt = thread.remindAt
         viewModelScope.launch {
             runSuspendCatching {
-                mailRepository.clearThreadReminders(target.threadId)
+                mailRepository.clearThreadReminders(thread.threadId)
+                if (undoMessage != null && previousRemindAt != null) {
+                    mailRepository.undoManager.enqueue(
+                        message = undoMessage,
+                        onUndo = {
+                            mailRepository.setReminder(thread.latest.id, previousRemindAt)
+                        },
+                    )
+                }
             }.onSuccess { requestSoftReload() }
                 .onFailure { err -> reportError(err, R.string.thread_error_clear_reminder) }
         }

@@ -283,6 +283,8 @@ interface MailCoreGateway {
         holdMs: Int = 0,
     ): List<Relocation>
 
+    suspend fun emptyMailbox(mailboxId: String)
+
     suspend fun send(draft: Draft)
 
     suspend fun listOutbox(accountId: String? = null): List<OutboxMessage> = emptyList()

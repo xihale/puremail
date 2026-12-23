@@ -502,11 +502,12 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
                     val dy = event.y - downY
                     if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
                         val scrollDir = if (dx > 0f) -1 else 1
-                        val isClearHorizontalSwipe = kotlin.math.abs(dx) > 12f &&
-                            kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.2f
-                        if (isClearHorizontalSwipe || canScrollHorizontally(scrollDir) || canScrollHorizontally(-scrollDir)) {
-                            parent?.requestDisallowInterceptTouchEvent(true)
-                        }
+                        val shouldClaim = shouldWebViewClaimHorizontalDrag(
+                            dx = dx,
+                            dy = dy,
+                            canScrollInDragDirection = canScrollHorizontally(scrollDir),
+                        )
+                        parent?.requestDisallowInterceptTouchEvent(shouldClaim)
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -521,6 +522,13 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
             scheduleTapHeightRecheck()
         }
         return handled
+    }
+
+    override fun onOverScrolled(scrollX: Int, scrollY: Int, clampedX: Boolean, clampedY: Boolean) {
+        super.onOverScrolled(scrollX, scrollY, clampedX, clampedY)
+        if (clampedX) {
+            parent?.requestDisallowInterceptTouchEvent(false)
+        }
     }
 
     fun loadHtmlDocument(html: String) {
@@ -729,6 +737,12 @@ private object HtmlWebViewPool {
 internal fun clearHtmlWebViewPool() {
     HtmlWebViewPool.clear()
 }
+
+internal fun shouldWebViewClaimHorizontalDrag(
+    dx: Float,
+    dy: Float,
+    canScrollInDragDirection: Boolean,
+): Boolean = kotlin.math.abs(dx) > kotlin.math.abs(dy) && canScrollInDragDirection
 
 internal fun shouldHandleExternalNavigation(url: String?, hasGesture: Boolean): Boolean =
     hasGesture && !url.isNullOrBlank() && HtmlSafetyPolicy.isAllowedExternalScheme(url)

@@ -1143,6 +1143,7 @@ fn burst_bundles_bypass_calendar_and_reminded_threads() {
     store
         .set_reminder(threads[1].latest.id, base_ts + 3_600_000)
         .unwrap();
+    store.surface_due_reminders(base_ts + 3_600_000).unwrap();
 
     // Only 2 eligible threads remain (< min_threads = 3), so nothing collapses
     let page = store

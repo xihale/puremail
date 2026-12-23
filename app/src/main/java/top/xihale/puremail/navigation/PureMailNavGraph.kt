@@ -10,6 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -21,6 +22,7 @@ import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SecretStore
 import top.xihale.puremail.data.SettingsRepository
+import top.xihale.puremail.data.diagnostics.DiagnosticLogStore
 import top.xihale.puremail.feature.accounts.AddAccountCredentialsScreen
 import top.xihale.puremail.feature.accounts.AddAccountProviderScreen
 import top.xihale.puremail.feature.accounts.EmailProvider
@@ -42,6 +44,7 @@ import top.xihale.puremail.feature.settings.AccountDetailSettingsScreen
 import top.xihale.puremail.feature.settings.AccountsSettingsScreen
 import top.xihale.puremail.feature.settings.AppearanceSettingsScreen
 import top.xihale.puremail.feature.settings.BackupSettingsScreen
+import top.xihale.puremail.feature.settings.HelpDiagnosticsScreen
 import top.xihale.puremail.feature.settings.IdentitySettingsScreen
 import top.xihale.puremail.feature.settings.NotificationsSettingsScreen
 import top.xihale.puremail.feature.settings.PushRelaySettingsScreen
@@ -52,7 +55,8 @@ import top.xihale.puremail.feature.settings.SettingsScreen
 import top.xihale.puremail.feature.settings.SettingsViewModel
 import top.xihale.puremail.feature.settings.StorageSettingsScreen
 import top.xihale.puremail.feature.thread.MessageFileScreen
-import top.xihale.puremail.feature.thread.ThreadScreen
+import top.xihale.puremail.feature.thread.ThreadNavQueue
+import top.xihale.puremail.feature.thread.ThreadPagerScreen
 
 /**
  * Type-safe routes used inside the single-Activity [PureMailNavHost].
@@ -92,6 +96,7 @@ sealed interface Route {
     data class Thread(
         val threadId: String,
         val mailboxId: String,
+        val queueId: String? = null,
     ) : Route
 
     @Serializable
@@ -173,6 +178,9 @@ sealed interface Route {
     data object SettingsStorage : Route
 
     @Serializable
+    data object SettingsHelpDiagnostics : Route
+
+    @Serializable
     data object SettingsAbout : Route
 }
 
@@ -203,7 +211,14 @@ fun PureMailNavHost(
     onActionConsumed: () -> Unit,
     onSetupGuideCompleted: () -> Unit,
     modifier: Modifier = Modifier,
+    diagnosticLogStore: DiagnosticLogStore? = null,
 ) {
+    val context = LocalContext.current
+    val resolvedDiagnosticLogStore = remember(diagnosticLogStore, context) {
+        diagnosticLogStore
+            ?: (context.applicationContext as? top.xihale.puremail.PureMailApp)?.container?.diagnosticLogStore
+            ?: DiagnosticLogStore()
+    }
     val reduceMotion = LocalReduceMotion.current
     val settingsViewModelOwner = LocalViewModelStoreOwner.current
 
@@ -351,6 +366,7 @@ fun PureMailNavHost(
             },
             onResetToRoot = resetToRoot,
             settingsViewModelOwner = settingsViewModelOwner,
+            diagnosticLogStore = resolvedDiagnosticLogStore,
         )
     }
 }
@@ -369,7 +385,14 @@ fun PureMailRouteContent(
     onResetToRoot: () -> Unit,
     modifier: Modifier = Modifier,
     settingsViewModelOwner: ViewModelStoreOwner? = null,
+    diagnosticLogStore: DiagnosticLogStore? = null,
 ) {
+    val context = LocalContext.current
+    val resolvedDiagnosticLogStore = remember(diagnosticLogStore, context) {
+        diagnosticLogStore
+            ?: (context.applicationContext as? top.xihale.puremail.PureMailApp)?.container?.diagnosticLogStore
+            ?: DiagnosticLogStore()
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -445,8 +468,9 @@ fun PureMailRouteContent(
                 MailboxScreen(
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
-                    onOpenThread = { threadId, mailboxId ->
-                        onNavigate(Route.Thread(threadId = threadId, mailboxId = mailboxId))
+                    onOpenThread = { threadId, mailboxId, queue ->
+                        val queueId = RouteLaunchState.registerThreadQueue(queue)
+                        onNavigate(Route.Thread(threadId = threadId, mailboxId = mailboxId, queueId = queueId))
                     },
                     onOpenBurstDigest = { bundle ->
                         RouteLaunchState.pendingBurstBundle = bundle
@@ -489,6 +513,9 @@ fun PureMailRouteContent(
                     },
                     onOpenSettings = {
                         onNavigate(Route.Settings)
+                    },
+                    onOpenHelpDiagnostics = {
+                        onNavigate(Route.SettingsHelpDiagnostics)
                     },
                     onOpenOutbox = {
                         onNavigate(Route.Outbox)
@@ -568,50 +595,54 @@ fun PureMailRouteContent(
                     settingsRepository = settingsRepository,
                     initialMailboxId = route.mailboxId,
                     onBack = onNavigateBack,
-                    onOpenThread = { threadId, mailboxId ->
-                        onNavigate(Route.Thread(threadId = threadId, mailboxId = mailboxId))
+                    onOpenThread = { threadId, mailboxId, queue ->
+                        val queueId = RouteLaunchState.registerThreadQueue(queue)
+                        onNavigate(Route.Thread(threadId = threadId, mailboxId = mailboxId, queueId = queueId))
                     },
                 )
             }
 
             is Route.Thread -> {
-                ThreadScreen(
+                val initialQueue = remember(route.threadId, route.mailboxId, route.queueId) {
+                    RouteLaunchState.getThreadQueue(route.queueId)
+                        ?: ThreadNavQueue.single(route.threadId, route.mailboxId)
+                }
+                ThreadPagerScreen(
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
-                    threadId = route.threadId,
-                    mailboxId = route.mailboxId,
+                    initialQueue = initialQueue,
                     onBack = onNavigateBack,
-                    onReply = { emailId, replyAll ->
+                    onReply = { threadId, mailboxId, emailId, replyAll ->
                         RouteLaunchState.pendingComposePrefill = null
                         onNavigate(
                             Route.Compose(
                                 mode = if (replyAll) ComposeMode.REPLY_ALL.name else ComposeMode.REPLY.name,
                                 replyToEmailId = emailId,
-                                threadId = route.threadId,
-                                mailboxId = route.mailboxId,
+                                threadId = threadId,
+                                mailboxId = mailboxId,
                             ),
                         )
                     },
-                    onForward = { emailId ->
+                    onForward = { threadId, mailboxId, emailId ->
                         RouteLaunchState.pendingComposePrefill = null
                         onNavigate(
                             Route.Compose(
                                 mode = ComposeMode.FORWARD.name,
                                 replyToEmailId = emailId,
-                                threadId = route.threadId,
-                                mailboxId = route.mailboxId,
+                                threadId = threadId,
+                                mailboxId = mailboxId,
                             ),
                         )
                     },
-                    onEditDraft = { draftEmailId, accountId ->
+                    onEditDraft = { draftEmailId, accountId, threadId, mailboxId ->
                         RouteLaunchState.pendingComposePrefill = null
                         onNavigate(
                             Route.Compose(
                                 mode = ComposeMode.EDIT_DRAFT.name,
                                 accountId = accountId,
                                 draftEmailId = draftEmailId,
-                                threadId = route.threadId,
-                                mailboxId = route.mailboxId,
+                                threadId = threadId,
+                                mailboxId = mailboxId,
                             ),
                         )
                     },
@@ -650,8 +681,9 @@ fun PureMailRouteContent(
                     bundle = bundle,
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
-                    onOpenThread = { threadId, mailboxId ->
-                        onNavigate(Route.Thread(threadId = threadId, mailboxId = mailboxId))
+                    onOpenThread = { threadId, mailboxId, queue ->
+                        val queueId = RouteLaunchState.registerThreadQueue(queue)
+                        onNavigate(Route.Thread(threadId = threadId, mailboxId = mailboxId, queueId = queueId))
                     },
                     onBack = onNavigateBack,
                 )
@@ -733,6 +765,7 @@ fun PureMailRouteContent(
                     onOpenBackup = { onNavigate(Route.SettingsBackup) },
                     onOpenSecurity = { onNavigate(Route.SettingsSecurity) },
                     onOpenStorage = { onNavigate(Route.SettingsStorage) },
+                    onOpenHelpDiagnostics = { onNavigate(Route.SettingsHelpDiagnostics) },
                     onOpenAbout = { onNavigate(Route.SettingsAbout) },
                     viewModel = settingsViewModel,
                 )
@@ -874,6 +907,17 @@ fun PureMailRouteContent(
                 StorageSettingsScreen(
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
+                    onNavigateBack = onNavigateBack,
+                    viewModel = settingsViewModel,
+                )
+            }
+
+            Route.SettingsHelpDiagnostics -> {
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository, settingsViewModelOwner)
+                HelpDiagnosticsScreen(
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    diagnosticLogStore = resolvedDiagnosticLogStore,
                     onNavigateBack = onNavigateBack,
                     viewModel = settingsViewModel,
                 )

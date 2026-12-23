@@ -856,6 +856,7 @@ impl From<mail_model::ThreadRelocation> for ThreadRelocation {
 pub enum ThreadScope {
     Unified,
     Mailbox { mailbox_id: String },
+    Snoozed,
 }
 
 #[derive(Debug, Clone, Default, uniffi::Record)]
@@ -1742,6 +1743,7 @@ impl MailCore {
             ThreadScope::Mailbox { mailbox_id } => {
                 mail_model::ThreadScope::Mailbox(parse_id(&mailbox_id)?)
             }
+            ThreadScope::Snoozed => mail_model::ThreadScope::Snoozed,
         };
         let page = self
             .blocking(move |engine| {
@@ -1791,6 +1793,7 @@ impl MailCore {
             ThreadScope::Mailbox { mailbox_id } => {
                 mail_model::ThreadScope::Mailbox(parse_id(&mailbox_id)?)
             }
+            ThreadScope::Snoozed => mail_model::ThreadScope::Snoozed,
         };
         let config = mail_model::BurstBundleConfig::from(config);
         let page = self
@@ -2293,6 +2296,12 @@ impl MailCore {
                 .map(|relocations| relocations.into_iter().map(Relocation::from).collect())
         })
         .await
+    }
+
+    pub async fn empty_mailbox(&self, mailbox_id: String) -> CoreResult<()> {
+        let mailbox_id = parse_id(&mailbox_id)?;
+        self.blocking(move |engine| engine.empty_mailbox(mailbox_id))
+            .await
     }
 
     pub async fn send(&self, draft: Draft) -> CoreResult<()> {

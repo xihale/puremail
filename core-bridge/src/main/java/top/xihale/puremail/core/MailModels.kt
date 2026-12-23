@@ -405,6 +405,7 @@ data class ThreadRelocation(
 sealed class ThreadScope {
     data object Unified : ThreadScope()
     data class Mailbox(val mailboxId: String) : ThreadScope()
+    data object Snoozed : ThreadScope()
 }
 
 data class ThreadFilter(

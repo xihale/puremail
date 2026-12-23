@@ -1,17 +1,27 @@
 package top.xihale.puremail.feature.compose
 
 import androidx.lifecycle.SavedStateHandle
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Address
+import top.xihale.puremail.core.Attachment
 import top.xihale.puremail.core.Draft
+import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
+import top.xihale.puremail.core.MailCoreException
+import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.OutgoingAttachment
+import top.xihale.puremail.core.RenderedBody
 import top.xihale.puremail.data.AccountIdentity
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.data.UndoManager
 import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.feature.inbox.formatFullDateTime
+import java.io.File
+import kotlin.io.path.createTempDirectory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -636,5 +646,451 @@ class ComposeViewModelTest {
         assertTrue(vm.uiState.value.isDiscarded)
         assertNull(vm.uiState.value.draftEmailId)
         assertEquals(listOf(draftId), gateway.deletedDraftIds)
+    }
+
+    @Test
+    fun `forward extracts multiple attachments, deduplicates shared attachments, and supports per-chip removal before send`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val receivedAt = 1_765_850_000_000.0
+        val emailId = "901"
+        gateway.seedEmail(
+            email = EmailSummary(
+                id = emailId,
+                accountId = "acc-2",
+                threadId = "9901",
+                subject = "Q4 Vendor Invoice & Receipt",
+                from = listOf(Address("Finance Team", "finance@soluce.io")),
+                to = listOf(Address("Alex Mercer", "alex.mercer@soluce.io")),
+                preview = "Attached are the finalized Q4 invoice and receipt.",
+                receivedAt = receivedAt,
+                hasAttachment = true,
+            ),
+            mailboxId = "11",
+            body = RenderedBody(
+                html = "<p>Attached are the finalized Q4 invoice and receipt.</p>",
+                text = "Attached are the finalized Q4 invoice and receipt.",
+                attachments = listOf(
+                    Attachment(0, "Q4_Invoice_2026.pdf", "application/pdf", 248_512.0),
+                    Attachment(1, "Receipt_Photo.jpg", "image/jpeg", 98_304.0),
+                ),
+            ),
+        )
+        val cacheRoot = createTempDirectory("puremail-forward-test").toFile()
+        try {
+            val expectedDir = File(cacheRoot, "forward-attachments/$emailId").absolutePath
+            val duplicateShared = OutgoingAttachment(
+                path = "$expectedDir/Q4_Invoice_2026.pdf",
+                filename = "Q4_Invoice_2026.pdf",
+                mimeType = "application/pdf",
+            )
+            val extraShared = OutgoingAttachment(
+                path = "/tmp/extra-notes.txt",
+                filename = "extra-notes.txt",
+                mimeType = "text/plain",
+            )
+
+            val settings = InMemorySettingsRepository(
+                UserSettings(undoSendDelaySeconds = 0, timeFormat = TimeFormatPreference.H24),
+            )
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = ComposeViewModel(
+                mailRepository = repo,
+                settingsRepository = settings,
+                initialParams = ComposeInitialParams(
+                    mode = ComposeMode.FORWARD,
+                    replyToEmailId = emailId,
+                    threadId = "9901",
+                    mailboxId = "11",
+                    sharedAttachments = listOf(duplicateShared, extraShared),
+                ),
+                savedStateHandle = SavedStateHandle(),
+                attachmentCacheDir = cacheRoot,
+            )
+            advanceUntilIdle()
+
+            val state = vm.uiState.value
+            assertEquals(ComposeStatus.Editing, state.status)
+            assertNull(state.error)
+            assertEquals("Fwd: Q4 Vendor Invoice & Receipt", state.subject)
+            assertEquals(
+                listOf("Q4_Invoice_2026.pdf", "extra-notes.txt", "Receipt_Photo.jpg"),
+                state.attachments.map { it.filename },
+            )
+            assertEquals("$expectedDir/Receipt_Photo.jpg", state.attachments.last().path)
+
+            // Remove one forwarded attachment chip before sending
+            vm.removeAttachment("$expectedDir/Receipt_Photo.jpg")
+            assertEquals(
+                listOf("Q4_Invoice_2026.pdf", "extra-notes.txt"),
+                vm.uiState.value.attachments.map { it.filename },
+            )
+
+            vm.updateRecipientInput(RecipientField.TO, "auditor@soluce.io,")
+            vm.send()
+            advanceUntilIdle()
+
+            assertTrue(vm.uiState.value.sentSuccess)
+            assertEquals(1, gateway.sentDrafts.size)
+            val sent = gateway.sentDrafts.first()
+            assertNull(sent.inReplyToEmailId)
+            assertEquals(
+                listOf("Q4_Invoice_2026.pdf", "extra-notes.txt"),
+                sent.attachments.map { it.filename },
+            )
+        } finally {
+            cacheRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `forward falls back to HTML body and formats full From, Date, Subject, and To headers`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val receivedAt = 1_765_850_000_000.0
+        val emailId = "902"
+        gateway.seedEmail(
+            email = EmailSummary(
+                id = emailId,
+                accountId = "acc-2",
+                threadId = "9902",
+                subject = "Quarterly Update",
+                from = listOf(Address("Finance Team", "finance@soluce.io")),
+                to = listOf(
+                    Address("Alex Mercer", "alex.mercer@soluce.io"),
+                    Address(null, "ops@soluce.io"),
+                ),
+                preview = "HTML-only summary",
+                receivedAt = receivedAt,
+            ),
+            mailboxId = "11",
+            body = RenderedBody(
+                html = "<p>Hello <b>team</b>,</p><p>Line 1<br/>Line 2 &amp; more</p>",
+                text = "   ",
+            ),
+        )
+        val settings = InMemorySettingsRepository(UserSettings(timeFormat = TimeFormatPreference.H24))
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = ComposeViewModel(
+            mailRepository = repo,
+            settingsRepository = settings,
+            initialParams = ComposeInitialParams(
+                mode = ComposeMode.FORWARD,
+                replyToEmailId = emailId,
+                threadId = "9902",
+                mailboxId = "11",
+            ),
+            savedStateHandle = SavedStateHandle(),
+        )
+        advanceUntilIdle()
+
+        val quoted = vm.uiState.value.quotedText
+        assertNotNull(quoted)
+        val expectedDate = formatFullDateTime(receivedAt, timeFormat = TimeFormatPreference.H24)
+        val expectedBlock = buildString {
+            append("---------- Forwarded message ---------\n")
+            append("From: Finance Team <finance@soluce.io>\n")
+            append("Date: $expectedDate\n")
+            append("Subject: Quarterly Update\n")
+            append("To: Alex Mercer <alex.mercer@soluce.io>, ops@soluce.io\n")
+            append("\n")
+            append("Hello team,\n\nLine 1\nLine 2 & more")
+        }
+        assertEquals(expectedBlock, quoted)
+    }
+
+    @Test
+    fun `forward omits Date and To headers when receivedAt is non-positive and recipients are empty`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val emailId = "903"
+        gateway.seedEmail(
+            email = EmailSummary(
+                id = emailId,
+                accountId = "acc-1",
+                threadId = "9903",
+                subject = "Minimal Email",
+                from = listOf(Address(null, "sender@example.com")),
+                to = emptyList(),
+                preview = "Body text",
+                receivedAt = 0.0,
+            ),
+            mailboxId = "1",
+            body = RenderedBody(
+                html = null,
+                text = "Body text",
+            ),
+        )
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = ComposeViewModel(
+            mailRepository = repo,
+            settingsRepository = settings,
+            initialParams = ComposeInitialParams(
+                mode = ComposeMode.FORWARD,
+                replyToEmailId = emailId,
+                threadId = "9903",
+                mailboxId = "1",
+            ),
+            savedStateHandle = SavedStateHandle(),
+        )
+        advanceUntilIdle()
+
+        val quoted = vm.uiState.value.quotedText
+        assertNotNull(quoted)
+        assertFalse(quoted!!.contains("Date:"))
+        assertFalse(quoted.contains("To:"))
+        assertTrue(quoted.contains("From: sender@example.com\n"))
+        assertTrue(quoted.contains("Subject: Minimal Email\n"))
+        assertTrue(quoted.endsWith("\n\nBody text"))
+    }
+
+    @Test
+    fun `forward surfaces non-blocking error on partial attachment extraction failure while keeping extracted attachments`() = runTest(testDispatcher) {
+        val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+        val emailId = "904"
+        baseGateway.seedEmail(
+            email = EmailSummary(
+                id = emailId,
+                accountId = "acc-2",
+                threadId = "9904",
+                subject = "Partial Attachment Failure",
+                from = listOf(Address("Finance Team", "finance@soluce.io")),
+                to = listOf(Address("Alex Mercer", "alex.mercer@soluce.io")),
+                preview = "See attached files.",
+                receivedAt = 1_765_850_000_000.0,
+                hasAttachment = true,
+            ),
+            mailboxId = "11",
+            body = RenderedBody(
+                html = null,
+                text = "See attached files.",
+                attachments = listOf(
+                    Attachment(0, "ok-invoice.pdf", "application/pdf", 120_000.0),
+                    Attachment(1, "broken-receipt.jpg", "image/jpeg", 80_000.0),
+                ),
+            ),
+        )
+        val failingGateway = object : MailCoreGateway by baseGateway {
+            override suspend fun saveAttachment(emailId: String, index: Int, directory: String): String {
+                if (index == 1) throw MailCoreException.NotFound()
+                return baseGateway.saveAttachment(emailId, index, directory)
+            }
+        }
+        val cacheRoot = createTempDirectory("puremail-forward-partial-fail").toFile()
+        try {
+            val settings = InMemorySettingsRepository()
+            val repo = MailRepository(failingGateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = ComposeViewModel(
+                mailRepository = repo,
+                settingsRepository = settings,
+                initialParams = ComposeInitialParams(
+                    mode = ComposeMode.FORWARD,
+                    replyToEmailId = emailId,
+                    threadId = "9904",
+                    mailboxId = "11",
+                ),
+                savedStateHandle = SavedStateHandle(),
+                attachmentCacheDir = cacheRoot,
+            )
+            advanceUntilIdle()
+
+            val state = vm.uiState.value
+            assertEquals(ComposeStatus.Editing, state.status)
+            assertEquals(listOf("ok-invoice.pdf"), state.attachments.map { it.filename })
+            assertNotNull(state.error)
+            assertEquals(R.string.compose_error_forward_attachment_failed_one, state.errorResId)
+            assertNull(state.errorArg)
+        } finally {
+            cacheRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `addAttachments rejects single oversized file, deletes temp file, and sets inline error`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
+        advanceUntilIdle()
+
+        // 1. Pre-rejected by picker (e.g. OpenableColumns.SIZE > 25 MiB)
+        vm.addAttachments(
+            newAttachments = emptyList(),
+            oversizedFilenames = listOf("product_demo_4k.mov"),
+        )
+        assertTrue(vm.uiState.value.attachments.isEmpty())
+        assertEquals(0L, vm.uiState.value.totalAttachmentBytes)
+        assertEquals(R.string.compose_error_attachment_too_large, vm.uiState.value.errorResId)
+        assertEquals("product_demo_4k.mov", vm.uiState.value.errorArg)
+
+        // 2. Rejected by ViewModel size check — temp file must be deleted
+        val tempOversized = File.createTempFile("puremail_oversized_", ".bin")
+        try {
+            val oversizedAttachment = OutgoingAttachment(tempOversized.absolutePath, "huge.bin", "application/octet-stream")
+            vm.addAttachments(
+                newAttachments = listOf(oversizedAttachment),
+                knownSizes = mapOf(oversizedAttachment.path to MAX_COMPOSE_ATTACHMENT_BYTES + 1L),
+            )
+            assertTrue(vm.uiState.value.attachments.isEmpty())
+            assertFalse(tempOversized.exists())
+            assertEquals(R.string.compose_error_attachment_too_large, vm.uiState.value.errorResId)
+            assertEquals("huge.bin", vm.uiState.value.errorArg)
+        } finally {
+            tempOversized.delete()
+        }
+    }
+
+    @Test
+    fun `addAttachments enforces cumulative 25 MiB limit for mixed batch and recalculates on removal`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
+        advanceUntilIdle()
+
+        val fileA = File.createTempFile("puremail_a_", ".pdf")
+        val fileB = File.createTempFile("puremail_b_", ".png")
+        val fileC = File.createTempFile("puremail_c_", ".mov")
+        try {
+            val attA = OutgoingAttachment(fileA.absolutePath, "Q4_Pitch_Deck.pdf", "application/pdf")
+            val attB = OutgoingAttachment(fileB.absolutePath, "hero_shot.png", "image/png")
+            val attC = OutgoingAttachment(fileC.absolutePath, "product_demo_4k.mov", "video/quicktime")
+
+            val sizeA = 13_200_000L
+            val sizeB = 6_100_000L
+            val sizeC = 8_000_000L // 13.2M + 6.1M + 8.0M > 25 MiB
+
+            vm.addAttachments(
+                newAttachments = listOf(attA, attB, attC),
+                knownSizes = mapOf(
+                    attA.path to sizeA,
+                    attB.path to sizeB,
+                    attC.path to sizeC,
+                ),
+            )
+
+            val afterAdd = vm.uiState.value
+            assertEquals(listOf(attA, attB), afterAdd.attachments)
+            assertEquals(sizeA, afterAdd.attachmentSizes[attA.path])
+            assertEquals(sizeB, afterAdd.attachmentSizes[attB.path])
+            assertEquals(sizeA + sizeB, afterAdd.totalAttachmentBytes)
+            assertFalse(afterAdd.isAttachmentsOverLimit)
+            assertFalse("Rejected temp file should be deleted", fileC.exists())
+            assertTrue("Accepted temp files should remain", fileA.exists() && fileB.exists())
+            assertEquals(R.string.compose_error_attachment_too_large, afterAdd.errorResId)
+            assertEquals("product_demo_4k.mov", afterAdd.errorArg)
+
+            // Removing an attachment recalculates totalAttachmentBytes and clears the limit error
+            vm.removeAttachment(attA.path)
+            val afterRemove = vm.uiState.value
+            assertEquals(listOf(attB), afterRemove.attachments)
+            assertEquals(sizeB, afterRemove.totalAttachmentBytes)
+            assertNull(afterRemove.attachmentSizes[attA.path])
+            assertNull(afterRemove.errorResId)
+            assertNull(afterRemove.error)
+        } finally {
+            fileA.delete()
+            fileB.delete()
+            fileC.delete()
+        }
+    }
+
+    @Test
+    fun `oversized shared intent displays sizes, warns immediately, and blocks send`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val tempDir = File(System.getProperty("java.io.tmpdir"), "puremail-test-${System.nanoTime()}").apply { mkdirs() }
+        val file1 = File(tempDir, "part1.bin")
+        val file2 = File(tempDir, "part2.bin")
+        try {
+            java.io.RandomAccessFile(file1, "rw").use { it.setLength(14_000_000L) }
+            java.io.RandomAccessFile(file2, "rw").use { it.setLength(14_000_000L) }
+
+            val att1 = OutgoingAttachment(file1.absolutePath, "part1.bin", "application/octet-stream")
+            val att2 = OutgoingAttachment(file2.absolutePath, "part2.bin", "application/octet-stream")
+
+            val vm = ComposeViewModel(
+                mailRepository = repo,
+                settingsRepository = settings,
+                initialParams = ComposeInitialParams(
+                    mode = ComposeMode.NEW,
+                    prefillTo = listOf("alice@example.com"),
+                    prefillSubject = "Large share",
+                    sharedAttachments = listOf(att1, att2),
+                ),
+                savedStateHandle = SavedStateHandle(),
+            )
+            advanceUntilIdle()
+
+            val initialState = vm.uiState.value
+            assertEquals(28_000_000L, initialState.totalAttachmentBytes)
+            assertTrue(initialState.isAttachmentsOverLimit)
+            assertEquals(R.string.error_attachments_too_large, initialState.errorResId)
+
+            // Even after dismissing the banner, send() must immediately reject with the 25 MB limit error
+            vm.clearError()
+            assertNull(vm.uiState.value.errorResId)
+
+            vm.send()
+            advanceUntilIdle()
+
+            assertFalse(vm.uiState.value.sentSuccess)
+            assertEquals(0, gateway.sentDrafts.size)
+            assertEquals(R.string.error_attachments_too_large, vm.uiState.value.errorResId)
+
+            // Removing one file brings total under 25 MiB and allows send
+            vm.removeAttachment(att2.path)
+            assertEquals(14_000_000L, vm.uiState.value.totalAttachmentBytes)
+            assertFalse(vm.uiState.value.isAttachmentsOverLimit)
+            assertNull(vm.uiState.value.errorResId)
+
+            vm.send()
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.sentSuccess)
+            assertEquals(1, gateway.sentDrafts.size)
+        } finally {
+            file1.delete()
+            file2.delete()
+            tempDir.delete()
+        }
+    }
+
+    @Test
+    fun `addAttachments surfaces error for unreadable files`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
+        advanceUntilIdle()
+
+        vm.addAttachments(
+            newAttachments = emptyList(),
+            unreadableFilenames = listOf("secret.pdf"),
+        )
+        assertEquals(R.string.compose_error_attachment_unreadable, vm.uiState.value.errorResId)
+        assertEquals("secret.pdf", vm.uiState.value.errorArg)
     }
 }

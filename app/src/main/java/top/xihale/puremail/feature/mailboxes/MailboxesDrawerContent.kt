@@ -37,8 +37,10 @@ import top.xihale.puremail.ui.icons.Folder
 import top.xihale.puremail.ui.icons.Inbox
 import top.xihale.puremail.ui.icons.MarkEmailRead
 import top.xihale.puremail.ui.icons.ReportGmailerrorred
+import top.xihale.puremail.ui.icons.Schedule
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Settings
+import top.xihale.puremail.ui.icons.HelpOutline
 import top.xihale.puremail.ui.icons.StarOutline
 import top.xihale.puremail.ui.icons.Sync
 import top.xihale.puremail.ui.icons.WarningAmber
@@ -106,9 +108,11 @@ fun MailboxesDrawerContent(
     onAddAccount: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenHelpDiagnostics: () -> Unit = {},
     accountAvatars: Map<String, String> = emptyMap(),
     isDrawerVisible: Boolean = true,
     onSyncAll: (() -> Unit)? = null,
+    snoozedCount: Int = 0,
     outboxCount: Int = 0,
     failedSendCount: Int = 0,
     onOpenOutbox: (() -> Unit)? = null,
@@ -171,6 +175,16 @@ fun MailboxesDrawerContent(
                         selected = selectedScope is ThreadScope.Unified,
                         unreadCount = unifiedUnreadCount,
                         onClick = { onSelectScope(ThreadScope.Unified) },
+                    )
+                }
+
+                item(key = "virtual_snoozed", contentType = "virtual_snoozed") {
+                    DrawerRowItem(
+                        label = stringResource(R.string.drawer_snoozed),
+                        icon = Icons.Outlined.Schedule,
+                        selected = selectedScope is ThreadScope.Snoozed,
+                        unreadCount = snoozedCount,
+                        onClick = { onSelectScope(ThreadScope.Snoozed) },
                     )
                 }
 
@@ -400,6 +414,12 @@ fun MailboxesDrawerContent(
                         icon = Icons.Outlined.Settings,
                         selected = false,
                         onClick = onOpenSettings,
+                    )
+                    DrawerRowItem(
+                        label = stringResource(R.string.drawer_help_diagnostics),
+                        icon = Icons.AutoMirrored.Rounded.HelpOutline,
+                        selected = false,
+                        onClick = onOpenHelpDiagnostics,
                     )
                 }
             }

@@ -15,6 +15,10 @@ private class LocaleDateFormatters(locale: Locale) {
     val monthDayYear: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy", locale)
     val full24h: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy · HH:mm", locale)
     val full12h: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, MMM d, yyyy · h:mm a", locale)
+    val weekday24h: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, HH:mm", locale)
+    val weekday12h: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, h:mm a", locale)
+    val monthDay24h: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d, HH:mm", locale)
+    val monthDay12h: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d, h:mm a", locale)
 }
 
 @Volatile
@@ -150,6 +154,59 @@ internal fun formatFileSize(bytes: Double): String {
     if (mb < 1024.0) return String.format(Locale.getDefault(), "%.1f MB", mb)
     val gb = mb / 1024.0
     return String.format(Locale.getDefault(), "%.2f GB", gb)
+}
+
+internal enum class SnoozeWakeBucket {
+    LATER_TODAY,
+    TOMORROW,
+    THIS_WEEK,
+    LATER,
+}
+
+internal fun snoozeWakeBucket(
+    epochMillis: Double,
+    nowMillis: Long = System.currentTimeMillis(),
+): SnoozeWakeBucket {
+    val zone = ZoneId.systemDefault()
+    val bounds = resolveTodayBounds(nowMillis, zone)
+    val date = Instant.ofEpochMilli(epochMillis.toLong()).atZone(zone).toLocalDate()
+    val tomorrow = bounds.today.plusDays(1)
+    val weekEnd = bounds.today.plusDays(6)
+    return when {
+        !date.isAfter(bounds.today) -> SnoozeWakeBucket.LATER_TODAY
+        date == tomorrow -> SnoozeWakeBucket.TOMORROW
+        !date.isAfter(weekEnd) -> SnoozeWakeBucket.THIS_WEEK
+        else -> SnoozeWakeBucket.LATER
+    }
+}
+
+internal fun formatSnoozeWakeTime(
+    epochMillis: Double,
+    timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
+    is24HourSystem: Boolean = true,
+    nowMillis: Long = System.currentTimeMillis(),
+    todayLabel: String = "Today",
+    tomorrowLabel: String = "Tomorrow",
+): String {
+    val zone = ZoneId.systemDefault()
+    val zoned = Instant.ofEpochMilli(epochMillis.toLong()).atZone(zone)
+    val bounds = resolveTodayBounds(nowMillis, zone)
+    val date = zoned.toLocalDate()
+    val formatters = formattersForDefaultLocale()
+    val use24h = when (timeFormat) {
+        TimeFormatPreference.H24 -> true
+        TimeFormatPreference.H12 -> false
+        TimeFormatPreference.SYSTEM -> is24HourSystem
+    }
+    val timeText = zoned.format(if (use24h) formatters.time24h else formatters.time12h)
+    val tomorrow = bounds.today.plusDays(1)
+    val weekEnd = bounds.today.plusDays(6)
+    return when {
+        !date.isAfter(bounds.today) -> "$todayLabel, $timeText"
+        date == tomorrow -> "$tomorrowLabel, $timeText"
+        !date.isAfter(weekEnd) -> zoned.format(if (use24h) formatters.weekday24h else formatters.weekday12h)
+        else -> zoned.format(if (use24h) formatters.monthDay24h else formatters.monthDay12h)
+    }
 }
 
 internal fun primarySenderLabel(

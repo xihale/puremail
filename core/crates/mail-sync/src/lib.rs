@@ -1609,6 +1609,23 @@ impl Engine {
         Ok(relocations)
     }
 
+    pub fn empty_mailbox(&self, mailbox_id: i64) -> Result<()> {
+        let account_id = self.store.write_tx(|tx| {
+            let mailbox = tx.mailbox(mailbox_id)?;
+            if !matches!(mailbox.role, Some(MailboxRole::Trash | MailboxRole::Junk)) {
+                return Err(Error::InvalidInput(
+                    "only trash or junk mailboxes can be emptied".into(),
+                ));
+            }
+            tx.clear_mailbox(mailbox_id)?;
+            operations::enqueue_empty_mailbox_tx(tx, &mailbox.account_id, mailbox_id)?;
+            Ok(mailbox.account_id)
+        })?;
+        self.events.mailboxes_changed(std::iter::once(mailbox_id));
+        self.dispatch(&account_id, Command::DrainOperations);
+        Ok(())
+    }
+
     fn resolve(&self, from: &Mailbox, destination: Destination) -> Result<Option<i64>> {
         let by_role = |role| self.store.mailbox_by_role(&from.account_id, role);
         Ok(match destination {
@@ -1638,7 +1655,11 @@ impl Engine {
                 };
                 Some(target.id)
             }
-            Destination::Trash if from.role == Some(MailboxRole::Trash) => None,
+            Destination::Trash
+                if matches!(from.role, Some(MailboxRole::Trash | MailboxRole::Junk)) =>
+            {
+                None
+            }
             Destination::Trash => by_role(MailboxRole::Trash)?.map(|trash| trash.id),
         })
     }
@@ -1678,7 +1699,11 @@ impl Engine {
                 };
                 Some(target.id)
             }
-            Destination::Trash if from.role == Some(MailboxRole::Trash) => None,
+            Destination::Trash
+                if matches!(from.role, Some(MailboxRole::Trash | MailboxRole::Junk)) =>
+            {
+                None
+            }
             Destination::Trash => tx
                 .mailbox_by_role(&from.account_id, MailboxRole::Trash)?
                 .map(|trash| trash.id),
@@ -1974,6 +1999,7 @@ impl Engine {
     }
 
     pub fn on_foreground(self: &Arc<Self>) {
+        let _ = self.surface_due_reminders();
         self.restart_stalled_workers(self.backgrounded_at.load(Ordering::SeqCst));
         if self.foreground.swap(true, Ordering::SeqCst) {
             return;

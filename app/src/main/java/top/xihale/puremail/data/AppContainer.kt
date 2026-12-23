@@ -10,6 +10,7 @@ import top.xihale.puremail.core.BodyCacheStats
 import top.xihale.puremail.core.BurstStreamSummary
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.data.cache.CacheManager
+import top.xihale.puremail.data.diagnostics.DiagnosticLogStore
 import top.xihale.puremail.core.CoreEvent
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
@@ -57,6 +58,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.io.File
@@ -78,6 +81,7 @@ interface AppContainer {
     val notificationRouter: NotificationRouter
     val syncScheduler: SyncScheduler
     val appLockManager: AppLockManager
+    val diagnosticLogStore: DiagnosticLogStore
 
     suspend fun setInstantPushEnabled(enabled: Boolean)
     fun reconcileBackgroundSync(settings: UserSettings = settingsRepository.settings.value)
@@ -91,7 +95,21 @@ class DefaultAppContainer(context: Context) : AppContainer {
     override val applicationScope: CoroutineScope =
         CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    private val systemProxyObserver = SystemProxyObserver(appContext)
+    override val diagnosticLogStore: DiagnosticLogStore by lazy {
+        DiagnosticLogStore(cacheDirectory = appContext.cacheDir).also { store ->
+            store.setVerboseEnabled(settingsRepository.settings.value.debugLoggingEnabled)
+            applicationScope.launch(Dispatchers.IO) {
+                settingsRepository.settings
+                    .map { it.debugLoggingEnabled }
+                    .distinctUntilChanged()
+                    .collect { enabled -> store.setVerboseEnabled(enabled) }
+            }
+        }
+    }
+
+    private val systemProxyObserver by lazy {
+        SystemProxyObserver(appContext, diagnosticLogStore)
+    }
 
     override val gateway: MailCoreGateway by lazy {
         LazyMailCoreGateway(scope = applicationScope) {
@@ -156,6 +174,7 @@ class DefaultAppContainer(context: Context) : AppContainer {
                 )
             },
             onSendFailuresCleared = { notificationHelper.cancelSendFailureNotification() },
+            diagnosticLogStore = diagnosticLogStore,
         )
     }
 
@@ -553,6 +572,9 @@ internal class LazyMailCoreGateway(
         moves: List<EmailMove>,
         holdMs: Int,
     ): List<Relocation> = awaitGateway().moveEmailsBatch(moves, holdMs)
+
+    override suspend fun emptyMailbox(mailboxId: String) =
+        awaitGateway().emptyMailbox(mailboxId)
 
     override suspend fun send(draft: Draft) =
         awaitGateway().send(draft)

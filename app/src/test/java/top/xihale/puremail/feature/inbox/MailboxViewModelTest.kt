@@ -647,6 +647,199 @@ class MailboxViewModelTest {
     }
 
     @Test
+    fun emptyMailboxDialogOpensAndPurgesTrashWithoutUndo() = runTest {
+        val (gateway, settings, repo) = createEnv(backgroundScope)
+        repo.boot()
+
+        val trashMailbox = repo.mailboxes.value.first { it.role == MailboxRole.TRASH }
+        val inboxMailbox = repo.mailboxes.value.first { it.role == MailboxRole.INBOX }
+        val inboxThreads = gateway.listThreads(ThreadScope.Mailbox(inboxMailbox.id)).threads
+        assertTrue(inboxThreads.isNotEmpty())
+        gateway.moveThread(inboxMailbox.id, inboxThreads.first().threadId, Destination.Trash, 0)
+
+        val vm = MailboxViewModel(repo, settings, initialScope = ThreadScope.Mailbox(trashMailbox.id))
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.threads.isNotEmpty())
+        assertFalse(vm.uiState.value.showEmptyMailboxDialog)
+
+        vm.openEmptyMailboxDialog()
+        assertTrue(vm.uiState.value.showEmptyMailboxDialog)
+
+        vm.dismissEmptyMailboxDialog()
+        assertFalse(vm.uiState.value.showEmptyMailboxDialog)
+
+        vm.openEmptyMailboxDialog()
+        assertTrue(vm.uiState.value.showEmptyMailboxDialog)
+
+        vm.emptyCurrentMailbox()
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.showEmptyMailboxDialog)
+        assertFalse(vm.uiState.value.isEmptyingMailbox)
+        assertTrue(vm.uiState.value.threads.isEmpty())
+        assertNull(vm.activeUndo.value)
+
+        // Opening the dialog on an already-empty Trash folder is a no-op.
+        vm.openEmptyMailboxDialog()
+        assertFalse(vm.uiState.value.showEmptyMailboxDialog)
+    }
+
+    @Test
+    fun emptyMailboxWorksForJunkAndIgnoresNonTrashOrJunkScopes() = runTest {
+        val (gateway, settings, repo) = createEnv(backgroundScope)
+        repo.boot()
+
+        val vm = MailboxViewModel(repo, settings, initialScope = ThreadScope.Unified)
+        advanceUntilIdle()
+        vm.openEmptyMailboxDialog()
+        assertFalse(vm.uiState.value.showEmptyMailboxDialog)
+
+        val inboxMailbox = repo.mailboxes.value.first { it.role == MailboxRole.INBOX }
+        val junkMailbox = repo.mailboxes.value.first { it.role == MailboxRole.JUNK }
+        val inboxThread = gateway.listThreads(ThreadScope.Mailbox(inboxMailbox.id)).threads.first()
+        gateway.moveThread(inboxMailbox.id, inboxThread.threadId, Destination.Junk, 0)
+
+        vm.selectScope(ThreadScope.Mailbox(inboxMailbox.id))
+        advanceUntilIdle()
+        vm.openEmptyMailboxDialog()
+        assertFalse(vm.uiState.value.showEmptyMailboxDialog)
+
+        vm.selectScope(ThreadScope.Mailbox(junkMailbox.id))
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.threads.isNotEmpty())
+
+        vm.openEmptyMailboxDialog()
+        assertTrue(vm.uiState.value.showEmptyMailboxDialog)
+
+        vm.emptyCurrentMailbox()
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.showEmptyMailboxDialog)
+        assertFalse(vm.uiState.value.isEmptyingMailbox)
+        assertTrue(vm.uiState.value.threads.isEmpty())
+        assertNull(vm.activeUndo.value)
+    }
+
+    @Test
+    fun emptyMailboxFailureReportsErrorAndResetsInFlightState() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val failingGateway = object : MailCoreGateway by delegate {
+            override suspend fun emptyMailbox(mailboxId: String) {
+                throw IllegalStateException("Server refused expunge")
+            }
+        }
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = failingGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot()
+
+        val trashMailbox = repo.mailboxes.value.first { it.role == MailboxRole.TRASH }
+        val inboxMailbox = repo.mailboxes.value.first { it.role == MailboxRole.INBOX }
+        val inboxThread = delegate.listThreads(ThreadScope.Mailbox(inboxMailbox.id)).threads.first()
+        delegate.moveThread(inboxMailbox.id, inboxThread.threadId, Destination.Trash, 0)
+
+        val vm = MailboxViewModel(repo, settings, initialScope = ThreadScope.Mailbox(trashMailbox.id))
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.threads.isNotEmpty())
+
+        vm.openEmptyMailboxDialog()
+        assertTrue(vm.uiState.value.showEmptyMailboxDialog)
+
+        vm.emptyCurrentMailbox()
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.showEmptyMailboxDialog)
+        assertFalse(vm.uiState.value.isEmptyingMailbox)
+        assertEquals(R.string.mailbox_error_empty, vm.uiState.value.errorMessageRes)
+        assertTrue(vm.uiState.value.threads.isNotEmpty())
+    }
+
+    @Test
+    fun snoozingHidesThreadFromInboxEnqueuesUndoAndCanBeReverted() = runTest {
+        val (_, settings, repo) = createEnv(backgroundScope)
+        repo.boot()
+
+        val vm = MailboxViewModel(repo, settings)
+        advanceUntilIdle()
+
+        val initialCount = vm.uiState.value.threads.size
+        val target = vm.uiState.value.threads.first()
+        val wakeAt = (System.currentTimeMillis() + 3_600_000L).toDouble()
+
+        vm.openRemindSheet(target)
+        vm.setReminder(wakeAt, undoMessage = "Snoozed until Today, 18:00")
+        advanceUntilIdle()
+
+        assertEquals(initialCount - 1, vm.uiState.value.threads.size)
+        assertFalse(vm.uiState.value.threads.any { it.threadId == target.threadId })
+        assertEquals(1, vm.snoozedCount.value)
+        assertEquals("Snoozed until Today, 18:00", vm.activeUndo.value?.message)
+
+        vm.undoLastAction()
+        advanceUntilIdle()
+
+        assertEquals(initialCount, vm.uiState.value.threads.size)
+        assertTrue(vm.uiState.value.threads.any { it.threadId == target.threadId })
+        assertEquals(0, vm.snoozedCount.value)
+    }
+
+    @Test
+    fun snoozedScopeListsSoonestWakeFirstAndSupportsOneTapUnsnooze() = runTest {
+        val (_, settings, repo) = createEnv(backgroundScope)
+        repo.boot()
+
+        val vm = MailboxViewModel(repo, settings)
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.threads.size >= 2)
+        val first = vm.uiState.value.threads[0]
+        val second = vm.uiState.value.threads[1]
+        val now = System.currentTimeMillis()
+        val laterWake = (now + 7_200_000L).toDouble()
+        val soonerWake = (now + 1_800_000L).toDouble()
+
+        vm.openRemindSheet(first)
+        vm.setReminder(laterWake)
+        advanceUntilIdle()
+
+        vm.openRemindSheet(second)
+        vm.setReminder(soonerWake)
+        advanceUntilIdle()
+
+        assertEquals(2, vm.snoozedCount.value)
+
+        vm.selectScope(ThreadScope.Snoozed)
+        advanceUntilIdle()
+
+        val snoozed = vm.uiState.value.threads
+        assertEquals(2, snoozed.size)
+        assertEquals(second.threadId, snoozed[0].threadId)
+        assertEquals(first.threadId, snoozed[1].threadId)
+        assertEquals(soonerWake, snoozed[0].remindAt)
+        assertEquals(laterWake, snoozed[1].remindAt)
+
+        vm.unsnoozeThread(snoozed[0], undoMessage = "Moved back to Inbox")
+        advanceUntilIdle()
+
+        assertEquals(1, vm.snoozedCount.value)
+        assertEquals(1, vm.uiState.value.threads.size)
+        assertEquals(first.threadId, vm.uiState.value.threads.first().threadId)
+        assertEquals("Moved back to Inbox", vm.activeUndo.value?.message)
+
+        // Switching back to Unified Inbox shows the unsnoozed thread again
+        vm.selectScope(ThreadScope.Unified)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.threads.any { it.threadId == second.threadId })
+        assertFalse(vm.uiState.value.threads.any { it.threadId == first.threadId })
+    }
+
+    @Test
     fun folderCrudCreateNestedRenameDeleteAndRedirectFromOpenFolder() = runTest {
         val gateway = FakeMailCoreGateway(seedSampleData = true)
         val settings = InMemorySettingsRepository()

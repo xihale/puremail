@@ -52,6 +52,9 @@ pub enum Operation {
     Delete {
         sources: Vec<Source>,
     },
+    EmptyMailbox {
+        mailbox_id: i64,
+    },
     Send {
         raw: String,
         envelope_from: String,
@@ -77,6 +80,7 @@ impl Operation {
             Operation::SetKeywords { .. } => "set_keywords",
             Operation::Move { .. } => "move",
             Operation::Delete { .. } => "delete",
+            Operation::EmptyMailbox { .. } => "empty_mailbox",
             Operation::Send { .. } => "send",
             Operation::AppendSent { .. } => "append_sent",
             Operation::AppendDraft { .. } => "append_draft",
@@ -397,6 +401,34 @@ pub fn cancel_waiting_drafts(
         }
     }
     store.rewrite_operations(&rewrites)
+}
+
+pub fn enqueue_empty_mailbox_tx(
+    tx: &mut WriteTx<'_>,
+    account_id: &str,
+    mailbox_id: i64,
+) -> Result<()> {
+    let mut rewrites = Vec::new();
+    for waiting in tx.waiting_operations(account_id, "empty_mailbox")? {
+        let Ok(Operation::EmptyMailbox {
+            mailbox_id: waiting_mailbox_id,
+        }) = serde_json::from_str(&waiting.payload)
+        else {
+            continue;
+        };
+        if waiting_mailbox_id == mailbox_id {
+            rewrites.push(OperationRewrite::Remove { id: waiting.id });
+        }
+    }
+    let operation = Operation::EmptyMailbox { mailbox_id };
+    tx.enqueue_operation(
+        account_id,
+        operation.kind(),
+        &serialize(&operation),
+        &rewrites,
+        0,
+    )?;
+    Ok(())
 }
 
 pub fn enqueue(store: &Store, account_id: &str, operation: &Operation) -> Result<()> {

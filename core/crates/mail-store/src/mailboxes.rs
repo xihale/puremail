@@ -5,9 +5,21 @@ use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 
 use crate::{StorageResult, Store, WriteTx};
 
-const MAILBOX_BASE_COLUMNS: &str = "m.id, m.account_id, m.remote_name, m.name, m.depth, m.role, m.selectable, m.total_count, m.unread_count, m.remote_unfetched_unread";
+const MAILBOX_BASE_COLUMNS: &str = "m.id, m.account_id, m.remote_name, m.name, m.depth, m.role, m.selectable, m.total_count, \
+     CASE WHEN m.role = 'inbox' THEN \
+       MAX(m.unread_count - COALESCE(( \
+         SELECT SUM(mt.unread_count) FROM mailbox_thread mt \
+         WHERE mt.mailbox_id = m.id AND mt.remind_at IS NOT NULL \
+       ), 0), 0) \
+     ELSE m.unread_count END, m.remote_unfetched_unread";
 
-const MAILBOX_COLUMNS: &str = "m.id, m.account_id, m.remote_name, m.name, m.depth, m.role, m.selectable, m.total_count, m.unread_count, m.remote_unfetched_unread, \
+const MAILBOX_COLUMNS: &str = "m.id, m.account_id, m.remote_name, m.name, m.depth, m.role, m.selectable, m.total_count, \
+     CASE WHEN m.role = 'inbox' THEN \
+       MAX(m.unread_count - COALESCE(( \
+         SELECT SUM(mt.unread_count) FROM mailbox_thread mt \
+         WHERE mt.mailbox_id = m.id AND mt.remind_at IS NOT NULL \
+       ), 0), 0) \
+     ELSE m.unread_count END, m.remote_unfetched_unread, \
      (SELECT p.id FROM mailbox p WHERE p.account_id = m.account_id AND p.depth + 1 = m.depth \
         AND length(m.remote_name) > length(p.remote_name) + 1 \
         AND substr(m.remote_name, 1, length(p.remote_name)) = p.remote_name \
