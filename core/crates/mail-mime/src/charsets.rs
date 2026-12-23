@@ -178,7 +178,24 @@ fn hz(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static PARSE_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_parse_count() {
+    PARSE_COUNT.with(|count| count.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn parse_count() -> usize {
+    PARSE_COUNT.with(std::cell::Cell::get)
+}
+
 pub(crate) fn parse(raw: &[u8]) -> Option<Message<'_>> {
+    #[cfg(test)]
+    PARSE_COUNT.with(|count| count.set(count.get() + 1));
     let message = MessageParser::default().parse(raw)?;
     match repaired(&message) {
         Some(raw) => MessageParser::default().parse_owned(raw),

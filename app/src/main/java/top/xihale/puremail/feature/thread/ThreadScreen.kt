@@ -115,6 +115,7 @@ import top.xihale.puremail.ui.components.AdaptiveCenteredBox
 import top.xihale.puremail.ui.components.AdaptiveReaderMaxWidth
 import top.xihale.puremail.ui.components.StationeryIconButton
 import top.xihale.puremail.ui.components.StationeryMinTouchTarget
+import top.xihale.puremail.ui.components.formatStreamScopeValue
 import top.xihale.puremail.ui.components.horizontalCutoutPadding
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -623,6 +624,7 @@ fun ThreadScreen(
         ThreadSheet.DELIVERY_CADENCE -> {
             DeliveryCadenceSheet(
                 accountId = uiState.latestEmail?.accountId,
+                threadCategory = uiState.threadCategory,
                 streamRules = streamRules,
                 scopeValueProvider = viewModel::scopeValueFor,
                 onSave = viewModel::saveDeliveryCadence,
@@ -1975,6 +1977,7 @@ private fun CategoryPickerSheet(
 @Composable
 private fun DeliveryCadenceSheet(
     accountId: String?,
+    threadCategory: Category,
     streamRules: List<StreamRule>,
     scopeValueProvider: (StreamScopeKind) -> String?,
     onSave: (StreamScopeKind, DeliveryMode) -> Unit,
@@ -1990,7 +1993,9 @@ private fun DeliveryCadenceSheet(
     }
 
     var selectedScope by remember { mutableStateOf(StreamScopeKind.STREAM) }
-    val currentScopeValue = remember(selectedScope) { scopeValueProvider(selectedScope) }
+    val currentScopeValue = remember(selectedScope, threadCategory, accountId) {
+        scopeValueProvider(selectedScope)
+    }
 
     val matchingRule = remember(streamRules, accountId, selectedScope, currentScopeValue) {
         if (currentScopeValue.isNullOrBlank()) {
@@ -2038,7 +2043,7 @@ private fun DeliveryCadenceSheet(
                 )
                 if (!currentScopeValue.isNullOrBlank()) {
                     Text(
-                        text = currentScopeValue,
+                        text = formatStreamScopeValue(selectedScope, currentScopeValue),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

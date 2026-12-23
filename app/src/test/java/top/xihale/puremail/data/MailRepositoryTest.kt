@@ -4,12 +4,15 @@ import app.cash.turbine.test
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.AccountConfig
 import top.xihale.puremail.core.Address
+import top.xihale.puremail.core.BurstBundleConfig
+import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.CoreEvent
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.FakeMailCoreGateway
+import top.xihale.puremail.core.InboxListPage
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.Mailbox
@@ -17,6 +20,7 @@ import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.Relocation
 import top.xihale.puremail.core.Security
 import top.xihale.puremail.core.ServerEndpoint
+import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.core.ThreadFilter
@@ -516,6 +520,104 @@ class MailRepositoryTest {
     }
 
     @Test
+    fun `boot loads SQLite streamRules and migrates legacy DataStore streamCadences idempotently`() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        // Pre-seed an existing global rule and an existing account-scoped rule in SQLite.
+        delegate.setStreamRule(
+            accountId = null,
+            scopeKind = StreamScopeKind.STREAM,
+            scopeValue = "stream:existing-global",
+            deliveryMode = DeliveryMode.SILENT_IN_INBOX,
+        )
+        delegate.setStreamRule(
+            accountId = "acc-1",
+            scopeKind = StreamScopeKind.STREAM,
+            scopeValue = "stream:existing-account",
+            deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
+        )
+
+        var setStreamRuleCalls = 0
+        val countingGateway = object : MailCoreGateway by delegate {
+            override suspend fun setStreamRule(
+                accountId: String?,
+                scopeKind: StreamScopeKind,
+                scopeValue: String,
+                deliveryMode: DeliveryMode,
+            ): StreamRule {
+                setStreamRuleCalls++
+                return delegate.setStreamRule(accountId, scopeKind, scopeValue, deliveryMode)
+            }
+        }
+
+        val settings = InMemorySettingsRepository(
+            initial = UserSettings(
+                streamCadences = mapOf(
+                    "stream:existing-global" to StreamDeliveryCadence.INSTANT,
+                    "stream:existing-account" to StreamDeliveryCadence.INSTANT,
+                    "Stream:Migrated-Instant" to StreamDeliveryCadence.INSTANT,
+                    "stream:migrated-digest" to StreamDeliveryCadence.SCHEDULED_DIGEST,
+                    "stream:migrated-silent" to StreamDeliveryCadence.SILENT_IN_INBOX,
+                    "stream:migrated-burst" to StreamDeliveryCadence.BURST_COALESCED,
+                    "   " to StreamDeliveryCadence.INSTANT,
+                ),
+            ),
+        )
+        val undo = UndoManager(backgroundScope)
+        val repo = MailRepository(countingGateway, InMemorySecretStore(), settings, undo, backgroundScope)
+
+        repo.boot()
+        runCurrent()
+
+        // Only the 4 non-existing, non-blank legacy entries should be written as global rules.
+        assertEquals(4, setStreamRuleCalls)
+        assertTrue(settings.settings.value.streamCadences.isEmpty())
+
+        val rulesByKey = repo.streamRules.value.associateBy { it.accountId to it.scopeValue }
+        // Existing SQLite rules must NOT be overwritten.
+        assertEquals(DeliveryMode.SILENT_IN_INBOX, rulesByKey[null to "stream:existing-global"]?.deliveryMode)
+        assertEquals(DeliveryMode.SCHEDULED_DIGEST, rulesByKey["acc-1" to "stream:existing-account"]?.deliveryMode)
+        assertEquals(null, rulesByKey[null to "stream:existing-account"])
+        // Migrated entries are imported as global (accountId = null) STREAM rules.
+        assertEquals(DeliveryMode.INSTANT, rulesByKey[null to "stream:migrated-instant"]?.deliveryMode)
+        assertEquals(DeliveryMode.SCHEDULED_DIGEST, rulesByKey[null to "stream:migrated-digest"]?.deliveryMode)
+        assertEquals(DeliveryMode.SILENT_IN_INBOX, rulesByKey[null to "stream:migrated-silent"]?.deliveryMode)
+        assertEquals(DeliveryMode.BURST_COALESCED, rulesByKey[null to "stream:migrated-burst"]?.deliveryMode)
+
+        // Subsequent boot with a fresh repository instance skips migration cleanly and still loads SQLite rules.
+        val repoSecondBoot = MailRepository(countingGateway, InMemorySecretStore(), settings, undo, backgroundScope)
+        repoSecondBoot.boot()
+        runCurrent()
+
+        assertEquals(4, setStreamRuleCalls)
+        assertEquals(6, repoSecondBoot.streamRules.value.size)
+    }
+
+    @Test
+    fun `defaultBurstBundleConfig derives instantStreamKeys strictly from STREAM INSTANT rules`() = runTest {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository(
+            initial = UserSettings(unbundledBundleIds = setOf("bundle-1")),
+        )
+        val undo = UndoManager(backgroundScope)
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, undo, backgroundScope)
+
+        repo.boot()
+        runCurrent()
+
+        repo.setStreamRule("acc-1", StreamScopeKind.STREAM, "stream:ci-alerts", DeliveryMode.INSTANT)
+        repo.setStreamRule(null, StreamScopeKind.STREAM, "stream:ci-alerts", DeliveryMode.INSTANT)
+        repo.setStreamRule("acc-1", StreamScopeKind.STREAM, "stream:digest-only", DeliveryMode.SCHEDULED_DIGEST)
+        repo.setStreamRule("acc-1", StreamScopeKind.STREAM, "stream:silent-only", DeliveryMode.SILENT_IN_INBOX)
+        repo.setStreamRule("acc-1", StreamScopeKind.STREAM, "stream:burst-only", DeliveryMode.BURST_COALESCED)
+        repo.setStreamRule("acc-1", StreamScopeKind.SENDER, "alerts@example.com", DeliveryMode.INSTANT)
+        repo.setStreamRule("acc-1", StreamScopeKind.DOMAIN, "example.com", DeliveryMode.INSTANT)
+
+        val config = repo.defaultBurstBundleConfig()
+        assertEquals(listOf("bundle-1"), config.unbundledBundleIds)
+        assertEquals(listOf("stream:ci-alerts"), config.instantStreamKeys)
+    }
+
+    @Test
     fun `SyncState updates syncStates while slow listMailboxes is suspended`() = runTest {
         val delegate = FakeMailCoreGateway(seedSampleData = true)
         val eventsFlow = MutableSharedFlow<CoreEvent>(extraBufferCapacity = 64)
@@ -651,7 +753,7 @@ class MailRepositoryTest {
         repo.boot()
         runCurrent()
 
-        val emptyPage = ThreadPage(threads = emptyList(), nextCursor = null)
+        val emptyPage = InboxListPage(items = emptyList(), nextCursor = null)
         val unifiedKey = ThreadPageCacheKey(ThreadScope.Unified, ThreadFilter(), null)
         val mailbox1Key = ThreadPageCacheKey(ThreadScope.Mailbox("1"), ThreadFilter(), null)
         val mailbox2Key = ThreadPageCacheKey(ThreadScope.Mailbox("2"), ThreadFilter(), null)
@@ -675,20 +777,20 @@ class MailRepositoryTest {
         runCurrent()
 
         // Populate cache right before releasing so we verify the coalesced wildcard pass clears all pages.
-        repo.memoryCache.putThreadPage(unifiedKey, emptyPage)
-        repo.memoryCache.putThreadPage(mailbox1Key, emptyPage)
-        repo.memoryCache.putThreadPage(mailbox2Key, emptyPage)
-        repo.memoryCache.putThreadPage(mailbox4Key, emptyPage)
+        repo.memoryCache.putInboxListPage(unifiedKey, emptyPage)
+        repo.memoryCache.putInboxListPage(mailbox1Key, emptyPage)
+        repo.memoryCache.putInboxListPage(mailbox2Key, emptyPage)
+        repo.memoryCache.putInboxListPage(mailbox4Key, emptyPage)
 
         releaseFirstRefresh.complete(Unit)
         runCurrent()
         collector.cancel()
 
         assertEquals(listOf(setOf("2"), emptySet()), emitted)
-        assertNull(repo.memoryCache.getThreadPage(unifiedKey))
-        assertNull(repo.memoryCache.getThreadPage(mailbox1Key))
-        assertNull(repo.memoryCache.getThreadPage(mailbox2Key))
-        assertNull(repo.memoryCache.getThreadPage(mailbox4Key))
+        assertNull(repo.memoryCache.getInboxListPage(unifiedKey))
+        assertNull(repo.memoryCache.getInboxListPage(mailbox1Key))
+        assertNull(repo.memoryCache.getInboxListPage(mailbox2Key))
+        assertNull(repo.memoryCache.getInboxListPage(mailbox4Key))
     }
 
     @Test
@@ -1051,5 +1153,408 @@ class MailRepositoryTest {
         assertEquals(1, gateway.sentDrafts.size)
         assertEquals("Backgrounded send", gateway.sentDrafts.first().subject)
         assertNull(undo.activeEntry.value)
+    }
+
+    @Test
+    fun `setThreadsKeywordsWithUndo and handled mutations dismiss coalesced stream notifications only when burst is clear`() = runTest {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val handledEmailBatches = mutableListOf<List<String>>()
+        val cancelledStreamIds = mutableListOf<List<Int>>()
+        val repo = MailRepository(
+            gateway = gateway,
+            secretStore = InMemorySecretStore(mapOf("acc-1" to "s1", "acc-2" to "s2")),
+            settingsRepository = InMemorySettingsRepository(),
+            undoManager = UndoManager(backgroundScope),
+            scope = backgroundScope,
+            onEmailsHandled = { ids -> handledEmailBatches.add(ids.toList()) },
+            onStreamNotificationsHandled = { summaryIds -> cancelledStreamIds.add(summaryIds.toList()) },
+        )
+        repo.boot()
+        runCurrent()
+
+        val inboxThreads = repo.listThreads(ThreadScope.Unified).threads
+        assertTrue("Expected at least 4 inbox threads, got ${inboxThreads.size}", inboxThreads.size >= 4)
+
+        val t0 = inboxThreads[0]
+        val t1 = inboxThreads[1]
+        val t2 = inboxThreads[2]
+        val t3 = inboxThreads[3]
+        val e0 = repo.threadEmails(t0.threadId, t0.mailboxId).map { it.id }
+        val e1 = repo.threadEmails(t1.threadId, t1.mailboxId).map { it.id }
+        val e2 = repo.threadEmails(t2.threadId, t2.mailboxId).map { it.id }
+        val e3 = repo.threadEmails(t3.threadId, t3.mailboxId).map { it.id }
+
+        // Ensure all 4 threads start unread so burst-window unread checks exercise active notifications.
+        repo.setKeywords(e0 + e1 + e2 + e3, remove = listOf(Keyword.SEEN))
+        handledEmailBatches.clear()
+        cancelledStreamIds.clear()
+
+        // Seed stream A containing t0 + t1 (summaryId = 201_001), stream B containing t2 (summaryId = 201_002),
+        // and stream C containing t3 (summaryId = 201_003).
+        val streamAId = 201_001
+        val streamBId = 201_002
+        val streamCId = 201_003
+        repo.upsertStreamNotificationState(
+            top.xihale.puremail.core.StreamNotificationState(
+                accountId = "acc-1",
+                streamKey = "list:stream-a.example.test",
+                windowStartedAt = 1_000L,
+                lastAlertedAt = 1_000L,
+                burstCount = 2,
+                summaryNotificationId = streamAId,
+                recentSubjects = listOf("A2", "A1"),
+                burstEmailIds = e0 + e1,
+            ),
+        )
+        repo.upsertStreamNotificationState(
+            top.xihale.puremail.core.StreamNotificationState(
+                accountId = "acc-1",
+                streamKey = "list:stream-b.example.test",
+                windowStartedAt = 1_000L,
+                lastAlertedAt = 1_000L,
+                burstCount = 1,
+                summaryNotificationId = streamBId,
+                recentSubjects = listOf("B1"),
+                burstEmailIds = e2,
+            ),
+        )
+        repo.upsertStreamNotificationState(
+            top.xihale.puremail.core.StreamNotificationState(
+                accountId = "acc-1",
+                streamKey = "list:stream-c.example.test",
+                windowStartedAt = 1_000L,
+                lastAlertedAt = 1_000L,
+                burstCount = 1,
+                summaryNotificationId = streamCId,
+                recentSubjects = listOf("C1"),
+                burstEmailIds = e3,
+            ),
+        )
+
+        // 1. Handling only t0 via setKeywords leaves t1 unread -> streamA card must NOT be cancelled yet.
+        repo.setKeywords(e0, add = listOf(Keyword.SEEN))
+        assertEquals(listOf(e0), handledEmailBatches)
+        assertTrue("Stream A must stay active while t1 is still unread", cancelledStreamIds.isEmpty())
+
+        // 2. Handling t1 via setThreadsKeywordsWithUndo (Keyword.SEEN in add) fires notifyEmailsHandled AND cancels streamA!
+        handledEmailBatches.clear()
+        val changed = repo.setThreadsKeywordsWithUndo(
+            threads = listOf(t1),
+            add = listOf(Keyword.SEEN),
+        )
+        assertEquals(e1, changed)
+        assertEquals(listOf(e1), handledEmailBatches)
+        assertEquals(listOf(listOf(streamAId)), cancelledStreamIds)
+
+        // 3. Re-seed stream A on t0 (mark unread first) and verify setThreadKeywords(add=[SEEN]) cancels it.
+        repo.setKeywords(e0, remove = listOf(Keyword.SEEN))
+        repo.upsertStreamNotificationState(
+            top.xihale.puremail.core.StreamNotificationState(
+                accountId = "acc-1",
+                streamKey = "list:stream-a.example.test",
+                windowStartedAt = 2_000L,
+                lastAlertedAt = 2_000L,
+                burstCount = 1,
+                summaryNotificationId = streamAId,
+                recentSubjects = listOf("A3"),
+                burstEmailIds = e0,
+            ),
+        )
+        handledEmailBatches.clear()
+        cancelledStreamIds.clear()
+        repo.setThreadKeywords(t0.mailboxId, t0.threadId, add = listOf(Keyword.SEEN))
+        assertEquals(listOf(e0), handledEmailBatches)
+        assertEquals(listOf(listOf(streamAId)), cancelledStreamIds)
+
+        // 4. Archiving t2 cancels streamB.
+        handledEmailBatches.clear()
+        cancelledStreamIds.clear()
+        repo.moveThreadWithUndo(t2.mailboxId, t2.threadId, Destination.Archive)
+        assertEquals(listOf(listOf(streamBId)), cancelledStreamIds)
+
+        // 5. Deleting (Trash) t3 cancels streamC.
+        cancelledStreamIds.clear()
+        repo.moveThreadWithUndo(t3.mailboxId, t3.threadId, Destination.Trash)
+        assertEquals(listOf(listOf(streamCId)), cancelledStreamIds)
+    }
+
+    @Test
+    fun `setThreadsKeywords batches into one FFI call, dismisses notifications on SEEN without threadEmails, and skips undo`() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val setThreadsKeywordsCalls = AtomicInteger(0)
+        val setThreadKeywordsCalls = AtomicInteger(0)
+        val threadEmailsCalls = AtomicInteger(0)
+        val countingGateway = object : MailCoreGateway by delegate {
+            override suspend fun setThreadsKeywords(
+                threads: List<ThreadKey>,
+                add: List<Keyword>,
+                remove: List<Keyword>,
+            ): List<String> {
+                setThreadsKeywordsCalls.incrementAndGet()
+                return delegate.setThreadsKeywords(threads, add, remove)
+            }
+
+            override suspend fun setThreadKeywords(
+                mailboxId: String,
+                threadId: String,
+                add: List<Keyword>,
+                remove: List<Keyword>,
+            ) {
+                setThreadKeywordsCalls.incrementAndGet()
+                delegate.setThreadKeywords(mailboxId, threadId, add, remove)
+            }
+
+            override suspend fun threadEmails(
+                threadId: String,
+                contextMailboxId: String?,
+            ): List<top.xihale.puremail.core.EmailSummary> {
+                threadEmailsCalls.incrementAndGet()
+                return delegate.threadEmails(threadId, contextMailboxId)
+            }
+        }
+
+        val handledBatches = mutableListOf<List<String>>()
+        val undo = UndoManager(backgroundScope)
+        val repo = MailRepository(
+            gateway = countingGateway,
+            secretStore = InMemorySecretStore(mapOf("acc-1" to "s1", "acc-2" to "s2")),
+            settingsRepository = InMemorySettingsRepository(),
+            undoManager = undo,
+            scope = backgroundScope,
+            onEmailsHandled = { ids -> handledBatches.add(ids.toList()) },
+        )
+        repo.boot()
+        runCurrent()
+
+        val inboxThreads = repo.listThreads(ThreadScope.Mailbox("1")).threads.take(2)
+        assertEquals(2, inboxThreads.size)
+        // Ensure both threads are unread before testing batch mark-read
+        delegate.setThreadsKeywords(
+            threads = inboxThreads.map { ThreadKey(it.mailboxId, it.threadId) },
+            remove = listOf(Keyword.SEEN),
+        )
+        setThreadsKeywordsCalls.set(0)
+        setThreadKeywordsCalls.set(0)
+        threadEmailsCalls.set(0)
+
+        val changedIds = repo.setThreadsKeywords(
+            threads = inboxThreads,
+            add = listOf(Keyword.SEEN),
+        )
+        assertTrue(changedIds.isNotEmpty())
+        assertEquals(1, setThreadsKeywordsCalls.get())
+        assertEquals(0, setThreadKeywordsCalls.get())
+        assertEquals(0, threadEmailsCalls.get())
+        assertEquals(listOf(changedIds), handledBatches)
+        assertNull(undo.activeEntry.value)
+
+        // Calling again when all are already read produces no changed IDs and does not fire onEmailsHandled
+        handledBatches.clear()
+        val secondChangedIds = repo.setThreadsKeywords(
+            threads = inboxThreads,
+            add = listOf(Keyword.SEEN),
+        )
+        assertTrue(secondChangedIds.isEmpty())
+        assertTrue(handledBatches.isEmpty())
+
+        // Removing SEEN or adding FLAGGED does not fire onEmailsHandled
+        repo.setThreadsKeywords(threads = inboxThreads, remove = listOf(Keyword.SEEN))
+        repo.setThreadsKeywords(threads = inboxThreads, add = listOf(Keyword.FLAGGED))
+        assertTrue(handledBatches.isEmpty())
+
+        // Empty thread list is a no-op
+        val callsBeforeEmpty = setThreadsKeywordsCalls.get()
+        assertTrue(repo.setThreadsKeywords(emptyList(), add = listOf(Keyword.SEEN)).isEmpty())
+        assertEquals(callsBeforeEmpty, setThreadsKeywordsCalls.get())
+    }
+
+    @Test
+    fun `setThreadsKeywordsWithUndo invokes onEmailsHandled on SEEN without extra threadEmails queries`() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val setThreadsKeywordsCalls = AtomicInteger(0)
+        val threadEmailsCalls = AtomicInteger(0)
+        val countingGateway = object : MailCoreGateway by delegate {
+            override suspend fun setThreadsKeywords(
+                threads: List<ThreadKey>,
+                add: List<Keyword>,
+                remove: List<Keyword>,
+            ): List<String> {
+                setThreadsKeywordsCalls.incrementAndGet()
+                return delegate.setThreadsKeywords(threads, add, remove)
+            }
+
+            override suspend fun threadEmails(
+                threadId: String,
+                contextMailboxId: String?,
+            ): List<top.xihale.puremail.core.EmailSummary> {
+                threadEmailsCalls.incrementAndGet()
+                return delegate.threadEmails(threadId, contextMailboxId)
+            }
+        }
+
+        val handledBatches = mutableListOf<List<String>>()
+        val undo = UndoManager(backgroundScope)
+        val repo = MailRepository(
+            gateway = countingGateway,
+            secretStore = InMemorySecretStore(mapOf("acc-1" to "s1", "acc-2" to "s2")),
+            settingsRepository = InMemorySettingsRepository(),
+            undoManager = undo,
+            scope = backgroundScope,
+            onEmailsHandled = { ids -> handledBatches.add(ids.toList()) },
+        )
+        repo.boot()
+        runCurrent()
+
+        val inboxThreads = repo.listThreads(ThreadScope.Mailbox("1")).threads.take(2)
+        assertEquals(2, inboxThreads.size)
+        delegate.setThreadsKeywords(
+            threads = inboxThreads.map { ThreadKey(it.mailboxId, it.threadId) },
+            remove = listOf(Keyword.SEEN),
+        )
+        setThreadsKeywordsCalls.set(0)
+        threadEmailsCalls.set(0)
+
+        val changedIds = repo.setThreadsKeywordsWithUndo(
+            threads = inboxThreads,
+            add = listOf(Keyword.SEEN),
+            undoMessage = "2 marked as read",
+        )
+        assertTrue(changedIds.isNotEmpty())
+        assertEquals(1, setThreadsKeywordsCalls.get())
+        assertEquals(0, threadEmailsCalls.get())
+        assertEquals(listOf(changedIds), handledBatches)
+        assertNotNull(undo.activeEntry.value)
+    }
+
+    @Test
+    fun `boot with prefetchUi true prefetches inboxPages once with settings and skips listThreads`() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val listThreadsCalls = AtomicInteger(0)
+        val listInboxItemsCalls = AtomicInteger(0)
+        val capturedScope = AtomicReference<ThreadScope?>(null)
+        val capturedFilter = AtomicReference<ThreadFilter?>(null)
+        val capturedCategory = AtomicReference<Category?>(null)
+        val capturedLimit = AtomicInteger(-1)
+        val capturedConfig = AtomicReference<BurstBundleConfig?>(null)
+
+        val gateway = object : MailCoreGateway by delegate {
+            override suspend fun listThreads(
+                scope: ThreadScope,
+                filter: ThreadFilter,
+                category: Category?,
+                cursor: String?,
+                limit: Int,
+            ): ThreadPage {
+                listThreadsCalls.incrementAndGet()
+                return delegate.listThreads(scope, filter, category, cursor, limit)
+            }
+
+            override suspend fun listInboxItems(
+                scope: ThreadScope,
+                filter: ThreadFilter,
+                category: Category?,
+                cursor: String?,
+                limit: Int,
+                config: BurstBundleConfig,
+            ): InboxListPage {
+                listInboxItemsCalls.incrementAndGet()
+                capturedScope.set(scope)
+                capturedFilter.set(filter)
+                capturedCategory.set(category)
+                capturedLimit.set(limit)
+                capturedConfig.set(config)
+                return delegate.listInboxItems(scope, filter, category, cursor, limit, config)
+            }
+        }
+        val settings = InMemorySettingsRepository(
+            UserSettings(
+                categoriesEnabled = true,
+                filterEnabled = true,
+                filterCriteria = FilterCriteria(unread = true),
+                unbundledBundleIds = setOf("bundle-1"),
+                streamCadences = mapOf(
+                    "stream-instant" to StreamDeliveryCadence.INSTANT,
+                    "stream-digest" to StreamDeliveryCadence.SCHEDULED_DIGEST,
+                ),
+            ),
+        )
+        val repo = MailRepository(
+            gateway = gateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(backgroundScope),
+            scope = backgroundScope,
+        )
+
+        repo.boot(prefetchUi = true)
+        runCurrent()
+
+        val expectedFilter = ThreadFilter(unread = true)
+        val expectedConfig = BurstBundleConfig(
+            unbundledBundleIds = listOf("bundle-1"),
+            instantStreamKeys = listOf("stream-instant"),
+        )
+        assertEquals(1, listInboxItemsCalls.get())
+        assertEquals(0, listThreadsCalls.get())
+        assertEquals(ThreadScope.Unified, capturedScope.get())
+        assertEquals(expectedFilter, capturedFilter.get())
+        assertEquals(Category.PRIMARY, capturedCategory.get())
+        assertEquals(50, capturedLimit.get())
+        assertEquals(expectedConfig, capturedConfig.get())
+        assertEquals(expectedConfig, repo.defaultBurstBundleConfig())
+
+        val cached = repo.memoryCache.getInboxListPage(
+            ThreadPageCacheKey(ThreadScope.Unified, expectedFilter, Category.PRIMARY),
+        )
+        assertNotNull(cached)
+        assertEquals(cached, repo.getCachedInboxListPage(ThreadScope.Unified, expectedFilter, Category.PRIMARY))
+        assertEquals(1, repo.memoryCache.stats().threadPageCount)
+    }
+
+    @Test
+    fun `boot with prefetchUi false skips listInboxItems and listThreads`() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val listThreadsCalls = AtomicInteger(0)
+        val listInboxItemsCalls = AtomicInteger(0)
+
+        val gateway = object : MailCoreGateway by delegate {
+            override suspend fun listThreads(
+                scope: ThreadScope,
+                filter: ThreadFilter,
+                category: Category?,
+                cursor: String?,
+                limit: Int,
+            ): ThreadPage {
+                listThreadsCalls.incrementAndGet()
+                return delegate.listThreads(scope, filter, category, cursor, limit)
+            }
+
+            override suspend fun listInboxItems(
+                scope: ThreadScope,
+                filter: ThreadFilter,
+                category: Category?,
+                cursor: String?,
+                limit: Int,
+                config: BurstBundleConfig,
+            ): InboxListPage {
+                listInboxItemsCalls.incrementAndGet()
+                return delegate.listInboxItems(scope, filter, category, cursor, limit, config)
+            }
+        }
+        val repo = MailRepository(
+            gateway = gateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = InMemorySettingsRepository(),
+            undoManager = UndoManager(backgroundScope),
+            scope = backgroundScope,
+        )
+
+        repo.boot(prefetchUi = false)
+        runCurrent()
+
+        assertEquals(0, listInboxItemsCalls.get())
+        assertEquals(0, listThreadsCalls.get())
+        assertNull(repo.getCachedInboxListPage(ThreadScope.Unified, ThreadFilter(), Category.PRIMARY))
+        assertEquals(0, repo.memoryCache.stats().threadPageCount)
     }
 }

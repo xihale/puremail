@@ -1406,7 +1406,21 @@ fun MailboxScreen(
                         IconButton(
                             onClick = {
                                 haptics.segmentTick()
-                                viewModel.batchToggleFlag()
+                                viewModel.batchToggleFlag { shouldFlag, count ->
+                                    if (shouldFlag) {
+                                        if (count == 1) {
+                                            resources.getString(R.string.inbox_undo_flagged)
+                                        } else {
+                                            resources.getQuantityString(R.plurals.inbox_undo_flagged_count, count, count)
+                                        }
+                                    } else {
+                                        if (count == 1) {
+                                            resources.getString(R.string.inbox_undo_unflagged)
+                                        } else {
+                                            resources.getQuantityString(R.plurals.inbox_undo_unflagged_count, count, count)
+                                        }
+                                    }
+                                }
                             },
                         ) {
                             Icon(Icons.Outlined.StarOutline, contentDescription = stringResource(R.string.inbox_action_toggle_flag))
@@ -1842,11 +1856,7 @@ private fun InboxSyncStatusBanner(
         val icon = if (isOffline) Icons.Outlined.CloudOff else Icons.Outlined.ErrorOutline
         val message = when (displayed) {
             is InboxSyncBannerState.AuthRequired -> stringResource(R.string.inbox_sync_banner_auth_required)
-            is InboxSyncBannerState.SyncError -> if (displayed.message.isNotBlank()) {
-                stringResource(R.string.inbox_sync_banner_error_detail, displayed.message)
-            } else {
-                stringResource(R.string.drawer_sync_error)
-            }
+            is InboxSyncBannerState.SyncError -> stringResource(displayed.messageRes)
             InboxSyncBannerState.Offline -> stringResource(R.string.inbox_sync_banner_offline)
             InboxSyncBannerState.None -> ""
         }
