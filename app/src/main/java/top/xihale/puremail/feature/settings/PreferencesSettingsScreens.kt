@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import top.xihale.puremail.ui.icons.Bedtime
 import top.xihale.puremail.ui.icons.BrightnessAuto
 import top.xihale.puremail.ui.icons.CloudSync
@@ -87,6 +88,7 @@ import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
+import top.xihale.puremail.data.AutoAdvanceBehavior
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.SwipeAction
@@ -282,6 +284,7 @@ fun ReadingSettingsScreen(
     val settings = state.settings
     var pickingSwipeLeft by remember { mutableStateOf(false) }
     var pickingSwipeRight by remember { mutableStateOf(false) }
+    var pickingAutoAdvance by remember { mutableStateOf(false) }
     var pickingUndoSendDelay by remember { mutableStateOf(false) }
 
     if (pickingSwipeLeft) {
@@ -305,6 +308,17 @@ fun ReadingSettingsScreen(
                 pickingSwipeRight = false
             },
             onDismiss = { pickingSwipeRight = false },
+        )
+    }
+
+    if (pickingAutoAdvance) {
+        AutoAdvancePickerDialog(
+            selected = settings.autoAdvance,
+            onSelect = { behavior ->
+                viewModel.setAutoAdvance(behavior)
+                pickingAutoAdvance = false
+            },
+            onDismiss = { pickingAutoAdvance = false },
         )
     }
 
@@ -391,6 +405,19 @@ fun ReadingSettingsScreen(
                 }
             }
 
+            SectionHeader(stringResource(R.string.settings_reading_section_navigation))
+            SectionCard(
+                itemCount = 1,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                SectionItem(
+                    title = stringResource(R.string.settings_reading_auto_advance),
+                    subtitle = settings.autoAdvance.displayLabel(),
+                    icon = Icons.AutoMirrored.Rounded.ArrowForward,
+                    onClick = { pickingAutoAdvance = true },
+                )
+            }
+
             SectionHeader(stringResource(R.string.settings_reading_section_sending))
             SectionCard(
                 itemCount = 1,
@@ -461,6 +488,61 @@ private fun SwipeAction.displayLabel(): String = when (this) {
     SwipeAction.FLAG -> stringResource(R.string.settings_swipe_flag)
     SwipeAction.REMIND -> stringResource(R.string.settings_swipe_remind)
     SwipeAction.NONE -> stringResource(R.string.settings_swipe_none)
+}
+
+@Composable
+private fun AutoAdvancePickerDialog(
+    selected: AutoAdvanceBehavior,
+    onSelect: (AutoAdvanceBehavior) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = thingsDialogContainerColor(),
+        title = {
+            Text(
+                text = stringResource(R.string.settings_reading_auto_advance_dialog),
+                style = MaterialTheme.typography.headlineSmall,
+            )
+        },
+        text = {
+            Column {
+                AutoAdvanceBehavior.entries.forEach { behavior ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(behavior) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = behavior == selected,
+                            onClick = { onSelect(behavior) },
+                        )
+                        Text(
+                            text = behavior.displayLabel(),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(start = OpenMailboxSpacing.sm),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss, shape = CircleShape) {
+                Text(stringResource(R.string.settings_close))
+            }
+        },
+    )
+}
+
+@Composable
+private fun AutoAdvanceBehavior.displayLabel(): String = when (this) {
+    AutoAdvanceBehavior.NEWER -> stringResource(R.string.settings_auto_advance_newer)
+    AutoAdvanceBehavior.OLDER -> stringResource(R.string.settings_auto_advance_older)
+    AutoAdvanceBehavior.BACK_TO_LIST -> stringResource(R.string.settings_auto_advance_back_to_list)
 }
 
 private val UNDO_SEND_DELAY_OPTIONS = listOf(0, 5, 10, 20, 30)

@@ -118,6 +118,7 @@ import top.xihale.puremail.ui.components.StationeryIconButton
 import top.xihale.puremail.ui.components.horizontalCutoutPadding
 import top.xihale.puremail.ui.components.isTwoPaneLayout
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -151,6 +152,9 @@ import top.xihale.puremail.feature.mailboxes.mailboxDisplayName
 import top.xihale.puremail.feature.mailboxes.mailboxIconFor
 import top.xihale.puremail.feature.mailboxes.mailboxRoleDisplayName
 import top.xihale.puremail.feature.remind.RemindSheet
+import top.xihale.puremail.feature.thread.ThreadNavQueue
+import top.xihale.puremail.feature.thread.ThreadQueueItem
+import top.xihale.puremail.feature.thread.resolveTwoPaneAutoAdvance
 import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
@@ -196,7 +200,7 @@ fun MailboxScreen(
     settingsRepository: SettingsRepository,
     modifier: Modifier = Modifier,
     initialScope: ThreadScope = ThreadScope.Unified,
-    onOpenThread: (threadId: String, mailboxId: String) -> Unit,
+    onOpenThread: (threadId: String, mailboxId: String, queue: ThreadNavQueue) -> Unit,
     onOpenBurstDigest: (InboxListItem.BurstBundle) -> Unit = {},
     onOpenSearch: (mailboxId: String?) -> Unit,
     onOpenCompose: (accountId: String?) -> Unit,
@@ -253,7 +257,20 @@ fun MailboxScreen(
     val selectionCancelSpec = PureMailMotion.noBounceSpatialSpec<Float>()
     val isTwoPane = isTwoPaneLayout() && onReply != null && onForward != null && onOpenAttachment != null
     var selectedDetailTarget by remember { mutableStateOf<DetailPaneTarget?>(null) }
+    var lastSelectedThreadIndex by remember { mutableIntStateOf(-1) }
+    var lastAutoAdvancedFromTarget by remember { mutableStateOf<DetailPaneTarget.Thread?>(null) }
     var attachmentSheetThread by remember { mutableStateOf<ThreadSummary?>(null) }
+    val latestThreads by rememberUpdatedState(uiState.threads)
+
+    LaunchedEffect(selectedDetailTarget, uiState.threads) {
+        val threadTarget = selectedDetailTarget as? DetailPaneTarget.Thread ?: return@LaunchedEffect
+        val idx = uiState.threads.indexOfFirst {
+            it.threadId == threadTarget.threadId && it.mailboxId == threadTarget.mailboxId
+        }
+        if (idx >= 0) {
+            lastSelectedThreadIndex = idx
+        }
+    }
 
     PredictiveBackHandler(enabled = uiState.isSelectionMode) { progress ->
         try {
@@ -296,8 +313,18 @@ fun MailboxScreen(
     UndoSnackbarEffect(
         activeUndoFlow = viewModel.activeUndo,
         snackbarHostState = snackbarHostState,
-        onUndo = viewModel::undoLastAction,
-        onDismiss = viewModel::dismissUndo,
+        onUndo = {
+            viewModel.undoLastAction()
+            val previousTarget = lastAutoAdvancedFromTarget
+            if (isTwoPane && previousTarget != null) {
+                lastAutoAdvancedFromTarget = null
+                selectedDetailTarget = previousTarget
+            }
+        },
+        onDismiss = {
+            lastAutoAdvancedFromTarget = null
+            viewModel.dismissUndo()
+        },
     )
 
     val resolvedError = uiState.errorMessage?.takeIf { it.isNotBlank() }
@@ -875,12 +902,23 @@ fun MailboxScreen(
                                                             thread.mailboxId,
                                                         )
                                                     } else if (isTwoPane) {
+                                                        lastAutoAdvancedFromTarget = null
                                                         selectedDetailTarget = DetailPaneTarget.Thread(
                                                             threadId = thread.threadId,
                                                             mailboxId = thread.mailboxId,
                                                         )
                                                     } else {
-                                                        onOpenThread(thread.threadId, thread.mailboxId)
+                                                        val queue = ThreadNavQueue.fromItems(
+                                                            items = latestThreads.map {
+                                                                ThreadQueueItem(
+                                                                    threadId = it.threadId,
+                                                                    mailboxId = it.mailboxId,
+                                                                )
+                                                            },
+                                                            selectedThreadId = thread.threadId,
+                                                            selectedMailboxId = thread.mailboxId,
+                                                        )
+                                                        onOpenThread(thread.threadId, thread.mailboxId, queue)
                                                     }
                                                 }
                                             }
@@ -1273,7 +1311,28 @@ fun MailboxScreen(
                                 threadId = detail.threadId,
                                 mailboxId = detail.mailboxId,
                                 showBackButton = false,
-                                onBack = { selectedDetailTarget = null },
+                                onBack = {
+                                    lastAutoAdvancedFromTarget = null
+                                    selectedDetailTarget = null
+                                },
+                                onTriageActionCompleted = { _ ->
+                                    val nextItem = resolveTwoPaneAutoAdvance(
+                                        liveThreads = latestThreads,
+                                        removedItem = ThreadQueueItem(
+                                            threadId = detail.threadId,
+                                            mailboxId = detail.mailboxId,
+                                        ),
+                                        lastKnownIndex = lastSelectedThreadIndex,
+                                        behavior = settings.autoAdvance,
+                                    )
+                                    lastAutoAdvancedFromTarget = detail
+                                    selectedDetailTarget = nextItem?.let {
+                                        DetailPaneTarget.Thread(
+                                            threadId = it.threadId,
+                                            mailboxId = it.mailboxId,
+                                        )
+                                    }
+                                },
                                 onReply = { emailId, replyAll ->
                                     onReply(detail.threadId, detail.mailboxId, emailId, replyAll)
                                 },
@@ -1299,7 +1358,8 @@ fun MailboxScreen(
                                 mailRepository = mailRepository,
                                 settingsRepository = settingsRepository,
                                 showBackButton = false,
-                                onOpenThread = { threadId, mailboxId ->
+                                onOpenThread = { threadId, mailboxId, _ ->
+                                    lastAutoAdvancedFromTarget = null
                                     selectedDetailTarget = DetailPaneTarget.Thread(
                                         threadId = threadId,
                                         mailboxId = mailboxId,
