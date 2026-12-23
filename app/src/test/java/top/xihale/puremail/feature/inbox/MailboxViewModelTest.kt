@@ -838,4 +838,92 @@ class MailboxViewModelTest {
         assertTrue(vm.uiState.value.threads.any { it.threadId == second.threadId })
         assertFalse(vm.uiState.value.threads.any { it.threadId == first.threadId })
     }
+
+    @Test
+    fun folderCrudCreateNestedRenameDeleteAndRedirectFromOpenFolder() = runTest {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = gateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot()
+        val vm = MailboxViewModel(repo, settings)
+        advanceUntilIdle()
+
+        // Create top-level custom folder
+        val work = vm.createMailbox("acc-1", "Work", parentMailboxId = null).getOrThrow()
+        assertEquals("Work", work.name)
+        assertEquals(0, work.depth)
+        assertNull(work.parentId)
+        assertTrue(vm.mailboxes.value.any { it.id == work.id && it.name == "Work" })
+
+        // Create nested subfolder under Work
+        val q4 = vm.createMailbox("acc-1", "Q4", parentMailboxId = work.id).getOrThrow()
+        assertEquals("Q4", q4.name)
+        assertEquals(1, q4.depth)
+        assertEquals(work.id, q4.parentId)
+
+        // Duplicate name fails without corrupting state
+        val duplicate = vm.createMailbox("acc-1", "Work", parentMailboxId = null)
+        assertTrue(duplicate.isFailure)
+
+        // Rename custom folder preserves ID
+        val renamed = vm.renameMailbox(work.id, "Projects").getOrThrow()
+        assertEquals(work.id, renamed.id)
+        assertEquals("Projects", renamed.name)
+        assertTrue(vm.mailboxes.value.any { it.id == work.id && it.name == "Projects" })
+
+        // System folders cannot be renamed or deleted
+        val inboxId = vm.mailboxes.value.first { it.accountId == "acc-1" && it.role == MailboxRole.INBOX }.id
+        assertTrue(vm.renameMailbox(inboxId, "MyInbox").isFailure)
+        assertTrue(vm.deleteMailbox(inboxId).isFailure)
+
+        // Open Q4, then delete it -> redirects to Unified Inbox
+        vm.selectScope(ThreadScope.Mailbox(q4.id))
+        advanceUntilIdle()
+        assertEquals(ThreadScope.Mailbox(q4.id), vm.uiState.value.scope)
+
+        val deleteResult = vm.deleteMailbox(q4.id)
+        advanceUntilIdle()
+        assertTrue(deleteResult.isSuccess)
+        assertEquals(ThreadScope.Unified, vm.uiState.value.scope)
+        assertFalse(vm.mailboxes.value.any { it.id == q4.id })
+    }
+
+    @Test
+    fun createMailboxAndMoveTargetsCreatesFolderAndMovesSelectedThreads() = runTest {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = gateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot()
+        val vm = MailboxViewModel(repo, settings)
+        advanceUntilIdle()
+
+        val firstThread = vm.uiState.value.threads.first { it.accountId == "acc-1" }
+        vm.toggleSelection(firstThread.key)
+        vm.openMoveSheetForSelection()
+        assertTrue(vm.uiState.value.activeSheet is MailboxSheet.Move)
+
+        val created = vm.createMailboxAndMoveTargets(
+            accountId = "acc-1",
+            name = "Receipts",
+            parentMailboxId = null,
+        ).getOrThrow()
+        advanceUntilIdle()
+
+        assertEquals("Receipts", created.name)
+        assertNull(vm.uiState.value.activeSheet)
+        assertTrue(vm.uiState.value.selectedThreadKeys.isEmpty())
+        assertTrue(vm.mailboxes.value.any { it.id == created.id && it.name == "Receipts" })
+    }
 }

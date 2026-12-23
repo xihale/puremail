@@ -602,6 +602,15 @@ fun ThreadScreen(
             MoveToMailboxSheet(
                 mailboxes = destinations,
                 onSelectDestination = viewModel::moveThread,
+                onCreateMailboxAndMove = accountId?.let { targetAccountId ->
+                    { name, parentMailboxId ->
+                        viewModel.createMailboxAndMoveThread(
+                            accountId = targetAccountId,
+                            name = name,
+                            parentMailboxId = parentMailboxId,
+                        )
+                    }
+                },
                 onDismiss = viewModel::dismissSheet,
             )
         }

@@ -1692,6 +1692,43 @@ impl MailCore {
         ))
     }
 
+    pub async fn create_mailbox(
+        &self,
+        account_id: String,
+        name: String,
+        parent_mailbox_id: Option<String>,
+    ) -> CoreResult<Mailbox> {
+        let parent_id = parent_mailbox_id.as_deref().map(parse_id).transpose()?;
+        self.asynchronous(async move |engine| {
+            engine
+                .create_mailbox(&account_id, &name, parent_id)
+                .await
+                .map(Mailbox::from)
+        })
+        .await
+    }
+
+    pub async fn rename_mailbox(
+        &self,
+        mailbox_id: String,
+        new_name: String,
+    ) -> CoreResult<Mailbox> {
+        let mailbox_id = parse_id(&mailbox_id)?;
+        self.asynchronous(async move |engine| {
+            engine
+                .rename_mailbox(mailbox_id, &new_name)
+                .await
+                .map(Mailbox::from)
+        })
+        .await
+    }
+
+    pub async fn delete_mailbox(&self, mailbox_id: String) -> CoreResult<()> {
+        let mailbox_id = parse_id(&mailbox_id)?;
+        self.asynchronous(async move |engine| engine.delete_mailbox(mailbox_id).await)
+            .await
+    }
+
     pub async fn list_threads(
         &self,
         scope: ThreadScope,

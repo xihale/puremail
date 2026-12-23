@@ -193,6 +193,35 @@ fn validate_mailbox_name(remote_name: &str) -> Result<()> {
     Ok(())
 }
 
+fn validate_non_empty_mailbox_name(remote_name: &str) -> Result<()> {
+    validate_mailbox_name(remote_name)?;
+    if remote_name.trim().is_empty() || remote_name.chars().any(char::is_control) {
+        return Err(Error::InvalidInput("invalid mailbox name".into()));
+    }
+    Ok(())
+}
+
+/// Validates a user-provided folder leaf name before composing an IMAP mailbox path.
+/// Rejects blank names, control characters, and the server's hierarchy delimiter.
+pub fn validate_folder_leaf_name(leaf_name: &str, delimiter: Option<&str>) -> Result<()> {
+    let trimmed = leaf_name.trim();
+    if trimmed.is_empty() {
+        return Err(Error::InvalidInput("folder name cannot be empty".into()));
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(Error::InvalidInput(
+            "folder name contains control characters".into(),
+        ));
+    }
+    let sep = delimiter.filter(|d| !d.is_empty()).unwrap_or("/");
+    if trimmed.contains(sep) {
+        return Err(Error::InvalidInput(format!(
+            "folder name cannot contain hierarchy delimiter '{sep}'"
+        )));
+    }
+    Ok(())
+}
+
 fn is_valid_seq_number(part: &str) -> bool {
     part == "*"
         || (!part.is_empty() && !part.starts_with('0') && part.bytes().all(|b| b.is_ascii_digit()))
@@ -687,6 +716,57 @@ fn keep_one_mailbox_per_role(mailboxes: &mut [RemoteMailbox], declared: &[bool])
             mailbox.role = None;
         }
     }
+}
+
+/// Encodes a Unicode mailbox name (or leaf segment) into IMAP modified UTF-7 (RFC 3501 §5.1.3).
+pub fn encode_utf7_imap(input: &str) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+,";
+
+    let mut out = String::with_capacity(input.len());
+    let mut non_ascii: Vec<u16> = Vec::new();
+
+    let flush_non_ascii = |buf: &mut Vec<u16>, out: &mut String| {
+        if buf.is_empty() {
+            return;
+        }
+        out.push('&');
+        let mut bit_buf: u32 = 0;
+        let mut bit_count: u8 = 0;
+        for &unit in buf.iter() {
+            for byte in unit.to_be_bytes() {
+                bit_buf = (bit_buf << 8) | u32::from(byte);
+                bit_count += 8;
+                while bit_count >= 6 {
+                    bit_count -= 6;
+                    let idx = ((bit_buf >> bit_count) & 0x3f) as usize;
+                    out.push(TABLE[idx] as char);
+                }
+            }
+        }
+        if bit_count > 0 {
+            let idx = ((bit_buf << (6 - bit_count)) & 0x3f) as usize;
+            out.push(TABLE[idx] as char);
+        }
+        out.push('-');
+        buf.clear();
+    };
+
+    for ch in input.chars() {
+        let code = ch as u32;
+        if (0x20..=0x7e).contains(&code) {
+            flush_non_ascii(&mut non_ascii, &mut out);
+            if ch == '&' {
+                out.push_str("&-");
+            } else {
+                out.push(ch);
+            }
+        } else {
+            let mut units = [0u16; 2];
+            non_ascii.extend_from_slice(ch.encode_utf16(&mut units));
+        }
+    }
+    flush_non_ascii(&mut non_ascii, &mut out);
+    out
 }
 
 /// Decodes an IMAP modified UTF-7 mailbox name (RFC 3501 §5.1.3) without pulling in `regex`.
@@ -1283,17 +1363,70 @@ impl ImapConnection {
         .await
     }
 
+    pub async fn hierarchy_delimiter(&mut self) -> Result<String> {
+        let names: Vec<_> = timed_on(&mut self.poisoned, NETWORK_TIMEOUT, async {
+            self.session
+                .list(Some(""), Some(""))
+                .await?
+                .try_collect()
+                .await
+        })
+        .await?;
+        let delimiter = names
+            .iter()
+            .find_map(|name| name.delimiter().filter(|d| !d.is_empty()))
+            .unwrap_or("/");
+        Ok(delimiter.to_owned())
+    }
+
     pub async fn purge_mailbox(&mut self) -> Result<()> {
         purge_mailbox_on_session(&mut self.session, &mut self.poisoned).await
     }
 
     pub async fn create_mailbox(&mut self, remote_name: &str) -> Result<()> {
+        validate_non_empty_mailbox_name(remote_name)?;
         timed_on(
             &mut self.poisoned,
             NETWORK_TIMEOUT,
             self.session.create(remote_name),
         )
         .await
+    }
+
+    pub async fn rename_mailbox(
+        &mut self,
+        from_remote_name: &str,
+        to_remote_name: &str,
+    ) -> Result<()> {
+        validate_non_empty_mailbox_name(from_remote_name)?;
+        validate_non_empty_mailbox_name(to_remote_name)?;
+        timed_on(
+            &mut self.poisoned,
+            NETWORK_TIMEOUT,
+            self.session.rename(from_remote_name, to_remote_name),
+        )
+        .await?;
+        if self.selected.as_deref() == Some(from_remote_name) {
+            self.selected = None;
+        }
+        Ok(())
+    }
+
+    pub async fn delete_mailbox(&mut self, remote_name: &str) -> Result<()> {
+        validate_non_empty_mailbox_name(remote_name)?;
+        if self.selected.as_deref() == Some(remote_name) {
+            let _ = self.select("INBOX").await;
+        }
+        timed_on(
+            &mut self.poisoned,
+            NETWORK_TIMEOUT,
+            self.session.delete(remote_name),
+        )
+        .await?;
+        if self.selected.as_deref() == Some(remote_name) {
+            self.selected = None;
+        }
+        Ok(())
     }
 
     pub async fn append(&mut self, remote_name: &str, raw: &[u8]) -> Result<()> {
@@ -3190,5 +3323,43 @@ mod regression_tests {
         assert_eq!(decode_utf7_imap("&XfJT0ZABkK5O9g-"), "已发送邮件");
         assert_eq!(decode_utf7_imap("A&B-C"), "A&B-C");
         assert_eq!(decode_utf7_imap("foo&bar"), "foo&bar");
+    }
+
+    #[test]
+    fn encodes_and_round_trips_rfc3501_modified_utf7_mailbox_names() {
+        for sample in [
+            "Receipts",
+            "R&D",
+            "Envoyés",
+            "Éléments envoyés",
+            "其他文件夹",
+            "已发送邮件",
+            "Work & Projects (2026)",
+        ] {
+            let encoded = encode_utf7_imap(sample);
+            assert!(encoded.is_ascii(), "encoded should be ASCII: {encoded}");
+            assert_eq!(decode_utf7_imap(&encoded), sample);
+        }
+        assert_eq!(encode_utf7_imap("R&D"), "R&-D");
+        assert_eq!(encode_utf7_imap("Envoyés"), "Envoy&AOk-s");
+        assert_eq!(encode_utf7_imap("其他文件夹"), "&UXZO1mWHTvZZOQ-");
+    }
+
+    #[test]
+    fn validates_folder_leaf_names_against_blank_control_and_delimiter() {
+        assert!(validate_folder_leaf_name("Receipts", Some("/")).is_ok());
+        assert!(validate_folder_leaf_name("Q4 Projects", Some("/")).is_ok());
+        assert!(validate_folder_leaf_name("Work.2026", Some("/")).is_ok());
+        assert!(validate_folder_leaf_name("", Some("/")).is_err());
+        assert!(validate_folder_leaf_name("   ", Some("/")).is_err());
+        assert!(validate_folder_leaf_name("Bad\nName", Some("/")).is_err());
+        assert!(validate_folder_leaf_name("Bad\tName", Some("/")).is_err());
+        assert!(validate_folder_leaf_name("Work/Q4", Some("/")).is_err());
+        assert!(validate_folder_leaf_name("Work.Q4", Some(".")).is_err());
+        assert!(validate_folder_leaf_name("Work/Q4", None).is_err());
+        assert!(validate_non_empty_mailbox_name("").is_err());
+        assert!(validate_non_empty_mailbox_name("   ").is_err());
+        assert!(validate_non_empty_mailbox_name("Work\x07").is_err());
+        assert!(validate_non_empty_mailbox_name("Work/Q4").is_ok());
     }
 }

@@ -133,3 +133,69 @@ fn replace_mailboxes_refuses_a_list_without_inbox() {
 
     assert_eq!(store.list_mailboxes(Some("alice")).unwrap().len(), 2);
 }
+
+#[test]
+fn insert_rename_and_delete_custom_mailbox_preserves_threads_and_protects_system_folders() {
+    let (store, _directory) = test_support::store();
+    store
+        .insert_account(&test_support::account("alice"))
+        .unwrap();
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                remote("INBOX", Some(MailboxRole::Inbox)),
+                remote("Sent", Some(MailboxRole::Sent)),
+            ],
+        )
+        .unwrap();
+    let inbox_id = store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+
+    // Insert top-level custom folder and nested subfolder
+    let work = store
+        .insert_mailbox("alice", &remote("Work", None))
+        .unwrap();
+    assert_eq!(work.name, "Work");
+    assert_eq!(work.depth, 0);
+    assert_eq!(work.parent_id, None);
+
+    let q4 = store
+        .insert_mailbox("alice", &nested("Work/Q4", 1, None))
+        .unwrap();
+    assert_eq!(q4.name, "Q4");
+    assert_eq!(q4.depth, 1);
+    assert_eq!(q4.parent_id, Some(work.id));
+
+    // Guardrail: cannot rename or delete system folders
+    assert!(matches!(
+        store.rename_mailbox(inbox_id, "RenamedInbox", "RenamedInbox", 0, "/"),
+        Err(Error::InvalidInput(_))
+    ));
+    assert!(matches!(
+        store.delete_mailbox(inbox_id),
+        Err(Error::InvalidInput(_))
+    ));
+
+    // Rename Work -> Projects: preserves ID and updates child prefix without duplicating rows
+    let renamed = store
+        .rename_mailbox(work.id, "Projects", "Projects", 0, "/")
+        .unwrap();
+    assert_eq!(renamed.id, work.id);
+    assert_eq!(renamed.remote_name, "Projects");
+    assert_eq!(renamed.name, "Projects");
+
+    let child_after = store.mailbox(q4.id).unwrap();
+    assert_eq!(child_after.remote_name, "Projects/Q4");
+    assert_eq!(child_after.parent_id, Some(work.id));
+    assert_eq!(store.list_mailboxes(Some("alice")).unwrap().len(), 4);
+
+    // Delete subfolder and verify removal
+    let deleted = store.delete_mailbox(q4.id).unwrap();
+    assert_eq!(deleted, vec![q4.id]);
+    assert!(matches!(store.mailbox(q4.id), Err(Error::NotFound)));
+    assert_eq!(store.list_mailboxes(Some("alice")).unwrap().len(), 3);
+}

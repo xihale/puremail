@@ -335,6 +335,20 @@ internal class LazyMailCoreGateway(
     override suspend fun listMailboxes(accountId: String?): List<Mailbox> =
         awaitGateway().listMailboxes(accountId)
 
+    override suspend fun createMailbox(
+        accountId: String,
+        name: String,
+        parentMailboxId: String?,
+    ): Mailbox = awaitGateway().createMailbox(accountId, name, parentMailboxId)
+
+    override suspend fun renameMailbox(
+        mailboxId: String,
+        newName: String,
+    ): Mailbox = awaitGateway().renameMailbox(mailboxId, newName)
+
+    override suspend fun deleteMailbox(mailboxId: String) =
+        awaitGateway().deleteMailbox(mailboxId)
+
     override suspend fun listThreads(
         scope: ThreadScope,
         filter: ThreadFilter,

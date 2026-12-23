@@ -1234,6 +1234,51 @@ class MailRepository(
             gateway.openMailbox(mailboxId)
         }
 
+    suspend fun createMailbox(
+        accountId: String,
+        name: String,
+        parentMailboxId: String? = null,
+    ): Mailbox = withContext(ioDispatcher) {
+        awaitSecretsUnlocked()
+        val created = gateway.createMailbox(
+            accountId = accountId,
+            name = name,
+            parentMailboxId = parentMailboxId,
+        )
+        refreshMailboxesSnapshot()
+        created
+    }
+
+    suspend fun renameMailbox(
+        mailboxId: String,
+        newName: String,
+    ): Mailbox = withContext(ioDispatcher) {
+        awaitSecretsUnlocked()
+        val renamed = gateway.renameMailbox(
+            mailboxId = mailboxId,
+            newName = newName,
+        )
+        refreshMailboxesSnapshot()
+        renamed
+    }
+
+    suspend fun deleteMailbox(mailboxId: String) = withContext(ioDispatcher) {
+        awaitSecretsUnlocked()
+        gateway.deleteMailbox(mailboxId)
+        val loaded = refreshMailboxesSnapshot()
+        val inboxIds = loaded
+            .asSequence()
+            .filter { it.role == MailboxRole.INBOX }
+            .mapTo(HashSet()) { it.id }
+        memoryCache.invalidateThreadPages(setOf(mailboxId), inboxIds)
+    }
+
+    private suspend fun refreshMailboxesSnapshot(): List<Mailbox> {
+        val generation = synchronized(mailboxStateLock) { ++mailboxGeneration }
+        val loaded = gateway.listMailboxes(null)
+        return updateMailboxesIfCurrent(generation, loaded)
+    }
+
     suspend fun loadOlder(mailboxId: String) =
         withContext(ioDispatcher) {
             awaitSecretsUnlocked()

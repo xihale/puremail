@@ -2,8 +2,10 @@ package top.xihale.puremail.feature.mailboxes
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +23,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.MoreVert
 import top.xihale.puremail.ui.icons.AllInbox
 import top.xihale.puremail.ui.icons.Archive
 import top.xihale.puremail.ui.icons.CloudOff
@@ -41,7 +45,10 @@ import top.xihale.puremail.ui.icons.StarOutline
 import top.xihale.puremail.ui.icons.Sync
 import top.xihale.puremail.ui.icons.WarningAmber
 import androidx.compose.material3.DrawerState
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -109,6 +116,9 @@ fun MailboxesDrawerContent(
     outboxCount: Int = 0,
     failedSendCount: Int = 0,
     onOpenOutbox: (() -> Unit)? = null,
+    onCreateMailbox: (suspend (accountId: String, name: String, parentMailboxId: String?) -> Result<Unit>)? = null,
+    onRenameMailbox: (suspend (mailboxId: String, newName: String) -> Result<Unit>)? = null,
+    onDeleteMailbox: (suspend (mailboxId: String) -> Result<Unit>)? = null,
 ) {
     val unifiedUnreadCount = remember(mailboxes) {
         mailboxes
@@ -121,6 +131,10 @@ fun MailboxesDrawerContent(
             sortMailboxesForTree(list)
         }
     }
+
+    var createForAccountId by remember { mutableStateOf<String?>(null) }
+    var renameTarget by remember { mutableStateOf<Mailbox?>(null) }
+    var deleteTarget by remember { mutableStateOf<Mailbox?>(null) }
 
     ModalDrawerSheet(
         drawerState = drawerState,
@@ -233,8 +247,16 @@ fun MailboxesDrawerContent(
                             enter = PureMailMotion.expandEnter(),
                             exit = PureMailMotion.shrinkExit(),
                         ) {
+                            val systemMailboxes = remember(accountMailboxes) {
+                                accountMailboxes.filter { it.role != null }
+                            }
+                            val customMailboxes = remember(accountMailboxes) {
+                                accountMailboxes.filter { it.role == null }
+                            }
+                            val canManageCustom = onRenameMailbox != null || onDeleteMailbox != null
+
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                accountMailboxes.forEach { mailbox ->
+                                systemMailboxes.forEach { mailbox ->
                                     val indentDp = (mailbox.depth.coerceIn(0, 3) * 16).dp
                                     val isSelected = selectedScope is ThreadScope.Mailbox &&
                                         selectedScope.mailboxId == mailbox.id
@@ -249,6 +271,122 @@ fun MailboxesDrawerContent(
                                             }
                                         },
                                         modifier = Modifier.padding(start = indentDp),
+                                    )
+                                }
+
+                                if (systemMailboxes.isNotEmpty() && (customMailboxes.isNotEmpty() || onCreateMailbox != null)) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                                        modifier = Modifier.padding(
+                                            horizontal = OpenMailboxSpacing.lg,
+                                            vertical = OpenMailboxSpacing.xs,
+                                        ),
+                                    )
+                                }
+
+                                customMailboxes.forEach { mailbox ->
+                                    val indentDp = (mailbox.depth.coerceIn(0, 3) * 16).dp
+                                    val isSelected = selectedScope is ThreadScope.Mailbox &&
+                                        selectedScope.mailboxId == mailbox.id
+                                    var menuExpanded by remember(mailbox.id) { mutableStateOf(false) }
+
+                                    DrawerRowItem(
+                                        label = mailboxDisplayName(mailbox),
+                                        icon = mailboxIconFor(mailbox.role),
+                                        selected = isSelected,
+                                        unreadCount = mailbox.unreadCount,
+                                        onClick = {
+                                            if (mailbox.selectable) {
+                                                onSelectScope(ThreadScope.Mailbox(mailbox.id))
+                                            }
+                                        },
+                                        onLongClick = if (canManageCustom) {
+                                            { menuExpanded = true }
+                                        } else {
+                                            null
+                                        },
+                                        trailingContent = if (canManageCustom) {
+                                            {
+                                                Box {
+                                                    IconButton(
+                                                        onClick = { menuExpanded = true },
+                                                        modifier = Modifier.size(32.dp),
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Outlined.MoreVert,
+                                                            contentDescription = stringResource(
+                                                                R.string.folder_cd_options,
+                                                                mailbox.name,
+                                                            ),
+                                                            tint = if (isSelected) {
+                                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                                            } else {
+                                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                                            },
+                                                            modifier = Modifier.size(18.dp),
+                                                        )
+                                                    }
+                                                    DropdownMenu(
+                                                        expanded = menuExpanded,
+                                                        onDismissRequest = { menuExpanded = false },
+                                                    ) {
+                                                        if (onRenameMailbox != null) {
+                                                            DropdownMenuItem(
+                                                                text = {
+                                                                    Text(stringResource(R.string.folder_rename_action))
+                                                                },
+                                                                leadingIcon = {
+                                                                    Icon(
+                                                                        imageVector = Icons.Outlined.Edit,
+                                                                        contentDescription = null,
+                                                                        modifier = Modifier.size(18.dp),
+                                                                    )
+                                                                },
+                                                                onClick = {
+                                                                    menuExpanded = false
+                                                                    renameTarget = mailbox
+                                                                },
+                                                            )
+                                                        }
+                                                        if (onDeleteMailbox != null) {
+                                                            DropdownMenuItem(
+                                                                text = {
+                                                                    Text(
+                                                                        text = stringResource(R.string.folder_delete_action),
+                                                                        color = MaterialTheme.colorScheme.error,
+                                                                    )
+                                                                },
+                                                                leadingIcon = {
+                                                                    Icon(
+                                                                        imageVector = Icons.Outlined.DeleteOutline,
+                                                                        contentDescription = null,
+                                                                        tint = MaterialTheme.colorScheme.error,
+                                                                        modifier = Modifier.size(18.dp),
+                                                                    )
+                                                                },
+                                                                onClick = {
+                                                                    menuExpanded = false
+                                                                    deleteTarget = mailbox
+                                                                },
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        modifier = Modifier.padding(start = indentDp),
+                                    )
+                                }
+
+                                if (onCreateMailbox != null) {
+                                    DrawerRowItem(
+                                        label = stringResource(R.string.folder_new_action),
+                                        icon = Icons.Outlined.Add,
+                                        selected = false,
+                                        contentColorOverride = MaterialTheme.colorScheme.primary,
+                                        onClick = { createForAccountId = account.id },
                                     )
                                 }
                             }
@@ -286,6 +424,39 @@ fun MailboxesDrawerContent(
                 }
             }
         }
+    }
+
+    val targetAccountId = createForAccountId
+    if (targetAccountId != null && onCreateMailbox != null) {
+        CreateFolderDialog(
+            parentCandidates = mailboxesByAccount[targetAccountId].orEmpty(),
+            onConfirm = { name, parentId ->
+                onCreateMailbox(targetAccountId, name, parentId)
+            },
+            onDismiss = { createForAccountId = null },
+        )
+    }
+
+    val currentRename = renameTarget
+    if (currentRename != null && onRenameMailbox != null) {
+        RenameFolderDialog(
+            mailbox = currentRename,
+            onConfirm = { newName ->
+                onRenameMailbox(currentRename.id, newName)
+            },
+            onDismiss = { renameTarget = null },
+        )
+    }
+
+    val currentDelete = deleteTarget
+    if (currentDelete != null && onDeleteMailbox != null) {
+        DeleteFolderDialog(
+            mailbox = currentDelete,
+            onConfirm = {
+                onDeleteMailbox(currentDelete.id)
+            },
+            onDismiss = { deleteTarget = null },
+        )
     }
 }
 
@@ -535,7 +706,7 @@ private fun ReconnectAccountBanner(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun DrawerRowItem(
     label: String,
@@ -545,6 +716,9 @@ private fun DrawerRowItem(
     modifier: Modifier = Modifier,
     unreadCount: Int = 0,
     badgeColorOverride: Color? = null,
+    contentColorOverride: Color? = null,
+    onLongClick: (() -> Unit)? = null,
+    trailingContent: (@Composable () -> Unit)? = null,
 ) {
     val selectionProgress = animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
@@ -553,33 +727,48 @@ private fun DrawerRowItem(
     )
     val scheme = MaterialTheme.colorScheme
     val selectedContainerColor = scheme.primaryContainer
-    val iconColor = if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant
-    val textColor = if (selected) scheme.onPrimaryContainer else scheme.onSurface
+    val iconColor = contentColorOverride ?: if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant
+    val textColor = contentColorOverride ?: if (selected) scheme.onPrimaryContainer else scheme.onSurface
     val badgeColor = badgeColorOverride ?: if (selected) scheme.onPrimaryContainer else scheme.onSurfaceVariant
 
+    val rowModifier = modifier
+        .fillMaxWidth()
+        .padding(horizontal = OpenMailboxSpacing.md)
+        .height(44.dp)
+        .clip(CircleShape)
+        .drawBehind {
+            val p = selectionProgress.value.coerceIn(0f, 1f)
+            if (p > 0.01f) {
+                val radius = size.height / 2f
+                drawRoundRect(
+                    color = lerp(Color.Transparent, selectedContainerColor, p),
+                    cornerRadius = CornerRadius(radius, radius),
+                )
+            }
+        }
+        .let { base ->
+            if (onLongClick != null) {
+                base.combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                )
+            } else {
+                base.clickable(onClick = onClick)
+            }
+        }
+
     Surface(
-        onClick = onClick,
         shape = CircleShape,
         color = Color.Transparent,
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = OpenMailboxSpacing.md)
-            .height(44.dp)
-            .drawBehind {
-                val p = selectionProgress.value.coerceIn(0f, 1f)
-                if (p > 0.01f) {
-                    val radius = size.height / 2f
-                    drawRoundRect(
-                        color = lerp(Color.Transparent, selectedContainerColor, p),
-                        cornerRadius = CornerRadius(radius, radius),
-                    )
-                }
-            },
+        modifier = rowModifier,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp),
+                .padding(
+                    start = 14.dp,
+                    end = if (trailingContent != null) 6.dp else 14.dp,
+                ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
@@ -592,7 +781,7 @@ private fun DrawerRowItem(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelLarge.copy(
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                    fontWeight = if (selected || contentColorOverride != null) FontWeight.SemiBold else FontWeight.Medium,
                 ),
                 color = textColor,
                 maxLines = 1,
@@ -602,6 +791,10 @@ private fun DrawerRowItem(
             if (unreadCount > 0) {
                 Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
                 UnreadBadge(count = unreadCount, color = badgeColor)
+            }
+            if (trailingContent != null) {
+                Spacer(modifier = Modifier.width(OpenMailboxSpacing.xs))
+                trailingContent()
             }
         }
     }
@@ -659,11 +852,42 @@ private fun sortMailboxesForTree(mailboxes: List<Mailbox>): List<Mailbox> {
         MailboxRole.JUNK to 6,
         MailboxRole.TRASH to 7,
     )
-    return mailboxes.sortedWith(
-        compareBy<Mailbox>(
-            { rolePriority[it.role] ?: 100 },
-            { it.depth },
-            { it.name.lowercase() },
-        ),
-    )
+    val system = mailboxes
+        .filter { it.role != null }
+        .sortedWith(
+            compareBy<Mailbox>(
+                { rolePriority[it.role] ?: 100 },
+                { it.depth },
+                { it.name.lowercase() },
+            ),
+        )
+    val custom = mailboxes.filter { it.role == null }
+    if (custom.isEmpty()) return system
+
+    val customById = custom.associateBy { it.id }
+    val childrenByParent = custom.groupBy { mb ->
+        mb.parentId?.takeIf { it in customById }
+    }
+    val orderedCustom = ArrayList<Mailbox>(custom.size)
+    val visited = HashSet<String>(custom.size)
+
+    fun visit(parentId: String?) {
+        val children = childrenByParent[parentId]
+            .orEmpty()
+            .sortedBy { it.name.lowercase() }
+        for (child in children) {
+            if (visited.add(child.id)) {
+                orderedCustom += child
+                visit(child.id)
+            }
+        }
+    }
+
+    visit(null)
+    // Append any remaining folders in case of unexpected parent cycles.
+    custom.filter { it.id !in visited }
+        .sortedBy { it.name.lowercase() }
+        .forEach { orderedCustom += it }
+
+    return system + orderedCustom
 }

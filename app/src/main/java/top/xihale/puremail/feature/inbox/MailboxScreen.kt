@@ -47,6 +47,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import top.xihale.puremail.ui.icons.Archive
 import top.xihale.puremail.ui.icons.CloudOff
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Close
 import top.xihale.puremail.ui.icons.CloudOff
 import top.xihale.puremail.ui.icons.DeleteOutline
@@ -148,6 +149,7 @@ import top.xihale.puremail.data.FilterCriteria
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.feature.filters.FiltersSheet
+import top.xihale.puremail.feature.mailboxes.CreateFolderDialog
 import top.xihale.puremail.feature.mailboxes.MailboxesDrawerContent
 import top.xihale.puremail.feature.mailboxes.mailboxDisplayName
 import top.xihale.puremail.feature.mailboxes.mailboxIconFor
@@ -1515,6 +1517,20 @@ fun MailboxScreen(
                         moveUndoMessage(resources, destination, count)
                     }
                 },
+                onCreateMailboxAndMove = if (!isMultiAccount && targetAccountId != null) {
+                    { name, parentMailboxId ->
+                        viewModel.createMailboxAndMoveTargets(
+                            accountId = targetAccountId,
+                            name = name,
+                            parentMailboxId = parentMailboxId,
+                            undoMessage = { created, count ->
+                                moveUndoMessage(resources, Destination.Mailbox(created.id), count)
+                            },
+                        ).map { Unit }
+                    }
+                } else {
+                    null
+                },
                 onDismiss = viewModel::dismissSheet,
             )
         }
@@ -1679,6 +1695,15 @@ private fun MailboxDrawerHost(
         failedSendCount = failedSendCount,
         snoozedCount = snoozedCount,
         onOpenOutbox = onOpenOutbox,
+        onCreateMailbox = { accountId, name, parentId ->
+            viewModel.createMailbox(accountId, name, parentId).map { }
+        },
+        onRenameMailbox = { mailboxId, newName ->
+            viewModel.renameMailbox(mailboxId, newName).map { }
+        },
+        onDeleteMailbox = { mailboxId ->
+            viewModel.deleteMailbox(mailboxId)
+        },
     )
 }
 
@@ -2081,7 +2106,10 @@ fun MoveToMailboxSheet(
     onSelectDestination: (Destination) -> Unit,
     onDismiss: () -> Unit,
     isMultiAccount: Boolean = false,
+    onCreateMailboxAndMove: (suspend (name: String, parentMailboxId: String?) -> Result<Unit>)? = null,
 ) {
+    var showCreateDialog by remember { mutableStateOf(false) }
+
     StationeryModalBottomSheet(
         onDismiss = onDismiss,
         state = rememberStationerySheetState(skipPartiallyExpanded = false),
@@ -2113,7 +2141,7 @@ fun MoveToMailboxSheet(
                     ),
                 )
             }
-            if (!isMultiAccount && mailboxes.isEmpty()) {
+            if (!isMultiAccount && mailboxes.isEmpty() && onCreateMailboxAndMove == null) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2148,6 +2176,16 @@ fun MoveToMailboxSheet(
                     verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
+                    if (!isMultiAccount && onCreateMailboxAndMove != null) {
+                        item(key = "create_new_folder", contentType = "create_new_folder") {
+                            MoveDestinationRow(
+                                label = stringResource(R.string.folder_new_action),
+                                icon = Icons.Outlined.Add,
+                                labelColor = MaterialTheme.colorScheme.primary,
+                                onClick = { showCreateDialog = true },
+                            )
+                        }
+                    }
                     if (isMultiAccount) {
                         items(
                             items = MULTI_ACCOUNT_ROLE_OPTIONS,
@@ -2177,6 +2215,17 @@ fun MoveToMailboxSheet(
             }
         }
     }
+
+    if (showCreateDialog && !isMultiAccount && onCreateMailboxAndMove != null) {
+        CreateFolderDialog(
+            parentCandidates = mailboxes,
+            confirmLabelRes = R.string.folder_action_create_and_move,
+            onConfirm = { name, parentId ->
+                onCreateMailboxAndMove(name, parentId)
+            },
+            onDismiss = { showCreateDialog = false },
+        )
+    }
 }
 
 @Composable
@@ -2184,6 +2233,7 @@ private fun MoveDestinationRow(
     label: String,
     icon: ImageVector,
     onClick: () -> Unit,
+    labelColor: Color = Color.Unspecified,
 ) {
     Surface(
         onClick = onClick,
@@ -2208,6 +2258,7 @@ private fun MoveDestinationRow(
             Text(
                 text = label,
                 style = MaterialTheme.typography.titleMedium,
+                color = labelColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

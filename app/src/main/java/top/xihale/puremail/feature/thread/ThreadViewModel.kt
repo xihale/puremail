@@ -579,6 +579,30 @@ class ThreadViewModel(
         }
     }
 
+    suspend fun createMailboxAndMoveThread(
+        accountId: String,
+        name: String,
+        parentMailboxId: String? = null,
+    ): Result<Unit> {
+        val createdResult = runSuspendCatching {
+            mailRepository.createMailbox(
+                accountId = accountId,
+                name = name,
+                parentMailboxId = parentMailboxId,
+            )
+        }
+        val created = createdResult.getOrElse { return Result.failure(it) }
+        _uiState.update { it.copy(activeSheet = null) }
+        runSuspendCatching {
+            mailRepository.moveThreadWithUndo(mailboxId, threadId, Destination.Mailbox(created.id))
+        }.onSuccess {
+            _events.tryEmit(ThreadEvent.NavigateBack)
+        }.onFailure { err ->
+            emitError(err, R.string.thread_error_move)
+        }
+        return Result.success(Unit)
+    }
+
     fun setSenderCategory(category: Category) {
         _uiState.update { it.copy(activeSheet = null) }
         val sender = _uiState.value.latestEmail?.from?.firstOrNull()?.email ?: return
