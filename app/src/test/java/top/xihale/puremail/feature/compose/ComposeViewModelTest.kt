@@ -26,6 +26,7 @@ import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.feature.inbox.formatFullDateTime
 import java.io.File
 import kotlin.io.path.createTempDirectory
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -1392,5 +1393,240 @@ class ComposeViewModelTest {
         assertEquals("Recoverable Draft", freshVm.uiState.value.subject)
         assertEquals("Important body text", freshVm.uiState.value.body)
         assertEquals(listOf("team@example.com"), freshVm.uiState.value.to.map { it.email })
+    }
+
+    @Test
+    fun `undo during send hold preserves autosaved draftEmailId across reopen and subsequent send`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 10))
+        val undoManager = UndoManager(backgroundScope)
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, undoManager, backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        var reopenedParams: ComposeInitialParams? = null
+        val vm = ComposeViewModel(
+            mailRepository = repo,
+            settingsRepository = settings,
+            savedStateHandle = SavedStateHandle(),
+            onUndoSend = { reopenedParams = it },
+            autosaveDebounceMs = 500L,
+        )
+        advanceUntilIdle()
+
+        vm.updateRecipientInput(RecipientField.TO, "maya@design.studio,")
+        vm.updateSubject("Draft with undo")
+        vm.updateBody("Autosaved body")
+        advanceTimeBy(600L)
+        advanceUntilIdle()
+
+        val savedDraftId = vm.uiState.value.draftEmailId
+        assertNotNull(savedDraftId)
+
+        // Edit without waiting for another autosave, then send and undo.
+        vm.updateBody("Autosaved body + unsaved edit")
+        vm.send()
+        runCurrent()
+
+        assertTrue(vm.uiState.value.sentSuccess)
+        assertEquals(0, gateway.sentDrafts.size)
+        assertTrue(undoManager.undo())
+        runCurrent()
+
+        val restored = reopenedParams
+        assertNotNull(restored)
+        assertEquals(savedDraftId, restored!!.draftEmailId)
+        assertEquals("Autosaved body + unsaved edit", restored.prefillBody)
+        assertTrue(restored.restoreExactPrefill)
+
+        val restoredVm = ComposeViewModel(
+            mailRepository = repo,
+            settingsRepository = settings,
+            initialParams = restored,
+            savedStateHandle = SavedStateHandle(),
+        )
+        advanceUntilIdle()
+
+        assertEquals(savedDraftId, restoredVm.uiState.value.draftEmailId)
+        assertEquals("Autosaved body + unsaved edit", restoredVm.uiState.value.body)
+        assertEquals(DraftSaveStatus.IDLE, restoredVm.uiState.value.draftSaveStatus)
+        assertTrue(restoredVm.uiState.value.hasUnsavedChanges)
+
+        restoredVm.send()
+        advanceTimeBy(11_000L)
+        advanceUntilIdle()
+
+        assertEquals(1, gateway.sentDrafts.size)
+        assertEquals(savedDraftId, gateway.sentDrafts.single().draftEmailId)
+    }
+
+    @Test
+    fun `undo during send hold on editDraft preserves unsaved edits without reloading server draft`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository(
+            UserSettings(
+                undoSendDelaySeconds = 10,
+                signatures = mapOf("acc-1" to "Cheers,\nAlex"),
+                sentFromFooter = true,
+            ),
+        )
+        val undoManager = UndoManager(backgroundScope)
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, undoManager, backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val draftsMailbox = gateway.listMailboxes("acc-1").first { it.role == MailboxRole.DRAFTS }
+        gateway.saveDraft(
+            Draft(
+                accountId = "acc-1",
+                to = listOf(Address("Maya", "maya@design.studio")),
+                subject = "Server draft subject",
+                bodyText = "Server draft body",
+            ),
+        )
+        val draftThread = gateway.listThreads(
+            scope = top.xihale.puremail.core.ThreadScope.Mailbox(draftsMailbox.id),
+        ).threads.first()
+        val savedDraftId = draftThread.latest.id
+
+        var reopenedParams: ComposeInitialParams? = null
+        val vm = ComposeViewModel(
+            mailRepository = repo,
+            settingsRepository = settings,
+            initialParams = ComposeInitialParams(
+                mode = ComposeMode.EDIT_DRAFT,
+                accountId = "acc-1",
+                draftEmailId = savedDraftId,
+                threadId = draftThread.threadId,
+                mailboxId = draftsMailbox.id,
+            ),
+            savedStateHandle = SavedStateHandle(),
+            onUndoSend = { reopenedParams = it },
+            autosaveDebounceMs = 5_000L,
+        )
+        advanceUntilIdle()
+        assertEquals(DraftSaveStatus.SAVED, vm.uiState.value.draftSaveStatus)
+
+        // Make unsaved edits on top of the saved draft, then send and undo.
+        vm.updateSubject("Unsaved edited subject")
+        vm.updateBody("Unsaved edited body")
+        vm.send()
+        runCurrent()
+
+        assertTrue(vm.uiState.value.sentSuccess)
+        assertTrue(undoManager.undo())
+        runCurrent()
+
+        val restored = reopenedParams
+        assertNotNull(restored)
+        assertEquals(ComposeMode.EDIT_DRAFT, restored!!.mode)
+        assertEquals(savedDraftId, restored.draftEmailId)
+        assertEquals("Unsaved edited subject", restored.prefillSubject)
+        assertEquals("Unsaved edited body", restored.prefillBody)
+        assertTrue(restored.restoreExactPrefill)
+
+        val restoredVm = ComposeViewModel(
+            mailRepository = repo,
+            settingsRepository = settings,
+            initialParams = restored,
+            savedStateHandle = SavedStateHandle(),
+        )
+        advanceUntilIdle()
+
+        val restoredState = restoredVm.uiState.value
+        assertEquals(ComposeMode.EDIT_DRAFT, restoredState.mode)
+        assertEquals(savedDraftId, restoredState.draftEmailId)
+        assertEquals("Unsaved edited subject", restoredState.subject)
+        assertEquals("Unsaved edited body", restoredState.body)
+        assertEquals(DraftSaveStatus.IDLE, restoredState.draftSaveStatus)
+        assertTrue(restoredState.hasUnsavedChanges)
+        assertEquals("", restoredState.signature)
+        assertFalse(restoredState.includeSentFromFooter)
+
+        // Saving the restored draft replaces the original draftEmailId.
+        restoredVm.saveDraft()
+        advanceUntilIdle()
+        assertEquals(savedDraftId, gateway.savedDrafts.last().draftEmailId)
+    }
+
+    @Test
+    fun `delayed send serializes behind in-flight autosave under saveMutex`() = runTest(testDispatcher) {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val saveStarted = CompletableDeferred<Unit>()
+        val allowSaveEmit = CompletableDeferred<Unit>()
+        val finishSave = CompletableDeferred<Unit>()
+        val blockingGateway = object : MailCoreGateway by delegate {
+            override suspend fun saveDraft(draft: Draft) {
+                saveStarted.complete(Unit)
+                allowSaveEmit.await()
+                delegate.saveDraft(draft)
+                finishSave.await()
+            }
+        }
+        val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 10))
+        val undoManager = UndoManager(backgroundScope)
+        val repo = MailRepository(
+            gateway = blockingGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = undoManager,
+            scope = backgroundScope,
+            ioDispatcher = testDispatcher,
+        )
+        repo.boot()
+        advanceUntilIdle()
+
+        var reopenedParams: ComposeInitialParams? = null
+        val vm = ComposeViewModel(
+            mailRepository = repo,
+            settingsRepository = settings,
+            savedStateHandle = SavedStateHandle(),
+            onUndoSend = { reopenedParams = it },
+            autosaveDebounceMs = 5_000L,
+        )
+        advanceUntilIdle()
+
+        vm.updateRecipientInput(RecipientField.TO, "alice@example.com,")
+        vm.updateSubject("Racing autosave")
+        vm.updateBody("Draft body in flight")
+
+        // Trigger an autosave that holds saveMutex while suspended inside saveDraft.
+        vm.onScreenStop()
+        runCurrent()
+        assertTrue(saveStarted.isCompleted)
+        assertNull(vm.uiState.value.draftEmailId)
+
+        // Trigger delayed send while autosave is still holding saveMutex and draftEmailId is still null.
+        vm.send()
+        runCurrent()
+
+        // sendWithUndo must wait for saveMutex instead of enqueuing while autosave is in flight.
+        assertEquals(ComposeStatus.Sending, vm.uiState.value.status)
+        assertNull(undoManager.activeEntry.value)
+        assertEquals(0, delegate.sentDrafts.size)
+
+        // Let saveDraft persist and emit DraftSaved while saveMutex is still held.
+        allowSaveEmit.complete(Unit)
+        runCurrent()
+
+        val draftsMailbox = delegate.listMailboxes("acc-1").first { it.role == MailboxRole.DRAFTS }
+        val autosavedDraftId = delegate.listThreads(
+            scope = top.xihale.puremail.core.ThreadScope.Mailbox(draftsMailbox.id),
+        ).threads.first().latest.id
+        assertEquals(autosavedDraftId, vm.uiState.value.draftEmailId)
+        assertNull(undoManager.activeEntry.value)
+
+        // Release saveMutex so delayed send runs and reads the updated _uiState.value inside the lock.
+        finishSave.complete(Unit)
+        runCurrent()
+
+        assertTrue(vm.uiState.value.sentSuccess)
+        assertNotNull(undoManager.activeEntry.value)
+        assertEquals(1, delegate.savedDrafts.size)
+
+        // Undo should receive the draftEmailId assigned by the in-flight autosave.
+        assertTrue(undoManager.undo())
+        runCurrent()
+        assertEquals(autosavedDraftId, reopenedParams?.draftEmailId)
     }
 }

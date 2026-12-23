@@ -6,9 +6,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.InboxListPage
 import top.xihale.puremail.core.RenderedBody
 import top.xihale.puremail.core.ThreadFilter
-import top.xihale.puremail.core.ThreadPage
 import top.xihale.puremail.core.ThreadScope
 import java.io.File
 import java.nio.file.Files
@@ -16,33 +16,43 @@ import java.nio.file.Files
 class MemoryMailCacheTest {
 
     @Test
-    fun threadPageCacheEvictsScopedMailboxesAndUnifiedWhenInboxChanges() {
+    fun inboxPageCacheEvictsScopedMailboxesAndUnifiedWhenInboxChanges() {
         val cache = MemoryMailCache(maxThreadPages = 8)
         val unifiedKey = ThreadPageCacheKey(ThreadScope.Unified, ThreadFilter(), Category.PRIMARY)
         val inboxKey = ThreadPageCacheKey(ThreadScope.Mailbox("mb-inbox"), ThreadFilter(), Category.PRIMARY)
         val sentKey = ThreadPageCacheKey(ThreadScope.Mailbox("mb-sent"), ThreadFilter(), null)
 
-        val emptyPage = ThreadPage(threads = emptyList(), nextCursor = null)
-        cache.putThreadPage(unifiedKey, emptyPage)
-        cache.putThreadPage(inboxKey, emptyPage)
-        cache.putThreadPage(sentKey, emptyPage)
+        val emptyPage = InboxListPage(items = emptyList(), nextCursor = null)
+        cache.putInboxListPage(unifiedKey, emptyPage)
+        cache.putInboxListPage(inboxKey, emptyPage)
+        cache.putInboxListPage(sentKey, emptyPage)
+        assertEquals(3, cache.stats().threadPageCount)
 
         // Changing Sent should leave Unified and Inbox cached.
         cache.invalidateThreadPages(
             changedMailboxIds = setOf("mb-sent"),
             unifiedMailboxIds = setOf("mb-inbox"),
         )
-        assertNotNull(cache.getThreadPage(unifiedKey))
-        assertNotNull(cache.getThreadPage(inboxKey))
-        assertNull(cache.getThreadPage(sentKey))
+        assertNotNull(cache.getInboxListPage(unifiedKey))
+        assertNotNull(cache.getInboxListPage(inboxKey))
+        assertNull(cache.getInboxListPage(sentKey))
+        assertEquals(2, cache.stats().threadPageCount)
 
         // Changing Inbox should invalidate both Inbox and Unified.
         cache.invalidateThreadPages(
             changedMailboxIds = setOf("mb-inbox"),
             unifiedMailboxIds = setOf("mb-inbox"),
         )
-        assertNull(cache.getThreadPage(unifiedKey))
-        assertNull(cache.getThreadPage(inboxKey))
+        assertNull(cache.getInboxListPage(unifiedKey))
+        assertNull(cache.getInboxListPage(inboxKey))
+        assertEquals(0, cache.stats().threadPageCount)
+
+        // clearAll() clears inboxPages as well as bodies.
+        cache.putInboxListPage(unifiedKey, emptyPage)
+        assertEquals(1, cache.stats().threadPageCount)
+        cache.clearAll()
+        assertNull(cache.getInboxListPage(unifiedKey))
+        assertEquals(0, cache.stats().threadPageCount)
     }
 
     @Test

@@ -1024,6 +1024,9 @@
     <string name="cadence_scope_sender">Sender</string>
     <string name="cadence_scope_category">Category</string>
     <string name="cadence_scope_domain">Domain</string>
+    <string name="cadence_scope_value_list">List: %1$s</string>
+    <string name="cadence_scope_value_sender_topic">%1$s (%2$s)</string>
+    <string name="cadence_scope_unknown_sender">Unknown sender</string>
     <string name="cadence_mode_instant_title">Instant</string>
     <string name="cadence_mode_instant_desc">Alert immediately</string>
     <string name="cadence_mode_burst_title">Burst</string>

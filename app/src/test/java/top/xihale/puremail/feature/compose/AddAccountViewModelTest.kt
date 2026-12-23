@@ -7,13 +7,19 @@ import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.Security
+import top.xihale.puremail.core.ServerEndpoint
 import top.xihale.puremail.core.SignInRequest
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.UndoManager
+import top.xihale.puremail.feature.accounts.AddAccountUiState
 import top.xihale.puremail.feature.accounts.AddAccountViewModel
+import top.xihale.puremail.feature.accounts.CredentialsDockActions
+import top.xihale.puremail.feature.accounts.CredentialsDockPrimaryAction
+import top.xihale.puremail.feature.accounts.CredentialsDockSecondaryAction
 import top.xihale.puremail.feature.accounts.EmailProvider
+import top.xihale.puremail.feature.accounts.resolveCredentialsDockActions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -275,6 +281,212 @@ class AddAccountViewModelTest {
         assertTrue(recovered.showManualServerFields)
         assertEquals("alex@gmail.com", recovered.email)
         assertEquals("Alex", recovered.displayName)
+    }
+
+    @Test
+    fun `custom server OAuth discovery surfaces server OAuth and starts beginServerSignIn`() = runTest(testDispatcher) {
+        val gateway = ServerOAuthGateway(
+            probeHandler = { _, imap ->
+                if (imap.host == "imap.acme.org") "https://auth.acme.org" else null
+            },
+        )
+        val repo = MailRepository(
+            gateway,
+            InMemorySecretStore(),
+            InMemorySettingsRepository(),
+            UndoManager(backgroundScope),
+            backgroundScope,
+        )
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = AddAccountViewModel(repo, initialProvider = EmailProvider.CUSTOM)
+        vm.updateEmail("user@acme.org")
+        vm.discoverServers()
+        advanceUntilIdle()
+
+        val discovered = vm.uiState.value
+        assertTrue(discovered.showManualServerFields)
+        assertEquals("https://auth.acme.org", discovered.discoveredOAuthIssuer)
+        assertEquals(
+            CredentialsDockActions(
+                primary = CredentialsDockPrimaryAction.SERVER_OAUTH,
+                secondary = CredentialsDockSecondaryAction.MANUAL_CONNECT,
+            ),
+            resolveCredentialsDockActions(discovered),
+        )
+
+        vm.startOAuthSignIn()
+        advanceUntilIdle()
+
+        val request = vm.uiState.value.pendingSignInRequest
+        assertNotNull(request)
+        assertTrue(request!!.url.contains("imap.acme.org/oauth/authorize"))
+        assertTrue(request.url.contains("login_hint=user@acme.org"))
+    }
+
+    @Test
+    fun `editing email or IMAP host or probing non-OAuth server clears discoveredOAuthIssuer`() = runTest(testDispatcher) {
+        var nextIssuer: String? = "https://auth.acme.org"
+        val gateway = ServerOAuthGateway(
+            probeHandler = { _, _ -> nextIssuer },
+        )
+        val repo = MailRepository(
+            gateway,
+            InMemorySecretStore(),
+            InMemorySettingsRepository(),
+            UndoManager(backgroundScope),
+            backgroundScope,
+        )
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = AddAccountViewModel(repo, initialProvider = EmailProvider.CUSTOM)
+        vm.updateEmail("user@acme.org")
+        vm.discoverServers()
+        advanceUntilIdle()
+        assertEquals("https://auth.acme.org", vm.uiState.value.discoveredOAuthIssuer)
+
+        // Editing IMAP host clears stale issuer
+        vm.updateImapHost("imap.other.org")
+        assertNull(vm.uiState.value.discoveredOAuthIssuer)
+
+        // Re-probe via testConnection sets issuer, then editing email clears it
+        vm.testConnection()
+        advanceUntilIdle()
+        assertEquals("https://auth.acme.org", vm.uiState.value.discoveredOAuthIssuer)
+
+        vm.updateEmail("other@other.org")
+        assertNull(vm.uiState.value.discoveredOAuthIssuer)
+
+        // Probing an OAuth server then a non-OAuth server clears prior issuer
+        vm.testConnection()
+        advanceUntilIdle()
+        assertEquals("https://auth.acme.org", vm.uiState.value.discoveredOAuthIssuer)
+
+        nextIssuer = null
+        vm.testConnection()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.discoveredOAuthIssuer)
+    }
+
+    @Test
+    fun `resolveCredentialsDockActions handles preset OAuth, app-password, and custom providers`() {
+        assertEquals(
+            CredentialsDockActions(
+                primary = CredentialsDockPrimaryAction.PROVIDER_OAUTH,
+                secondary = CredentialsDockSecondaryAction.SHOW_APP_PASSWORD_FALLBACK,
+            ),
+            resolveCredentialsDockActions(
+                AddAccountUiState(
+                    provider = EmailProvider.GOOGLE,
+                    showManualServerFields = false,
+                ),
+            ),
+        )
+
+        assertEquals(
+            CredentialsDockActions(
+                primary = CredentialsDockPrimaryAction.MANUAL_CONNECT,
+                secondary = CredentialsDockSecondaryAction.BACK_TO_GOOGLE_OAUTH,
+            ),
+            resolveCredentialsDockActions(
+                AddAccountUiState(
+                    provider = EmailProvider.GOOGLE,
+                    showManualServerFields = true,
+                    discoveredOAuthIssuer = "https://accounts.google.com",
+                ),
+            ),
+        )
+
+        assertEquals(
+            CredentialsDockActions(
+                primary = CredentialsDockPrimaryAction.PROVIDER_OAUTH,
+                secondary = CredentialsDockSecondaryAction.SHOW_MANUAL_SETUP,
+            ),
+            resolveCredentialsDockActions(
+                AddAccountUiState(
+                    provider = EmailProvider.MICROSOFT,
+                    showManualServerFields = false,
+                ),
+            ),
+        )
+
+        assertEquals(
+            CredentialsDockActions(
+                primary = CredentialsDockPrimaryAction.MANUAL_CONNECT,
+                secondary = CredentialsDockSecondaryAction.HIDE_MANUAL_SETUP,
+            ),
+            resolveCredentialsDockActions(
+                AddAccountUiState(
+                    provider = EmailProvider.MICROSOFT,
+                    showManualServerFields = true,
+                ),
+            ),
+        )
+
+        assertEquals(
+            CredentialsDockActions(
+                primary = CredentialsDockPrimaryAction.MANUAL_CONNECT,
+                secondary = null,
+            ),
+            resolveCredentialsDockActions(
+                AddAccountUiState(
+                    provider = EmailProvider.FASTMAIL,
+                    showManualServerFields = true,
+                ),
+            ),
+        )
+
+        assertEquals(
+            CredentialsDockActions(
+                primary = CredentialsDockPrimaryAction.MANUAL_CONNECT,
+                secondary = null,
+            ),
+            resolveCredentialsDockActions(
+                AddAccountUiState(
+                    provider = EmailProvider.CUSTOM,
+                    showManualServerFields = true,
+                    discoveredOAuthIssuer = null,
+                ),
+            ),
+        )
+
+        assertEquals(
+            CredentialsDockActions(
+                primary = CredentialsDockPrimaryAction.SERVER_OAUTH,
+                secondary = CredentialsDockSecondaryAction.MANUAL_CONNECT,
+            ),
+            resolveCredentialsDockActions(
+                AddAccountUiState(
+                    provider = EmailProvider.CUSTOM,
+                    showManualServerFields = true,
+                    discoveredOAuthIssuer = "https://auth.example.com",
+                ),
+            ),
+        )
+
+        assertEquals(
+            CredentialsDockActions(
+                primary = CredentialsDockPrimaryAction.SERVER_OAUTH,
+                secondary = null,
+            ),
+            resolveCredentialsDockActions(
+                AddAccountUiState(
+                    provider = EmailProvider.CUSTOM,
+                    showManualServerFields = false,
+                    discoveredOAuthIssuer = "https://auth.example.com",
+                ),
+            ),
+        )
+    }
+
+    private class ServerOAuthGateway(
+        private val delegate: FakeMailCoreGateway = FakeMailCoreGateway(seedSampleData = false),
+        private val probeHandler: (String, ServerEndpoint) -> String?,
+    ) : MailCoreGateway by delegate {
+        override suspend fun probeOAuth(email: String, imap: ServerEndpoint): String? =
+            probeHandler(email, imap)
     }
 
     private class FailingOAuthGateway(

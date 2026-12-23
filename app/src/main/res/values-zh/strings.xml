@@ -1024,6 +1024,9 @@
     <string name="cadence_scope_sender">发件人</string>
     <string name="cadence_scope_category">分类</string>
     <string name="cadence_scope_domain">域名</string>
+    <string name="cadence_scope_value_list">列表：%1$s</string>
+    <string name="cadence_scope_value_sender_topic">%1$s（%2$s）</string>
+    <string name="cadence_scope_unknown_sender">未知发件人</string>
     <string name="cadence_mode_instant_title">即时提醒</string>
     <string name="cadence_mode_instant_desc">到达即提醒</string>
     <string name="cadence_mode_burst_title">突发合并</string>

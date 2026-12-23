@@ -1032,14 +1032,11 @@ class MailboxViewModel(
         if (bundle.threads.isEmpty()) return
         viewModelScope.launch {
             runSuspendCatching {
-                bundle.threads.forEach { thread ->
-                    mailRepository.setThreadKeywords(
-                        mailboxId = thread.mailboxId,
-                        threadId = thread.threadId,
-                        add = if (markRead) listOf(Keyword.SEEN) else emptyList(),
-                        remove = if (markRead) emptyList() else listOf(Keyword.SEEN),
-                    )
-                }
+                mailRepository.setThreadsKeywords(
+                    threads = bundle.threads,
+                    add = if (markRead) listOf(Keyword.SEEN) else emptyList(),
+                    remove = if (markRead) emptyList() else listOf(Keyword.SEEN),
+                )
             }.onSuccess { requestSoftReload() }
                 .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
         }
@@ -1050,14 +1047,11 @@ class MailboxViewModel(
         val shouldFlag = bundle.threads.any { !it.isFlagged }
         viewModelScope.launch {
             runSuspendCatching {
-                bundle.threads.forEach { thread ->
-                    mailRepository.setThreadKeywords(
-                        mailboxId = thread.mailboxId,
-                        threadId = thread.threadId,
-                        add = if (shouldFlag) listOf(Keyword.FLAGGED) else emptyList(),
-                        remove = if (shouldFlag) emptyList() else listOf(Keyword.FLAGGED),
-                    )
-                }
+                mailRepository.setThreadsKeywords(
+                    threads = bundle.threads,
+                    add = if (shouldFlag) listOf(Keyword.FLAGGED) else emptyList(),
+                    remove = if (shouldFlag) emptyList() else listOf(Keyword.FLAGGED),
+                )
             }.onSuccess { requestSoftReload() }
                 .onFailure { err -> _uiState.update { it.copy(errorMessage = err.message) } }
         }
