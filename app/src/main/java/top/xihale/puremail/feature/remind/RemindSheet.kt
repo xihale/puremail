@@ -98,7 +98,9 @@ fun RemindSheet(
             verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
         ) {
             Text(
-                text = stringResource(R.string.remind_title),
+                text = stringResource(
+                    if (hasExistingReminder) R.string.snoozed_reschedule else R.string.remind_title,
+                ),
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -142,7 +144,7 @@ fun RemindSheet(
                             tint = MaterialTheme.colorScheme.onErrorContainer,
                         )
                         Text(
-                            text = stringResource(R.string.remind_clear),
+                            text = stringResource(R.string.snoozed_unsnooze),
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                         )

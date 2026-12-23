@@ -93,18 +93,53 @@ fn thread_with(store: &Store, subject: &str) -> ThreadSummary {
         .unwrap()
 }
 
+fn snoozed_threads(store: &Store) -> Vec<ThreadSummary> {
+    store
+        .list_threads(
+            ThreadScope::Snoozed,
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+        )
+        .unwrap()
+        .threads
+}
+
+fn snoozed_thread_with(store: &Store, subject: &str) -> ThreadSummary {
+    snoozed_threads(store)
+        .into_iter()
+        .find(|thread| thread.latest.subject.as_deref() == Some(subject))
+        .unwrap()
+}
+
 #[test]
-fn a_pending_reminder_is_shown_without_moving_the_thread() {
+fn a_pending_reminder_hides_the_thread_from_inbox_and_shows_it_in_snoozed() {
     let (store, _directory, inbox) = setup();
     let old = thread_with(&store, "Subject 2");
 
     let changed = store.set_reminder(old.latest.id, 7_000).unwrap();
 
     assert_eq!(changed, vec![inbox]);
-    assert_eq!(subjects(&store), ["Subject 4", "Subject 3", "Subject 2"]);
-    let old = thread_with(&store, "Subject 2");
-    assert_eq!(old.remind_at, Some(7_000));
-    assert!(!old.reminded);
+    assert_eq!(subjects(&store), ["Subject 4", "Subject 3"]);
+    let inbox_subjects: Vec<String> = store
+        .list_threads(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+        )
+        .unwrap()
+        .threads
+        .into_iter()
+        .map(|t| t.latest.subject.unwrap_or_default())
+        .collect();
+    assert_eq!(inbox_subjects, ["Subject 4", "Subject 3"]);
+
+    let snoozed = snoozed_thread_with(&store, "Subject 2");
+    assert_eq!(snoozed.remind_at, Some(7_000));
+    assert!(!snoozed.reminded);
     assert_eq!(store.pending_reminders().unwrap(), vec![old.latest.id]);
 }
 
@@ -184,7 +219,7 @@ fn setting_a_reminder_replaces_the_previous_one_of_the_thread() {
     store.set_reminder(old.latest.id, 8_000).unwrap();
 
     assert_eq!(store.pending_reminders().unwrap(), vec![old.latest.id]);
-    assert_eq!(thread_with(&store, "Subject 2").remind_at, Some(8_000));
+    assert_eq!(snoozed_thread_with(&store, "Subject 2").remind_at, Some(8_000));
 }
 
 #[test]
@@ -319,10 +354,26 @@ fn multi_mailbox_threads_compute_per_mailbox_reminder_and_latest_aggregates() {
     let reply_id = inbox_before.latest.id;
     assert_ne!(root_id, reply_id);
 
-    // Pending reminder on non-latest root message: shown in both mailboxes without altering latest_email_id or last_received_at.
+    // Pending reminder on non-latest root message: hidden from INBOX, shown in Snoozed and Archive without altering latest_email_id or last_received_at.
     store.set_reminder(root_id, 7_000).unwrap();
-    let inbox_pending = mailbox_thread(inbox);
+    assert!(
+        store
+            .list_threads(
+                ThreadScope::Mailbox(inbox),
+                &ThreadFilter::default(),
+                None,
+                None,
+                10,
+            )
+            .unwrap()
+            .threads
+            .is_empty()
+    );
+    let snoozed_pending = snoozed_threads(&store);
+    assert_eq!(snoozed_pending.len(), 1);
+    let inbox_pending = &snoozed_pending[0];
     let archive_pending = mailbox_thread(archive);
+    assert_eq!(inbox_pending.mailbox_id, inbox);
     assert_eq!(inbox_pending.latest.id, reply_id);
     assert_eq!(inbox_pending.last_received_at, 3_000);
     assert_eq!(inbox_pending.remind_at, Some(7_000));
@@ -396,8 +447,11 @@ fn non_latest_reminder_and_equal_timestamps_keep_deterministic_latest_email_id()
 
     // Set and surface a reminder on the lower-id message; latest_email_id must remain newer_id.
     store.set_reminder(older_id, 9_500).unwrap();
-    assert_eq!(thread_with(&store, "Subject 11").latest.id, newer_id);
-    assert_eq!(thread_with(&store, "Subject 11").remind_at, Some(9_500));
+    assert_eq!(snoozed_thread_with(&store, "Subject 11").latest.id, newer_id);
+    assert_eq!(
+        snoozed_thread_with(&store, "Subject 11").remind_at,
+        Some(9_500)
+    );
 
     store.surface_due_reminders(10_000).unwrap();
     let after = thread_with(&store, "Subject 11");
@@ -406,4 +460,201 @@ fn non_latest_reminder_and_equal_timestamps_keep_deterministic_latest_email_id()
     assert_eq!(after.remind_at, None);
     assert!(!after.reminded);
     assert_eq!(after.message_count, 2);
+}
+
+#[test]
+fn snoozed_scope_orders_by_soonest_wake_time_and_supports_pagination_and_filters() {
+    let (store, _directory, inbox) = setup();
+    let t2 = thread_with(&store, "Subject 2");
+    let t3 = thread_with(&store, "Subject 3");
+    let t4 = thread_with(&store, "Subject 4");
+
+    // Snooze in non-chronological order
+    store.set_reminder(t4.latest.id, 30_000).unwrap();
+    store.set_reminder(t2.latest.id, 10_000).unwrap();
+    store.set_reminder(t3.latest.id, 20_000).unwrap();
+
+    // Inbox is now empty
+    assert!(threads(&store).is_empty());
+    assert!(
+        store
+            .list_inbox_items(
+                ThreadScope::Mailbox(inbox),
+                &ThreadFilter::default(),
+                None,
+                None,
+                10,
+                &mail_model::BurstBundleConfig::default(),
+            )
+            .unwrap()
+            .items
+            .is_empty()
+    );
+
+    // Snoozed scope returns soonest wake time first
+    let ordered: Vec<(String, Option<i64>)> = snoozed_threads(&store)
+        .into_iter()
+        .map(|t| (t.latest.subject.unwrap_or_default(), t.remind_at))
+        .collect();
+    assert_eq!(
+        ordered,
+        vec![
+            ("Subject 2".into(), Some(10_000)),
+            ("Subject 3".into(), Some(20_000)),
+            ("Subject 4".into(), Some(30_000)),
+        ]
+    );
+
+    // Cursor pagination in ascending order
+    let page1 = store
+        .list_threads(ThreadScope::Snoozed, &ThreadFilter::default(), None, None, 2)
+        .unwrap();
+    assert_eq!(page1.threads.len(), 2);
+    assert_eq!(page1.threads[0].remind_at, Some(10_000));
+    assert_eq!(page1.threads[1].remind_at, Some(20_000));
+    let page2 = store
+        .list_threads(
+            ThreadScope::Snoozed,
+            &ThreadFilter::default(),
+            None,
+            page1.next_cursor.as_deref(),
+            2,
+        )
+        .unwrap();
+    assert_eq!(page2.threads.len(), 1);
+    assert_eq!(page2.threads[0].remind_at, Some(30_000));
+
+    // Attribute filter inside Snoozed view
+    store
+        .set_keywords(&[t3.latest.id], &[Keyword::Flagged], &[])
+        .unwrap();
+    let flagged_snoozed = store
+        .list_threads(
+            ThreadScope::Snoozed,
+            &ThreadFilter {
+                flagged: true,
+                ..ThreadFilter::default()
+            },
+            None,
+            None,
+            10,
+        )
+        .unwrap()
+        .threads;
+    assert_eq!(flagged_snoozed.len(), 1);
+    assert_eq!(flagged_snoozed[0].latest.subject.as_deref(), Some("Subject 3"));
+}
+
+#[test]
+fn snoozing_unread_inbox_thread_subtracts_from_inbox_unread_badge_and_restores_on_unsnooze() {
+    let (store, _directory) = test_support::store();
+    store
+        .insert_account(&test_support::account("alice"))
+        .unwrap();
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                RemoteMailbox {
+                    remote_name: "INBOX".into(),
+                    name: "INBOX".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Inbox),
+                    selectable: true,
+                },
+                RemoteMailbox {
+                    remote_name: "Archive".into(),
+                    name: "Archive".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Archive),
+                    selectable: true,
+                },
+            ],
+        )
+        .unwrap();
+    let inbox = store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let archive = store
+        .mailbox_by_role("alice", MailboxRole::Archive)
+        .unwrap()
+        .unwrap()
+        .id;
+
+    let mut m1 = message(1, "m1@x", &[], 1_000);
+    m1.flags.seen = false;
+    let mut m2 = message(2, "m2@x", &[], 2_000);
+    m2.flags.seen = false;
+    let mut m1_archive = message(10, "m1@x", &[], 1_000);
+    m1_archive.flags.seen = false;
+
+    store.insert_messages("alice", inbox, &[m1, m2]).unwrap();
+    store
+        .insert_messages("alice", archive, &[m1_archive])
+        .unwrap();
+    store.set_mailbox_counts(inbox, 2, 2).unwrap();
+    store.set_mailbox_counts(archive, 1, 1).unwrap();
+
+    assert_eq!(store.mailbox(inbox).unwrap().unread_count, 2);
+    assert_eq!(store.mailbox(archive).unwrap().unread_count, 1);
+
+    let t1 = thread_with(&store, "Subject 1");
+    store.set_reminder(t1.latest.id, 9_000).unwrap();
+
+    // Inbox unread count drops by 1; Archive unread count is unaffected
+    assert_eq!(store.mailbox(inbox).unwrap().unread_count, 1);
+    assert_eq!(
+        store
+            .list_mailboxes(Some("alice"))
+            .unwrap()
+            .into_iter()
+            .find(|m| m.id == inbox)
+            .unwrap()
+            .unread_count,
+        1
+    );
+    assert_eq!(store.mailbox(archive).unwrap().unread_count, 1);
+
+    // Search still finds the snoozed thread
+    let hits = store.search("Subject 1", 10, &[]).unwrap();
+    assert_eq!(hits.len(), 1);
+
+    // Unsnoozing restores Inbox unread count
+    store.clear_thread_reminders(t1.thread_id).unwrap();
+    assert_eq!(store.mailbox(inbox).unwrap().unread_count, 2);
+}
+
+#[test]
+fn syncing_a_newer_reply_wakes_a_snoozed_thread_to_top_of_inbox() {
+    let (store, _directory, inbox) = setup();
+    let old = thread_with(&store, "Subject 2");
+    // Snooze far in the future
+    store.set_reminder(old.latest.id, 999_000).unwrap();
+    assert_eq!(subjects(&store), ["Subject 4", "Subject 3"]);
+    assert_eq!(snoozed_threads(&store).len(), 1);
+
+    // Backfilling an older message in the same thread should NOT wake the snooze
+    let older_backfill = message(5, "older@x", &["old@x"], 500);
+    store
+        .insert_messages("alice", inbox, &[older_backfill])
+        .unwrap();
+    assert_eq!(subjects(&store), ["Subject 4", "Subject 3"]);
+    assert_eq!(snoozed_threads(&store).len(), 1);
+
+    // Syncing a newer unread reply into the snoozed thread wakes it to top of Inbox
+    let mut newer_reply = message(6, "reply-new@x", &["old@x"], 12_000);
+    newer_reply.flags.seen = false;
+    store
+        .insert_messages("alice", inbox, &[newer_reply])
+        .unwrap();
+
+    assert!(snoozed_threads(&store).is_empty());
+    assert!(store.pending_reminders().unwrap().is_empty());
+    assert_eq!(subjects(&store), ["Subject 6", "Subject 4", "Subject 3"]);
+    let woken = thread_with(&store, "Subject 6");
+    assert_eq!(woken.remind_at, None);
+    assert!(woken.reminded);
+    assert_eq!(woken.last_received_at, 12_000);
 }

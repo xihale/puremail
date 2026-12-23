@@ -59,6 +59,7 @@ import top.xihale.puremail.ui.icons.Inbox
 import top.xihale.puremail.ui.icons.MarkEmailRead
 import top.xihale.puremail.ui.icons.MarkEmailUnread
 import androidx.compose.material.icons.outlined.Menu
+import top.xihale.puremail.ui.icons.Schedule
 import top.xihale.puremail.ui.icons.SelectAll
 import top.xihale.puremail.ui.icons.StarOutline
 import androidx.compose.material3.ButtonDefaults
@@ -222,6 +223,7 @@ fun MailboxScreen(
     val mailboxes by viewModel.mailboxes.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val showCategories by viewModel.showCategories.collectAsStateWithLifecycle()
+    val snoozedCount by viewModel.snoozedCount.collectAsStateWithLifecycle()
     val outboxMessages by mailRepository.outboxMessages.collectAsStateWithLifecycle()
     val failedSendCount by mailRepository.failedSendCount.collectAsStateWithLifecycle()
 
@@ -375,6 +377,7 @@ fun MailboxScreen(
                 },
                 outboxCount = outboxMessages.size,
                 failedSendCount = failedSendCount,
+                snoozedCount = snoozedCount,
                 onOpenOutbox = {
                     coroutineScope.launch { drawerState.close() }
                     onOpenOutbox()
@@ -426,10 +429,19 @@ fun MailboxScreen(
                                 }
                             },
                         )
+                    } else if (uiState.scope is ThreadScope.Snoozed) {
+                        SnoozedTopBar(
+                            scheduledCount = if (settings.filterEnabled) uiState.threads.size else snoozedCount,
+                            filterActive = settings.filterEnabled,
+                            hasDrawerAttention = viewModel.hasDrawerAttention,
+                            onOpenDrawer = { coroutineScope.launch { drawerState.open() } },
+                            onOpenFilters = viewModel::openFiltersSheet,
+                        )
                     } else {
                         DockedMailboxSearchBar(
                         placeholder = when (uiState.scope) {
                             is ThreadScope.Unified -> stringResource(R.string.inbox_search_mail)
+                            is ThreadScope.Snoozed -> stringResource(R.string.snoozed_title)
                             is ThreadScope.Mailbox -> stringResource(
                                 R.string.inbox_search_mailbox,
                                 currentMailbox?.name ?: stringResource(R.string.inbox_mailbox_fallback),
@@ -583,6 +595,7 @@ fun MailboxScreen(
                     val scopedUnfetchedUnread = when (val scope = uiState.scope) {
                         is ThreadScope.Unified -> mailboxes.filter { it.role == MailboxRole.INBOX }.sumOf { it.remoteUnfetchedUnread }
                         is ThreadScope.Mailbox -> mailboxes.firstOrNull { it.id == scope.mailboxId && it.role == MailboxRole.INBOX }?.remoteUnfetchedUnread ?: 0
+                        is ThreadScope.Snoozed -> 0
                     }
                     val showRemoteUnreadBanner = !uiState.isLoading &&
                         !settings.filterEnabled &&
@@ -712,10 +725,12 @@ fun MailboxScreen(
                                     alpha = categoryAlpha.value
                                 },
                         ) {
-                            val showAccountDot = uiState.scope is ThreadScope.Unified && accounts.size > 1
+                            val showAccountDot = (uiState.scope is ThreadScope.Unified || uiState.scope is ThreadScope.Snoozed) && accounts.size > 1
+                            val isSnoozedScope = uiState.scope is ThreadScope.Snoozed
                             val isSelectionMode = uiState.isSelectionMode
                             val archiveUndoMsg = stringResource(R.string.inbox_undo_archived)
                             val deleteUndoMsg = stringResource(R.string.inbox_undo_moved_to_trash)
+                            val unsnoozeUndoMsg = stringResource(R.string.snoozed_undo_unsnoozed)
                             val rowPlacementSpec = PureMailMotion.defaultSpatialSpec<IntOffset>()
 
                             LazyColumn(
@@ -736,16 +751,16 @@ fun MailboxScreen(
                                         onSelectionChange = viewModel::setSelection,
                                     ),
                             ) {
-                                items(
+                                itemsIndexed(
                                     items = uiState.displayItems,
-                                    key = { it.listKey },
-                                    contentType = { item ->
+                                    key = { _, it -> it.listKey },
+                                    contentType = { _, item ->
                                         when (item) {
-                                            is InboxListItem.SingleThread -> "thread"
+                                            is InboxListItem.SingleThread -> if (isSnoozedScope) "snoozed_thread" else "thread"
                                             is InboxListItem.BurstBundle -> "burst_bundle"
                                         }
                                     },
-                                ) { item ->
+                                ) { index, item ->
                                     when (item) {
                                         is InboxListItem.SingleThread -> {
                                             val thread = item.thread
@@ -807,41 +822,75 @@ fun MailboxScreen(
                                                     )
                                                 }
                                             }
-                                            val onRowShowAttachments = remember(thread, onOpenAttachment) {
-                                                if (onOpenAttachment != null && thread.attachments.size > 2) {
-                                                    { attachmentSheetThread = thread }
-                                                } else {
-                                                    null
-                                                }
+                                            val itemModifier = if (reduceMotion) {
+                                                Modifier
+                                            } else {
+                                                Modifier.animateItem(
+                                                    fadeInSpec = null,
+                                                    placementSpec = rowPlacementSpec,
+                                                    fadeOutSpec = null,
+                                                )
                                             }
-                                            ThreadRow(
-                                                thread = thread,
-                                                isSelected = isSelected,
-                                                isActiveDetail = isActiveDetail,
-                                                isSelectionMode = isSelectionMode,
-                                                accountDotColor = dotColor,
-                                                showContactPicture = settings.contactPictures,
-                                                timeFormat = settings.timeFormat,
-                                                swipeLeftAction = settings.swipeLeft,
-                                                swipeRightAction = settings.swipeRight,
-                                                hapticsEnabled = settings.hapticsEnabled,
-                                                onClick = onRowClick,
-                                                onLongClick = onRowLongClick,
-                                                onToggleFlag = onRowToggleFlag,
-                                                onSwipeAction = onRowSwipeAction,
-                                                onOpenAttachment = onOpenAttachment,
-                                                onShowAttachments = onRowShowAttachments,
-                                                onCopyVerificationCode = onCopyVerificationCode,
-                                                modifier = if (reduceMotion) {
-                                                    Modifier
-                                                } else {
-                                                    Modifier.animateItem(
-                                                        fadeInSpec = null,
-                                                        placementSpec = rowPlacementSpec,
-                                                        fadeOutSpec = null,
+                                            if (isSnoozedScope) {
+                                                val bucket = thread.remindAt?.let { snoozeWakeBucket(it) }
+                                                val prevBucket = (uiState.displayItems.getOrNull(index - 1) as? InboxListItem.SingleThread)
+                                                    ?.thread?.remindAt?.let { snoozeWakeBucket(it) }
+                                                val onRowReschedule = remember(thread) {
+                                                    { viewModel.openRemindSheet(thread) }
+                                                }
+                                                val onRowUnsnooze = remember(thread, unsnoozeUndoMsg) {
+                                                    { viewModel.unsnoozeThread(thread, unsnoozeUndoMsg) }
+                                                }
+                                                Column(modifier = itemModifier) {
+                                                    if (bucket != null && bucket != prevBucket) {
+                                                        SnoozedSectionHeader(bucket = bucket)
+                                                    }
+                                                    SnoozedThreadCard(
+                                                        thread = thread,
+                                                        isSelected = isSelected,
+                                                        isActiveDetail = isActiveDetail,
+                                                        isSelectionMode = isSelectionMode,
+                                                        accountDotColor = dotColor,
+                                                        timeFormat = settings.timeFormat,
+                                                        swipeLeftAction = settings.swipeLeft,
+                                                        swipeRightAction = settings.swipeRight,
+                                                        hapticsEnabled = settings.hapticsEnabled,
+                                                        onClick = onRowClick,
+                                                        onLongClick = onRowLongClick,
+                                                        onReschedule = onRowReschedule,
+                                                        onUnsnooze = onRowUnsnooze,
+                                                        onSwipeAction = onRowSwipeAction,
                                                     )
-                                                },
-                                            )
+                                                }
+                                            } else {
+                                                val onRowShowAttachments = remember(thread, onOpenAttachment) {
+                                                    if (onOpenAttachment != null && thread.attachments.size > 2) {
+                                                        { attachmentSheetThread = thread }
+                                                    } else {
+                                                        null
+                                                    }
+                                                }
+                                                ThreadRow(
+                                                    thread = thread,
+                                                    isSelected = isSelected,
+                                                    isActiveDetail = isActiveDetail,
+                                                    isSelectionMode = isSelectionMode,
+                                                    accountDotColor = dotColor,
+                                                    showContactPicture = settings.contactPictures,
+                                                    timeFormat = settings.timeFormat,
+                                                    swipeLeftAction = settings.swipeLeft,
+                                                    swipeRightAction = settings.swipeRight,
+                                                    hapticsEnabled = settings.hapticsEnabled,
+                                                    onClick = onRowClick,
+                                                    onLongClick = onRowLongClick,
+                                                    onToggleFlag = onRowToggleFlag,
+                                                    onSwipeAction = onRowSwipeAction,
+                                                    onOpenAttachment = onOpenAttachment,
+                                                    onShowAttachments = onRowShowAttachments,
+                                                    onCopyVerificationCode = onCopyVerificationCode,
+                                                    modifier = itemModifier,
+                                                )
+                                            }
                                         }
 
                                         is InboxListItem.BurstBundle -> {
@@ -979,6 +1028,7 @@ fun MailboxScreen(
                                     val scopedMailboxes = when (val scope = uiState.scope) {
                                         is ThreadScope.Unified -> mailboxes.filter { it.role == MailboxRole.INBOX }
                                         is ThreadScope.Mailbox -> listOfNotNull(mailboxes.firstOrNull { it.id == scope.mailboxId })
+                                        is ThreadScope.Snoozed -> emptyList()
                                     }
                                     scopedMailboxes
                                         .filter { mb ->
@@ -998,6 +1048,13 @@ fun MailboxScreen(
                                         subtitle = pluralStringResource(R.plurals.inbox_empty_remote_unread_subtitle, remoteUnreadCount, remoteUnreadCount),
                                         actionLabel = stringResource(R.string.inbox_load_older_action),
                                         onAction = viewModel::loadOlderExplicitly,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                } else if (uiState.scope is ThreadScope.Snoozed && !settings.filterEnabled) {
+                                    EmptyState(
+                                        icon = Icons.Outlined.Schedule,
+                                        title = stringResource(R.string.snoozed_empty_title),
+                                        subtitle = stringResource(R.string.snoozed_empty_subtitle),
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 } else {
@@ -1263,9 +1320,20 @@ fun MailboxScreen(
         }
         is MailboxSheet.Remind -> {
             val target = sheet.thread
+            val todayLabel = stringResource(R.string.snoozed_today)
+            val tomorrowLabel = stringResource(R.string.snoozed_tomorrow)
             RemindSheet(
                 hasExistingReminder = target.remindAt != null || target.reminded,
-                onSelectRemindAt = viewModel::setReminder,
+                onSelectRemindAt = { remindAt ->
+                    val formatted = formatSnoozeWakeTime(
+                        epochMillis = remindAt,
+                        timeFormat = settings.timeFormat,
+                        todayLabel = todayLabel,
+                        tomorrowLabel = tomorrowLabel,
+                    )
+                    val undoMsg = resources.getString(R.string.snoozed_undo_snoozed_until, formatted)
+                    viewModel.setReminder(remindAt, undoMsg)
+                },
                 onClearReminder = viewModel::clearReminder,
                 onDismiss = viewModel::dismissSheet,
             )
@@ -1343,6 +1411,7 @@ private fun MailboxDrawerHost(
     onOpenSettings: () -> Unit,
     outboxCount: Int = 0,
     failedSendCount: Int = 0,
+    snoozedCount: Int = 0,
     onOpenOutbox: (() -> Unit)? = null,
 ) {
     val syncStates by viewModel.syncStates.collectAsStateWithLifecycle()
@@ -1365,6 +1434,7 @@ private fun MailboxDrawerHost(
         onSyncAll = viewModel::syncAll,
         outboxCount = outboxCount,
         failedSendCount = failedSendCount,
+        snoozedCount = snoozedCount,
         onOpenOutbox = onOpenOutbox,
     )
 }

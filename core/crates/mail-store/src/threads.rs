@@ -129,11 +129,42 @@ pub(crate) fn refresh_threads(transaction: &Transaction, thread_ids: &HashSet<i6
     Ok(())
 }
 
-fn parse_cursor(cursor: Option<&str>) -> (i64, i64) {
+fn parse_cursor(scope: ThreadScope, cursor: Option<&str>) -> (i64, i64) {
+    let default = match scope {
+        ThreadScope::Snoozed => (i64::MIN, i64::MIN),
+        ThreadScope::Unified | ThreadScope::Mailbox(_) => (i64::MAX, i64::MAX),
+    };
     cursor
         .and_then(|value| value.split_once(':'))
-        .and_then(|(received_at, row_id)| Some((received_at.parse().ok()?, row_id.parse().ok()?)))
-        .unwrap_or((i64::MAX, i64::MAX))
+        .and_then(|(key, row_id)| Some((key.parse().ok()?, row_id.parse().ok()?)))
+        .unwrap_or(default)
+}
+
+fn scope_predicate(scope: ThreadScope) -> (&'static str, i64) {
+    match scope {
+        ThreadScope::Unified => ("mt.unified = 1 AND mt.remind_at IS NULL", 0),
+        ThreadScope::Mailbox(mailbox_id) => (
+            "mt.mailbox_id = ?1 AND (mt.unified = 0 OR mt.remind_at IS NULL)",
+            mailbox_id,
+        ),
+        ThreadScope::Snoozed => (
+            "mt.remind_at IS NOT NULL AND mt.rowid = (SELECT mt2.rowid FROM mailbox_thread mt2 WHERE mt2.thread_id = mt.thread_id AND mt2.remind_at IS NOT NULL ORDER BY mt2.unified DESC, mt2.rowid ASC LIMIT 1)",
+            0,
+        ),
+    }
+}
+
+fn cursor_and_order(scope: ThreadScope) -> (&'static str, &'static str) {
+    match scope {
+        ThreadScope::Snoozed => (
+            "(mt.remind_at > ?2 OR (mt.remind_at = ?2 AND mt.rowid > ?3))",
+            "ORDER BY mt.remind_at ASC, mt.rowid ASC",
+        ),
+        ThreadScope::Unified | ThreadScope::Mailbox(_) => (
+            "(mt.last_received_at < ?2 OR (mt.last_received_at = ?2 AND mt.rowid < ?3))",
+            "ORDER BY mt.last_received_at DESC, mt.rowid DESC",
+        ),
+    }
 }
 
 fn addressed_to_account(column: &str) -> String {
@@ -217,14 +248,12 @@ fn list_threads_query(
     cursor: Option<&str>,
     limit: u32,
 ) -> (String, Vec<Box<dyn ToSql>>) {
-    let (cursor_received_at, cursor_row_id) = parse_cursor(cursor);
-    let (scope_filter, scope_value) = match scope {
-        ThreadScope::Unified => ("mt.unified = 1", 0),
-        ThreadScope::Mailbox(mailbox_id) => ("mt.mailbox_id = ?1", mailbox_id),
-    };
+    let (cursor_key, cursor_row_id) = parse_cursor(scope, cursor);
+    let (scope_filter, scope_value) = scope_predicate(scope);
+    let (cursor_clause, order_clause) = cursor_and_order(scope);
     let mut values: Vec<Box<dyn ToSql>> = vec![
         Box::new(scope_value),
-        Box::new(cursor_received_at),
+        Box::new(cursor_key),
         Box::new(cursor_row_id),
         Box::new(limit),
     ];
@@ -244,8 +273,8 @@ fn list_threads_query(
          LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
          WHERE {scope_filter}
            AND {filter_sql}{category_sql}
-           AND (mt.last_received_at < ?2 OR (mt.last_received_at = ?2 AND mt.rowid < ?3))
-         ORDER BY mt.last_received_at DESC, mt.rowid DESC
+           AND {cursor_clause}
+         {order_clause}
          LIMIT ?4"
     );
     (sql, values)
@@ -270,7 +299,13 @@ impl Store {
                 .query_map(params_from_iter(values.iter()), |row| {
                     let row_id: i64 = row.get(0)?;
                     let last_received_at: i64 = row.get(7)?;
-                    *last_position = Some((last_received_at, row_id));
+                    let remind_at: Option<i64> = row.get(9)?;
+                    let cursor_key = if scope == ThreadScope::Snoozed {
+                        remind_at.unwrap_or(last_received_at)
+                    } else {
+                        last_received_at
+                    };
+                    *last_position = Some((cursor_key, row_id));
                     let latest = email_from_row(row, 12)?;
                     Ok(ThreadSummary {
                         thread_id: row.get(1)?,
@@ -283,7 +318,7 @@ impl Store {
                         attachments: Vec::new(),
                         last_received_at,
                         category: Category::from_code(row.get(8)?),
-                        remind_at: row.get(9)?,
+                        remind_at,
                         reminded: row.get(10)?,
                         bypass_signals: BypassSignals::from_bits(row.get(11)?),
                         latest,
@@ -407,14 +442,12 @@ impl Store {
             has_calendar: bool,
         }
 
-        let (cursor_received_at, cursor_row_id) = parse_cursor(cursor);
-        let (scope_filter, scope_value) = match scope {
-            ThreadScope::Unified => ("mt.unified = 1", 0),
-            ThreadScope::Mailbox(mailbox_id) => ("mt.mailbox_id = ?1", mailbox_id),
-        };
+        let (cursor_key, cursor_row_id) = parse_cursor(scope, cursor);
+        let (scope_filter, scope_value) = scope_predicate(scope);
+        let (cursor_clause, order_clause) = cursor_and_order(scope);
         let mut values: Vec<Box<dyn ToSql>> = vec![
             Box::new(scope_value),
-            Box::new(cursor_received_at),
+            Box::new(cursor_key),
             Box::new(cursor_row_id),
             Box::new(limit),
             Box::new(category.map(Category::code)),
@@ -441,8 +474,8 @@ impl Store {
              WHERE {scope_filter}
                AND {filter_sql}
                AND (?5 IS NULL OR mt.category = ?5)
-               AND (mt.last_received_at < ?2 OR (mt.last_received_at = ?2 AND mt.rowid < ?3))
-             ORDER BY mt.last_received_at DESC, mt.rowid DESC
+               AND {cursor_clause}
+             {order_clause}
              LIMIT ?4"
         );
         let connection = self.read();
@@ -454,7 +487,13 @@ impl Store {
                 .query_map(params_from_iter(values.iter()), |row| {
                     let row_id: i64 = row.get(0)?;
                     let last_received_at: i64 = row.get(7)?;
-                    *last_position = Some((last_received_at, row_id));
+                    let remind_at: Option<i64> = row.get(9)?;
+                    let cursor_key = if scope == ThreadScope::Snoozed {
+                        remind_at.unwrap_or(last_received_at)
+                    } else {
+                        last_received_at
+                    };
+                    *last_position = Some((cursor_key, row_id));
                     let signals_bits: i64 = row.get(11)?;
                     let list_id: Option<String> = row.get(12)?;
                     let has_answered: bool = row.get(13)?;
@@ -472,7 +511,7 @@ impl Store {
                             attachments: Vec::new(),
                             last_received_at,
                             category: Category::from_code(row.get(8)?),
-                            remind_at: row.get(9)?,
+                            remind_at,
                             reminded: row.get(10)?,
                             bypass_signals: latest.bypass_signals,
                             latest,

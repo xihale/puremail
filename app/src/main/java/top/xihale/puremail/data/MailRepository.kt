@@ -128,6 +128,9 @@ class MailRepository(
     private val _mailboxes = MutableStateFlow<List<Mailbox>>(emptyList())
     val mailboxes: StateFlow<List<Mailbox>> = _mailboxes.asStateFlow()
 
+    private val _snoozedCount = MutableStateFlow(0)
+    val snoozedCount: StateFlow<Int> = _snoozedCount.asStateFlow()
+
     private val _syncStates = MutableStateFlow<Map<String, SyncStatus>>(emptyMap())
     val syncStates: StateFlow<Map<String, SyncStatus>> = _syncStates.asStateFlow()
 
@@ -219,6 +222,9 @@ class MailRepository(
                         val outboxDeferred = async {
                             runSuspendCatching { gateway.listOutbox(null) }.getOrDefault(emptyList())
                         }
+                        val snoozedDeferred = async {
+                            runSuspendCatching { gateway.pendingReminders().size }.getOrDefault(0)
+                        }
 
                         val currentSettings = settingsDeferred.await()
                         val loadedAccounts = accountsDeferred.await()
@@ -258,6 +264,7 @@ class MailRepository(
                         val loadedMailboxes = mailboxesDeferred.await()
                         updateMailboxesIfCurrent(bootGeneration, loadedMailboxes)
                         updateOutboxSnapshot(outboxDeferred.await())
+                        _snoozedCount.value = snoozedDeferred.await()
                         val prefetched = initialPageDeferred?.await()
                         if (prefetched != null) {
                             val (filter, category, page) = prefetched
@@ -337,6 +344,7 @@ class MailRepository(
                 memoryCache.clearAll()
                 refreshAccountsAndMailboxes(unlockSecrets = false)
                 refreshOutbox()
+                refreshSnoozedCount()
                 _mailboxChanges.tryEmit(emptySet())
             }
             is CoreEvent.MailboxesChanged -> {
@@ -447,6 +455,8 @@ class MailRepository(
             .getOrNull() ?: return
 
         val effectiveMailboxes = updateMailboxesIfCurrent(startGeneration, updatedMailboxes)
+        _snoozedCount.value = runSuspendCatching { gateway.pendingReminders().size }
+            .getOrDefault(_snoozedCount.value)
         val inboxIds = effectiveMailboxes
             .asSequence()
             .filter { it.role == MailboxRole.INBOX }
@@ -986,14 +996,44 @@ class MailRepository(
 
     // --- Reminders ---
 
+    private suspend fun refreshSnoozedCount() {
+        _snoozedCount.value = runSuspendCatching { gateway.pendingReminders().size }
+            .getOrDefault(_snoozedCount.value)
+    }
+
+    private suspend fun refreshMailboxesAndSnoozedCount() {
+        val generation = synchronized(mailboxStateLock) { ++mailboxGeneration }
+        runSuspendCatching { gateway.listMailboxes(null) }
+            .onSuccess { updateMailboxesIfCurrent(generation, it) }
+        refreshSnoozedCount()
+        val inboxIds = _mailboxes.value
+            .asSequence()
+            .filter { it.role == MailboxRole.INBOX }
+            .mapTo(HashSet()) { it.id }
+        memoryCache.invalidateThreadPages(emptySet(), inboxIds)
+    }
+
     suspend fun setReminder(emailId: String, remindAt: Double) =
-        withContext(ioDispatcher) { gateway.setReminder(emailId, remindAt) }
+        withContext(ioDispatcher) {
+            gateway.setReminder(emailId, remindAt)
+            refreshMailboxesAndSnoozedCount()
+        }
 
     suspend fun clearThreadReminders(threadId: String): List<String> =
-        withContext(ioDispatcher) { gateway.clearThreadReminders(threadId) }
+        withContext(ioDispatcher) {
+            val cleared = gateway.clearThreadReminders(threadId)
+            refreshMailboxesAndSnoozedCount()
+            cleared
+        }
 
     suspend fun surfaceDueReminders(): List<String> =
-        withContext(ioDispatcher) { gateway.surfaceDueReminders() }
+        withContext(ioDispatcher) {
+            val surfaced = gateway.surfaceDueReminders()
+            if (surfaced.isNotEmpty()) {
+                refreshMailboxesAndSnoozedCount()
+            }
+            surfaced
+        }
 
     suspend fun threadReminder(mailboxId: String, threadId: String): ThreadReminder =
         withContext(ioDispatcher) { gateway.threadReminder(mailboxId, threadId) }

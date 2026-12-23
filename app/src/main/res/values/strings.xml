@@ -366,6 +366,24 @@
 
     <!-- Mailboxes Drawer -->
     <string name="drawer_unified_inbox">Unified Inbox</string>
+    <string name="drawer_snoozed">Snoozed</string>
+    <string name="snoozed_title">Snoozed</string>
+    <string name="snoozed_scheduled_count">%1$d scheduled</string>
+    <string name="snoozed_section_later_today">Later today</string>
+    <string name="snoozed_section_tomorrow">Tomorrow</string>
+    <string name="snoozed_section_this_week">This week</string>
+    <string name="snoozed_section_later">Later</string>
+    <string name="snoozed_today">Today</string>
+    <string name="snoozed_tomorrow">Tomorrow</string>
+    <string name="snoozed_unsnooze">Unsnooze</string>
+    <string name="snoozed_reschedule">Reschedule</string>
+    <string name="snoozed_undo_snoozed_until">Snoozed until %1$s</string>
+    <string name="snoozed_undo_unsnoozed">Moved back to Inbox</string>
+    <string name="snoozed_empty_title">No snoozed emails</string>
+    <string name="snoozed_empty_subtitle">Snooze conversations from your inbox and they will return here until it is time to handle them.</string>
+    <string name="snoozed_cd_reschedule">Reschedule snooze</string>
+    <string name="snoozed_cd_open_drawer">Open navigation menu</string>
+    <string name="snoozed_cd_filter">Filter snoozed emails</string>
     <string name="drawer_add_account">Add Account</string>
     <string name="drawer_settings">Settings</string>
     <string name="drawer_app_name">PureMail</string>

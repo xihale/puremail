@@ -366,6 +366,24 @@
 
     <!-- Mailboxes Drawer -->
     <string name="drawer_unified_inbox">统一收件箱</string>
+    <string name="drawer_snoozed">稍后处理</string>
+    <string name="snoozed_title">稍后处理</string>
+    <string name="snoozed_scheduled_count">已安排 %1$d 封</string>
+    <string name="snoozed_section_later_today">今天晚些时候</string>
+    <string name="snoozed_section_tomorrow">明天</string>
+    <string name="snoozed_section_this_week">本周</string>
+    <string name="snoozed_section_later">更晚</string>
+    <string name="snoozed_today">今天</string>
+    <string name="snoozed_tomorrow">明天</string>
+    <string name="snoozed_unsnooze">取消延后</string>
+    <string name="snoozed_reschedule">重新安排</string>
+    <string name="snoozed_undo_snoozed_until">已延后至 %1$s</string>
+    <string name="snoozed_undo_unsnoozed">已移回收件箱</string>
+    <string name="snoozed_empty_title">暂无延后处理的邮件</string>
+    <string name="snoozed_empty_subtitle">在收件箱中延后处理会话后，它们会暂存在这里，到时间后自动重新出现。</string>
+    <string name="snoozed_cd_reschedule">重新安排提醒时间</string>
+    <string name="snoozed_cd_open_drawer">打开导航菜单</string>
+    <string name="snoozed_cd_filter">筛选延后处理的邮件</string>
     <string name="drawer_add_account">添加账户</string>
     <string name="drawer_settings">设置</string>
     <string name="drawer_app_name">PureMail</string>
