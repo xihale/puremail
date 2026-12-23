@@ -889,6 +889,7 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
   if (!root.dataset.omNormalized) {
     root.dataset.omNormalized = '1';
     var mode = root.getAttribute('data-om-mode') || 'clean';
+    var isDark = root.getAttribute('data-om-dark') === '1';
     var allowRemote = root.getAttribute('data-om-remote-images') === '1';
 
     if (mode === 'clean') {
@@ -1870,6 +1871,230 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
         el = el.parentElement;
       }
     }, true);
+
+    // 8b. Original dark-mode contrast-preserving pass: adapt neutral white layout wrappers
+    //     to --om-surface while preserving styled a[href] buttons, td[bgcolor] cells,
+    //     colored callouts/badges, dark sections, and img/svg media, fixing foreground
+    //     colors (and -webkit-text-fill-color) when contrast falls below 4.5:1.
+    if (mode === 'original' && isDark) {
+      var parseCssColor = function(val) {
+        if (!val) return null;
+        var v = String(val).trim().toLowerCase();
+        if (!v || v === 'none' || v === 'inherit' || v === 'initial' || v === 'unset') return null;
+        if (v === 'transparent') return { r: 0, g: 0, b: 0, a: 0 };
+        if (v === 'white') return { r: 255, g: 255, b: 255, a: 1 };
+        if (v === 'black') return { r: 0, g: 0, b: 0, a: 1 };
+        var rgbm = v.match(/^rgba?\(\s*(\d+)\s*[,\s]\s*(\d+)\s*[,\s]\s*(\d+)(?:\s*[,\/]\s*([\d.]+))?\s*\)${'$'}/);
+        if (rgbm) {
+          return {
+            r: parseInt(rgbm[1], 10),
+            g: parseInt(rgbm[2], 10),
+            b: parseInt(rgbm[3], 10),
+            a: rgbm[4] !== undefined ? parseFloat(rgbm[4]) : 1
+          };
+        }
+        var hex3 = v.match(/^#([0-9a-f])([0-9a-f])([0-9a-f])${'$'}/);
+        if (hex3) {
+          return {
+            r: parseInt(hex3[1] + hex3[1], 16),
+            g: parseInt(hex3[2] + hex3[2], 16),
+            b: parseInt(hex3[3] + hex3[3], 16),
+            a: 1
+          };
+        }
+        var hex6 = v.match(/^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})${'$'}/);
+        if (hex6) {
+          return {
+            r: parseInt(hex6[1], 16),
+            g: parseInt(hex6[2], 16),
+            b: parseInt(hex6[3], 16),
+            a: 1
+          };
+        }
+        return null;
+      };
+      var compositeOver = function(fg, bg) {
+        if (!fg) return bg;
+        var a = fg.a;
+        if (a >= 0.999) return { r: fg.r, g: fg.g, b: fg.b, a: 1 };
+        if (a <= 0.001) return bg;
+        return {
+          r: Math.round(fg.r * a + bg.r * (1 - a)),
+          g: Math.round(fg.g * a + bg.g * (1 - a)),
+          b: Math.round(fg.b * a + bg.b * (1 - a)),
+          a: 1
+        };
+      };
+      var toLinear = function(c) {
+        var s = c / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      };
+      var relLum = function(rgb) {
+        return 0.2126 * toLinear(rgb.r) + 0.7152 * toLinear(rgb.g) + 0.0722 * toLinear(rgb.b);
+      };
+      var contrastRatio = function(c1, c2) {
+        var l1 = relLum(c1);
+        var l2 = relLum(c2);
+        return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+      };
+      var isNeutralWhiteBg = function(rgb) {
+        if (!rgb || rgb.a < 0.85) return false;
+        var maxC = Math.max(rgb.r, rgb.g, rgb.b);
+        var minC = Math.min(rgb.r, rgb.g, rgb.b);
+        return minC >= 245 && (maxC - minC) <= 12;
+      };
+      var isWrapperTag = function(t) {
+        return t === 'TABLE' || t === 'THEAD' || t === 'TBODY' || t === 'TFOOT' ||
+          t === 'TR' || t === 'TD' || t === 'TH' || t === 'DIV' || t === 'SECTION' ||
+          t === 'ARTICLE' || t === 'HEADER' || t === 'FOOTER' || t === 'MAIN' ||
+          t === 'CENTER' || t === 'P' || t === 'UL' || t === 'OL' || t === 'LI' ||
+          t === 'BLOCKQUOTE';
+      };
+
+      // Phase 8b-1 (Read): snapshot CSS custom properties and computed styles before any mutation.
+      var rootCs = window.getComputedStyle(document.documentElement);
+      var bodyDarkCs = window.getComputedStyle(document.body);
+      var surfaceRgb = parseCssColor(rootCs ? rootCs.getPropertyValue('--om-surface') : '') ||
+        parseCssColor(bodyDarkCs ? bodyDarkCs.backgroundColor : '') ||
+        { r: 28, g: 27, b: 31, a: 1 };
+      var onSurfaceRgb = parseCssColor(rootCs ? rootCs.getPropertyValue('--om-on-surface') : '') ||
+        parseCssColor(bodyDarkCs ? bodyDarkCs.color : '') ||
+        { r: 242, g: 244, b: 248, a: 1 };
+      var primaryRgb = parseCssColor(rootCs ? rootCs.getPropertyValue('--om-primary') : '') ||
+        { r: 76, g: 150, b: 255, a: 1 };
+      var darkTextRgb = { r: 28, g: 27, b: 31, a: 1 };
+      var darkLinkRgb = { r: 11, g: 87, b: 208, a: 1 };
+      var pureWhiteRgb = { r: 255, g: 255, b: 255, a: 1 };
+
+      var origEls = root.querySelectorAll('*');
+      var origCount = origEls.length;
+      var origIdx = new Map();
+      var origSnaps = new Array(origCount);
+      for (var oi = 0; oi < origCount; oi++) {
+        var oEl = origEls[oi];
+        origIdx.set(oEl, oi);
+        var oTag = oEl.tagName;
+        var inSvg = oTag === 'SVG' || !!(oEl.closest && oEl.closest('svg'));
+        if (inSvg || oTag === 'IMG' || oTag === 'STYLE' || oTag === 'SCRIPT' ||
+            oTag === 'META' || oTag === 'LINK' || oTag === 'BR' || oTag === 'HR' ||
+            oTag === 'VIDEO' || oTag === 'CANVAS' || oTag === 'IFRAME') {
+          origSnaps[oi] = { skip: true, tag: oTag };
+          continue;
+        }
+        var ocs = window.getComputedStyle(oEl);
+        var hasDirectText = false;
+        var cNodes = oEl.childNodes;
+        for (var cn = 0; cn < cNodes.length; cn++) {
+          if (cNodes[cn].nodeType === 3 && /\S/.test(cNodes[cn].nodeValue || '')) {
+            hasDirectText = true;
+            break;
+          }
+        }
+        var isInlinePillCandidate = false;
+        if (oTag === 'TD' || oTag === 'TH' || oTag === 'DIV') {
+          var brVal = ocs ? (parseFloat(ocs.borderRadius) || 0) : 0;
+          if (brVal >= 4 && !oEl.querySelector('table, p, h1, h2, h3, h4, h5, h6, ul, ol')) {
+            var compactTxt = (oEl.textContent || '').replace(/\s+/g, ' ').trim();
+            if (compactTxt.length > 0 && compactTxt.length <= 64) {
+              isInlinePillCandidate = true;
+            }
+          }
+        }
+        origSnaps[oi] = {
+          skip: false,
+          tag: oTag,
+          hidden: !ocs || ocs.display === 'none' || ocs.visibility === 'hidden' || parseFloat(ocs.opacity) === 0,
+          bgStr: ocs ? ocs.backgroundColor : '',
+          bgImg: ocs ? ocs.backgroundImage : 'none',
+          fgStr: ocs ? ocs.color : '',
+          webkitFillStr: ocs ? ocs.webkitTextFillColor : '',
+          bgAttr: oEl.getAttribute('bgcolor') || '',
+          hasDirectText: hasDirectText,
+          hasText: /\S/.test(oEl.textContent || ''),
+          isInlinePill: isInlinePillCandidate,
+          inAnchor: oTag === 'A' || !!(oEl.closest && oEl.closest('a[href]'))
+        };
+      }
+
+      // Phase 8b-2 (Compute & Write): adapt neutral white wrappers and enforce >= 4.5:1 text contrast.
+      var effBgs = new Array(origCount);
+      var inFilledAnchor = new Uint8Array(origCount);
+      for (var ow = 0; ow < origCount; ow++) {
+        var wEl = origEls[ow];
+        var snap = origSnaps[ow];
+        var pIdx = wEl.parentElement ? origIdx.get(wEl.parentElement) : undefined;
+        var parentBg = (pIdx !== undefined && effBgs[pIdx]) ? effBgs[pIdx] : surfaceRgb;
+        var parentInFilledAnchor = pIdx !== undefined && inFilledAnchor[pIdx] === 1;
+        if (!snap || snap.skip) {
+          effBgs[ow] = parentBg;
+          if (parentInFilledAnchor) inFilledAnchor[ow] = 1;
+          continue;
+        }
+
+        var ownBg = parseCssColor(snap.bgStr);
+        if ((!ownBg || ownBg.a <= 0.05) && snap.bgAttr) {
+          ownBg = parseCssColor(snap.bgAttr);
+        }
+        var hasBgImage = snap.bgImg && snap.bgImg !== 'none';
+        var hasVisibleOwnBg = ownBg && ownBg.a > 0.05;
+        var effBg = parentBg;
+        var hasPreservedOwnFill = false;
+
+        if (hasVisibleOwnBg) {
+          var stripWrapper = !hasBgImage &&
+            isWrapperTag(snap.tag) &&
+            !snap.isInlinePill &&
+            isNeutralWhiteBg(ownBg) &&
+            relLum(parentBg) < 0.25;
+          if (stripWrapper) {
+            wEl.style.setProperty('background-color', 'transparent', 'important');
+            effBg = parentBg;
+          } else {
+            effBg = compositeOver(ownBg, parentBg);
+            hasPreservedOwnFill = true;
+          }
+        }
+        effBgs[ow] = effBg;
+        if (parentInFilledAnchor || (snap.tag === 'A' && hasPreservedOwnFill)) {
+          inFilledAnchor[ow] = 1;
+        }
+
+        if (snap.hidden) continue;
+        var shouldCheckText = snap.hasDirectText ||
+          (snap.hasText && (snap.tag === 'A' || snap.tag === 'SPAN' || snap.tag === 'FONT'));
+        if (!shouldCheckText) continue;
+
+        var rawFg = parseCssColor(snap.webkitFillStr) || parseCssColor(snap.fgStr);
+        if (!rawFg || rawFg.a <= 0.05) continue;
+        var effFg = compositeOver(rawFg, effBg);
+        if (contrastRatio(effFg, effBg) >= 4.5) continue;
+
+        var targetColor;
+        var bgLum = relLum(effBg);
+        var isPlainLink = snap.inAnchor && inFilledAnchor[ow] === 0;
+        if (isPlainLink && bgLum < 0.25 && contrastRatio(primaryRgb, effBg) >= 4.5) {
+          targetColor = 'var(--om-primary)';
+        } else if (isPlainLink && bgLum >= 0.25 && contrastRatio(darkLinkRgb, effBg) >= 4.5) {
+          targetColor = '#0B57D0';
+        } else {
+          var onSurfaceCr = contrastRatio(onSurfaceRgb, effBg);
+          var whiteCr = contrastRatio(pureWhiteRgb, effBg);
+          var darkCr = contrastRatio(darkTextRgb, effBg);
+          if (darkCr >= onSurfaceCr && darkCr >= whiteCr) {
+            targetColor = '#1C1B1F';
+          } else if (onSurfaceCr >= 4.5) {
+            targetColor = 'var(--om-on-surface)';
+          } else {
+            targetColor = '#FFFFFF';
+          }
+        }
+        wEl.style.setProperty('color', targetColor, 'important');
+        var hasExplicitWebkitFill = snap.webkitFillStr && snap.fgStr && snap.webkitFillStr !== snap.fgStr;
+        if (hasExplicitWebkitFill || snap.inAnchor || snap.tag === 'SPAN' || snap.tag === 'FONT') {
+          wEl.style.setProperty('-webkit-text-fill-color', targetColor, 'important');
+        }
+      }
+    }
   }
 
   // 9. Measure intrinsic height of #puremail-body-root + body vertical padding (viewport-independent).
@@ -2504,20 +2729,17 @@ internal fun buildStyledHtmlDocument(
         <style id="om-original-dark">
           :root {
             color-scheme: dark;
+            --om-surface: ${palette.surfaceHex};
+            --om-on-surface: ${palette.onSurfaceHex};
+            --om-primary: ${palette.primaryHex};
+            --om-outline-variant: ${palette.outlineVariantHex};
           }
           html, body {
             background-color: ${palette.surfaceHex} !important;
             color: ${palette.onSurfaceHex} !important;
           }
-          table, thead, tbody, tfoot, tr, td, th,
-          div, section, article, header, footer, main, center,
-          p, span, font, h1, h2, h3, h4, h5, h6, li, ul, ol {
-            background-color: transparent !important;
-            color: inherit !important;
-            border-color: ${palette.outlineVariantHex} !important;
-          }
           a[href]:not([style*="background"]) {
-            color: ${palette.primaryHex} !important;
+            color: ${palette.primaryHex};
           }
           $hideBlockedRemoteImagesCss
         </style>
@@ -2527,6 +2749,7 @@ internal fun buildStyledHtmlDocument(
     }
 
     val modeAttr = if (isCleanMode) "clean" else "original"
+    val darkAttr = if (palette.isDark) "1" else "0"
     val remoteImagesAttr = if (allowRemoteImages) "1" else "0"
 
     return """
@@ -2693,7 +2916,7 @@ internal fun buildStyledHtmlDocument(
         $hideBlockedRemoteImagesCss
       </style>
     </head>
-    <body><div id="puremail-body-root" data-om-mode="$modeAttr" data-om-remote-images="$remoteImagesAttr">$sanitizedBodyHtml</div>
+    <body><div id="puremail-body-root" data-om-mode="$modeAttr" data-om-remote-images="$remoteImagesAttr" data-om-dark="$darkAttr">$sanitizedBodyHtml</div>
     $harmonizedOverrideBlock
     </body>
     </html>
