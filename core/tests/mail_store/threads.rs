@@ -1164,6 +1164,192 @@ fn burst_bundles_bypass_calendar_and_reminded_threads() {
             .all(|item| matches!(item, InboxListItem::SingleThread { .. }))
     );
 }
+
+#[test]
+fn burst_pagination_across_page_boundary_matches_single_window_query() {
+    let (store, _directory, inbox, _) = setup();
+    let base_ts: i64 = 1_765_880_000_000;
+    let mut batch = Vec::new();
+
+    // 48 newer Primary human threads (rows 1..=48 in DESC order)
+    for i in 0..48u32 {
+        batch.push(message(
+            100 + i,
+            &format!("head-{i}@example.com"),
+            &[],
+            base_ts + 2 * 3_600_000 + (i as i64) * 60_000,
+            false,
+        ));
+    }
+
+    // 2+1 automated burst cluster straddling the 50-thread page boundary:
+    // rows 49 and 50 are inside page 1, row 51 is just past the limit=50 boundary.
+    batch.push(automated_message(
+        201,
+        "burst-1@builds.example.org",
+        ("Build Pipeline", "notifications@builds.example.org"),
+        "Deploy check #1",
+        base_ts + 10 * 60_000,
+        Some("Build Pipeline <builds.lists.example.org>"),
+        false,
+    ));
+    batch.push(automated_message(
+        202,
+        "burst-2@builds.example.org",
+        ("Build Pipeline", "notifications@builds.example.org"),
+        "Deploy check #2",
+        base_ts + 8 * 60_000,
+        Some("Build Pipeline <builds.lists.example.org>"),
+        true,
+    ));
+    batch.push(automated_message(
+        203,
+        "burst-3@builds.example.org",
+        ("Build Pipeline", "notifications@builds.example.org"),
+        "Deploy check #3",
+        base_ts + 6 * 60_000,
+        Some("Build Pipeline <builds.lists.example.org>"),
+        false,
+    ));
+
+    // 9 older Primary human threads well past window_ms (rows 52..=60 in DESC order)
+    for i in 0..9u32 {
+        batch.push(message(
+            300 + i,
+            &format!("tail-{i}@example.com"),
+            &[],
+            base_ts - 60 * 60_000 - (i as i64) * 60_000,
+            false,
+        ));
+    }
+
+    store.insert_messages("alice", inbox, &batch).unwrap();
+
+    let config = BurstBundleConfig::default();
+    let single_window = store
+        .list_inbox_items(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            100,
+            &config,
+        )
+        .unwrap();
+
+    let (page1, did_lookahead_1) = store
+        .list_inbox_items_inner(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            50,
+            &config,
+        )
+        .unwrap();
+    assert!(did_lookahead_1);
+    assert_eq!(page1.raw_thread_count, 51);
+    assert!(page1.next_cursor.is_some());
+
+    let (page2, did_lookahead_2) = store
+        .list_inbox_items_inner(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            page1.next_cursor.as_deref(),
+            50,
+            &config,
+        )
+        .unwrap();
+    assert!(!did_lookahead_2);
+    assert_eq!(page2.raw_thread_count, 9);
+    assert!(page2.next_cursor.is_none());
+
+    let extract_bundles = |items: &[InboxListItem]| -> Vec<(String, String, u32, u32, Vec<i64>)> {
+        items
+            .iter()
+            .filter_map(|item| match item {
+                InboxListItem::BurstBundle {
+                    bundle_id,
+                    stream_key,
+                    unread_count,
+                    total_count,
+                    threads,
+                    ..
+                } => Some((
+                    bundle_id.clone(),
+                    stream_key.clone(),
+                    *unread_count,
+                    *total_count,
+                    threads.iter().map(|t| t.thread_id).collect(),
+                )),
+                InboxListItem::SingleThread { .. } => None,
+            })
+            .collect()
+    };
+
+    let mut paginated_items = page1.items;
+    paginated_items.extend(page2.items);
+
+    assert_eq!(paginated_items.len(), single_window.items.len());
+    assert_eq!(
+        extract_bundles(&paginated_items),
+        extract_bundles(&single_window.items)
+    );
+    assert_eq!(extract_bundles(&paginated_items).len(), 1);
+    assert_eq!(extract_bundles(&paginated_items)[0].3, 3);
+}
+
+#[test]
+fn primary_category_pagination_skips_lookahead_and_returns_exact_limit() {
+    let (store, _directory, inbox, _) = setup();
+    let base_ts: i64 = 1_765_890_000_000;
+    let batch: Vec<FetchedMessage> = (0..100u32)
+        .map(|i| {
+            message(
+                1 + i,
+                &format!("primary-{i}@example.com"),
+                &[],
+                base_ts + (i as i64) * 1_000,
+                false,
+            )
+        })
+        .collect();
+    store.insert_messages("alice", inbox, &batch).unwrap();
+
+    let config = BurstBundleConfig::default();
+    let (page1, did_lookahead_1) = store
+        .list_inbox_items_inner(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            Some(Category::Primary),
+            None,
+            50,
+            &config,
+        )
+        .unwrap();
+    assert!(!did_lookahead_1);
+    assert_eq!(page1.raw_thread_count, 50);
+    assert_eq!(page1.items.len(), 50);
+    assert!(page1.next_cursor.is_some());
+
+    let (page2, did_lookahead_2) = store
+        .list_inbox_items_inner(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            Some(Category::Primary),
+            page1.next_cursor.as_deref(),
+            50,
+            &config,
+        )
+        .unwrap();
+    assert!(!did_lookahead_2);
+    assert_eq!(page2.raw_thread_count, 50);
+    assert_eq!(page2.items.len(), 50);
+    // Exact limit+1 check: no older rows remain after the 100th thread
+    assert!(page2.next_cursor.is_none());
+}
+
 #[test]
 fn refresh_threads_query_plan_does_not_scan_unread_index_or_use_correlated_subqueries() {
     let (store, _directory, inbox, _) = setup();
