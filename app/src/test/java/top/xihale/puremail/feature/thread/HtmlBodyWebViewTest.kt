@@ -222,6 +222,9 @@ class HtmlBodyWebViewTest {
         assertTrue(doc.contains("background-color: #242932;"))
         assertTrue(doc.contains("color: #F2F4F8;"))
         assertFalse(doc.contains("""<style id="om-md3-theme">"""))
+        assertTrue(doc.contains("""<style id="om-original-dark">"""))
+        assertTrue(doc.contains("background-color: #242932 !important;"))
+        assertTrue(doc.contains("color: #F2F4F8 !important;"))
         assertTrue(doc.contains("""img[src^="http://" i]"""))
         assertTrue(doc.contains("""<div style="background:#ffeeaa"><p>Newsletter</p></div>"""))
     }

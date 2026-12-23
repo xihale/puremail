@@ -88,7 +88,8 @@ enum class HtmlRenderMode {
  * [MaterialTheme.colorScheme] (disabling Chromium algorithmic darkening so dark/light
  * email traps never invert or black out). When [HtmlRenderMode.ORIGINAL] is selected,
  * preserves the original email layout and follows the active light/dark theme
- * (enabling Chromium algorithmic darkening on API 33+ in dark mode).
+ * (injecting color-only dark theme overrides when dark mode is active so
+ * hardcoded light email tables adapt cleanly on all API levels).
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -96,10 +97,10 @@ fun HtmlBodyWebView(
     html: String?,
     plainText: String,
     allowRemoteImages: Boolean,
+    modifier: Modifier = Modifier,
     renderMode: HtmlRenderMode = HtmlRenderMode.CLEAN,
     containerColor: Color = MaterialTheme.colorScheme.surface,
     isParentScrollingProvider: () -> Boolean = { false },
-    modifier: Modifier = Modifier,
 ) {
     if (html.isNullOrBlank()) {
         SelectionContainer(
@@ -308,7 +309,7 @@ fun HtmlBodyWebView(
                             setSupportMultipleWindows(false)
                             safeBrowsingEnabled = true
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                isAlgorithmicDarkeningAllowed = isOriginalMode && isDarkTheme
+                                isAlgorithmicDarkeningAllowed = false
                             }
                             useWideViewPort = false
                             loadWithOverviewMode = false
@@ -406,7 +407,7 @@ fun HtmlBodyWebView(
                     if (wrappedHtml != null && webView.tag != renderKey) {
                         webView.settings.apply {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                isAlgorithmicDarkeningAllowed = isOriginalMode && isDarkTheme
+                                isAlgorithmicDarkeningAllowed = false
                             }
                             cacheMode = if (allowRemoteImages) {
                                 WebSettings.LOAD_DEFAULT
@@ -2480,6 +2481,29 @@ internal fun buildStyledHtmlDocument(
             height: 0 !important;
             margin: 0 !important;
             padding: 0 !important;
+          }
+          $hideBlockedRemoteImagesCss
+        </style>
+        """.trimIndent()
+    } else if (palette.isDark) {
+        """
+        <style id="om-original-dark">
+          :root {
+            color-scheme: dark;
+          }
+          html, body {
+            background-color: ${palette.surfaceHex} !important;
+            color: ${palette.onSurfaceHex} !important;
+          }
+          table, thead, tbody, tfoot, tr, td, th,
+          div, section, article, header, footer, main, center,
+          p, span, font, h1, h2, h3, h4, h5, h6, li, ul, ol {
+            background-color: transparent !important;
+            color: inherit !important;
+            border-color: ${palette.outlineVariantHex} !important;
+          }
+          a[href]:not([style*="background"]) {
+            color: ${palette.primaryHex} !important;
           }
           $hideBlockedRemoteImagesCss
         </style>
