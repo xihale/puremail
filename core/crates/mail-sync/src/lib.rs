@@ -1023,6 +1023,14 @@ impl Engine {
             .list_threads(scope, filter, category, cursor, limit)
     }
 
+    pub fn unread_categories(
+        &self,
+        scope: ThreadScope,
+        filter: &ThreadFilter,
+    ) -> Result<Vec<Category>> {
+        self.store.unread_categories(scope, filter)
+    }
+
     pub fn list_active_bursts(
         &self,
         account_id: &str,

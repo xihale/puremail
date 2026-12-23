@@ -143,7 +143,8 @@ class MailboxViewModelTest {
     fun initLoadsOnceCachesUnreadCategoriesAndIgnoresUnrelatedMailboxChanges() = runTest {
         val delegate = FakeMailCoreGateway(seedSampleData = true)
         val pageCalls = AtomicInteger(0)
-        val unreadProbeCalls = AtomicInteger(0)
+        val listThreadsCalls = AtomicInteger(0)
+        val unreadCategoriesCalls = AtomicInteger(0)
         val countingGateway = object : MailCoreGateway by delegate {
             override suspend fun listThreads(
                 scope: ThreadScope,
@@ -152,10 +153,16 @@ class MailboxViewModelTest {
                 cursor: String?,
                 limit: Int,
             ): ThreadPage {
-                if (limit == 1 && filter.unread) {
-                    unreadProbeCalls.incrementAndGet()
-                }
+                listThreadsCalls.incrementAndGet()
                 return delegate.listThreads(scope, filter, category, cursor, limit)
+            }
+
+            override suspend fun unreadCategories(
+                scope: ThreadScope,
+                filter: ThreadFilter,
+            ): List<Category> {
+                unreadCategoriesCalls.incrementAndGet()
+                return delegate.unreadCategories(scope, filter)
             }
 
             override suspend fun listInboxItems(
@@ -179,19 +186,26 @@ class MailboxViewModelTest {
             scope = backgroundScope,
         )
         repo.boot()
+        advanceUntilIdle()
+        pageCalls.set(0)
+        listThreadsCalls.set(0)
+        unreadCategoriesCalls.set(0)
 
         val vm = MailboxViewModel(repo, settings)
         advanceUntilIdle()
 
-        // Init must load threads only once (no 3x churn) and probe at most the remaining 3 categories.
+        // Init must load threads only once (no 3x churn) and use a single unreadCategories call with zero listThreads probes.
         assertEquals(1, pageCalls.get())
-        assertEquals(3, unreadProbeCalls.get())
+        assertEquals(0, listThreadsCalls.get())
+        assertEquals(1, unreadCategoriesCalls.get())
+        assertEquals(setOf(Category.PRIMARY, Category.TRANSACTIONS), vm.uiState.value.unreadCategories)
 
-        // Switching tabs reuses cached unread categories (0 extra unread probes).
+        // Switching tabs reuses cached unread categories (0 extra unread calls).
         vm.selectCategory(Category.TRANSACTIONS)
         advanceUntilIdle()
         assertEquals(2, pageCalls.get())
-        assertEquals(3, unreadProbeCalls.get())
+        assertEquals(0, listThreadsCalls.get())
+        assertEquals(1, unreadCategoriesCalls.get())
 
         // Unrelated non-Inbox folder change (Sent = "2") must not reload Unified Inbox.
         // runCurrent() flushes the backgroundScope event collector before advanceUntilIdle()
@@ -207,13 +221,75 @@ class MailboxViewModelTest {
         changeCollector.cancel()
         assertEquals(listOf(setOf("2")), observedChanges)
         assertEquals(2, pageCalls.get())
-        assertEquals(3, unreadProbeCalls.get())
+        assertEquals(0, listThreadsCalls.get())
+        assertEquals(1, unreadCategoriesCalls.get())
 
         // Switching to non-Inbox folder (Sent = "2") skips unread category checks completely.
         vm.selectScope(ThreadScope.Mailbox("2"))
         advanceUntilIdle()
         assertEquals(3, pageCalls.get())
-        assertEquals(3, unreadProbeCalls.get())
+        assertEquals(0, listThreadsCalls.get())
+        assertEquals(1, unreadCategoriesCalls.get())
+    }
+
+    @Test
+    fun unreadCategoriesCacheMissUsesSingleDedicatedQueryWithoutListThreadsFanOut() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val listThreadsCalls = AtomicInteger(0)
+        val unreadCategoriesCalls = AtomicInteger(0)
+        val countingGateway = object : MailCoreGateway by delegate {
+            override suspend fun listThreads(
+                scope: ThreadScope,
+                filter: ThreadFilter,
+                category: Category?,
+                cursor: String?,
+                limit: Int,
+            ): ThreadPage {
+                listThreadsCalls.incrementAndGet()
+                return delegate.listThreads(scope, filter, category, cursor, limit)
+            }
+
+            override suspend fun unreadCategories(
+                scope: ThreadScope,
+                filter: ThreadFilter,
+            ): List<Category> {
+                unreadCategoriesCalls.incrementAndGet()
+                return delegate.unreadCategories(scope, filter)
+            }
+        }
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = countingGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot()
+        advanceUntilIdle()
+        listThreadsCalls.set(0)
+        unreadCategoriesCalls.set(0)
+
+        val vm = MailboxViewModel(repo, settings)
+        advanceUntilIdle()
+
+        assertEquals(0, listThreadsCalls.get())
+        assertEquals(1, unreadCategoriesCalls.get())
+        assertEquals(setOf(Category.PRIMARY, Category.TRANSACTIONS), vm.uiState.value.unreadCategories)
+
+        // Switching to a per-mailbox inbox scope invalidates the cache key and triggers exactly one unreadCategories call.
+        vm.selectScope(ThreadScope.Mailbox("11"))
+        advanceUntilIdle()
+        assertEquals(0, listThreadsCalls.get())
+        assertEquals(2, unreadCategoriesCalls.get())
+        assertEquals(setOf(Category.PRIMARY), vm.uiState.value.unreadCategories)
+
+        // Applying a filter invalidates the cache key and triggers exactly one more unreadCategories call.
+        vm.applyFilter(FilterCriteria(withAttachment = true))
+        advanceUntilIdle()
+        assertEquals(0, listThreadsCalls.get())
+        assertEquals(3, unreadCategoriesCalls.get())
+        assertEquals(emptySet<Category>(), vm.uiState.value.unreadCategories)
     }
 
     @Test
