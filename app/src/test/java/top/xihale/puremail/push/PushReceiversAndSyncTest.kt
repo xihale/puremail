@@ -406,6 +406,65 @@ class PushReceiversAndSyncTest {
     }
 
     @Test
+    fun notificationActionReceiver_routesDigestStreamAndMarkStreamReadWithoutEmailId() {
+        val digestWork = NotificationActionReceiver.resolveWorkerInputData(
+            action = NotificationActionReceiver.ACTION_DIGEST_STREAM,
+            emailId = null,
+            accountId = "acc-1",
+            streamKey = "list:ci.example.com",
+            streamEmailIds = arrayOf("e-1", "e-2"),
+            notificationId = 205_001,
+        )
+        assertTrue("Expected ACTION_DIGEST_STREAM to produce worker data without EXTRA_EMAIL_ID", digestWork != null)
+        assertEquals(
+            NotificationActionReceiver.ACTION_DIGEST_STREAM,
+            digestWork!!.getString(NotificationActionReceiver.KEY_ACTION),
+        )
+        assertEquals("acc-1", digestWork.getString(NotificationActionReceiver.KEY_ACCOUNT_ID))
+        assertEquals("list:ci.example.com", digestWork.getString(NotificationActionReceiver.KEY_STREAM_KEY))
+        assertEquals(205_001, digestWork.getInt(NotificationActionReceiver.KEY_NOTIFICATION_ID, -1))
+
+        val markStreamReadWork = NotificationActionReceiver.resolveWorkerInputData(
+            action = NotificationActionReceiver.ACTION_MARK_STREAM_READ,
+            emailId = null,
+            accountId = "acc-1",
+            streamKey = "list:ci.example.com",
+            streamEmailIds = arrayOf("e-1", "e-2"),
+            notificationId = 205_001,
+        )
+        assertTrue(
+            "Expected ACTION_MARK_STREAM_READ to produce worker data without EXTRA_EMAIL_ID",
+            markStreamReadWork != null,
+        )
+        assertEquals(
+            NotificationActionReceiver.ACTION_MARK_STREAM_READ,
+            markStreamReadWork!!.getString(NotificationActionReceiver.KEY_ACTION),
+        )
+        assertEquals(
+            listOf("e-1", "e-2"),
+            markStreamReadWork.getNullableStringArray(NotificationActionReceiver.KEY_EMAIL_IDS)?.filterNotNull()?.toList(),
+        )
+
+        // Missing required extras should still be dropped safely.
+        assertEquals(
+            null,
+            NotificationActionReceiver.resolveWorkerInputData(
+                action = NotificationActionReceiver.ACTION_DIGEST_STREAM,
+                emailId = null,
+                streamKey = null,
+            ),
+        )
+        assertEquals(
+            null,
+            NotificationActionReceiver.resolveWorkerInputData(
+                action = NotificationActionReceiver.ACTION_MARK_STREAM_READ,
+                emailId = null,
+                streamEmailIds = emptyArray(),
+            ),
+        )
+    }
+
+    @Test
     fun digestWorker_defersDrainWhenPermissionMissingOrQuietHoursActive() {
         val quietSettings = UserSettings(
             notificationsEnabled = true,

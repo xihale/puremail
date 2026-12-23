@@ -870,7 +870,9 @@ class FakeMailCoreGateway(
     ): StreamNotificationState? = fakeStreamStates[accountId to streamKey]
 
     override suspend fun upsertStreamNotificationState(state: StreamNotificationState) {
-        fakeStreamStates[state.accountId to state.streamKey] = state
+        fakeStreamStates[state.accountId to state.streamKey] = state.copy(
+            recentSubjects = state.recentSubjects.take(6),
+        )
     }
 
     override suspend fun setStreamDeliveryMode(
@@ -885,6 +887,31 @@ class FakeMailCoreGateway(
             streamKey = streamKey,
             deliveryMode = mode,
         )
+    }
+
+    override suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> {
+        if (handledEmailIds.isEmpty()) return emptyList()
+        val handledSet = handledEmailIds.toSet()
+        val staleIds = LinkedHashSet<Int>()
+        for ((key, state) in fakeStreamStates.toList()) {
+            if (state.summaryNotificationId <= 0 || state.burstEmailIds.isEmpty()) continue
+            if (state.burstEmailIds.none { it in handledSet }) continue
+            val remaining = state.burstEmailIds.filterNot { it in handledSet }
+            val stillUnread = unreadInboxEmailIds(remaining)
+            if (stillUnread.isEmpty()) {
+                fakeStreamStates[key] = state.copy(
+                    windowStartedAt = 0L,
+                    lastAlertedAt = 0L,
+                    burstCount = 0,
+                    recentSubjects = emptyList(),
+                    burstEmailIds = emptyList(),
+                )
+                staleIds.add(state.summaryNotificationId)
+            } else {
+                fakeStreamStates[key] = state.copy(burstEmailIds = stillUnread)
+            }
+        }
+        return staleIds.toList()
     }
 
     override suspend fun hasScheduledDigestActivity(): Boolean =

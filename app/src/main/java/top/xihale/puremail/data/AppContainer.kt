@@ -170,6 +170,7 @@ class DefaultAppContainer(context: Context) : AppContainer {
             },
             onBeforeUnlock = { systemProxyObserver.start() },
             onEmailsHandled = { ids -> notificationHelper.cancelEmailNotifications(ids) },
+            onStreamNotificationsHandled = { summaryIds -> notificationHelper.cancelStreamNotifications(summaryIds) },
             onSendFailureAlert = { alert ->
                 notificationHelper.notifySendFailure(
                     subject = alert.subject,
@@ -424,6 +425,9 @@ internal class LazyMailCoreGateway(
         streamKey: String,
         mode: StreamDeliveryMode,
     ) = awaitGateway().setStreamDeliveryMode(accountId, streamKey, mode)
+
+    override suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> =
+        awaitGateway().resolveStaleStreamSummaryIds(handledEmailIds)
 
     override suspend fun hasScheduledDigestActivity(): Boolean =
         awaitGateway().hasScheduledDigestActivity()

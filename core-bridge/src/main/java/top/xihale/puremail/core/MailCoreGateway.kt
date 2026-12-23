@@ -147,6 +147,8 @@ interface MailCoreGateway {
         mode: StreamDeliveryMode,
     ) = Unit
 
+    suspend fun resolveStaleStreamSummaryIds(handledEmailIds: List<String>): List<Int> = emptyList()
+
     suspend fun hasScheduledDigestActivity(): Boolean = false
 
     suspend fun enqueueDigestItem(
