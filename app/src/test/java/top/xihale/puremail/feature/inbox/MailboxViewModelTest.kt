@@ -926,4 +926,62 @@ class MailboxViewModelTest {
         assertTrue(vm.uiState.value.selectedThreadKeys.isEmpty())
         assertTrue(vm.mailboxes.value.any { it.id == created.id && it.name == "Receipts" })
     }
+
+    @Test
+    fun coldStartAfterBootHitsPrefetchedInboxPagesWithoutSecondQuery() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val inboxItemCalls = AtomicInteger(0)
+        val nonProbeListThreadsCalls = AtomicInteger(0)
+        val countingGateway = object : MailCoreGateway by delegate {
+            override suspend fun listThreads(
+                scope: ThreadScope,
+                filter: ThreadFilter,
+                category: Category?,
+                cursor: String?,
+                limit: Int,
+            ): ThreadPage {
+                if (!(limit == 1 && filter.unread)) {
+                    nonProbeListThreadsCalls.incrementAndGet()
+                }
+                return delegate.listThreads(scope, filter, category, cursor, limit)
+            }
+
+            override suspend fun listInboxItems(
+                scope: ThreadScope,
+                filter: ThreadFilter,
+                category: Category?,
+                cursor: String?,
+                limit: Int,
+                config: top.xihale.puremail.core.BurstBundleConfig,
+            ): top.xihale.puremail.core.InboxListPage {
+                inboxItemCalls.incrementAndGet()
+                return delegate.listInboxItems(scope, filter, category, cursor, limit, config)
+            }
+        }
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = countingGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+
+        repo.boot(prefetchUi = true)
+        assertEquals(1, inboxItemCalls.get())
+        assertEquals(0, nonProbeListThreadsCalls.get())
+        assertNotNull(repo.getCachedInboxListPage(ThreadScope.Unified, ThreadFilter(), Category.PRIMARY))
+
+        val vm = MailboxViewModel(repo, settings)
+        // Prefetched page is rendered immediately on init before any coroutine resumes.
+        assertFalse(vm.uiState.value.isLoading)
+        assertTrue(vm.uiState.value.displayItems.isNotEmpty())
+        assertTrue(vm.uiState.value.threads.isNotEmpty())
+
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isLoading)
+        assertEquals(1, inboxItemCalls.get())
+        assertEquals(0, nonProbeListThreadsCalls.get())
+    }
 }
