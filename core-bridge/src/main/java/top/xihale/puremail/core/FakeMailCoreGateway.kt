@@ -50,7 +50,7 @@ class FakeMailCoreGateway(
         listId: String? = null,
         body: RenderedBody? = null,
     ) {
-        emails[email.id] = email
+        emails[email.id] = email.copy(category = category)
         emailMailbox[email.id] = mailboxId
         email.from.firstOrNull()?.email?.lowercase()?.let { senderCategories[it] = category }
         if (listId != null) {
@@ -695,6 +695,12 @@ class FakeMailCoreGateway(
             val primaryFrom = thread.latest.from.firstOrNull()
             val senderEmail = (thread.latest.originalSender ?: primaryFrom?.email)?.lowercase().orEmpty()
             val (streamKey, streamLabel) = when {
+                !thread.latest.streamKey.isNullOrBlank() -> {
+                    val key = thread.latest.streamKey
+                    val label = primaryFrom?.name?.takeIf { it.isNotBlank() }
+                        ?: key.substringAfter(':').substringBefore('#')
+                    key to label
+                }
                 !listHeader.isNullOrBlank() -> {
                     val start = listHeader.indexOf('<')
                     val id = if (start >= 0) {
@@ -710,7 +716,7 @@ class FakeMailCoreGateway(
                     val local = senderEmail.substringBefore('@').substringBefore('+')
                     val domain = senderEmail.substringAfter('@')
                     val label = primaryFrom?.name?.takeIf { it.isNotBlank() } ?: domain.substringBefore('.')
-                    "stream:$local@$domain" to label
+                    "sender:$local@$domain" to label
                 }
                 else -> return@forEachIndexed
             }
@@ -793,6 +799,11 @@ class FakeMailCoreGateway(
     override suspend fun threadEmails(threadId: String, contextMailboxId: String?): List<EmailSummary> =
         emails.values
             .filter { it.threadId == threadId && (contextMailboxId == null || emailMailbox[it.id] == contextMailboxId) }
+            .map { email ->
+                val resolvedCategory = email.from.firstOrNull()?.email?.lowercase()?.let { senderCategories[it] }
+                    ?: email.category
+                if (resolvedCategory == email.category) email else email.copy(category = resolvedCategory)
+            }
             .sortedBy { it.receivedAt }
 
     private val fakeNotificationQueue = LinkedHashMap<String, NewMessage>()
@@ -855,22 +866,8 @@ class FakeMailCoreGateway(
         fakeStreamStates[state.accountId to state.streamKey] = state
     }
 
-    override suspend fun setStreamDeliveryMode(
-        accountId: String,
-        streamKey: String,
-        mode: StreamDeliveryMode,
-    ) {
-        val key = accountId to streamKey
-        val existing = fakeStreamStates[key]
-        fakeStreamStates[key] = existing?.copy(deliveryMode = mode) ?: StreamNotificationState(
-            accountId = accountId,
-            streamKey = streamKey,
-            deliveryMode = mode,
-        )
-    }
-
     override suspend fun hasScheduledDigestActivity(): Boolean =
-        fakeStreamStates.values.any { it.deliveryMode == StreamDeliveryMode.SCHEDULED_DIGEST } ||
+        streamRules.any { it.deliveryMode == DeliveryMode.SCHEDULED_DIGEST } ||
             fakeDigestQueue.isNotEmpty()
 
     override suspend fun enqueueDigestItem(

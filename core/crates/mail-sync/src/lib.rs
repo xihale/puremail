@@ -15,9 +15,8 @@ use mail_model::{
     Credential, DeliveryMode, DigestItem, Draft, EmailSummary, Error, Keyword,
     MAX_ATTACHMENTS_BYTES, Mailbox, MailboxRole, NewMessage, OutboxMessage, OutboxStatus,
     OutgoingAttachment, ParsedSearchQuery, RemoteSearchResult, RenderedBody, Result, SearchHit,
-    ServerConfig, StreamDeliveryMode, StreamNotificationState, StreamRule, StreamScopeKind,
-    ThreadFilter, ThreadKey, ThreadPage, ThreadRelocation, ThreadScope, UnsubscribeOutcome,
-    now_millis,
+    ServerConfig, StreamNotificationState, StreamRule, StreamScopeKind, ThreadFilter, ThreadKey,
+    ThreadPage, ThreadRelocation, ThreadScope, UnsubscribeOutcome, now_millis,
 };
 use mail_store::{OutboxOperation, Store, WriteTx};
 use tokio::runtime::Handle;
@@ -2203,16 +2202,6 @@ impl Engine {
 
     pub fn upsert_stream_notification_state(&self, state: &StreamNotificationState) -> Result<()> {
         self.store.upsert_stream_notification_state(state)
-    }
-
-    pub fn set_stream_delivery_mode(
-        &self,
-        account_id: &str,
-        stream_key: &str,
-        mode: StreamDeliveryMode,
-    ) -> Result<()> {
-        self.store
-            .set_stream_delivery_mode(account_id, stream_key, mode)
     }
 
     pub fn has_scheduled_digest_activity(&self) -> Result<bool> {

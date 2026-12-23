@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use mail_model::{
     BurstBundleConfig, BypassSignals, Category, EmailSummary, InboxListItem, InboxListPage, Result,
-    SendingSignals, ThreadAttachmentPreview, ThreadFilter, ThreadPage, ThreadScope, ThreadSummary,
-    derive_stream_identity, is_burst_bypass_subject_or_preview,
+    SendingSignals, StreamKey, ThreadAttachmentPreview, ThreadFilter, ThreadPage, ThreadScope,
+    ThreadSummary, is_burst_bypass_subject_or_preview, stream_display_label,
 };
 use rusqlite::{ToSql, Transaction, params, params_from_iter};
 use serde::Deserialize;
@@ -680,24 +680,42 @@ impl Store {
                 .or_else(|| primary_from.map(|addr| addr.email.as_str()));
             let sender_name = primary_from.and_then(|addr| addr.name.as_deref());
 
-            let Some(identity) = derive_stream_identity(
-                entry.list_id.as_deref(),
-                sender_email,
-                sender_name,
-                thread.latest.subject.as_deref(),
-                entry.signals,
-            ) else {
+            let Some(stream_key) = thread
+                .latest
+                .stream_key
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_owned)
+                .or_else(|| {
+                    StreamKey::derive(
+                        entry.list_id.as_deref(),
+                        None,
+                        sender_email,
+                        thread.latest.subject.as_deref(),
+                        entry.signals,
+                    )
+                    .map(StreamKey::into_string)
+                })
+            else {
                 continue;
             };
 
-            if instant_streams.contains(identity.key.as_str()) {
+            if instant_streams.contains(stream_key.as_str()) {
                 continue;
             }
+
+            let stream_label = stream_display_label(
+                &stream_key,
+                entry.list_id.as_deref(),
+                sender_name,
+                sender_email,
+            );
 
             let group_key = (
                 thread.account_id.clone(),
                 thread.mailbox_id,
-                identity.key.clone(),
+                stream_key.clone(),
             );
             let ts = thread.last_received_at;
 
@@ -712,8 +730,8 @@ impl Store {
 
             let new_idx = clusters.len();
             clusters.push(Cluster {
-                stream_key: identity.key,
-                stream_label: identity.label,
+                stream_key,
+                stream_label,
                 account_id: thread.account_id.clone(),
                 mailbox_id: thread.mailbox_id,
                 window_end: ts,

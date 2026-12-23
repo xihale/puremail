@@ -659,7 +659,7 @@ class NotificationHelper(private val context: Context) {
         }
         val burstMessages = if (coalescedMessages.isNotEmpty()) coalescedMessages else messages
         val dominantStream = burstMessages
-            .mapNotNull { msg -> NotificationPolicy.streamKeyFor(msg.email)?.let { it to msg } }
+            .mapNotNull { msg -> NotificationPolicy.canonicalStreamKey(msg)?.let { it to msg } }
             .groupBy({ it.first }, { it.second })
             .maxByOrNull { it.value.size }
 
@@ -825,35 +825,37 @@ class NotificationHelper(private val context: Context) {
                 .setPublicVersion(buildPublicRedactedNotification(count = decision.burstCount))
         }
 
-        val moveToDigestIntent = Intent(appContext, NotificationActionReceiver::class.java).apply {
-            action = NotificationActionReceiver.ACTION_STREAM_TO_DIGEST
-            putExtra(EXTRA_ACCOUNT_ID, email.accountId)
-            putExtra(EXTRA_STREAM_KEY, decision.streamKey)
-            putExtra(EXTRA_NOTIFICATION_ID, summaryId)
-        }
-        val moveToDigestPending = PendingIntent.getBroadcast(
-            appContext,
-            summaryId + 1,
-            moveToDigestIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        if (decision.streamKey.isNotBlank()) {
+            val moveToDigestIntent = Intent(appContext, NotificationActionReceiver::class.java).apply {
+                action = NotificationActionReceiver.ACTION_STREAM_TO_DIGEST
+                putExtra(EXTRA_ACCOUNT_ID, email.accountId)
+                putExtra(EXTRA_STREAM_KEY, decision.streamKey)
+                putExtra(EXTRA_NOTIFICATION_ID, summaryId)
+            }
+            val moveToDigestPending = PendingIntent.getBroadcast(
+                appContext,
+                summaryId + 1,
+                moveToDigestIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
 
-        val silenceStreamIntent = Intent(appContext, NotificationActionReceiver::class.java).apply {
-            action = NotificationActionReceiver.ACTION_STREAM_TO_SILENT
-            putExtra(EXTRA_ACCOUNT_ID, email.accountId)
-            putExtra(EXTRA_STREAM_KEY, decision.streamKey)
-            putExtra(EXTRA_NOTIFICATION_ID, summaryId)
-        }
-        val silenceStreamPending = PendingIntent.getBroadcast(
-            appContext,
-            summaryId + 2,
-            silenceStreamIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+            val silenceStreamIntent = Intent(appContext, NotificationActionReceiver::class.java).apply {
+                action = NotificationActionReceiver.ACTION_STREAM_TO_SILENT
+                putExtra(EXTRA_ACCOUNT_ID, email.accountId)
+                putExtra(EXTRA_STREAM_KEY, decision.streamKey)
+                putExtra(EXTRA_NOTIFICATION_ID, summaryId)
+            }
+            val silenceStreamPending = PendingIntent.getBroadcast(
+                appContext,
+                summaryId + 2,
+                silenceStreamIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
 
-        builder
-            .addAction(0, appContext.getString(R.string.notif_action_move_to_digest), moveToDigestPending)
-            .addAction(0, appContext.getString(R.string.notif_action_silence_stream), silenceStreamPending)
+            builder
+                .addAction(0, appContext.getString(R.string.notif_action_move_to_digest), moveToDigestPending)
+                .addAction(0, appContext.getString(R.string.notif_action_silence_stream), silenceStreamPending)
+        }
 
         val notification = builder.build()
         applyLauncherBadgeCount(notification, decision.burstCount)

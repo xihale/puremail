@@ -270,6 +270,9 @@ class MailRepository(
                         updateMailboxesIfCurrent(bootGeneration, loadedMailboxes)
                         updateOutboxSnapshot(outboxDeferred.await())
                         _snoozedCount.value = snoozedDeferred.await()
+                        runSuspendCatching { migrateLegacyStreamCadences() }
+                        _streamRules.value = runSuspendCatching { gateway.listStreamRules(null) }
+                            .getOrDefault(_streamRules.value)
                         val prefetched = initialPageDeferred?.await()
                         if (prefetched != null) {
                             val (filter, category, page) = prefetched
@@ -771,12 +774,9 @@ class MailRepository(
         page
     }
 
-    fun defaultBurstBundleConfig(): BurstBundleConfig {
+    fun defaultBurstBundleConfig(accountId: String? = null): BurstBundleConfig {
         val current = settingsRepository.settings.value
-        val instantStreams = current.streamCadences
-            .filterValues { it == StreamDeliveryCadence.INSTANT }
-            .keys
-            .toList()
+        val instantStreams = instantStreamKeysFrom(_streamRules.value, accountId)
         return BurstBundleConfig(
             unbundledBundleIds = current.unbundledBundleIds.toList(),
             instantStreamKeys = instantStreams,
@@ -1075,6 +1075,40 @@ class MailRepository(
         deleted
     }
 
+    /**
+     * One-time idempotent migration from legacy DataStore [UserSettings.streamCadences]
+     * into SQLite `stream_rule`. Existing SQLite rules are never overwritten.
+     */
+    internal suspend fun migrateLegacyStreamCadences() = withContext(ioDispatcher) {
+        val legacy = settingsRepository.settings.value.streamCadences
+        if (legacy.isEmpty()) return@withContext
+        val existingGlobalStreamKeys = runSuspendCatching { gateway.listStreamRules(accountId = null) }
+            .getOrDefault(emptyList())
+            .asSequence()
+            .filter { it.accountId == null && it.scopeKind == StreamScopeKind.STREAM }
+            .mapTo(HashSet()) { it.scopeValue.trim().lowercase() }
+
+        for ((rawKey, cadence) in legacy) {
+            val canonicalKey = canonicalizeLegacyStreamKey(rawKey) ?: continue
+            if (canonicalKey in existingGlobalStreamKeys) continue
+            val deliveryMode = when (cadence) {
+                StreamDeliveryCadence.INSTANT -> DeliveryMode.INSTANT
+                StreamDeliveryCadence.BURST_COALESCED -> DeliveryMode.BURST_COALESCED
+                StreamDeliveryCadence.SCHEDULED_DIGEST -> DeliveryMode.SCHEDULED_DIGEST
+                StreamDeliveryCadence.SILENT_IN_INBOX -> DeliveryMode.SILENT_IN_INBOX
+            }
+            gateway.setStreamRule(
+                accountId = null,
+                scopeKind = StreamScopeKind.STREAM,
+                scopeValue = canonicalKey,
+                deliveryMode = deliveryMode,
+            )
+            existingGlobalStreamKeys.add(canonicalKey)
+        }
+        _streamRules.value = gateway.listStreamRules(accountId = null)
+        settingsRepository.clearLegacyStreamCadences()
+    }
+
     // --- Reminders ---
 
     private suspend fun refreshSnoozedCount() {
@@ -1318,12 +1352,6 @@ class MailRepository(
         state: top.xihale.puremail.core.StreamNotificationState,
     ) = withContext(ioDispatcher) { gateway.upsertStreamNotificationState(state) }
 
-    suspend fun setStreamDeliveryMode(
-        accountId: String,
-        streamKey: String,
-        mode: top.xihale.puremail.core.StreamDeliveryMode,
-    ) = withContext(ioDispatcher) { gateway.setStreamDeliveryMode(accountId, streamKey, mode) }
-
     suspend fun hasScheduledDigestActivity(): Boolean =
         withContext(ioDispatcher) { gateway.hasScheduledDigestActivity() }
 
@@ -1412,6 +1440,56 @@ class MailRepository(
             } else {
                 Dispatchers.IO
             }
+        }
+
+        internal fun canonicalizeLegacyStreamKey(rawKey: String): String? {
+            val trimmed = rawKey.trim().lowercase()
+            if (trimmed.isEmpty()) return null
+            return when {
+                trimmed.startsWith("list:") -> {
+                    val rest = trimmed.removePrefix("list:").trim()
+                    if (rest.isNotEmpty()) "list:$rest" else null
+                }
+                trimmed.startsWith("sender:") -> {
+                    val rest = trimmed.removePrefix("sender:").substringBefore('|').trim()
+                    if (rest.isNotEmpty()) "sender:$rest" else null
+                }
+                trimmed.startsWith("stream:") -> {
+                    val rest = trimmed.removePrefix("stream:").substringBefore(':').trim()
+                    if (rest.isNotEmpty()) "sender:$rest" else null
+                }
+                else -> trimmed
+            }
+        }
+
+        internal fun instantStreamKeysFrom(
+            rules: List<StreamRule>,
+            accountId: String? = null,
+        ): List<String> {
+            val streamRules = rules.filter { it.scopeKind == StreamScopeKind.STREAM }
+            if (accountId != null) {
+                val effective = LinkedHashMap<String, DeliveryMode>()
+                for (rule in streamRules) {
+                    if (rule.accountId == null) {
+                        val key = rule.scopeValue.trim()
+                        if (key.isNotEmpty()) effective[key] = rule.deliveryMode
+                    }
+                }
+                for (rule in streamRules) {
+                    if (rule.accountId == accountId) {
+                        val key = rule.scopeValue.trim()
+                        if (key.isNotEmpty()) effective[key] = rule.deliveryMode
+                    }
+                }
+                return effective.filterValues { it == DeliveryMode.INSTANT }.keys.toList()
+            }
+            return streamRules
+                .asSequence()
+                .filter { it.deliveryMode == DeliveryMode.INSTANT }
+                .map { it.scopeValue.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .toList()
         }
     }
 }

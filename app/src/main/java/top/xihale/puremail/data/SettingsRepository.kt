@@ -304,13 +304,17 @@ interface SettingsRepository {
         it.copy(undoSendDelaySeconds = seconds.coerceIn(0, 30))
     }
 
-    // Virtual Burst Bundles & Per-Stream Delivery Cadence
+    // Virtual Burst Bundles
     suspend fun unbundleBurst(bundleId: String) = update { current ->
         current.copy(unbundledBundleIds = current.unbundledBundleIds + bundleId)
     }
 
-    suspend fun setStreamCadence(streamKey: String, cadence: StreamDeliveryCadence) = update { current ->
-        current.copy(streamCadences = current.streamCadences + (streamKey to cadence))
+    /**
+     * Clears legacy DataStore-backed per-stream cadence overrides after they have been migrated
+     * into SQLite `stream_rule`.
+     */
+    suspend fun clearLegacyStreamCadences() = update { current ->
+        if (current.streamCadences.isEmpty()) current else current.copy(streamCadences = emptyMap())
     }
 
     // Security & Privacy

@@ -93,6 +93,7 @@ data class ThreadUiState(
     val unsubscribingEmailId: String? = null,
     val sendingInviteAnswers: Map<String, String> = emptyMap(),
     val reminder: ThreadReminder = ThreadReminder(),
+    val threadCategory: Category = Category.PRIMARY,
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
     @StringRes val errorMessageRes: Int? = null,
@@ -204,6 +205,7 @@ class ThreadViewModel(
                         bodyMeta = it.bodyMeta + initialMeta,
                         expandedEmailIds = defaultExpanded,
                         reminder = reminder,
+                        threadCategory = emails.lastOrNull()?.category ?: Category.PRIMARY,
                         isLoading = false,
                         errorMessage = null,
                         errorMessageRes = null,
@@ -512,10 +514,10 @@ class ThreadViewModel(
     fun scopeValueFor(scopeKind: StreamScopeKind): String? {
         val email = _uiState.value.latestEmail ?: return null
         return when (scopeKind) {
-            StreamScopeKind.STREAM -> NotificationPolicy.streamKeyFor(email)
+            StreamScopeKind.STREAM -> NotificationPolicy.canonicalStreamKey(email)
             StreamScopeKind.SENDER -> NotificationPolicy.senderEmailFor(email)
             StreamScopeKind.DOMAIN -> NotificationPolicy.senderDomainFor(NotificationPolicy.senderEmailFor(email))
-            StreamScopeKind.CATEGORY -> NotificationPolicy.categoryScopeValue(Category.PRIMARY)
+            StreamScopeKind.CATEGORY -> NotificationPolicy.categoryScopeValue(_uiState.value.threadCategory)
         }
     }
 
@@ -610,6 +612,7 @@ class ThreadViewModel(
             runSuspendCatching {
                 mailRepository.setSenderCategory(sender, category)
             }.onSuccess {
+                _uiState.update { it.copy(threadCategory = category) }
                 _events.tryEmit(
                     ThreadEvent.ShowMessageRes(
                         resId = R.string.thread_sender_moved_to_category,

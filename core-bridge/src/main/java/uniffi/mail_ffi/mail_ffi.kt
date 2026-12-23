@@ -793,8 +793,6 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_set_sender_category(
     ): Int
-    external fun uniffi_mail_ffi_checksum_method_mailcore_set_stream_delivery_mode(
-    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_set_stream_rule(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_set_thread_keywords(
@@ -987,8 +985,6 @@ external fun uniffi_mail_ffi_fn_method_mailcore_set_keywords(`ptr`: Long,`emailI
 external fun uniffi_mail_ffi_fn_method_mailcore_set_reminder(`ptr`: Long,`emailId`: RustBuffer.ByValue,`remindAt`: Double,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_set_sender_category(`ptr`: Long,`sender`: RustBuffer.ByValue,`category`: RustBuffer.ByValue,
-): Long
-external fun uniffi_mail_ffi_fn_method_mailcore_set_stream_delivery_mode(`ptr`: Long,`accountId`: RustBuffer.ByValue,`streamKey`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_set_stream_rule(`ptr`: Long,`accountId`: RustBuffer.ByValue,`scopeKind`: RustBuffer.ByValue,`scopeValue`: RustBuffer.ByValue,`deliveryMode`: RustBuffer.ByValue,
 ): Long
@@ -1335,9 +1331,6 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_set_sender_category() != 27915) {
-        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
-    }
-    if (lib.uniffi_mail_ffi_checksum_method_mailcore_set_stream_delivery_mode() != 44016) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_set_stream_rule() != 36866) {
@@ -2370,8 +2363,6 @@ public interface MailCoreInterface {
     suspend fun `setReminder`(`emailId`: kotlin.String, `remindAt`: kotlin.Double)
     
     suspend fun `setSenderCategory`(`sender`: kotlin.String, `category`: Category)
-    
-    suspend fun `setStreamDeliveryMode`(`accountId`: kotlin.String, `streamKey`: kotlin.String, `mode`: StreamDeliveryMode)
     
     suspend fun `setStreamRule`(`accountId`: kotlin.String?, `scopeKind`: StreamScopeKind, `scopeValue`: kotlin.String, `deliveryMode`: DeliveryMode): StreamRule
     
@@ -3788,28 +3779,6 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     
     @Throws(CoreException::class)
     @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
-    override suspend fun `setStreamDeliveryMode`(`accountId`: kotlin.String, `streamKey`: kotlin.String, `mode`: StreamDeliveryMode) {
-        return uniffiRustCallAsync(
-        callWithHandle { uniffiHandle ->
-            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_set_stream_delivery_mode(
-                uniffiHandle,
-                FfiConverterString.lower(`accountId`),FfiConverterString.lower(`streamKey`),FfiConverterTypeStreamDeliveryMode.lower(`mode`),
-            )
-        },
-        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_void(future, callback, continuation) },
-        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_void(future, continuation) },
-        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_void(future) },
-        // lift function
-        { Unit },
-        
-        // Error FFI converter
-        CoreException.ErrorHandler,
-    )
-    }
-
-    
-    @Throws(CoreException::class)
-    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
     override suspend fun `setStreamRule`(`accountId`: kotlin.String?, `scopeKind`: StreamScopeKind, `scopeValue`: kotlin.String, `deliveryMode`: DeliveryMode) : StreamRule {
         return uniffiRustCallAsync(
         callWithHandle { uniffiHandle ->
@@ -4837,6 +4806,8 @@ data class EmailSummary (
     var `streamKey`: kotlin.String?
     , 
     var `bypassSignals`: BypassSignals
+    , 
+    var `category`: Category
     
 ){
     
@@ -4872,6 +4843,7 @@ public object FfiConverterTypeEmailSummary: FfiConverterRustBuffer<EmailSummary>
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterTypeBypassSignals.read(buf),
+            FfiConverterTypeCategory.read(buf),
         )
     }
 
@@ -4894,7 +4866,8 @@ public object FfiConverterTypeEmailSummary: FfiConverterRustBuffer<EmailSummary>
             FfiConverterOptionalString.allocationSize(value.`originalSender`) +
             FfiConverterOptionalString.allocationSize(value.`listId`) +
             FfiConverterOptionalString.allocationSize(value.`streamKey`) +
-            FfiConverterTypeBypassSignals.allocationSize(value.`bypassSignals`)
+            FfiConverterTypeBypassSignals.allocationSize(value.`bypassSignals`) +
+            FfiConverterTypeCategory.allocationSize(value.`category`)
     )
 
     override fun write(value: EmailSummary, buf: ByteBuffer) {
@@ -4917,6 +4890,7 @@ public object FfiConverterTypeEmailSummary: FfiConverterRustBuffer<EmailSummary>
             FfiConverterOptionalString.write(value.`listId`, buf)
             FfiConverterOptionalString.write(value.`streamKey`, buf)
             FfiConverterTypeBypassSignals.write(value.`bypassSignals`, buf)
+            FfiConverterTypeCategory.write(value.`category`, buf)
     }
 }
 
@@ -5644,8 +5618,6 @@ data class StreamNotificationState (
     , 
     var `streamKey`: kotlin.String
     , 
-    var `deliveryMode`: StreamDeliveryMode
-    , 
     var `windowStartedAt`: kotlin.Long
     , 
     var `lastAlertedAt`: kotlin.Long
@@ -5671,7 +5643,6 @@ public object FfiConverterTypeStreamNotificationState: FfiConverterRustBuffer<St
         return StreamNotificationState(
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
-            FfiConverterTypeStreamDeliveryMode.read(buf),
             FfiConverterLong.read(buf),
             FfiConverterLong.read(buf),
             FfiConverterUInt.read(buf),
@@ -5682,7 +5653,6 @@ public object FfiConverterTypeStreamNotificationState: FfiConverterRustBuffer<St
     override fun allocationSize(value: StreamNotificationState) = (
             FfiConverterString.allocationSize(value.`accountId`) +
             FfiConverterString.allocationSize(value.`streamKey`) +
-            FfiConverterTypeStreamDeliveryMode.allocationSize(value.`deliveryMode`) +
             FfiConverterLong.allocationSize(value.`windowStartedAt`) +
             FfiConverterLong.allocationSize(value.`lastAlertedAt`) +
             FfiConverterUInt.allocationSize(value.`burstCount`) +
@@ -5692,7 +5662,6 @@ public object FfiConverterTypeStreamNotificationState: FfiConverterRustBuffer<St
     override fun write(value: StreamNotificationState, buf: ByteBuffer) {
             FfiConverterString.write(value.`accountId`, buf)
             FfiConverterString.write(value.`streamKey`, buf)
-            FfiConverterTypeStreamDeliveryMode.write(value.`deliveryMode`, buf)
             FfiConverterLong.write(value.`windowStartedAt`, buf)
             FfiConverterLong.write(value.`lastAlertedAt`, buf)
             FfiConverterUInt.write(value.`burstCount`, buf)
@@ -7128,42 +7097,6 @@ public object FfiConverterTypeSecurity: FfiConverterRustBuffer<Security> {
     override fun allocationSize(value: Security) = 4UL
 
     override fun write(value: Security, buf: ByteBuffer) {
-        buf.putInt(value.ordinal + 1)
-    }
-}
-
-
-
-
-
-
-enum class StreamDeliveryMode {
-    
-    INSTANT,
-    BURST_COALESCED,
-    SCHEDULED_DIGEST,
-    SILENT;
-
-    
-
-
-    companion object
-}
-
-
-/**
- * @suppress
- */
-public object FfiConverterTypeStreamDeliveryMode: FfiConverterRustBuffer<StreamDeliveryMode> {
-    override fun read(buf: ByteBuffer) = try {
-        StreamDeliveryMode.values()[buf.getInt() - 1]
-    } catch (e: IndexOutOfBoundsException) {
-        throw RuntimeException("invalid enum value, something is very wrong!!", e)
-    }
-
-    override fun allocationSize(value: StreamDeliveryMode) = 4UL
-
-    override fun write(value: StreamDeliveryMode, buf: ByteBuffer) {
         buf.putInt(value.ordinal + 1)
     }
 }

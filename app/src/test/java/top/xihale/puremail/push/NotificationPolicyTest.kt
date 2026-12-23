@@ -17,7 +17,6 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.xihale.puremail.core.SendingSignals
-import top.xihale.puremail.core.StreamDeliveryMode
 import top.xihale.puremail.core.StreamNotificationState
 import java.util.Calendar
 import java.util.TimeZone
@@ -49,28 +48,44 @@ class NotificationPolicyTest {
         category: Category = Category.UPDATES,
         signals: SendingSignals = SendingSignals(automated = true),
         listId: String? = null,
+        streamKey: String? = null,
         isFlagged: Boolean = false,
         isAnswered: Boolean = false,
-    ): NewMessage = NewMessage(
-        mailboxId = "mb-inbox",
-        category = category,
-        email = EmailSummary(
-            id = id,
-            threadId = "th-$id",
-            accountId = accountId,
-            from = listOf(Address(name = "Automated Sender", email = fromEmail)),
-            to = emptyList(),
-            cc = emptyList(),
-            replyTo = emptyList(),
-            subject = subject,
-            preview = preview,
-            receivedAt = 1_700_000_000.0,
-            isFlagged = isFlagged,
-            isAnswered = isAnswered,
-        ),
-        signals = signals,
-        listId = listId,
-    )
+    ): NewMessage {
+        val resolvedStreamKey = streamKey ?: listId
+            ?.trim()
+            ?.substringAfter('<', listId.trim())
+            ?.substringBefore('>')
+            ?.trim()
+            ?.lowercase()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { "list:$it" }
+            ?: "sender:${fromEmail.trim().lowercase()}"
+        return NewMessage(
+            mailboxId = "mb-inbox",
+            category = category,
+            email = EmailSummary(
+                id = id,
+                threadId = "th-$id",
+                accountId = accountId,
+                from = listOf(Address(name = "Automated Sender", email = fromEmail)),
+                to = emptyList(),
+                cc = emptyList(),
+                replyTo = emptyList(),
+                subject = subject,
+                preview = preview,
+                receivedAt = 1_700_000_000.0,
+                category = category,
+                isFlagged = isFlagged,
+                isAnswered = isAnswered,
+                listId = listId,
+                streamKey = resolvedStreamKey,
+            ),
+            signals = signals,
+            listId = listId,
+            streamKey = resolvedStreamKey,
+        )
+    }
 
     @Test
     fun quietHoursOvernightSpan() {
@@ -324,7 +339,6 @@ class NotificationPolicyTest {
             state = StreamNotificationState(
                 accountId = msg.email.accountId,
                 streamKey = coalesce.streamKey,
-                deliveryMode = StreamDeliveryMode.BURST_COALESCED,
                 burstCount = coalesce.burstCount,
                 windowStartedAt = coalesce.windowStartedAtMs,
                 lastAlertedAt = if (coalesce.isInitialAlert) nowMs else (state?.lastAlertedAt ?: nowMs),
@@ -436,7 +450,6 @@ class NotificationPolicyTest {
         val state = StreamNotificationState(
             accountId = msg.email.accountId,
             streamKey = first.streamKey,
-            deliveryMode = StreamDeliveryMode.BURST_COALESCED,
             burstCount = 5,
             windowStartedAt = startMs,
             lastAlertedAt = startMs,
@@ -466,11 +479,20 @@ class NotificationPolicyTest {
         val digestState = StreamNotificationState(
             accountId = "acc-1",
             streamKey = "list:alerts.example.org",
-            deliveryMode = StreamDeliveryMode.SCHEDULED_DIGEST,
             burstCount = 3,
             windowStartedAt = nowMs - 60_000L,
             lastAlertedAt = nowMs - 60_000L,
             summaryNotificationId = 90_123,
+        )
+        val digestRules = listOf(
+            StreamRule(
+                id = "rule-digest-alerts",
+                accountId = "acc-1",
+                scopeKind = StreamScopeKind.STREAM,
+                scopeValue = "list:alerts.example.org",
+                deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
+                updatedAt = nowMs.toDouble(),
+            ),
         )
 
         // 1. OTP on API 36 -> PromotedLiveUpdate, on API 35 -> ImmediateAlert
@@ -483,6 +505,7 @@ class NotificationPolicyTest {
             message = otpMsg,
             settings = settings,
             streamState = digestState,
+            streamRules = digestRules,
             nowMs = nowMs,
             currentHour = 14,
             sdkInt = 36,
@@ -494,6 +517,7 @@ class NotificationPolicyTest {
             message = otpMsg,
             settings = settings,
             streamState = digestState,
+            streamRules = digestRules,
             nowMs = nowMs,
             currentHour = 14,
             sdkInt = 35,
@@ -511,6 +535,7 @@ class NotificationPolicyTest {
             message = pickupMsg,
             settings = settings,
             streamState = digestState,
+            streamRules = digestRules,
             nowMs = nowMs,
             currentHour = 14,
             sdkInt = 36,
@@ -531,6 +556,7 @@ class NotificationPolicyTest {
             message = humanMsg,
             settings = settings,
             streamState = digestState,
+            streamRules = digestRules,
             nowMs = nowMs,
             currentHour = 14,
         )
@@ -547,6 +573,7 @@ class NotificationPolicyTest {
             message = securityMsg,
             settings = settings,
             streamState = digestState,
+            streamRules = digestRules,
             nowMs = nowMs,
             currentHour = 14,
         )
@@ -563,6 +590,7 @@ class NotificationPolicyTest {
             message = calendarMsg,
             settings = settings,
             streamState = digestState,
+            streamRules = digestRules,
             nowMs = nowMs,
             currentHour = 14,
         )
@@ -580,6 +608,7 @@ class NotificationPolicyTest {
             message = starredMsg,
             settings = settings,
             streamState = digestState,
+            streamRules = digestRules,
             nowMs = nowMs,
             currentHour = 14,
         )
@@ -623,16 +652,22 @@ class NotificationPolicyTest {
         val nowMs = 1_700_000_000_000L
         val msg = sampleMessage(listId = "<digest.example.org>")
 
-        fun stateWith(mode: StreamDeliveryMode) = StreamNotificationState(
-            accountId = msg.email.accountId,
-            streamKey = "list:digest.example.org",
-            deliveryMode = mode,
+        fun rulesWith(mode: DeliveryMode) = listOf(
+            StreamRule(
+                id = "rule-${mode.name}",
+                accountId = msg.email.accountId,
+                scopeKind = StreamScopeKind.STREAM,
+                scopeValue = "list:digest.example.org",
+                deliveryMode = mode,
+                updatedAt = nowMs.toDouble(),
+            ),
         )
 
         val instant = NotificationPolicy.decideNotification(
             message = msg,
             settings = settings,
-            streamState = stateWith(StreamDeliveryMode.INSTANT),
+            streamState = null,
+            streamRules = rulesWith(DeliveryMode.INSTANT),
             nowMs = nowMs,
             currentHour = 12,
         )
@@ -641,7 +676,8 @@ class NotificationPolicyTest {
         val digest = NotificationPolicy.decideNotification(
             message = msg,
             settings = settings,
-            streamState = stateWith(StreamDeliveryMode.SCHEDULED_DIGEST),
+            streamState = null,
+            streamRules = rulesWith(DeliveryMode.SCHEDULED_DIGEST),
             nowMs = nowMs,
             currentHour = 12,
             timeZone = TimeZone.getTimeZone("UTC"),
@@ -652,12 +688,89 @@ class NotificationPolicyTest {
         val silent = NotificationPolicy.decideNotification(
             message = msg,
             settings = settings,
-            streamState = stateWith(StreamDeliveryMode.SILENT),
+            streamState = null,
+            streamRules = rulesWith(DeliveryMode.SILENT_IN_INBOX),
             nowMs = nowMs,
             currentHour = 12,
         )
         assertTrue(silent is NotificationDecision.SuppressSilent)
         assertEquals("stream_silent", (silent as NotificationDecision.SuppressSilent).reason)
+    }
+
+    @Test
+    fun decideNotification_enforcesStreamRuleScopePrecedenceAndAccountSpecificity() {
+        val settings = sampleSettings()
+        val nowMs = 1_700_000_000_000L
+        val msg = sampleMessage(
+            accountId = "acc-1",
+            fromEmail = "alerts@ci.example.com",
+            category = Category.UPDATES,
+            streamKey = "sender:alerts@ci.example.com",
+        )
+
+        val categoryRule = StreamRule("r-cat", null, StreamScopeKind.CATEGORY, "updates", DeliveryMode.SILENT_IN_INBOX, 1.0)
+        val domainRule = StreamRule("r-dom", null, StreamScopeKind.DOMAIN, "ci.example.com", DeliveryMode.SCHEDULED_DIGEST, 2.0)
+        val senderGlobal = StreamRule("r-snd-g", null, StreamScopeKind.SENDER, "alerts@ci.example.com", DeliveryMode.INSTANT, 3.0)
+        val senderAccount = StreamRule("r-snd-a", "acc-1", StreamScopeKind.SENDER, "alerts@ci.example.com", DeliveryMode.SILENT_IN_INBOX, 4.0)
+        val streamRule = StreamRule("r-str", "acc-1", StreamScopeKind.STREAM, "sender:alerts@ci.example.com", DeliveryMode.INSTANT, 5.0)
+        val otherAccountRule = StreamRule("r-other", "acc-2", StreamScopeKind.STREAM, "sender:alerts@ci.example.com", DeliveryMode.SILENT_IN_INBOX, 6.0)
+
+        // Category alone -> SuppressSilent
+        assertTrue(
+            NotificationPolicy.decideNotification(
+                message = msg,
+                settings = settings,
+                streamState = null,
+                streamRules = listOf(categoryRule, otherAccountRule),
+                nowMs = nowMs,
+                currentHour = 12,
+            ) is NotificationDecision.SuppressSilent,
+        )
+        // Domain beats category -> EnqueueDigest
+        assertTrue(
+            NotificationPolicy.decideNotification(
+                message = msg,
+                settings = settings,
+                streamState = null,
+                streamRules = listOf(categoryRule, domainRule),
+                nowMs = nowMs,
+                currentHour = 12,
+                timeZone = TimeZone.getTimeZone("UTC"),
+            ) is NotificationDecision.EnqueueDigest,
+        )
+        // Global sender beats domain -> ImmediateAlert
+        assertTrue(
+            NotificationPolicy.decideNotification(
+                message = msg,
+                settings = settings,
+                streamState = null,
+                streamRules = listOf(categoryRule, domainRule, senderGlobal),
+                nowMs = nowMs,
+                currentHour = 12,
+            ) is NotificationDecision.ImmediateAlert,
+        )
+        // Account-specific sender beats global sender -> SuppressSilent
+        assertTrue(
+            NotificationPolicy.decideNotification(
+                message = msg,
+                settings = settings,
+                streamState = null,
+                streamRules = listOf(categoryRule, domainRule, senderGlobal, senderAccount),
+                nowMs = nowMs,
+                currentHour = 12,
+            ) is NotificationDecision.SuppressSilent,
+        )
+        // Stream beats sender, domain, and category -> ImmediateAlert
+        assertTrue(
+            NotificationPolicy.decideNotification(
+                message = msg,
+                settings = settings,
+                streamState = null,
+                streamRules = listOf(categoryRule, domainRule, senderGlobal, senderAccount, streamRule, otherAccountRule),
+                nowMs = nowMs,
+                currentHour = 12,
+            ) is NotificationDecision.ImmediateAlert,
+        )
     }
 
     @Test
@@ -677,36 +790,21 @@ class NotificationPolicyTest {
     }
 
     @Test
-    fun streamKeyResolver_vendorAgnosticNormalization() {
-        // 1. RFC List-Id takes precedence over sender and subject
+    fun canonicalStreamKey_usesRustDerivedKeyFromMessageOrEmail() {
         val listMsg = sampleMessage(
             fromEmail = "bot-123456@mail.example.org",
             subject = "Different subject #999",
             listId = "Engineering Updates <eng-updates.example.org>",
+            streamKey = "list:eng-updates.example.org",
         )
-        assertEquals("list:eng-updates.example.org", StreamKeyResolver.resolve(listMsg))
+        assertEquals("list:eng-updates.example.org", NotificationPolicy.canonicalStreamKey(listMsg))
+        assertEquals("list:eng-updates.example.org", NotificationPolicy.canonicalStreamKey(listMsg.email))
 
-        // 2. Plus-addressing, dynamic local-part suffixes, and generic sending subdomains collapse cleanly
-        val msgA = sampleMessage(
-            fromEmail = "alerts+run42@notifications.example.com",
-            category = Category.UPDATES,
-            signals = SendingSignals(automated = true),
-        )
-        val msgB = sampleMessage(
-            fromEmail = "alerts-987654@mail.example.com",
-            category = Category.UPDATES,
-            signals = SendingSignals(automated = true),
-        )
-        val keyA = StreamKeyResolver.resolve(msgA)
-        val keyB = StreamKeyResolver.resolve(msgB)
-        assertEquals(keyA, keyB)
-        assertEquals("sender:alerts@example.com|updates|auto", keyA)
+        val fallbackToEmailKey = listMsg.copy(streamKey = null)
+        assertEquals("list:eng-updates.example.org", NotificationPolicy.canonicalStreamKey(fallbackToEmailKey))
 
-        // 3. Optional generic subject stem strips Re:/Fwd:, bracket tags, and variable numbers
-        val stemA = StreamKeyResolver.normalizeSubjectStem("Re: [Status] Pipeline #4821 failed")
-        val stemB = StreamKeyResolver.normalizeSubjectStem("Fwd: [Alert] Pipeline #9910 failed")
-        assertEquals(stemA, stemB)
-        assertEquals("pipeline-failed", stemA)
+        val missingKey = fallbackToEmailKey.copy(email = fallbackToEmailKey.email.copy(streamKey = null))
+        assertNull(NotificationPolicy.canonicalStreamKey(missingKey))
     }
 
     @Test
@@ -754,7 +852,9 @@ class NotificationPolicyTest {
                 subject = "Build passed",
                 preview = "All checks green",
                 receivedAt = 1000.0,
+                streamKey = "sender:alerts@ci.example.com",
             ),
+            streamKey = "sender:alerts@ci.example.com",
         )
 
         // Default with no rules is INSTANT
@@ -766,7 +866,7 @@ class NotificationPolicyTest {
         val categoryRule = StreamRule("r-cat", "acc-1", StreamScopeKind.CATEGORY, "updates", DeliveryMode.SILENT_IN_INBOX, 1.0)
         val domainRule = StreamRule("r-dom", "acc-1", StreamScopeKind.DOMAIN, "ci.example.com", DeliveryMode.SCHEDULED_DIGEST, 2.0)
         val senderRule = StreamRule("r-snd", "acc-1", StreamScopeKind.SENDER, "alerts@ci.example.com", DeliveryMode.INSTANT, 3.0)
-        val streamRule = StreamRule("r-str", "acc-1", StreamScopeKind.STREAM, "stream:alerts@ci.example.com", DeliveryMode.SILENT_IN_INBOX, 4.0)
+        val streamRule = StreamRule("r-str", "acc-1", StreamScopeKind.STREAM, "sender:alerts@ci.example.com", DeliveryMode.SILENT_IN_INBOX, 4.0)
 
         // Category alone
         assertEquals(

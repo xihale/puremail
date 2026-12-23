@@ -16,17 +16,18 @@ import org.junit.Test
 import top.xihale.puremail.core.AccountConfig
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.Security
 import top.xihale.puremail.core.ServerEndpoint
+import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
-import top.xihale.puremail.data.StreamDeliveryCadence
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.UndoManager
 
@@ -184,12 +185,18 @@ class MailboxBurstBundleTest {
         assertEquals(4, vm.uiState.value.displayItems.size)
         assertTrue(vm.uiState.value.displayItems.all { it is InboxListItem.SingleThread })
 
-        // Verify per-stream cadence persistence also forces individual display.
-        vm.setStreamCadence(bundle.streamKey, StreamDeliveryCadence.INSTANT)
-        advanceUntilIdle()
-        assertEquals(
-            StreamDeliveryCadence.INSTANT,
-            settings.settings.value.streamCadences[bundle.streamKey],
+        // Verify per-stream cadence persistence writes to SQLite stream_rule (not DataStore)
+        // and expands the bundle without needing unbundleBurst.
+        vm.setStreamDeliveryMode(
+            streamKey = bundle.streamKey,
+            deliveryMode = DeliveryMode.INSTANT,
+            accountId = bundle.accountId,
         )
+        advanceUntilIdle()
+        val rule = repo.streamRules.value.firstOrNull {
+            it.scopeKind == StreamScopeKind.STREAM && it.scopeValue == bundle.streamKey
+        }
+        assertEquals(DeliveryMode.INSTANT, rule?.deliveryMode)
+        assertTrue(settings.settings.value.streamCadences.isEmpty())
     }
 }

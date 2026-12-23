@@ -515,4 +515,61 @@ class ThreadViewModelTest {
             exportDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun scopeValueForUsesActualThreadCategoryAndCanonicalStreamKey() = runTest {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        gateway.seedEmail(
+            mailboxId = "1",
+            category = top.xihale.puremail.core.Category.PROMOTIONS,
+            email = EmailSummary(
+                id = "promo-1",
+                accountId = "acc-1",
+                threadId = "thread-promo-1",
+                from = listOf(top.xihale.puremail.core.Address("Deals", "deals@shop.example.com")),
+                subject = "Weekend Sale",
+                preview = "50% off everything",
+                receivedAt = 1_700_000_500_000.0,
+                category = top.xihale.puremail.core.Category.PROMOTIONS,
+                streamKey = "list:deals.shop.example.com",
+            ),
+        )
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = gateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot()
+
+        val vm = ThreadViewModel(repo, settings, threadId = "thread-promo-1", mailboxId = "1")
+        advanceUntilIdle()
+
+        assertEquals(
+            "list:deals.shop.example.com",
+            vm.scopeValueFor(top.xihale.puremail.core.StreamScopeKind.STREAM),
+        )
+        assertEquals(
+            "deals@shop.example.com",
+            vm.scopeValueFor(top.xihale.puremail.core.StreamScopeKind.SENDER),
+        )
+        assertEquals(
+            "shop.example.com",
+            vm.scopeValueFor(top.xihale.puremail.core.StreamScopeKind.DOMAIN),
+        )
+        assertEquals(
+            "promotions",
+            vm.scopeValueFor(top.xihale.puremail.core.StreamScopeKind.CATEGORY),
+        )
+
+        // Updating sender category updates the category scope immediately.
+        vm.setSenderCategory(top.xihale.puremail.core.Category.UPDATES)
+        advanceUntilIdle()
+        assertEquals(
+            "updates",
+            vm.scopeValueFor(top.xihale.puremail.core.StreamScopeKind.CATEGORY),
+        )
+    }
 }

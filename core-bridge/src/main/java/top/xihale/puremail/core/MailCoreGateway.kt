@@ -136,12 +136,6 @@ interface MailCoreGateway {
 
     suspend fun upsertStreamNotificationState(state: StreamNotificationState) = Unit
 
-    suspend fun setStreamDeliveryMode(
-        accountId: String,
-        streamKey: String,
-        mode: StreamDeliveryMode,
-    ) = Unit
-
     suspend fun hasScheduledDigestActivity(): Boolean = false
 
     suspend fun enqueueDigestItem(

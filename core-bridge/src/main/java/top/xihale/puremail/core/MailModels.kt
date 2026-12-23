@@ -122,6 +122,7 @@ data class EmailSummary(
     val listId: String? = null,
     val streamKey: String? = null,
     val bypassSignals: BypassSignals = BypassSignals(),
+    val category: Category = Category.PRIMARY,
 )
 
 data class SearchHit(
@@ -182,17 +183,9 @@ data class SendingSignals(
     fun hasAnyAutomatedSignal(): Boolean = bulk || automated || marketing || oneClick
 }
 
-enum class StreamDeliveryMode {
-    INSTANT,
-    BURST_COALESCED,
-    SCHEDULED_DIGEST,
-    SILENT,
-}
-
 data class StreamNotificationState(
     val accountId: String,
     val streamKey: String,
-    val deliveryMode: StreamDeliveryMode = StreamDeliveryMode.BURST_COALESCED,
     val windowStartedAt: Long = 0L,
     val lastAlertedAt: Long = 0L,
     val burstCount: Int = 0,

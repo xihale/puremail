@@ -7,11 +7,12 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.NewMessage
-import top.xihale.puremail.core.StreamDeliveryMode
+import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.data.UserSettings
 
 class PushReceiversAndSyncTest {
@@ -182,7 +183,12 @@ class PushReceiversAndSyncTest {
         assertEquals(listOf("email-1", "email-2"), gateway.pendingNotifications("acc-1").map { it.email.id })
 
         // Downgrade stream to digest and enqueue item, then verify digest scheduling activity and drain
-        gateway.setStreamDeliveryMode("acc-1", "list:updates.example.org", StreamDeliveryMode.SCHEDULED_DIGEST)
+        gateway.setStreamRule(
+            accountId = "acc-1",
+            scopeKind = StreamScopeKind.STREAM,
+            scopeValue = "list:updates.example.org",
+            deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
+        )
         assertTrue(gateway.hasScheduledDigestActivity())
         gateway.enqueueDigestItem(
             accountId = "acc-1",

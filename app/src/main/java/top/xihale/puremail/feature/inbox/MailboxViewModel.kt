@@ -10,12 +10,14 @@ import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.BurstBundleConfig
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.InboxListPage
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
+import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.core.ThreadFilter
 import top.xihale.puremail.core.ThreadPage
@@ -24,7 +26,6 @@ import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.FilterCriteria
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
-import top.xihale.puremail.data.StreamDeliveryCadence
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.UndoEntry
 import top.xihale.puremail.data.UserSettings
@@ -245,10 +246,16 @@ class MailboxViewModel(
                         it.filterCriteria,
                         it.categoriesEnabled,
                         it.unbundledBundleIds,
-                        it.streamCadences,
                     )
                 }
                 .distinctUntilChanged()
+                .drop(1)
+                .collect {
+                    loadThreads(showLoading = false)
+                }
+        }
+        viewModelScope.launch {
+            mailRepository.streamRules
                 .drop(1)
                 .collect {
                     loadThreads(showLoading = false)
@@ -937,10 +944,14 @@ class MailboxViewModel(
 
     private fun currentBurstConfig(): BurstBundleConfig {
         val currentSettings = settingsRepository.settings.value
-        val instantKeys = currentSettings.streamCadences
-            .filterValues { it == StreamDeliveryCadence.INSTANT }
-            .keys
-            .toList()
+        val scopedAccountId = when (val scope = _uiState.value.scope) {
+            is ThreadScope.Mailbox -> mailboxes.value.firstOrNull { it.id == scope.mailboxId }?.accountId
+            is ThreadScope.Unified, is ThreadScope.Snoozed -> null
+        }
+        val instantKeys = MailRepository.instantStreamKeysFrom(
+            rules = mailRepository.streamRules.value,
+            accountId = scopedAccountId,
+        )
         return BurstBundleConfig(
             unbundledBundleIds = currentSettings.unbundledBundleIds.toList(),
             instantStreamKeys = instantKeys,
@@ -1067,9 +1078,20 @@ class MailboxViewModel(
         }
     }
 
-    fun setStreamCadence(streamKey: String, cadence: StreamDeliveryCadence) {
+    fun setStreamDeliveryMode(
+        streamKey: String,
+        deliveryMode: DeliveryMode,
+        accountId: String? = null,
+    ) {
         viewModelScope.launch {
-            settingsRepository.setStreamCadence(streamKey, cadence)
+            runSuspendCatching {
+                mailRepository.setStreamRule(
+                    accountId = accountId,
+                    scopeKind = StreamScopeKind.STREAM,
+                    scopeValue = streamKey,
+                    deliveryMode = deliveryMode,
+                )
+            }
         }
     }
 

@@ -1,6 +1,5 @@
 use mail_model::{
-    Category, DigestItem, NewMessage, Result, SendingSignals, StreamDeliveryMode,
-    StreamNotificationState, now_millis,
+    Category, DigestItem, NewMessage, Result, SendingSignals, StreamNotificationState, now_millis,
 };
 use rusqlite::{OptionalExtension, params, params_from_iter};
 
@@ -32,12 +31,12 @@ impl Store {
                         let bypass_signals = email.bypass_signals;
                         Ok(NewMessage {
                             email,
-                            mailbox_id: row.get(19)?,
-                            category: Category::from_code(row.get(20)?),
+                            mailbox_id: row.get(20)?,
+                            category: Category::from_code(row.get(21)?),
                             list_id,
                             stream_key,
                             bypass_signals,
-                            signals: SendingSignals::from_bits(row.get(21)?),
+                            signals: SendingSignals::from_bits(row.get(22)?),
                         })
                     })
                     .storage()?
@@ -64,12 +63,12 @@ impl Store {
                         let bypass_signals = email.bypass_signals;
                         Ok(NewMessage {
                             email,
-                            mailbox_id: row.get(19)?,
-                            category: Category::from_code(row.get(20)?),
+                            mailbox_id: row.get(20)?,
+                            category: Category::from_code(row.get(21)?),
                             list_id,
                             stream_key,
                             bypass_signals,
-                            signals: SendingSignals::from_bits(row.get(21)?),
+                            signals: SendingSignals::from_bits(row.get(22)?),
                         })
                     })
                     .storage()?
@@ -105,7 +104,7 @@ impl Store {
     ) -> Result<Option<StreamNotificationState>> {
         self.read()
             .prepare_cached(
-                "SELECT account_id, stream_key, delivery_mode, window_started_at,
+                "SELECT account_id, stream_key, window_started_at,
                         last_alerted_at, burst_count, summary_notification_id
                  FROM stream_notification_state
                  WHERE account_id = ?1 AND stream_key = ?2",
@@ -115,11 +114,10 @@ impl Store {
                 Ok(StreamNotificationState {
                     account_id: row.get(0)?,
                     stream_key: row.get(1)?,
-                    delivery_mode: StreamDeliveryMode::parse(&row.get::<_, String>(2)?),
-                    window_started_at: row.get(3)?,
-                    last_alerted_at: row.get(4)?,
-                    burst_count: row.get::<_, i64>(5)?.max(0) as u32,
-                    summary_notification_id: row.get(6)?,
+                    window_started_at: row.get(2)?,
+                    last_alerted_at: row.get(3)?,
+                    burst_count: row.get::<_, i64>(4)?.max(0) as u32,
+                    summary_notification_id: row.get(5)?,
                 })
             })
             .optional()
@@ -131,11 +129,10 @@ impl Store {
             transaction
                 .prepare_cached(
                     "INSERT INTO stream_notification_state
-                       (account_id, stream_key, delivery_mode, window_started_at,
+                       (account_id, stream_key, window_started_at,
                         last_alerted_at, burst_count, summary_notification_id)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                      ON CONFLICT(account_id, stream_key) DO UPDATE SET
-                       delivery_mode = excluded.delivery_mode,
                        window_started_at = excluded.window_started_at,
                        last_alerted_at = excluded.last_alerted_at,
                        burst_count = excluded.burst_count,
@@ -145,7 +142,6 @@ impl Store {
                 .execute(params![
                     state.account_id,
                     state.stream_key,
-                    state.delivery_mode.as_str(),
                     state.window_started_at,
                     state.last_alerted_at,
                     i64::from(state.burst_count),
@@ -156,41 +152,18 @@ impl Store {
         })
     }
 
-    pub fn set_stream_delivery_mode(
-        &self,
-        account_id: &str,
-        stream_key: &str,
-        mode: StreamDeliveryMode,
-    ) -> Result<()> {
-        self.write(|transaction| {
-            transaction
-                .prepare_cached(
-                    "INSERT INTO stream_notification_state
-                       (account_id, stream_key, delivery_mode, window_started_at,
-                        last_alerted_at, burst_count, summary_notification_id)
-                     VALUES (?1, ?2, ?3, 0, 0, 0, 0)
-                     ON CONFLICT(account_id, stream_key) DO UPDATE SET
-                       delivery_mode = excluded.delivery_mode",
-                )
-                .storage()?
-                .execute(params![account_id, stream_key, mode.as_str()])
-                .storage()?;
-            Ok(())
-        })
-    }
-
     pub fn has_scheduled_digest_activity(&self) -> Result<bool> {
         let connection = self.read();
-        let has_stream: bool = connection
+        let has_rule: bool = connection
             .query_row(
                 "SELECT EXISTS(
-                   SELECT 1 FROM stream_notification_state WHERE delivery_mode = 'SCHEDULED_DIGEST'
+                   SELECT 1 FROM stream_rule WHERE delivery_mode = 'ScheduledDigest'
                  )",
                 [],
                 |row| row.get(0),
             )
             .storage()?;
-        if has_stream {
+        if has_rule {
             return Ok(true);
         }
         connection
@@ -270,16 +243,16 @@ impl Store {
                         Ok(DigestItem {
                             message: NewMessage {
                                 email,
-                                mailbox_id: row.get(19)?,
-                                category: Category::from_code(row.get(20)?),
+                                mailbox_id: row.get(20)?,
+                                category: Category::from_code(row.get(21)?),
                                 list_id,
                                 stream_key,
                                 bypass_signals,
-                                signals: SendingSignals::from_bits(row.get(21)?),
+                                signals: SendingSignals::from_bits(row.get(22)?),
                             },
-                            stream_key: row.get(22)?,
-                            enqueued_at: row.get(23)?,
-                            scheduled_for: row.get(24)?,
+                            stream_key: row.get(23)?,
+                            enqueued_at: row.get(24)?,
+                            scheduled_for: row.get(25)?,
                         })
                     })
                     .storage()?
@@ -307,8 +280,8 @@ mod tests {
     use std::path::PathBuf;
 
     use mail_model::{
-        Address, Category, FetchedMessage, Flags, MailboxRole, ParsedHeaders, RemoteMailbox,
-        SendingSignals, StreamDeliveryMode, StreamNotificationState, now_millis,
+        Address, Category, DeliveryMode, FetchedMessage, Flags, MailboxRole, ParsedHeaders,
+        RemoteMailbox, SendingSignals, StreamNotificationState, StreamScopeKind, now_millis,
     };
 
     use crate::Store;
@@ -488,17 +461,25 @@ mod tests {
         let taken = store.take_new_mail("acc-1").unwrap();
         assert_eq!(taken.len(), 2);
 
-        let stream_key = "sender:notify@alerts.example.test|updates|auto";
+        let stream_key = "sender:notify@alerts.example.test";
         store
             .upsert_stream_notification_state(&StreamNotificationState {
                 account_id: "acc-1".into(),
                 stream_key: stream_key.into(),
-                delivery_mode: StreamDeliveryMode::ScheduledDigest,
                 window_started_at: now,
                 last_alerted_at: now,
                 burst_count: 3,
                 summary_notification_id: 42_001,
             })
+            .unwrap();
+        store
+            .set_stream_rule(
+                Some("acc-1"),
+                StreamScopeKind::Stream,
+                stream_key,
+                DeliveryMode::ScheduledDigest,
+                now,
+            )
             .unwrap();
         for msg in &taken {
             store
@@ -530,5 +511,44 @@ mod tests {
                 .is_none()
         );
         assert!(!store.has_scheduled_digest_activity().unwrap());
+    }
+
+    #[test]
+    fn has_scheduled_digest_activity_checks_stream_rule_even_when_queue_empty() {
+        let (_dir, store, _inbox_id) = setup_store_with_inbox("acc-1");
+        let now = now_millis();
+
+        assert!(!store.has_scheduled_digest_activity().unwrap());
+
+        // Non-digest stream_rule does not activate scheduled digest activity.
+        let silent_rule = store
+            .set_stream_rule(
+                Some("acc-1"),
+                StreamScopeKind::Stream,
+                "sender:bot@example.test",
+                DeliveryMode::SilentInInbox,
+                now,
+            )
+            .unwrap();
+        assert!(!store.has_scheduled_digest_activity().unwrap());
+
+        // Adding a ScheduledDigest rule activates digest activity even with empty digest_queue.
+        let digest_rule = store
+            .set_stream_rule(
+                None,
+                StreamScopeKind::Category,
+                "promotions",
+                DeliveryMode::ScheduledDigest,
+                now + 1,
+            )
+            .unwrap();
+        assert!(store.has_scheduled_digest_activity().unwrap());
+
+        // Deleting the ScheduledDigest rule clears digest activity when queue is empty.
+        assert!(store.delete_stream_rule(digest_rule.id).unwrap());
+        assert!(!store.has_scheduled_digest_activity().unwrap());
+
+        // Cleanup check.
+        assert!(store.delete_stream_rule(silent_rule.id).unwrap());
     }
 }

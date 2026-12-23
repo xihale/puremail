@@ -64,14 +64,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import top.xihale.puremail.R
+import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.Keyword
+import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
-import top.xihale.puremail.data.StreamDeliveryCadence
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.feature.thread.ThreadNavQueue
 import top.xihale.puremail.feature.thread.ThreadQueueItem
@@ -114,9 +115,14 @@ fun BurstDigestScreen(
     showBackButton: Boolean = true,
 ) {
     val settings by settingsRepository.settings.collectAsStateWithLifecycle()
+    val streamRules by mailRepository.streamRules.collectAsStateWithLifecycle()
     val haptics = rememberPureMailHaptics(enabled = settings.hapticsEnabled)
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(bundle.bundleId) {
+        runSuspendCatching { mailRepository.refreshStreamRules() }
+    }
 
     val memberThreadIds = remember(bundle.bundleId, bundle.threads) {
         bundle.threads.mapTo(LinkedHashSet()) { it.threadId }
@@ -403,8 +409,17 @@ fun BurstDigestScreen(
     }
 
     if (showCadenceSheet) {
-        val currentCadence = settings.streamCadences[bundle.streamKey]
-            ?: StreamDeliveryCadence.BURST_COALESCED
+        val currentCadence = streamRules.firstOrNull {
+            it.accountId == bundle.accountId &&
+                it.scopeKind == StreamScopeKind.STREAM &&
+                it.scopeValue.equals(bundle.streamKey, ignoreCase = true)
+        }?.deliveryMode
+            ?: streamRules.firstOrNull {
+                it.accountId == null &&
+                    it.scopeKind == StreamScopeKind.STREAM &&
+                    it.scopeValue.equals(bundle.streamKey, ignoreCase = true)
+            }?.deliveryMode
+            ?: DeliveryMode.BURST_COALESCED
         DeliveryCadenceSheet(
             streamLabel = bundle.streamLabel,
             currentCadence = currentCadence,
@@ -412,14 +427,22 @@ fun BurstDigestScreen(
                 haptics.confirm()
                 showCadenceSheet = false
                 coroutineScope.launch {
-                    settingsRepository.setStreamCadence(bundle.streamKey, cadence)
-                    if (cadence == StreamDeliveryCadence.INSTANT && showBackButton) {
-                        onBack()
-                    } else {
-                        snackbarHostState.showSnackbar(
-                            message = cadenceSavedLabel,
-                            duration = SnackbarDuration.Short,
+                    runSuspendCatching {
+                        mailRepository.setStreamRule(
+                            accountId = bundle.accountId,
+                            scopeKind = StreamScopeKind.STREAM,
+                            scopeValue = bundle.streamKey,
+                            deliveryMode = cadence,
                         )
+                    }.onSuccess {
+                        if (cadence == DeliveryMode.INSTANT && showBackButton) {
+                            onBack()
+                        } else {
+                            snackbarHostState.showSnackbar(
+                                message = cadenceSavedLabel,
+                                duration = SnackbarDuration.Short,
+                            )
+                        }
                     }
                 }
             },
@@ -563,8 +586,8 @@ private fun DigestThreadRow(
 @Composable
 fun DeliveryCadenceSheet(
     streamLabel: String,
-    currentCadence: StreamDeliveryCadence,
-    onSelectCadence: (StreamDeliveryCadence) -> Unit,
+    currentCadence: DeliveryMode,
+    onSelectCadence: (DeliveryMode) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberBottomSheetState(
@@ -600,25 +623,25 @@ fun DeliveryCadenceSheet(
 
             val options = listOf(
                 CadenceOptionUi(
-                    cadence = StreamDeliveryCadence.INSTANT,
+                    cadence = DeliveryMode.INSTANT,
                     title = stringResource(R.string.burst_cadence_instant_title),
                     subtitle = stringResource(R.string.burst_cadence_instant_subtitle),
                     icon = Icons.Rounded.NotificationsActive,
                 ),
                 CadenceOptionUi(
-                    cadence = StreamDeliveryCadence.BURST_COALESCED,
+                    cadence = DeliveryMode.BURST_COALESCED,
                     title = stringResource(R.string.burst_cadence_coalesced_title),
                     subtitle = stringResource(R.string.burst_cadence_coalesced_subtitle),
                     icon = Icons.Rounded.Compress,
                 ),
                 CadenceOptionUi(
-                    cadence = StreamDeliveryCadence.SCHEDULED_DIGEST,
+                    cadence = DeliveryMode.SCHEDULED_DIGEST,
                     title = stringResource(R.string.burst_cadence_digest_title),
                     subtitle = stringResource(R.string.burst_cadence_digest_subtitle),
                     icon = Icons.Rounded.Schedule,
                 ),
                 CadenceOptionUi(
-                    cadence = StreamDeliveryCadence.SILENT_IN_INBOX,
+                    cadence = DeliveryMode.SILENT_IN_INBOX,
                     title = stringResource(R.string.burst_cadence_silent_title),
                     subtitle = stringResource(R.string.burst_cadence_silent_subtitle),
                     icon = Icons.Rounded.NotificationsOff,
@@ -705,7 +728,7 @@ fun DeliveryCadenceSheet(
 }
 
 private data class CadenceOptionUi(
-    val cadence: StreamDeliveryCadence,
+    val cadence: DeliveryMode,
     val title: String,
     val subtitle: String,
     val icon: ImageVector,

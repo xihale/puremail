@@ -33,7 +33,6 @@ import top.xihale.puremail.core.SearchHit
 import top.xihale.puremail.core.ServerConfig
 import top.xihale.puremail.core.ServerEndpoint
 import top.xihale.puremail.core.SignInRequest
-import top.xihale.puremail.core.StreamDeliveryMode
 import top.xihale.puremail.core.StreamNotificationState
 import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
@@ -402,12 +401,6 @@ internal class LazyMailCoreGateway(
 
     override suspend fun upsertStreamNotificationState(state: StreamNotificationState) =
         awaitGateway().upsertStreamNotificationState(state)
-
-    override suspend fun setStreamDeliveryMode(
-        accountId: String,
-        streamKey: String,
-        mode: StreamDeliveryMode,
-    ) = awaitGateway().setStreamDeliveryMode(accountId, streamKey, mode)
 
     override suspend fun hasScheduledDigestActivity(): Boolean =
         awaitGateway().hasScheduledDigestActivity()

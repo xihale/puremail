@@ -296,6 +296,87 @@ fn is_uuid(value: &str) -> bool {
             .all(|part| part.chars().all(|ch| ch.is_ascii_hexdigit()))
 }
 
+/// Derives a calm, vendor-agnostic display label for a canonical `StreamKey` without
+/// defining any alternative stream key format.
+pub fn stream_display_label(
+    stream_key: &str,
+    list_id: Option<&str>,
+    sender_name: Option<&str>,
+    sender_email: Option<&str>,
+) -> String {
+    if let Some(list_key) = stream_key.strip_prefix("list:") {
+        if let Some(raw) = list_id
+            && let Some(start) = raw.find('<')
+        {
+            let before = raw[..start].trim().trim_matches('"').trim();
+            if !before.is_empty() {
+                return before.to_owned();
+            }
+        }
+        let head = list_key
+            .split(['@', '.'])
+            .find(|segment| !segment.is_empty() && *segment != "lists" && *segment != "mail")
+            .unwrap_or(list_key);
+        return humanize_label_token(head);
+    }
+
+    let token = stream_key
+        .strip_prefix("sender:")
+        .and_then(|rest| rest.split_once('#').map(|(_, tok)| tok))
+        .filter(|tok| !tok.is_empty());
+
+    let clean_sender_name = sender_name
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && !name.contains('@'));
+
+    match (clean_sender_name, token) {
+        (Some(name), Some(tok)) => {
+            if name
+                .to_ascii_lowercase()
+                .contains(&tok.to_ascii_lowercase())
+            {
+                name.to_owned()
+            } else {
+                format!("{name} · {}", humanize_label_token(tok))
+            }
+        }
+        (Some(name), None) => name.to_owned(),
+        (None, Some(tok)) => humanize_label_token(tok),
+        (None, None) => {
+            let sender_part = stream_key
+                .strip_prefix("sender:")
+                .unwrap_or(sender_email.unwrap_or(stream_key));
+            let domain = sender_part.rsplit_once('@').map_or(sender_part, |(_, d)| d);
+            let labels: Vec<&str> = domain.split('.').filter(|s| !s.is_empty()).collect();
+            let root = if labels.len() >= 2 {
+                labels[labels.len() - 2]
+            } else {
+                domain
+            };
+            humanize_label_token(root)
+        }
+    }
+}
+
+fn humanize_label_token(token: &str) -> String {
+    let words: Vec<String> = token
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let mut chars = part.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect();
+    if words.is_empty() {
+        token.to_owned()
+    } else {
+        words.join(" ")
+    }
+}
+
 #[cfg(test)]
 #[path = "../../../tests/mail_model/stream.rs"]
 mod tests;
