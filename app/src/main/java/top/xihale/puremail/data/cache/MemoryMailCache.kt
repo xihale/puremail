@@ -57,11 +57,6 @@ class MemoryMailCache(
     }
 
     fun findThreadCategory(mailboxId: String, threadId: String): Category? = synchronized(lock) {
-        threadPages.values.forEach { page ->
-            page.threads.firstOrNull { it.mailboxId == mailboxId && it.threadId == threadId }
-                ?.category
-                ?.let { return@synchronized it }
-        }
         inboxPages.values.forEach { page ->
             page.items.forEach { item ->
                 item.memberThreads.firstOrNull { it.mailboxId == mailboxId && it.threadId == threadId }

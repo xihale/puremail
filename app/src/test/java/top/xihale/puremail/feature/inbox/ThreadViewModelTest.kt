@@ -569,7 +569,7 @@ class ThreadViewModelTest {
         )
         repo.boot(prefetchUi = false)
         // Prime cache with Updates threads (contains thread 203 in mailbox 1)
-        repo.listThreads(scope = ThreadScope.Mailbox("1"), category = Category.UPDATES, limit = 50)
+        repo.listInboxItems(scope = ThreadScope.Mailbox("1"), category = Category.UPDATES, limit = 50)
         counting = true
 
         val vm = ThreadViewModel(repo, settings, threadId = "203", mailboxId = "1")
