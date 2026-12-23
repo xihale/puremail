@@ -2,9 +2,13 @@ package top.xihale.puremail.feature.inbox
 
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Address
-import top.xihale.puremail.core.MailCoreGateway
+import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
+import top.xihale.puremail.core.Keyword
+import top.xihale.puremail.core.MailCoreException
+import top.xihale.puremail.core.MailCoreGateway
+import top.xihale.puremail.core.RemoteSearchResult
 import top.xihale.puremail.core.SearchHit
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
@@ -12,7 +16,9 @@ import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.UndoManager
 import top.xihale.puremail.feature.search.SearchDatePreset
 import top.xihale.puremail.feature.search.SearchViewModel
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -153,7 +159,7 @@ class SearchViewModelTest {
             from = listOf(Address("Swiss Air", "receipts@swiss.example")),
             to = listOf(Address("Alex Mercer", "alex@openmailbox.dev")),
             preview = "Archived flight receipt from last year.",
-            receivedAt = System.currentTimeMillis().toDouble() - 86_400_000.0 * 90,
+            receivedAt = 1_765_850_000_000.0 - 86_400_000.0 * 90,
             isSeen = true,
             hasAttachment = true,
         )
@@ -172,8 +178,9 @@ class SearchViewModelTest {
         assertEquals(listOf("work@soluce.io"), vm.uiState.value.remoteFailedAccounts)
         assertEquals(listOf("103", "901"), vm.uiState.value.results.map { it.email.id })
 
-        // Offline / transport error should preserve already-displayed local results.
-        gateway.remoteSearchError = IllegalStateException("Network unavailable")
+        // Offline / transport error should preserve already-displayed local results
+        // and map the error through UserFacingErrorMapper instead of exposing raw text.
+        gateway.remoteSearchError = IllegalStateException("raw FFI secret=token123")
         vm.onQueryChange("Cerulean")
         advanceTimeBy(250L)
         advanceUntilIdle()
@@ -184,7 +191,16 @@ class SearchViewModelTest {
         advanceUntilIdle()
         assertFalse(vm.uiState.value.isSearchingRemote)
         assertFalse(vm.uiState.value.remoteSearchDone)
-        assertEquals("Network unavailable", vm.uiState.value.remoteErrorMessage)
+        assertNull(vm.uiState.value.remoteErrorMessage)
+        assertEquals(R.string.search_remote_failed, vm.uiState.value.remoteErrorResId)
+        assertEquals(localIdsBeforeRemoteError, vm.uiState.value.results.map { it.email.id })
+
+        // Typed MailCoreException.Network maps to localized R.string.error_network.
+        gateway.remoteSearchError = MailCoreException.Network("tcp reset")
+        vm.searchOnServer()
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.remoteErrorMessage)
+        assertEquals(R.string.error_network, vm.uiState.value.remoteErrorResId)
         assertEquals(localIdsBeforeRemoteError, vm.uiState.value.results.map { it.email.id })
     }
 
@@ -288,5 +304,205 @@ class SearchViewModelTest {
         assertNull(vm.uiState.value.errorMessage)
         assertNull(vm.uiState.value.errorMessageResId)
         assertTrue(vm.uiState.value.results.isNotEmpty())
+    }
+
+    @Test
+    fun mailboxChangesSilentlyRefreshActiveSearchWithoutSpinnerOrClearingRemoteMeta() = runTest {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = gateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot()
+
+        val remoteEmail = EmailSummary(
+            id = "905",
+            accountId = "1",
+            threadId = "905",
+            subject = "Older flight receipt",
+            from = listOf(Address("Swiss Air", "receipts@swiss.example")),
+            to = listOf(Address("Alex Mercer", "alex@openmailbox.dev")),
+            preview = "Flight receipt",
+            receivedAt = System.currentTimeMillis().toDouble() - 86_400_000.0 * 60,
+            isSeen = true,
+            hasAttachment = false,
+        )
+        gateway.seedRemoteOnlyEmail(remoteEmail, mailboxId = "1")
+
+        val vm = SearchViewModel(repo, settings, initialMailboxId = "1")
+        vm.submitQuery("flight")
+        advanceUntilIdle()
+        val initialHit = vm.uiState.value.results.first { it.email.id == "103" }
+        assertFalse(initialHit.email.isSeen)
+
+        vm.searchOnServer()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.remoteSearchDone)
+        assertEquals(1, vm.uiState.value.remoteFetchedCount)
+
+        // Track isSearching transitions during silent refresh.
+        val observedSearchingFlags = mutableListOf<Boolean>()
+        val collector = backgroundScope.launch {
+            vm.uiState.collect { observedSearchingFlags += it.isSearching }
+        }
+        advanceUntilIdle()
+        observedSearchingFlags.clear()
+
+        // Mark thread 103 as read via MailRepository -> emits mailboxChanges.
+        repo.setThreadKeywords(
+            mailboxId = "1",
+            threadId = initialHit.email.threadId,
+            add = listOf(Keyword.SEEN),
+            remove = emptyList(),
+        )
+        advanceTimeBy(120L)
+        advanceUntilIdle()
+
+        val updatedHit = vm.uiState.value.results.first { it.email.id == "103" }
+        assertTrue(updatedHit.email.isSeen)
+        assertTrue(observedSearchingFlags.none { it })
+        assertTrue(vm.uiState.value.remoteSearchDone)
+        assertEquals(1, vm.uiState.value.remoteFetchedCount)
+
+        // Archive thread 103 out of scoped mailbox "1" -> disappears from scoped results.
+        repo.moveThreadWithUndo(
+            mailboxId = "1",
+            threadId = initialHit.email.threadId,
+            destination = Destination.Archive,
+        )
+        advanceTimeBy(120L)
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.results.none { it.email.id == "103" })
+        assertTrue(observedSearchingFlags.none { it })
+        assertTrue(vm.uiState.value.remoteSearchDone)
+        assertEquals(1, vm.uiState.value.remoteFetchedCount)
+
+        collector.cancel()
+    }
+
+    @Test
+    fun searchOnServerDeduplicatesAndSortsMergedHitsByReceivedAtDescendingWithIdTieBreaker() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val localEmail = EmailSummary(
+            id = "200",
+            accountId = "1",
+            threadId = "200",
+            subject = "Quarterly sync",
+            from = listOf(Address("Alice", "alice@example.com")),
+            to = listOf(Address("Alex", "alex@example.com")),
+            preview = "Local hit",
+            receivedAt = 2_000.0,
+            isSeen = true,
+            hasAttachment = false,
+        )
+        val newerRemote = localEmail.copy(id = "300", threadId = "300", receivedAt = 3_000.0)
+        val tiedRemoteA = localEmail.copy(id = "150", threadId = "150", receivedAt = 2_000.0)
+        val olderRemote = localEmail.copy(id = "100", threadId = "100", receivedAt = 1_000.0)
+        val duplicateLocal = localEmail.copy(id = "200", threadId = "200", receivedAt = 2_000.0)
+
+        val customGateway = object : MailCoreGateway by delegate {
+            override suspend fun search(
+                query: String,
+                limit: Int,
+                mailboxIds: List<String>,
+            ): List<SearchHit> = listOf(SearchHit(email = localEmail, mailboxId = "1"))
+
+            override suspend fun searchRemote(
+                query: String,
+                limit: Int,
+                mailboxIds: List<String>,
+            ): RemoteSearchResult = RemoteSearchResult(
+                hits = listOf(
+                    SearchHit(email = olderRemote, mailboxId = "1"),
+                    SearchHit(email = duplicateLocal, mailboxId = "1"),
+                    SearchHit(email = newerRemote, mailboxId = "1"),
+                    SearchHit(email = tiedRemoteA, mailboxId = "1"),
+                ),
+                fetchedCount = 3,
+                failedAccounts = emptyList(),
+            )
+        }
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = customGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot()
+
+        val vm = SearchViewModel(repo, settings)
+        vm.submitQuery("Quarterly")
+        advanceUntilIdle()
+        assertEquals(listOf("200"), vm.uiState.value.results.map { it.email.id })
+
+        vm.searchOnServer()
+        advanceUntilIdle()
+        // Expected order: 300 (3000.0), 150 (2000.0, id "150" < "200"), 200 (2000.0), 100 (1000.0)
+        assertEquals(listOf("300", "150", "200", "100"), vm.uiState.value.results.map { it.email.id })
+    }
+
+    @Test
+    fun mailboxChangesIgnoredWhileRemoteSearchIsInFlight() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val remoteGate = CompletableDeferred<RemoteSearchResult>()
+        var localSearchCalls = 0
+        val gatedGateway = object : MailCoreGateway by delegate {
+            override suspend fun search(
+                query: String,
+                limit: Int,
+                mailboxIds: List<String>,
+            ): List<SearchHit> {
+                localSearchCalls += 1
+                return delegate.search(query, limit, mailboxIds)
+            }
+
+            override suspend fun searchRemote(
+                query: String,
+                limit: Int,
+                mailboxIds: List<String>,
+            ): RemoteSearchResult = remoteGate.await()
+        }
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = gatedGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot()
+
+        val vm = SearchViewModel(repo, settings)
+        vm.submitQuery("flight")
+        advanceUntilIdle()
+        val callsAfterSubmit = localSearchCalls
+
+        vm.searchOnServer()
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.isSearchingRemote)
+
+        // Trigger a mailbox change while remote search is active.
+        repo.setThreadKeywords(
+            mailboxId = "1",
+            threadId = "103",
+            add = listOf(Keyword.SEEN),
+            remove = emptyList(),
+        )
+        advanceTimeBy(120L)
+        advanceUntilIdle()
+
+        // No silent local search should have run while isSearchingRemote is true.
+        assertEquals(callsAfterSubmit, localSearchCalls)
+
+        remoteGate.complete(RemoteSearchResult(hits = emptyList(), fetchedCount = 0, failedAccounts = emptyList()))
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isSearchingRemote)
     }
 }
