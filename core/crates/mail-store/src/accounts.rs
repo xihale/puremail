@@ -11,23 +11,84 @@ const ACCOUNT_COLUMNS: &str = "id, email, display_name, username, imap_host, ima
      smtp_host, smtp_port, smtp_security, color, created_at, authentication, oauth_server, smtp_username";
 
 pub(crate) fn advance_notified(connection: &Connection, account_id: &str) -> Result<()> {
-    connection
-        .execute(
-            "UPDATE account SET
-               notified_until = max(notified_until, coalesce((
-                 SELECT max(e.received_at) FROM email e
-                 JOIN email_mailbox em ON em.email_id = e.id
-                 JOIN mailbox m ON m.id = em.mailbox_id
-                 WHERE m.account_id = ?1 AND m.role = 'inbox' AND e.received_at <= ?2), 0)),
-               notified_email_id = max(notified_email_id, coalesce((
-                 SELECT max(e.id) FROM email e
-                 JOIN email_mailbox em ON em.email_id = e.id
-                 JOIN mailbox m ON m.id = em.mailbox_id
-                 WHERE m.account_id = ?1 AND m.role = 'inbox'), 0))
-             WHERE id = ?1",
-            params![account_id, now_millis()],
-        )
-        .storage()?;
+    let Some((current_until, current_email_id)) = connection
+        .prepare_cached("SELECT notified_until, notified_email_id FROM account WHERE id = ?1")
+        .storage()?
+        .query_row([account_id], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+        })
+        .optional()
+        .storage()?
+    else {
+        return Ok(());
+    };
+
+    let now = now_millis();
+    let mut next_until = current_until.max(0);
+    let mut next_email_id = current_email_id.max(0);
+
+    let inbox_ids: Vec<i64> = {
+        let mut statement = connection
+            .prepare_cached("SELECT id FROM mailbox WHERE account_id = ?1 AND role = 'inbox'")
+            .storage()?;
+        statement
+            .query_map([account_id], |row| row.get(0))
+            .storage()?
+            .collect::<rusqlite::Result<_>>()
+            .storage()?
+    };
+
+    if !inbox_ids.is_empty() {
+        let mut max_id_stmt = connection
+            .prepare_cached("SELECT max(email_id) FROM email_mailbox WHERE mailbox_id = ?1")
+            .storage()?;
+        let mut max_received_stmt = connection
+            .prepare_cached(
+                "SELECT e.received_at
+                 FROM email e
+                 WHERE e.account_id = ?1
+                   AND e.received_at > ?2
+                   AND e.received_at <= ?3
+                   AND EXISTS (
+                     SELECT 1 FROM email_mailbox em
+                     WHERE em.mailbox_id = ?4 AND em.email_id = e.id
+                   )
+                 ORDER BY e.received_at DESC
+                 LIMIT 1",
+            )
+            .storage()?;
+
+        for mailbox_id in inbox_ids {
+            let max_id: Option<i64> = max_id_stmt
+                .query_row([mailbox_id], |row| row.get(0))
+                .storage()?;
+            let Some(max_id) = max_id else {
+                continue;
+            };
+            next_email_id = next_email_id.max(max_id);
+
+            if next_until < now
+                && let Some(received_at) = max_received_stmt
+                    .query_row(params![account_id, next_until, now, mailbox_id], |row| {
+                        row.get::<_, i64>(0)
+                    })
+                    .optional()
+                    .storage()?
+            {
+                next_until = next_until.max(received_at);
+            }
+        }
+    }
+
+    if next_until > current_until || next_email_id > current_email_id {
+        connection
+            .prepare_cached(
+                "UPDATE account SET notified_until = ?2, notified_email_id = ?3 WHERE id = ?1",
+            )
+            .storage()?
+            .execute(params![account_id, next_until, next_email_id])
+            .storage()?;
+    }
     Ok(())
 }
 

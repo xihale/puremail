@@ -491,8 +491,8 @@ fn migration_0031_body_cache_covering_index_uses_covering_plan() {
 }
 
 #[test]
-fn migration_0033_splits_pending_op_raw_into_blob_and_cascades_on_delete() {
-    let directory = std::env::temp_dir().join(format!("mail-store-mig33-{}", std::process::id()));
+fn migration_0034_splits_pending_op_raw_into_blob_and_cascades_on_delete() {
+    let directory = std::env::temp_dir().join(format!("mail-store-mig34-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let path = directory.join("mail.db");
     let _ = std::fs::remove_file(&path);
@@ -502,7 +502,7 @@ fn migration_0033_splits_pending_op_raw_into_blob_and_cascades_on_delete() {
     let draft_raw = "From: a@x.org\r\nSubject: Big Draft\r\n\r\nPayload-Draft";
     {
         let connection = Connection::open(&path).unwrap();
-        migrate_with(&connection, &MIGRATIONS[..32]).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..33]).unwrap();
         connection
             .execute_batch(
                 "INSERT INTO account (id, email, display_name, username, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, color, created_at)
