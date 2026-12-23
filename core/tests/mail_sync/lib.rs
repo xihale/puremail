@@ -2725,3 +2725,139 @@ fn startup_reset_marks_interrupted_send_failed_and_emits_outbox_changed() {
 
     std::fs::remove_dir_all(&directory).ok();
 }
+
+#[test]
+fn deleting_from_junk_permanently_deletes_instead_of_moving_to_trash() {
+    let fixture = Fixture::new(&[
+        ("INBOX", MailboxRole::Inbox),
+        ("Junk", MailboxRole::Junk),
+        ("Trash", MailboxRole::Trash),
+    ]);
+    let junk = fixture.id(MailboxRole::Junk);
+    let trash = fixture.id(MailboxRole::Trash);
+    let (single_thread, _) = fixture.deliver(junk, 10);
+    let (batch_thread, _) = fixture.deliver(junk, 11);
+
+    let single = fixture
+        .engine
+        .move_thread(junk, single_thread, Destination::Trash, Duration::ZERO)
+        .unwrap();
+    assert_eq!(single.target_mailbox_id, None);
+    assert!(fixture.threads(trash).is_empty());
+
+    let batch = fixture
+        .engine
+        .move_threads(
+            &[mail_model::ThreadKey {
+                mailbox_id: junk,
+                thread_id: batch_thread,
+            }],
+            Destination::Trash,
+            Duration::ZERO,
+        )
+        .unwrap();
+    assert_eq!(batch.len(), 1);
+    assert_eq!(batch[0].target_mailbox_id, None);
+    assert!(fixture.threads(junk).is_empty());
+    assert!(fixture.threads(trash).is_empty());
+
+    let delete_ops = fixture
+        .engine
+        .store
+        .waiting_operations("alice", "delete")
+        .unwrap();
+    assert_eq!(delete_ops.len(), 2);
+    assert!(
+        fixture
+            .engine
+            .store
+            .waiting_operations("alice", "move")
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn empty_mailbox_clears_trash_and_junk_and_enqueues_operation() {
+    let fixture = Fixture::new(&[
+        ("INBOX", MailboxRole::Inbox),
+        ("Junk", MailboxRole::Junk),
+        ("Trash", MailboxRole::Trash),
+    ]);
+    let inbox = fixture.id(MailboxRole::Inbox);
+    let junk = fixture.id(MailboxRole::Junk);
+    let trash = fixture.id(MailboxRole::Trash);
+
+    fixture.deliver(inbox, 1);
+    fixture.deliver(trash, 2);
+    fixture.deliver(trash, 3);
+    fixture.deliver(junk, 4);
+    fixture
+        .engine
+        .store
+        .ignore_uids(trash, &[99], "corrupt")
+        .unwrap();
+    fixture
+        .engine
+        .store
+        .set_mailbox_counts(trash, 10, 2)
+        .unwrap();
+
+    fixture.engine.empty_mailbox(trash).unwrap();
+    assert!(fixture.threads(trash).is_empty());
+    assert!(fixture.engine.store.ignored_uids(trash).unwrap().is_empty());
+    let trash_mb = fixture.engine.store.mailbox(trash).unwrap();
+    assert_eq!(trash_mb.total_count, 0);
+    assert_eq!(trash_mb.unread_count, 0);
+    assert_eq!(fixture.threads(inbox).len(), 1);
+
+    // Calling empty_mailbox again deduplicates the waiting EmptyMailbox operation.
+    fixture.engine.empty_mailbox(trash).unwrap();
+    fixture.engine.empty_mailbox(junk).unwrap();
+    assert!(fixture.threads(junk).is_empty());
+
+    let ops = fixture
+        .engine
+        .store
+        .waiting_operations("alice", "empty_mailbox")
+        .unwrap();
+    assert_eq!(ops.len(), 2);
+    let payloads: Vec<Operation> = ops
+        .iter()
+        .map(|op| serde_json::from_str(&op.payload).unwrap())
+        .collect();
+    assert!(payloads.contains(&Operation::EmptyMailbox { mailbox_id: trash }));
+    assert!(payloads.contains(&Operation::EmptyMailbox { mailbox_id: junk }));
+}
+
+#[test]
+fn empty_mailbox_rejects_non_trash_and_non_junk_mailboxes() {
+    let fixture = Fixture::new(&[
+        ("INBOX", MailboxRole::Inbox),
+        ("Sent", MailboxRole::Sent),
+        ("Archive", MailboxRole::Archive),
+        ("Drafts", MailboxRole::Drafts),
+    ]);
+    let inbox = fixture.id(MailboxRole::Inbox);
+    let sent = fixture.id(MailboxRole::Sent);
+    let archive = fixture.id(MailboxRole::Archive);
+    let drafts = fixture.id(MailboxRole::Drafts);
+
+    fixture.deliver(inbox, 100);
+    for id in [inbox, sent, archive, drafts] {
+        let err = fixture.engine.empty_mailbox(id).unwrap_err();
+        assert!(
+            matches!(err, Error::InvalidInput(_)),
+            "expected InvalidInput for mailbox {id}, got {err:?}"
+        );
+    }
+    assert_eq!(fixture.threads(inbox).len(), 1);
+    assert!(
+        fixture
+            .engine
+            .store
+            .waiting_operations("alice", "empty_mailbox")
+            .unwrap()
+            .is_empty()
+    );
+}

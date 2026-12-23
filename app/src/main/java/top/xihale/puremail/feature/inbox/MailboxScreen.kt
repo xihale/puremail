@@ -59,8 +59,10 @@ import top.xihale.puremail.ui.icons.Inbox
 import top.xihale.puremail.ui.icons.MarkEmailRead
 import top.xihale.puremail.ui.icons.MarkEmailUnread
 import androidx.compose.material.icons.outlined.Menu
+import top.xihale.puremail.ui.icons.ReportGmailerrorred
 import top.xihale.puremail.ui.icons.SelectAll
 import top.xihale.puremail.ui.icons.StarOutline
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.DrawerState
@@ -111,6 +113,7 @@ import top.xihale.puremail.core.ThreadAttachmentPreview
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.feature.thread.ThreadScreen
 import top.xihale.puremail.ui.components.PureMailLogo
+import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryIconButton
 import top.xihale.puremail.ui.components.horizontalCutoutPadding
 import top.xihale.puremail.ui.components.isTwoPaneLayout
@@ -523,6 +526,91 @@ fun MailboxScreen(
                             onEditFilters = viewModel::openFiltersSheet,
                             onClearFilters = viewModel::clearFilter,
                         )
+                    }
+
+                    val emptyableRole = currentMailbox?.role?.takeIf {
+                        it == MailboxRole.TRASH || it == MailboxRole.JUNK
+                    }
+                    val showEmptyMailboxBanner = emptyableRole != null &&
+                        !uiState.isLoading &&
+                        !settings.filterEnabled &&
+                        (uiState.threads.isNotEmpty() || currentMailbox.totalCount > 0)
+                    AnimatedVisibility(
+                        visible = showEmptyMailboxBanner,
+                        enter = PureMailMotion.expandEnter(),
+                        exit = PureMailMotion.shrinkExit(),
+                    ) {
+                        val isTrash = emptyableRole == MailboxRole.TRASH
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shape = StationeryIconBadgeShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = OpenMailboxSpacing.md, vertical = OpenMailboxSpacing.xs),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        start = OpenMailboxSpacing.md,
+                                        end = OpenMailboxSpacing.xs,
+                                        top = 4.dp,
+                                        bottom = 4.dp,
+                                    ),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(
+                                        imageVector = if (isTrash) {
+                                            Icons.Outlined.DeleteOutline
+                                        } else {
+                                            Icons.Outlined.ReportGmailerrorred
+                                        },
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            if (isTrash) {
+                                                R.string.mailbox_empty_trash_banner_message
+                                            } else {
+                                                R.string.mailbox_empty_spam_banner_message
+                                            },
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                TextButton(
+                                    onClick = viewModel::openEmptyMailboxDialog,
+                                    enabled = !uiState.isEmptyingMailbox,
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            when {
+                                                uiState.isEmptyingMailbox -> R.string.mailbox_emptying_action
+                                                isTrash -> R.string.mailbox_empty_trash_now_action
+                                                else -> R.string.mailbox_empty_spam_now_action
+                                            },
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (uiState.isEmptyingMailbox) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            MaterialTheme.colorScheme.error
+                                        },
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     AnimatedVisibility(
@@ -1298,6 +1386,94 @@ fun MailboxScreen(
             )
         }
         null -> Unit
+    }
+
+    if (uiState.showEmptyMailboxDialog && currentMailbox != null &&
+        (currentMailbox.role == MailboxRole.TRASH || currentMailbox.role == MailboxRole.JUNK)
+    ) {
+        val isTrash = currentMailbox.role == MailboxRole.TRASH
+        StationeryDialog(
+            onDismissRequest = viewModel::dismissEmptyMailboxDialog,
+            icon = {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .background(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = CircleShape,
+                        ),
+                ) {
+                    Icon(
+                        imageVector = if (isTrash) {
+                            Icons.Outlined.DeleteOutline
+                        } else {
+                            Icons.Outlined.ReportGmailerrorred
+                        },
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            },
+            title = {
+                Text(
+                    text = stringResource(
+                        if (isTrash) {
+                            R.string.mailbox_empty_trash_dialog_title
+                        } else {
+                            R.string.mailbox_empty_spam_dialog_title
+                        },
+                    ),
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(
+                        if (isTrash) {
+                            R.string.mailbox_empty_trash_dialog_message
+                        } else {
+                            R.string.mailbox_empty_spam_dialog_message
+                        },
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        haptics.confirm()
+                        viewModel.emptyCurrentMailbox()
+                    },
+                    enabled = !uiState.isEmptyingMailbox,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (isTrash) {
+                                R.string.mailbox_empty_trash_confirm
+                            } else {
+                                R.string.mailbox_empty_spam_confirm
+                            },
+                        ),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = viewModel::dismissEmptyMailboxDialog,
+                    shape = CircleShape,
+                ) {
+                    Text(text = stringResource(R.string.common_cancel))
+                }
+            },
+        )
     }
 
     attachmentSheetThread?.let { targetThread ->

@@ -1245,19 +1245,7 @@ class FakeMailCoreGateway(
         holdMs: Int,
     ): Relocation {
         val fromMb = mailboxes.firstOrNull { it.id == fromMailboxId }
-        val targetId = when (destination) {
-            is Destination.Mailbox -> {
-                val targetMb = mailboxes.firstOrNull { it.id == destination.mailboxId }
-                if (fromMb != null && targetMb != null && targetMb.accountId != fromMb.accountId) {
-                    throw MailCoreException.InvalidInput("destination mailbox belongs to a different account")
-                }
-                destination.mailboxId
-            }
-            Destination.Inbox -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.INBOX }?.id
-            Destination.Archive -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.ARCHIVE }?.id
-            Destination.Junk -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.JUNK }?.id
-            Destination.Trash -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.TRASH }?.id
-        }
+        val targetId = resolveTargetMailboxId(fromMb, destination)
         val moved = mutableListOf<String>()
         emailIds.forEach { id ->
             if (id in emails) {
@@ -1313,6 +1301,21 @@ class FakeMailCoreGateway(
         return relocations
     }
 
+    override suspend fun emptyMailbox(mailboxId: String) {
+        val mailbox = mailboxes.firstOrNull { it.id == mailboxId }
+            ?: throw MailCoreException.NotFound()
+        if (mailbox.role != MailboxRole.TRASH && mailbox.role != MailboxRole.JUNK) {
+            throw MailCoreException.InvalidInput("only trash or junk mailboxes can be emptied")
+        }
+        val toRemove = emailMailbox.filterValues { it == mailboxId }.keys.toList()
+        toRemove.forEach { id ->
+            emails.remove(id)
+            emailMailbox.remove(id)
+        }
+        recomputeMailboxCounts()
+        _events.tryEmit(CoreEvent.MailboxesChanged(listOf(mailboxId)))
+    }
+
     private fun resolveTargetMailboxId(fromMb: Mailbox?, destination: Destination): String? =
         when (destination) {
             is Destination.Mailbox -> {
@@ -1325,7 +1328,7 @@ class FakeMailCoreGateway(
             Destination.Inbox -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.INBOX }?.id
             Destination.Archive -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.ARCHIVE }?.id
             Destination.Junk -> mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.JUNK }?.id
-            Destination.Trash -> if (fromMb?.role == MailboxRole.TRASH) {
+            Destination.Trash -> if (fromMb?.role == MailboxRole.TRASH || fromMb?.role == MailboxRole.JUNK) {
                 null
             } else {
                 mailboxes.firstOrNull { it.accountId == fromMb?.accountId && it.role == MailboxRole.TRASH }?.id

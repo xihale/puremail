@@ -8,6 +8,7 @@ import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreGateway
+import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.SyncErrorKind
 import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.core.Relocation
@@ -643,5 +644,119 @@ class MailboxViewModelTest {
         assertFalse(vm.uiState.value.isRefreshing)
         assertNull(vm.uiState.value.errorMessage)
         assertNull(vm.uiState.value.errorMessageRes)
+    }
+
+    @Test
+    fun emptyMailboxDialogOpensAndPurgesTrashWithoutUndo() = runTest {
+        val (gateway, settings, repo) = createEnv(backgroundScope)
+        repo.boot()
+
+        val trashMailbox = repo.mailboxes.value.first { it.role == MailboxRole.TRASH }
+        val inboxMailbox = repo.mailboxes.value.first { it.role == MailboxRole.INBOX }
+        val inboxThreads = gateway.listThreads(ThreadScope.Mailbox(inboxMailbox.id)).threads
+        assertTrue(inboxThreads.isNotEmpty())
+        gateway.moveThread(inboxMailbox.id, inboxThreads.first().threadId, Destination.Trash, 0)
+
+        val vm = MailboxViewModel(repo, settings, initialScope = ThreadScope.Mailbox(trashMailbox.id))
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.threads.isNotEmpty())
+        assertFalse(vm.uiState.value.showEmptyMailboxDialog)
+
+        vm.openEmptyMailboxDialog()
+        assertTrue(vm.uiState.value.showEmptyMailboxDialog)
+
+        vm.dismissEmptyMailboxDialog()
+        assertFalse(vm.uiState.value.showEmptyMailboxDialog)
+
+        vm.openEmptyMailboxDialog()
+        assertTrue(vm.uiState.value.showEmptyMailboxDialog)
+
+        vm.emptyCurrentMailbox()
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.showEmptyMailboxDialog)
+        assertFalse(vm.uiState.value.isEmptyingMailbox)
+        assertTrue(vm.uiState.value.threads.isEmpty())
+        assertNull(vm.activeUndo.value)
+
+        // Opening the dialog on an already-empty Trash folder is a no-op.
+        vm.openEmptyMailboxDialog()
+        assertFalse(vm.uiState.value.showEmptyMailboxDialog)
+    }
+
+    @Test
+    fun emptyMailboxWorksForJunkAndIgnoresNonTrashOrJunkScopes() = runTest {
+        val (gateway, settings, repo) = createEnv(backgroundScope)
+        repo.boot()
+
+        val vm = MailboxViewModel(repo, settings, initialScope = ThreadScope.Unified)
+        advanceUntilIdle()
+        vm.openEmptyMailboxDialog()
+        assertFalse(vm.uiState.value.showEmptyMailboxDialog)
+
+        val inboxMailbox = repo.mailboxes.value.first { it.role == MailboxRole.INBOX }
+        val junkMailbox = repo.mailboxes.value.first { it.role == MailboxRole.JUNK }
+        val inboxThread = gateway.listThreads(ThreadScope.Mailbox(inboxMailbox.id)).threads.first()
+        gateway.moveThread(inboxMailbox.id, inboxThread.threadId, Destination.Junk, 0)
+
+        vm.selectScope(ThreadScope.Mailbox(inboxMailbox.id))
+        advanceUntilIdle()
+        vm.openEmptyMailboxDialog()
+        assertFalse(vm.uiState.value.showEmptyMailboxDialog)
+
+        vm.selectScope(ThreadScope.Mailbox(junkMailbox.id))
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.threads.isNotEmpty())
+
+        vm.openEmptyMailboxDialog()
+        assertTrue(vm.uiState.value.showEmptyMailboxDialog)
+
+        vm.emptyCurrentMailbox()
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.showEmptyMailboxDialog)
+        assertFalse(vm.uiState.value.isEmptyingMailbox)
+        assertTrue(vm.uiState.value.threads.isEmpty())
+        assertNull(vm.activeUndo.value)
+    }
+
+    @Test
+    fun emptyMailboxFailureReportsErrorAndResetsInFlightState() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val failingGateway = object : MailCoreGateway by delegate {
+            override suspend fun emptyMailbox(mailboxId: String) {
+                throw IllegalStateException("Server refused expunge")
+            }
+        }
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = failingGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot()
+
+        val trashMailbox = repo.mailboxes.value.first { it.role == MailboxRole.TRASH }
+        val inboxMailbox = repo.mailboxes.value.first { it.role == MailboxRole.INBOX }
+        val inboxThread = delegate.listThreads(ThreadScope.Mailbox(inboxMailbox.id)).threads.first()
+        delegate.moveThread(inboxMailbox.id, inboxThread.threadId, Destination.Trash, 0)
+
+        val vm = MailboxViewModel(repo, settings, initialScope = ThreadScope.Mailbox(trashMailbox.id))
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.threads.isNotEmpty())
+
+        vm.openEmptyMailboxDialog()
+        assertTrue(vm.uiState.value.showEmptyMailboxDialog)
+
+        vm.emptyCurrentMailbox()
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.showEmptyMailboxDialog)
+        assertFalse(vm.uiState.value.isEmptyingMailbox)
+        assertEquals(R.string.mailbox_error_empty, vm.uiState.value.errorMessageRes)
+        assertTrue(vm.uiState.value.threads.isNotEmpty())
     }
 }
