@@ -17,6 +17,7 @@ import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.Relocation
 import top.xihale.puremail.core.Security
 import top.xihale.puremail.core.ServerEndpoint
+import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.core.ThreadFilter
@@ -513,6 +514,104 @@ class MailRepositoryTest {
 
         repo.deleteStreamRule(saved.id)
         assertTrue(repo.streamRules.value.isEmpty())
+    }
+
+    @Test
+    fun `boot loads SQLite streamRules and migrates legacy DataStore streamCadences idempotently`() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        // Pre-seed an existing global rule and an existing account-scoped rule in SQLite.
+        delegate.setStreamRule(
+            accountId = null,
+            scopeKind = StreamScopeKind.STREAM,
+            scopeValue = "stream:existing-global",
+            deliveryMode = DeliveryMode.SILENT_IN_INBOX,
+        )
+        delegate.setStreamRule(
+            accountId = "acc-1",
+            scopeKind = StreamScopeKind.STREAM,
+            scopeValue = "stream:existing-account",
+            deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
+        )
+
+        var setStreamRuleCalls = 0
+        val countingGateway = object : MailCoreGateway by delegate {
+            override suspend fun setStreamRule(
+                accountId: String?,
+                scopeKind: StreamScopeKind,
+                scopeValue: String,
+                deliveryMode: DeliveryMode,
+            ): StreamRule {
+                setStreamRuleCalls++
+                return delegate.setStreamRule(accountId, scopeKind, scopeValue, deliveryMode)
+            }
+        }
+
+        val settings = InMemorySettingsRepository(
+            initial = UserSettings(
+                streamCadences = mapOf(
+                    "stream:existing-global" to StreamDeliveryCadence.INSTANT,
+                    "stream:existing-account" to StreamDeliveryCadence.INSTANT,
+                    "Stream:Migrated-Instant" to StreamDeliveryCadence.INSTANT,
+                    "stream:migrated-digest" to StreamDeliveryCadence.SCHEDULED_DIGEST,
+                    "stream:migrated-silent" to StreamDeliveryCadence.SILENT_IN_INBOX,
+                    "stream:migrated-burst" to StreamDeliveryCadence.BURST_COALESCED,
+                    "   " to StreamDeliveryCadence.INSTANT,
+                ),
+            ),
+        )
+        val undo = UndoManager(backgroundScope)
+        val repo = MailRepository(countingGateway, InMemorySecretStore(), settings, undo, backgroundScope)
+
+        repo.boot()
+        runCurrent()
+
+        // Only the 4 non-existing, non-blank legacy entries should be written as global rules.
+        assertEquals(4, setStreamRuleCalls)
+        assertTrue(settings.settings.value.streamCadences.isEmpty())
+
+        val rulesByKey = repo.streamRules.value.associateBy { it.accountId to it.scopeValue }
+        // Existing SQLite rules must NOT be overwritten.
+        assertEquals(DeliveryMode.SILENT_IN_INBOX, rulesByKey[null to "stream:existing-global"]?.deliveryMode)
+        assertEquals(DeliveryMode.SCHEDULED_DIGEST, rulesByKey["acc-1" to "stream:existing-account"]?.deliveryMode)
+        assertEquals(null, rulesByKey[null to "stream:existing-account"])
+        // Migrated entries are imported as global (accountId = null) STREAM rules.
+        assertEquals(DeliveryMode.INSTANT, rulesByKey[null to "stream:migrated-instant"]?.deliveryMode)
+        assertEquals(DeliveryMode.SCHEDULED_DIGEST, rulesByKey[null to "stream:migrated-digest"]?.deliveryMode)
+        assertEquals(DeliveryMode.SILENT_IN_INBOX, rulesByKey[null to "stream:migrated-silent"]?.deliveryMode)
+        assertEquals(DeliveryMode.BURST_COALESCED, rulesByKey[null to "stream:migrated-burst"]?.deliveryMode)
+
+        // Subsequent boot with a fresh repository instance skips migration cleanly and still loads SQLite rules.
+        val repoSecondBoot = MailRepository(countingGateway, InMemorySecretStore(), settings, undo, backgroundScope)
+        repoSecondBoot.boot()
+        runCurrent()
+
+        assertEquals(4, setStreamRuleCalls)
+        assertEquals(6, repoSecondBoot.streamRules.value.size)
+    }
+
+    @Test
+    fun `defaultBurstBundleConfig derives instantStreamKeys strictly from STREAM INSTANT rules`() = runTest {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository(
+            initial = UserSettings(unbundledBundleIds = setOf("bundle-1")),
+        )
+        val undo = UndoManager(backgroundScope)
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, undo, backgroundScope)
+
+        repo.boot()
+        runCurrent()
+
+        repo.setStreamRule("acc-1", StreamScopeKind.STREAM, "stream:ci-alerts", DeliveryMode.INSTANT)
+        repo.setStreamRule(null, StreamScopeKind.STREAM, "stream:ci-alerts", DeliveryMode.INSTANT)
+        repo.setStreamRule("acc-1", StreamScopeKind.STREAM, "stream:digest-only", DeliveryMode.SCHEDULED_DIGEST)
+        repo.setStreamRule("acc-1", StreamScopeKind.STREAM, "stream:silent-only", DeliveryMode.SILENT_IN_INBOX)
+        repo.setStreamRule("acc-1", StreamScopeKind.STREAM, "stream:burst-only", DeliveryMode.BURST_COALESCED)
+        repo.setStreamRule("acc-1", StreamScopeKind.SENDER, "alerts@example.com", DeliveryMode.INSTANT)
+        repo.setStreamRule("acc-1", StreamScopeKind.DOMAIN, "example.com", DeliveryMode.INSTANT)
+
+        val config = repo.defaultBurstBundleConfig()
+        assertEquals(listOf("bundle-1"), config.unbundledBundleIds)
+        assertEquals(listOf("stream:ci-alerts"), config.instantStreamKeys)
     }
 
     @Test
