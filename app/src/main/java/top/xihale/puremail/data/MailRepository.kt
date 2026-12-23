@@ -113,6 +113,7 @@ class MailRepository(
     private val onBeforeUnlock: (() -> Unit)? = null,
     private val pushRelayClient: PushRelayClient = PushRelayClient(),
     private val onEmailsHandled: ((Collection<String>) -> Unit)? = null,
+    private val onStreamNotificationsHandled: ((Collection<Int>) -> Unit)? = null,
     private val onSendFailureAlert: ((SendFailureAlert) -> Unit)? = null,
     private val onSendFailuresCleared: (() -> Unit)? = null,
     private val diagnosticLogStore: DiagnosticLogStore? = null,
@@ -868,10 +869,20 @@ class MailRepository(
 
     // --- Reversible Mutations & Undo ---
 
-    private fun notifyEmailsHandled(emailIds: Collection<String>) {
+    private suspend fun notifyEmailsHandled(emailIds: Collection<String>) {
         if (emailIds.isEmpty()) return
-        val callback = onEmailsHandled ?: return
-        runCatching { callback(emailIds) }
+        val uniqueIds = emailIds.distinct()
+        onEmailsHandled?.let { callback ->
+            runCatching { callback(uniqueIds) }
+        }
+        val staleStreamIds = runSuspendCatching {
+            gateway.resolveStaleStreamSummaryIds(uniqueIds)
+        }.getOrDefault(emptyList())
+        if (staleStreamIds.isNotEmpty()) {
+            onStreamNotificationsHandled?.let { callback ->
+                runCatching { callback(staleStreamIds) }
+            }
+        }
     }
 
     suspend fun moveThreadWithUndo(
@@ -989,7 +1000,7 @@ class MailRepository(
         remove: List<Keyword> = emptyList(),
     ) = withContext(ioDispatcher) {
         gateway.setThreadKeywords(mailboxId, threadId, add, remove)
-        if (Keyword.SEEN in add && onEmailsHandled != null) {
+        if (Keyword.SEEN in add && (onEmailsHandled != null || onStreamNotificationsHandled != null)) {
             val threadEmailIds = runSuspendCatching {
                 gateway.threadEmails(threadId, mailboxId).map { it.id }
             }.getOrDefault(emptyList())
@@ -1007,6 +1018,9 @@ class MailRepository(
         if (threads.isEmpty()) return@withContext emptyList()
         val keys = threads.map { ThreadKey(mailboxId = it.mailboxId, threadId = it.threadId) }
         val changedEmailIds = gateway.setThreadsKeywords(keys, add, remove)
+        if (Keyword.SEEN in add && changedEmailIds.isNotEmpty()) {
+            notifyEmailsHandled(changedEmailIds)
+        }
         if (changedEmailIds.isNotEmpty()) {
             undoManager.enqueue(
                 message = undoMessage,

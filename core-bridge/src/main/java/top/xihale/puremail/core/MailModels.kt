@@ -197,6 +197,8 @@ data class StreamNotificationState(
     val lastAlertedAt: Long = 0L,
     val burstCount: Int = 0,
     val summaryNotificationId: Int = 0,
+    val recentSubjects: List<String> = emptyList(),
+    val burstEmailIds: List<String> = emptyList(),
 )
 
 data class NewMessage(

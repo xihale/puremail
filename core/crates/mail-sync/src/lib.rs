@@ -2215,6 +2215,11 @@ impl Engine {
             .set_stream_delivery_mode(account_id, stream_key, mode)
     }
 
+    pub fn resolve_stale_stream_summary_ids(&self, handled_email_ids: &[i64]) -> Result<Vec<i32>> {
+        self.store
+            .resolve_stale_stream_summary_ids(handled_email_ids)
+    }
+
     pub fn has_scheduled_digest_activity(&self) -> Result<bool> {
         self.store.has_scheduled_digest_activity()
     }
