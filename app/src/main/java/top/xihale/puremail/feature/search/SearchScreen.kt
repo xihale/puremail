@@ -412,15 +412,17 @@ fun SearchScreen(
                         verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.lg),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        item(key = "no_results_empty", contentType = "no_results_empty") {
-                            EmptyState(
-                                icon = Icons.Outlined.SearchOff,
-                                title = stringResource(R.string.search_no_results_title),
-                                subtitle = stringResource(R.string.search_no_results_subtitle, uiState.query),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = OpenMailboxSpacing.lg),
-                            )
+                        if (!uiState.isSearchingRemote) {
+                            item(key = "no_results_empty", contentType = "no_results_empty") {
+                                EmptyState(
+                                    icon = Icons.Outlined.SearchOff,
+                                    title = stringResource(R.string.search_no_results_title),
+                                    subtitle = stringResource(R.string.search_no_results_subtitle, uiState.query),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = OpenMailboxSpacing.lg),
+                                )
+                            }
                         }
                         item(key = "remote_search_empty_card", contentType = "remote_search_card") {
                             SearchOnServerCard(
@@ -435,7 +437,7 @@ fun SearchScreen(
                     val showAccountDot = accounts.size > 1
                     val reduceMotion = LocalReduceMotion.current
                     val resultFadeSpec = PureMailMotion.fastEffectsSpec<Float>()
-                    val highlightNeedle = uiState.filters.freeText
+                    val highlightTerms = uiState.filters.freeTerms
                     Column(modifier = Modifier.fillMaxSize()) {
                         AnimatedVisibility(
                             visible = resolvedError != null,
@@ -476,7 +478,7 @@ fun SearchScreen(
                                 }
                                 SearchHitRow(
                                     hit = hit,
-                                    highlightQuery = highlightNeedle,
+                                    highlightTerms = highlightTerms,
                                     accountDotColor = dotColor,
                                     showContactPicture = settings.contactPictures,
                                     timeFormat = settings.timeFormat,
@@ -651,14 +653,12 @@ private fun SearchOnServerCard(
     onSearchOnServer: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val hasError = uiState.remoteErrorMessage != null ||
-        uiState.remoteErrorResId != null ||
+    val hasError = uiState.remoteErrorResId != null ||
         uiState.remoteFailedAccounts.isNotEmpty()
 
     val subtitleText = when {
         uiState.isSearchingRemote -> stringResource(R.string.search_remote_searching)
         uiState.remoteErrorResId != null -> stringResource(uiState.remoteErrorResId)
-        !uiState.remoteErrorMessage.isNullOrBlank() -> uiState.remoteErrorMessage
         uiState.remoteFailedAccounts.isNotEmpty() -> stringResource(
             R.string.search_remote_partial_failure,
             uiState.remoteFailedAccounts.joinToString(", "),
@@ -776,19 +776,36 @@ private fun FromFilterDialog(
             )
         },
         text = {
-            OutlinedTextField(
-                value = senderInput,
-                onValueChange = { senderInput = it },
-                singleLine = true,
-                placeholder = { Text(stringResource(R.string.search_from_dialog_hint)) },
-                shape = StationeryInputShape,
-                colors = stationeryTextFieldColors(),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(
-                    onDone = { onApply(senderInput) },
-                ),
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-            )
+                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+            ) {
+                OutlinedTextField(
+                    value = senderInput,
+                    onValueChange = { senderInput = it },
+                    singleLine = true,
+                    placeholder = { Text(stringResource(R.string.search_from_dialog_hint)) },
+                    shape = StationeryInputShape,
+                    colors = stationeryTextFieldColors(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(
+                        onDone = { onApply(senderInput) },
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (initialSender.isNotBlank()) {
+                    TextButton(
+                        onClick = onClear,
+                        shape = CircleShape,
+                        modifier = Modifier.defaultMinSize(minHeight = 48.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.search_from_dialog_clear),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
         },
         confirmButton = {
             Button(
@@ -801,13 +818,11 @@ private fun FromFilterDialog(
         },
         dismissButton = {
             TextButton(
-                onClick = {
-                    if (initialSender.isNotBlank()) onClear() else onDismiss()
-                },
+                onClick = onDismiss,
                 shape = CircleShape,
                 modifier = Modifier.defaultMinSize(minHeight = 48.dp),
             ) {
-                Text(stringResource(R.string.search_from_dialog_clear))
+                Text(stringResource(R.string.common_cancel))
             }
         },
     )
@@ -881,7 +896,7 @@ private fun DateFilterBottomSheet(
 @Composable
 private fun SearchHitRow(
     hit: SearchHit,
-    highlightQuery: String,
+    highlightTerms: List<String>,
     accountDotColor: androidx.compose.ui.graphics.Color?,
     showContactPicture: Boolean,
     timeFormat: TimeFormatPreference,
@@ -909,14 +924,14 @@ private fun SearchHitRow(
     }
     val highlightBg = MaterialTheme.colorScheme.primaryContainer
     val highlightFg = MaterialTheme.colorScheme.onPrimaryContainer
-    val highlightedSender = remember(senderName, highlightQuery, highlightBg, highlightFg) {
-        highlightQuery(senderName, highlightQuery, highlightBg, highlightFg)
+    val highlightedSender = remember(senderName, highlightTerms, highlightBg, highlightFg) {
+        highlightQuery(senderName, highlightTerms, highlightBg, highlightFg)
     }
-    val highlightedSubject = remember(subject, highlightQuery, highlightBg, highlightFg) {
-        highlightQuery(subject, highlightQuery, highlightBg, highlightFg)
+    val highlightedSubject = remember(subject, highlightTerms, highlightBg, highlightFg) {
+        highlightQuery(subject, highlightTerms, highlightBg, highlightFg)
     }
-    val highlightedPreview = remember(preview, highlightQuery, highlightBg, highlightFg) {
-        if (preview.isNotBlank()) highlightQuery(preview, highlightQuery, highlightBg, highlightFg) else null
+    val highlightedPreview = remember(preview, highlightTerms, highlightBg, highlightFg) {
+        if (preview.isNotBlank()) highlightQuery(preview, highlightTerms, highlightBg, highlightFg) else null
     }
 
     Surface(
@@ -1056,24 +1071,55 @@ private fun SearchHitRow(
     }
 }
 
-private fun highlightQuery(
+internal fun highlightQuery(
     text: String,
-    query: String,
+    terms: List<String>,
     background: androidx.compose.ui.graphics.Color,
     foreground: androidx.compose.ui.graphics.Color,
 ): AnnotatedString {
-    val needle = query.trim()
-    if (needle.isEmpty()) return AnnotatedString(text)
-    return buildAnnotatedString {
+    if (text.isEmpty()) return AnnotatedString(text)
+    val normalizedTerms = terms
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinctBy { it.lowercase() }
+    if (normalizedTerms.isEmpty()) return AnnotatedString(text)
+
+    val rawSpans = mutableListOf<IntRange>()
+    for (term in normalizedTerms) {
         var cursor = 0
         while (cursor < text.length) {
-            val match = text.indexOf(needle, startIndex = cursor, ignoreCase = true)
-            if (match < 0) {
-                append(text, cursor, text.length)
-                break
+            val match = text.indexOf(term, startIndex = cursor, ignoreCase = true)
+            if (match < 0) break
+            rawSpans += match until (match + term.length)
+            cursor = match + term.length
+        }
+    }
+    if (rawSpans.isEmpty()) return AnnotatedString(text)
+
+    rawSpans.sortWith(compareBy<IntRange> { it.first }.thenBy { it.last })
+    val mergedSpans = mutableListOf<Pair<Int, Int>>()
+    var currentStart = rawSpans[0].first
+    var currentEndExclusive = rawSpans[0].last + 1
+    for (i in 1 until rawSpans.size) {
+        val nextStart = rawSpans[i].first
+        val nextEndExclusive = rawSpans[i].last + 1
+        if (nextStart <= currentEndExclusive) {
+            if (nextEndExclusive > currentEndExclusive) {
+                currentEndExclusive = nextEndExclusive
             }
-            if (match > cursor) {
-                append(text, cursor, match)
+        } else {
+            mergedSpans += currentStart to currentEndExclusive
+            currentStart = nextStart
+            currentEndExclusive = nextEndExclusive
+        }
+    }
+    mergedSpans += currentStart to currentEndExclusive
+
+    return buildAnnotatedString {
+        var cursor = 0
+        for ((start, endExclusive) in mergedSpans) {
+            if (start > cursor) {
+                append(text, cursor, start)
             }
             withStyle(
                 SpanStyle(
@@ -1082,9 +1128,12 @@ private fun highlightQuery(
                     fontWeight = FontWeight.SemiBold,
                 ),
             ) {
-                append(text, match, match + needle.length)
+                append(text, start, endExclusive)
             }
-            cursor = match + needle.length
+            cursor = endExclusive
+        }
+        if (cursor < text.length) {
+            append(text, cursor, text.length)
         }
     }
 }
