@@ -280,6 +280,46 @@ fn list_threads_query(
     (sql, values)
 }
 
+fn list_inbox_items_query(
+    scope: ThreadScope,
+    filter: &ThreadFilter,
+    category: Option<Category>,
+    cursor: Option<&str>,
+    limit: u32,
+) -> (String, Vec<Box<dyn ToSql>>) {
+    let (cursor_key, cursor_row_id) = parse_cursor(scope, cursor);
+    let (scope_filter, scope_value) = scope_predicate(scope);
+    let (cursor_clause, order_clause) = cursor_and_order(scope);
+    let mut values: Vec<Box<dyn ToSql>> = vec![
+        Box::new(scope_value),
+        Box::new(cursor_key),
+        Box::new(cursor_row_id),
+        Box::new(limit),
+    ];
+    let category_sql = match category {
+        Some(category) => {
+            values.push(Box::new(category.code()));
+            "\n               AND mt.category = ?5"
+        }
+        None => "",
+    };
+    let filter_sql = filter_sql(filter, &mut values);
+    let sql = format!(
+        "SELECT mt.rowid, mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
+           mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded,
+           mt.bypass_signals, COALESCE(e.signals, 0), e.list_id, {SCOPED_EMAIL_COLUMNS}
+         FROM mailbox_thread mt
+         JOIN email e ON e.id = mt.latest_email_id
+         LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
+         WHERE {scope_filter}
+           AND {filter_sql}{category_sql}
+           AND {cursor_clause}
+         {order_clause}
+         LIMIT ?4"
+    );
+    (sql, values)
+}
+
 impl Store {
     pub fn list_threads(
         &self,
@@ -434,42 +474,7 @@ impl Store {
         limit: u32,
         config: &BurstBundleConfig,
     ) -> Result<InboxListPage> {
-        let (cursor_key, cursor_row_id) = parse_cursor(scope, cursor);
-        let (scope_filter, scope_value) = scope_predicate(scope);
-        let (cursor_clause, order_clause) = cursor_and_order(scope);
-        let mut values: Vec<Box<dyn ToSql>> = vec![
-            Box::new(scope_value),
-            Box::new(cursor_key),
-            Box::new(cursor_row_id),
-            Box::new(limit),
-            Box::new(category.map(Category::code)),
-        ];
-        let filter_sql = filter_sql(filter, &mut values);
-        let sql = format!(
-            "SELECT mt.rowid, mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
-               mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded,
-               COALESCE(e.signals, 0), e.list_id,
-               EXISTS (
-                 SELECT 1 FROM email x
-                 LEFT JOIN email_mailbox xm ON xm.mailbox_id = mt.mailbox_id AND xm.email_id = x.id
-                 WHERE x.thread_id = mt.thread_id AND COALESCE(xm.is_answered, x.is_answered) = 1
-               ),
-               EXISTS (
-                 SELECT 1 FROM email x
-                 JOIN email_body eb ON eb.email_id = x.id
-                 WHERE x.thread_id = mt.thread_id AND eb.calendar IS NOT NULL
-               ),
-               {SCOPED_EMAIL_COLUMNS}
-             FROM mailbox_thread mt
-             JOIN email e ON e.id = mt.latest_email_id
-             LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
-             WHERE {scope_filter}
-               AND {filter_sql}
-               AND (?5 IS NULL OR mt.category = ?5)
-               AND {cursor_clause}
-             {order_clause}
-             LIMIT ?4"
-        );
+        let (sql, values) = list_inbox_items_query(scope, filter, category, cursor, limit);
         let connection = self.read();
         let mut last_position = None;
         let query_entries = |statement: &mut rusqlite::Statement<'_>,
@@ -486,11 +491,10 @@ impl Store {
                         last_received_at
                     };
                     *last_position = Some((cursor_key, row_id));
-                    let signals_bits: i64 = row.get(11)?;
-                    let list_id: Option<String> = row.get(12)?;
-                    let has_answered: bool = row.get(13)?;
-                    let has_calendar: bool = row.get(14)?;
-                    let latest = email_from_row(row, 15)?;
+                    let bypass_signals = BypassSignals::from_bits(row.get(11)?);
+                    let signals_bits: i64 = row.get(12)?;
+                    let list_id: Option<String> = row.get(13)?;
+                    let latest = email_from_row(row, 14)?;
                     Ok(RawBurstEntry {
                         thread: ThreadSummary {
                             thread_id: row.get(1)?,
@@ -505,13 +509,11 @@ impl Store {
                             category: Category::from_code(row.get(8)?),
                             remind_at,
                             reminded: row.get(10)?,
-                            bypass_signals: latest.bypass_signals,
+                            bypass_signals,
                             latest,
                         },
                         signals: SendingSignals::from_bits(signals_bits),
                         list_id,
-                        has_answered,
-                        has_calendar,
                     })
                 })
                 .storage()?
@@ -664,18 +666,7 @@ impl Store {
         let sql = format!(
             "SELECT mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
                mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded,
-               COALESCE(e.signals, 0), e.list_id,
-               EXISTS (
-                 SELECT 1 FROM email x
-                 LEFT JOIN email_mailbox xm ON xm.mailbox_id = mt.mailbox_id AND xm.email_id = x.id
-                 WHERE x.thread_id = mt.thread_id AND COALESCE(xm.is_answered, x.is_answered) = 1
-               ),
-               EXISTS (
-                 SELECT 1 FROM email x
-                 JOIN email_body eb ON eb.email_id = x.id
-                 WHERE x.thread_id = mt.thread_id AND eb.calendar IS NOT NULL
-               ),
-               {SCOPED_EMAIL_COLUMNS}
+               mt.bypass_signals, COALESCE(e.signals, 0), e.list_id, {SCOPED_EMAIL_COLUMNS}
              FROM mailbox_thread mt
              JOIN email e ON e.id = mt.latest_email_id
              LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
@@ -691,11 +682,10 @@ impl Store {
             .query_map(params![mailbox_id, account_id], |row| {
                 let last_received_at: i64 = row.get(6)?;
                 let remind_at: Option<i64> = row.get(8)?;
-                let signals_bits: i64 = row.get(10)?;
-                let list_id: Option<String> = row.get(11)?;
-                let has_answered: bool = row.get(12)?;
-                let has_calendar: bool = row.get(13)?;
-                let latest = email_from_row(row, 14)?;
+                let bypass_signals = BypassSignals::from_bits(row.get(10)?);
+                let signals_bits: i64 = row.get(11)?;
+                let list_id: Option<String> = row.get(12)?;
+                let latest = email_from_row(row, 13)?;
                 Ok(RawBurstEntry {
                     thread: ThreadSummary {
                         thread_id: row.get(0)?,
@@ -710,13 +700,11 @@ impl Store {
                         category: Category::from_code(row.get(7)?),
                         remind_at,
                         reminded: row.get(9)?,
-                        bypass_signals: latest.bypass_signals,
+                        bypass_signals,
                         latest,
                     },
                     signals: SendingSignals::from_bits(signals_bits),
                     list_id,
-                    has_answered,
-                    has_calendar,
                 })
             })
             .storage()?
@@ -816,8 +804,6 @@ struct RawBurstEntry {
     thread: ThreadSummary,
     signals: SendingSignals,
     list_id: Option<String>,
-    has_answered: bool,
-    has_calendar: bool,
 }
 
 struct BurstCluster {
@@ -927,9 +913,9 @@ fn is_burst_bypass_entry(entry: &RawBurstEntry) -> bool {
         || thread.is_flagged
         || thread.remind_at.is_some()
         || thread.reminded
-        || entry.has_answered
+        || thread.bypass_signals.user_replied_or_starred
         || thread.latest.is_answered
-        || entry.has_calendar
+        || thread.bypass_signals.has_calendar
         || has_calendar_attachment
         || is_burst_bypass_subject_or_preview(
             thread.latest.subject.as_deref(),

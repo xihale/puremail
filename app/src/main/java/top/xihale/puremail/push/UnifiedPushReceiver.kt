@@ -48,49 +48,24 @@ class UnifiedPushReceiver : BroadcastReceiver() {
                     settingsRepo.isLoaded.first { it }
                 }
                 val settings = settingsRepo.settings.value
-                val expectedToken = app.container.secretStore.getUnifiedPushInstanceToken()
-                val installedDistributors = if (senderPackage != null) {
-                    UnifiedPushConnector.discoverDistributors(context.applicationContext)
-                        .map { it.packageName }
-                        .toSet()
-                } else {
-                    emptySet()
+                if (!isUnifiedPushActive(settings.pushRelayEnabled, settings.pushRelayMode)) {
+                    Log.w(
+                        TAG,
+                        "Ignoring UnifiedPush broadcast ($action): UnifiedPush mode not active " +
+                            "(enabled=${settings.pushRelayEnabled}, mode=${settings.pushRelayMode})",
+                    )
+                    return@launch
                 }
-                val trustedSender = isValidDistributorSender(
-                    senderPackage = senderPackage,
-                    expectedDistributorPackage = settings.unifiedPushDistributorPackage,
-                    installedDistributorPackages = installedDistributors,
-                )
-
+                val expectedToken = app.container.secretStore.getUnifiedPushInstanceToken()
                 if (!isValidInstanceToken(token, expectedToken)) {
-                    if (shouldMigrateLegacyToken(
-                            receivedToken = token,
-                            pushRelayEnabled = settings.pushRelayEnabled,
-                            trustedSender = trustedSender,
-                        )
-                    ) {
-                        val targetPkg = senderPackage
-                            ?: settings.unifiedPushDistributorPackage.takeIf { it.isNotBlank() }
-                        val newToken = app.container.secretStore.getOrCreateUnifiedPushInstanceToken()
-                        val migratedPkg = migrateLegacyRegistration(
-                            context = context.applicationContext,
-                            distributorPackage = targetPkg,
-                            instanceToken = newToken,
-                        )
-                        if (migratedPkg != null) {
-                            settingsRepo.setUnifiedPushDistributorPackage(migratedPkg)
-                            Log.w(
-                                TAG,
-                                "Ignoring legacy UnifiedPush broadcast ($action) with default token; " +
-                                    "triggered re-registration with $migratedPkg using per-install token",
-                            )
-                        }
-                    } else {
-                        Log.w(TAG, "Ignoring UnifiedPush broadcast ($action) with invalid instance token")
-                    }
+                    Log.w(TAG, "Ignoring UnifiedPush broadcast ($action) with invalid instance token")
                     return@launch
                 }
 
+                val trustedSender = isValidDistributorSender(
+                    senderPackage = senderPackage,
+                    expectedDistributorPackage = settings.unifiedPushDistributorPackage,
+                )
                 if (!trustedSender) {
                     Log.w(TAG, "Ignoring UnifiedPush broadcast ($action) from untrusted sender: $senderPackage")
                     return@launch
@@ -102,9 +77,6 @@ class UnifiedPushReceiver : BroadcastReceiver() {
                         if (!isValidEndpointUrl(endpoint)) {
                             Log.w(TAG, "Ignoring UnifiedPush NEW_ENDPOINT with invalid URL")
                             return@launch
-                        }
-                        if (senderPackage != null && settings.unifiedPushDistributorPackage.isBlank()) {
-                            settingsRepo.setUnifiedPushDistributorPackage(senderPackage)
                         }
                         settingsRepo.setUnifiedPushEndpoint(endpoint)
                         app.container.reconcileBackgroundSync(settingsRepo.settings.value)
@@ -392,16 +364,18 @@ class UnifiedPushReceiver : BroadcastReceiver() {
             )
         }
 
+        internal fun isUnifiedPushActive(
+            pushRelayEnabled: Boolean,
+            pushRelayMode: PushTransportMode,
+        ): Boolean = pushRelayEnabled && pushRelayMode == PushTransportMode.UNIFIED_PUSH
+
         internal fun isValidDistributorSender(
             senderPackage: String?,
             expectedDistributorPackage: String,
-            installedDistributorPackages: Set<String>,
         ): Boolean {
             if (senderPackage == null) return true
-            if (expectedDistributorPackage.isNotBlank()) {
-                return senderPackage == expectedDistributorPackage
-            }
-            return senderPackage in installedDistributorPackages
+            val pinned = expectedDistributorPackage.trim()
+            return pinned.isNotEmpty() && senderPackage == pinned
         }
 
         /**
@@ -431,14 +405,6 @@ class UnifiedPushReceiver : BroadcastReceiver() {
         }
 
         private val LOCAL_DEV_HOSTS = setOf("localhost", "127.0.0.1", "10.0.2.2", "::1")
-
-        internal fun shouldMigrateLegacyToken(
-            receivedToken: String?,
-            pushRelayEnabled: Boolean,
-            trustedSender: Boolean,
-        ): Boolean = pushRelayEnabled &&
-            trustedSender &&
-            receivedToken == UnifiedPushConnector.DEFAULT_INSTANCE_TOKEN
 
         /**
          * Migrates a distributor stuck on the legacy hardcoded `puremail-default` token to
