@@ -587,8 +587,8 @@ class ThreadViewModel(
         }
     }
 
-    fun exportSource(directory: String) {
-        val targetId = _uiState.value.latestEmail?.id ?: return
+    fun exportSource(directory: String, emailId: String? = null) {
+        val targetId = emailId ?: _uiState.value.latestEmail?.id ?: return
         viewModelScope.launch {
             runSuspendCatching {
                 withContext(ioDispatcher) {
