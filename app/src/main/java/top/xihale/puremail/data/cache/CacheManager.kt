@@ -11,6 +11,7 @@ import top.xihale.puremail.data.AccountAvatarRepository
 import top.xihale.puremail.data.BodyPrefetchPolicy
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
+import top.xihale.puremail.feature.compose.ComposeAttachmentStaging
 import top.xihale.puremail.feature.thread.clearHtmlWebViewPool
 import java.io.File
 
@@ -60,6 +61,9 @@ class CacheManager(
 
     val sharedIntentsCacheDir: File
         get() = File(appContext.cacheDir, DIR_SHARED_INTENTS)
+
+    val composeStagingDir: File
+        get() = ComposeAttachmentStaging.rootDir(appContext)
 
     suspend fun computeStorageBreakdown(): CacheStorageBreakdown = withContext(ioDispatcher) {
         val coreStats = runCatching { mailRepository.bodyCacheStats() }.getOrNull()
@@ -191,6 +195,22 @@ class CacheManager(
         val staleCutoff = System.currentTimeMillis() - TRANSIENT_MAX_AGE_MS
         pruneStaleFiles(emlCacheDir, staleCutoff)
         pruneStaleFiles(sharedIntentsCacheDir, staleCutoff)
+        pruneOrphanedComposeStaging()
+    }
+
+    /**
+     * Prunes orphaned files in `filesDir/compose_staging` older than [maxAgeMs] while
+     * preserving any files currently referenced by active Compose sessions.
+     */
+    suspend fun pruneOrphanedComposeStaging(
+        maxAgeMs: Long = ORPHANED_COMPOSE_STAGING_MAX_AGE_MS,
+    ): Long = withContext(ioDispatcher) {
+        val cutoff = System.currentTimeMillis() - maxAgeMs
+        ComposeAttachmentStaging.pruneOrphanedStagingFiles(
+            stagingRoot = composeStagingDir,
+            cutoffMillis = cutoff,
+            activePaths = ComposeAttachmentStaging.activePaths(),
+        )
     }
 
     /**
@@ -231,6 +251,7 @@ class CacheManager(
         const val COIL_DISK_CACHE_MAX_BYTES = 50L * 1024L * 1024L // 50 MiB
         private const val BYTES_PER_MIB = 1024L * 1024L
         private const val TRANSIENT_MAX_AGE_MS = 24L * 60L * 60L * 1000L
+        private const val ORPHANED_COMPOSE_STAGING_MAX_AGE_MS = 7L * 24L * 60L * 60L * 1000L
 
         internal fun trimAttachmentCache(dir: File, maxBytes: Long): Long {
             if (!dir.exists() || !dir.isDirectory || maxBytes == Long.MAX_VALUE) return 0L

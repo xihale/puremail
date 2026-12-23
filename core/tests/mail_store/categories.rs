@@ -859,3 +859,279 @@ fn take_new_mail_exposes_persisted_bypass_signals() {
     assert!(new_messages[0].bypass_signals.otp_code);
     assert!(new_messages[0].email.bypass_signals.otp_code);
 }
+
+#[test]
+fn set_sender_category_uses_effective_sender_and_thread_indexes() {
+    let (store, _directory, inbox) = setup();
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[message(1, "editor@weekly.example", "Issue 1", LIST, &[])],
+        )
+        .unwrap();
+
+    let (update_plan, mailbox_plan): (Vec<String>, Vec<String>) = store
+        .write(|transaction| {
+            let mut update_stmt = transaction
+                .prepare(&format!(
+                    "EXPLAIN QUERY PLAN {SET_SENDER_CATEGORY_UPDATE_SQL}"
+                ))
+                .storage()?;
+            let update_plan: Vec<String> = update_stmt
+                .query_map(
+                    params!["editor@weekly.example", Category::Primary.code()],
+                    |row| row.get::<_, String>(3),
+                )
+                .storage()?
+                .collect::<rusqlite::Result<_>>()
+                .storage()?;
+            let mut mailbox_stmt = transaction
+                .prepare(&format!("EXPLAIN QUERY PLAN {MAILBOX_IDS_FOR_THREAD_SQL}"))
+                .storage()?;
+            let mailbox_plan: Vec<String> = mailbox_stmt
+                .query_map(params![1_i64], |row| row.get::<_, String>(3))
+                .storage()?
+                .collect::<rusqlite::Result<_>>()
+                .storage()?;
+            Ok((update_plan, mailbox_plan))
+        })
+        .unwrap();
+
+    assert!(
+        update_plan
+            .iter()
+            .any(|detail| detail.contains("SEARCH email USING INDEX email_by_effective_sender")),
+        "expected email_by_effective_sender index search, got: {update_plan:?}"
+    );
+    assert!(
+        !update_plan
+            .iter()
+            .any(|detail| detail.contains("SCAN email")),
+        "unexpected full table scan on email: {update_plan:?}"
+    );
+    assert!(
+        mailbox_plan.iter().any(|detail| {
+            detail.contains("SEARCH mailbox_thread USING INDEX mailbox_thread_by_thread")
+        }),
+        "expected mailbox_thread_by_thread index search, got: {mailbox_plan:?}"
+    );
+    assert!(
+        !mailbox_plan
+            .iter()
+            .any(|detail| detail.contains("SCAN mailbox_thread")),
+        "unexpected full table scan on mailbox_thread: {mailbox_plan:?}"
+    );
+}
+
+#[test]
+fn set_sender_category_handles_original_sender_fallback_and_deduplicates_mailboxes() {
+    let (store, _directory, _inbox) = setup();
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                RemoteMailbox {
+                    remote_name: "INBOX".into(),
+                    name: "INBOX".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Inbox),
+                    selectable: true,
+                },
+                RemoteMailbox {
+                    remote_name: "Archive".into(),
+                    name: "Archive".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Archive),
+                    selectable: true,
+                },
+            ],
+        )
+        .unwrap();
+    let inbox = store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let archive = store
+        .mailbox_by_role("alice", MailboxRole::Archive)
+        .unwrap()
+        .unwrap()
+        .id;
+
+    // 1. Message with non-empty original_sender (with surrounding whitespace & mixed case).
+    let mut relayed = message(1, "alias+1@relay.example", "Relayed alert", LIST, &[]);
+    relayed.headers.original_sender = Some("  Target@Sender.Example  ".into());
+
+    // 2. Message with whitespace-only original_sender -> falls back to sender.
+    let mut blank_original = message(
+        2,
+        "target@sender.example",
+        "Blank original fallback",
+        LIST,
+        &[],
+    );
+    blank_original.headers.original_sender = Some("   ".into());
+
+    // 3. Message with None original_sender in Archive -> falls back to sender.
+    let direct_archive = message(3, "Target@Sender.Example", "Direct archive mail", LIST, &[]);
+
+    // 4. Message whose relay sender matches nothing when targeting the real sender.
+    let unrelated = message(4, "other@other.example", "Unrelated", LIST, &[]);
+
+    store
+        .insert_messages("alice", inbox, &[relayed, blank_original, unrelated])
+        .unwrap();
+    store
+        .insert_messages("alice", archive, &[direct_archive])
+        .unwrap();
+
+    let mut changed = store
+        .set_sender_category("  TARGET@sender.example ", Category::Promotions)
+        .unwrap();
+    changed.sort_unstable();
+    let mut expected_mailboxes = vec![inbox, archive];
+    expected_mailboxes.sort_unstable();
+    assert_eq!(changed, expected_mailboxes);
+
+    assert_eq!(
+        subjects(&store, Some(Category::Promotions)),
+        ["Blank original fallback", "Relayed alert"]
+    );
+    let archive_promo: Vec<String> = store
+        .list_threads(
+            ThreadScope::Mailbox(archive),
+            &ThreadFilter::default(),
+            Some(Category::Promotions),
+            None,
+            50,
+        )
+        .unwrap()
+        .threads
+        .into_iter()
+        .map(|t| t.latest.subject.unwrap())
+        .collect();
+    assert_eq!(archive_promo, ["Direct archive mail"]);
+
+    // Unrelated message remains in Updates.
+    assert_eq!(subjects(&store, Some(Category::Updates)), ["Unrelated"]);
+
+    // Moving the relay alias address does not match the row whose original_sender is set.
+    let alias_changed = store
+        .set_sender_category("alias+1@relay.example", Category::Primary)
+        .unwrap();
+    assert!(alias_changed.is_empty());
+}
+
+#[test]
+fn set_sender_category_with_no_matching_emails_persists_rule_and_returns_empty() {
+    let (store, _directory, inbox) = setup();
+    let changed = store
+        .set_sender_category("future@newsletter.example", Category::Primary)
+        .unwrap();
+    assert!(changed.is_empty());
+
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[message(
+                1,
+                "future@newsletter.example",
+                "First issue",
+                LIST,
+                &[],
+            )],
+        )
+        .unwrap();
+    assert_eq!(subjects(&store, Some(Category::Primary)), ["First issue"]);
+    assert!(subjects(&store, Some(Category::Updates)).is_empty());
+}
+
+#[test]
+fn set_sender_category_stays_fast_on_large_mailbox() {
+    let (store, _directory, inbox) = setup();
+    let total_threads: i64 = 5_000;
+    let total_emails: i64 = 20_000;
+    store
+        .write(|transaction| {
+            let mut insert_thread = transaction
+                .prepare("INSERT INTO thread (id, account_id, root) VALUES (?1, 'alice', ?2)")
+                .storage()?;
+            let mut insert_email = transaction
+                .prepare(
+                    "INSERT INTO email (id, account_id, thread_id, message_id, subject, from_json,
+                       to_json, cc_json, reply_to_json, received_at, category, sender, original_sender)
+                     VALUES (?1, 'alice', ?2, ?3, ?4, ?5, '[]', '[]', '[]', ?6, 2, ?7, ?8)",
+                )
+                .storage()?;
+            let mut insert_em = transaction
+                .prepare(
+                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid) VALUES (?1, ?2, ?3)",
+                )
+                .storage()?;
+            let mut insert_mt = transaction
+                .prepare(
+                    "INSERT INTO mailbox_thread (mailbox_id, thread_id, account_id, unified,
+                       latest_email_id, last_received_at, message_count, unread_count, is_flagged,
+                       has_attachment, category)
+                     VALUES (?1, ?2, 'alice', 1, ?3, ?4, 4, 0, 0, 0, 2)",
+                )
+                .storage()?;
+
+            for t in 1..=total_threads {
+                insert_thread
+                    .execute(params![t, format!("root-{t}@x")])
+                    .storage()?;
+            }
+            for i in 1..=total_emails {
+                let thread_id = ((i - 1) % total_threads) + 1;
+                let (sender, original_sender) = if i <= 4 {
+                    (
+                        "target@newsletter.example".to_string(),
+                        if i == 1 {
+                            Some("Target@Newsletter.Example".to_string())
+                        } else {
+                            None
+                        },
+                    )
+                } else {
+                    (format!("sender{}@bulk.example", i % 500), None)
+                };
+                let from_json = format!(r#"[{{"name":null,"email":"{sender}"}}]"#);
+                insert_email
+                    .execute(params![
+                        i,
+                        thread_id,
+                        format!("m{i}@x"),
+                        format!("Subject {i}"),
+                        from_json,
+                        1_000 + i,
+                        sender,
+                        original_sender,
+                    ])
+                    .storage()?;
+                insert_em.execute(params![inbox, i, i]).storage()?;
+            }
+            for t in 1..=total_threads {
+                let latest_email_id = total_emails - total_threads + t;
+                insert_mt
+                    .execute(params![inbox, t, latest_email_id, 1_000 + latest_email_id])
+                    .storage()?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+    let start = std::time::Instant::now();
+    let changed = store
+        .set_sender_category("target@newsletter.example", Category::Primary)
+        .unwrap();
+    let elapsed = start.elapsed();
+
+    assert_eq!(changed, [inbox]);
+    assert!(
+        elapsed.as_millis() < 250,
+        "indexed set_sender_category on 20k emails took too long: {elapsed:?}"
+    );
+}

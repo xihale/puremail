@@ -15,11 +15,14 @@ import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.runSuspendCatching
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -41,6 +44,7 @@ data class SearchUiState(
     @StringRes val remoteErrorResId: Int? = null,
 )
 
+@OptIn(FlowPreview::class)
 class SearchViewModel(
     private val mailRepository: MailRepository,
     private val settingsRepository: SettingsRepository,
@@ -73,6 +77,21 @@ class SearchViewModel(
                     }
                 }
             }
+        }
+        viewModelScope.launch {
+            mailRepository.mailboxChanges
+                .filter { changedIds -> affectsCurrentScope(changedIds) }
+                .debounce(MAILBOX_CHANGE_DEBOUNCE_MS)
+                .collect {
+                    val state = _uiState.value
+                    val currentQuery = state.query.trim()
+                    if (currentQuery.isNotEmpty() && !state.isSearchingRemote) {
+                        searchJob?.cancel()
+                        searchJob = viewModelScope.launch {
+                            executeSearch(currentQuery, recordRecent = false, showLoading = false)
+                        }
+                    }
+                }
         }
     }
 
@@ -186,8 +205,17 @@ class SearchViewModel(
             }.onSuccess { remote ->
                 recordRecentQuery(raw)
                 _uiState.update { state ->
-                    val knownIds = state.results.mapTo(HashSet()) { it.email.id }
-                    val merged = state.results + remote.hits.filter { it.email.id !in knownIds }
+                    val byId = LinkedHashMap<String, SearchHit>(state.results.size + remote.hits.size)
+                    for (hit in state.results) {
+                        byId.putIfAbsent(hit.email.id, hit)
+                    }
+                    for (hit in remote.hits) {
+                        byId.putIfAbsent(hit.email.id, hit)
+                    }
+                    val merged = byId.values.sortedWith(
+                        compareByDescending<SearchHit> { it.email.receivedAt }
+                            .thenBy { it.email.id },
+                    )
                     state.copy(
                         results = merged,
                         isSearchingRemote = false,
@@ -199,16 +227,14 @@ class SearchViewModel(
                     )
                 }
             }.onFailure { err ->
+                Log.w(TAG, "Remote search failed: ${err.message}", err)
+                val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.search_remote_failed)
                 _uiState.update { state ->
                     state.copy(
                         isSearchingRemote = false,
                         remoteSearchDone = false,
-                        remoteErrorMessage = err.message,
-                        remoteErrorResId = if (err.message.isNullOrBlank()) {
-                            R.string.search_remote_failed
-                        } else {
-                            null
-                        },
+                        remoteErrorMessage = null,
+                        remoteErrorResId = mapped.messageRes,
                     )
                 }
             }
@@ -294,8 +320,20 @@ class SearchViewModel(
         _uiState.update { it.copy(errorMessage = null, errorMessageResId = null) }
     }
 
-    private suspend fun executeSearch(query: String, recordRecent: Boolean) {
-        _uiState.update { it.copy(isSearching = true, errorMessage = null, errorMessageResId = null) }
+    private fun affectsCurrentScope(changedIds: Set<String>): Boolean {
+        if (changedIds.isEmpty()) return true
+        val scopedId = _uiState.value.scopeToMailboxId ?: return true
+        return scopedId in changedIds
+    }
+
+    private suspend fun executeSearch(
+        query: String,
+        recordRecent: Boolean,
+        showLoading: Boolean = true,
+    ) {
+        if (showLoading) {
+            _uiState.update { it.copy(isSearching = true, errorMessage = null, errorMessageResId = null) }
+        }
         val mailboxIds = _uiState.value.scopeToMailboxId?.let { listOf(it) } ?: emptyList()
         runSuspendCatching {
             mailRepository.search(query = query, limit = 50, mailboxIds = mailboxIds)
@@ -307,6 +345,8 @@ class SearchViewModel(
                 state.copy(
                     results = hits,
                     isSearching = false,
+                    errorMessage = null,
+                    errorMessageResId = null,
                 )
             }
         }.onFailure { err ->
@@ -338,5 +378,6 @@ class SearchViewModel(
 
     private companion object {
         const val TAG = "SearchViewModel"
+        const val MAILBOX_CHANGE_DEBOUNCE_MS = 80L
     }
 }

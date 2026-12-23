@@ -189,6 +189,8 @@
     <string name="compose_error_attachments_unreadable_multiple">Couldn\'t attach %1$s files. Some files could not be read.</string>
     <string name="compose_error_forward_attachment_failed_one">1 attachment could not be loaded for forwarding.</string>
     <string name="compose_error_forward_attachment_failed_many">%1$s attachments could not be loaded for forwarding.</string>
+    <string name="compose_error_missing_attachment_restored">Couldn\'t restore attachment %1$s. Autosave is paused—re-attach the file to continue.</string>
+    <string name="compose_error_missing_attachments_restored_multiple">Couldn\'t restore %1$s attachments. Autosave is paused—re-attach the missing files to continue.</string>
 
     <!-- Search -->
     <string name="search_back">Back</string>
@@ -783,7 +785,18 @@
     <string name="account_auth_type_server">Server OAuth</string>
     <string name="account_display_name_label">Display name</string>
     <string name="account_color_label">Account color</string>
-    <string name="account_color_selected_cd">Selected color</string>
+    <string name="account_color_blue">Blue</string>
+    <string name="account_color_green">Green</string>
+    <string name="account_color_orange">Orange</string>
+    <string name="account_color_purple">Purple</string>
+    <string name="account_color_pink">Pink</string>
+    <string name="account_color_cyan">Cyan</string>
+    <string name="account_color_yellow">Yellow</string>
+    <string name="account_color_grey">Grey</string>
+    <string name="account_color_indigo">Indigo</string>
+    <string name="account_color_red">Red</string>
+    <string name="account_color_brown">Brown</string>
+    <string name="account_color_mint">Mint</string>
     <string name="account_section_configuration">Configuration</string>
     <string name="account_identity_title">Identity &amp; Signature</string>
     <string name="account_identity_subtitle">Edit signature &amp; send-as aliases</string>
@@ -1008,12 +1021,17 @@
     <string name="inbox_undo_marked_read_count">Marked %1$d as read</string>
     <string name="inbox_undo_marked_unread">Marked as unread</string>
     <string name="inbox_undo_marked_unread_count">Marked %1$d as unread</string>
+    <string name="inbox_undo_flagged">Flagged</string>
+    <string name="inbox_undo_unflagged">Unflagged</string>
     <string name="thread_menu_delivery_cadence">Delivery cadence</string>
     <string name="cadence_sheet_title">Delivery cadence</string>
     <string name="cadence_scope_stream">Stream</string>
     <string name="cadence_scope_sender">Sender</string>
     <string name="cadence_scope_category">Category</string>
     <string name="cadence_scope_domain">Domain</string>
+    <string name="cadence_scope_value_list">List: %1$s</string>
+    <string name="cadence_scope_value_sender_topic">%1$s (%2$s)</string>
+    <string name="cadence_scope_unknown_sender">Unknown sender</string>
     <string name="cadence_mode_instant_title">Instant</string>
     <string name="cadence_mode_instant_desc">Alert immediately</string>
     <string name="cadence_mode_burst_title">Burst</string>
@@ -1132,6 +1150,8 @@
     <string name="outbox_snackbar_retrying_all">Retrying all failed messages…</string>
     <string name="outbox_snackbar_cancelled">Outgoing message cancelled</string>
     <string name="outbox_snackbar_action_failed">Action failed</string>
+    <string name="outbox_error_send_interrupted">Sending was interrupted before completion. Tap Retry to send again.</string>
+    <string name="outbox_error_send_failed">Couldn\'t send this message. Please try again.</string>
     <plurals name="account_switcher_cd_unread">
         <item quantity="one">%1$d unread</item>
         <item quantity="other">%1$d unread</item>
@@ -1195,6 +1215,14 @@
     <plurals name="inbox_undo_archived_count">
         <item quantity="one">%1$d archived</item>
         <item quantity="other">%1$d archived</item>
+    </plurals>
+    <plurals name="inbox_undo_flagged_count">
+        <item quantity="one">Flagged %1$d conversation</item>
+        <item quantity="other">Flagged %1$d conversations</item>
+    </plurals>
+    <plurals name="inbox_undo_unflagged_count">
+        <item quantity="one">Unflagged %1$d conversation</item>
+        <item quantity="other">Unflagged %1$d conversations</item>
     </plurals>
     <plurals name="inbox_undo_moved_count">
         <item quantity="one">%1$d moved</item>

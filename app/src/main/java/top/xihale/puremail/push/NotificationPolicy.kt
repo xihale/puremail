@@ -131,11 +131,13 @@ object NotificationPolicy {
 
     /**
      * Pure-JVM routing engine evaluating rules in strict order:
-     * 1. Master notification toggle, silenced account check, and allowed category check.
-     * 2. Urgent escape hatch (OTP/pickup/schedule, starred/replied, security alert,
-     *    calendar invite, human Primary without automated signals).
+     * 1. Master notification toggle, silenced account check, and allowed category check
+     *    (with persisted [BypassSignals] bypassing category suppression).
+     * 2. Urgent safety escape hatch (persisted OTP/security/calendar/starred-or-replied signals,
+     *    code/schedule extractors for Live Update promotion, and flag/keyword fallbacks).
      * 3. Effective delivery mode resolved from `stream_rule` in strict precedence order
-     *    (`stream` -> `sender` -> `domain` -> `category`, account-specific before global).
+     *    (`stream` -> `sender` -> `domain` -> `category`, account-specific before global),
+     *    giving explicit SILENT_IN_INBOX and SCHEDULED_DIGEST overrides precedence over generic HUMAN_PRIMARY.
      * 4. Sliding burst window check using runtime-only [StreamNotificationState].
      */
     fun decideNotification(
@@ -152,13 +154,19 @@ object NotificationPolicy {
         val streamKey = canonicalKey.orEmpty()
 
         // 1. Master toggle, silenced account, and allowed category check.
-        if (!shouldNotifyAccount(message.email.accountId, message.category, settings)) {
+        if (!shouldNotifyAccount(
+                accountId = message.email.accountId,
+                category = message.category,
+                settings = settings,
+                bypassSignals = message.bypassSignals,
+            )
+        ) {
             return NotificationDecision.SuppressSilent(streamKey = streamKey, reason = "filtered")
         }
 
         val quietNow = isSilentNow(settings, currentHour)
 
-        // 2. Urgent escape hatch: bypass burst coalescing and digest queuing.
+        // 2. Urgent safety escape hatch: bypass burst coalescing, digest queuing, and stream mute.
         val urgentDecision = evaluateUrgentEscapeHatch(
             message = message,
             streamKey = streamKey,
@@ -173,10 +181,10 @@ object NotificationPolicy {
 
         // 3. Per-stream delivery mode override from unified `stream_rule`.
         // Only default to BURST_COALESCED when the message is genuinely automated or a mailing list;
-        // normal/human emails default to INSTANT.
-        val isAutomatedStream = !canonicalKey.isNullOrBlank() ||
-            message.signals.hasAnyAutomatedSignal() ||
-            !message.listId.isNullOrBlank()
+        // normal/human emails default to INSTANT, while explicit SILENT_IN_INBOX/SCHEDULED_DIGEST
+        // overrides take precedence over generic HUMAN_PRIMARY.
+        val isAutomatedStream = message.signals.hasAnyAutomatedSignal() || !message.listId.isNullOrBlank()
+        val isHumanPrimary = message.category == Category.PRIMARY && !isAutomatedStream
         val matchedRuleMode = resolveDeliveryModeOverride(
             accountId = message.email.accountId,
             streamKey = canonicalKey,
@@ -207,9 +215,17 @@ object NotificationPolicy {
                 return NotificationDecision.ImmediateAlert(
                     streamKey = streamKey,
                     silent = quietNow,
+                    urgentReason = if (isHumanPrimary) UrgentReason.HUMAN_PRIMARY else null,
                 )
             }
             DeliveryMode.BURST_COALESCED -> {
+                if (isHumanPrimary) {
+                    return NotificationDecision.ImmediateAlert(
+                        streamKey = streamKey,
+                        silent = quietNow,
+                        urgentReason = UrgentReason.HUMAN_PRIMARY,
+                    )
+                }
                 // Fall through to sliding burst window evaluation.
             }
         }
@@ -255,8 +271,78 @@ object NotificationPolicy {
         quietNow: Boolean,
         sdkInt: Int,
     ): NotificationDecision? {
+        val bypass = message.bypassSignals
         val email = message.email
         val preview = email.preview.orEmpty()
+
+        // Persisted bypass signals take first priority while preserving Live Update promotion
+        // when extractors find a valid code or future event time.
+        if (bypass.otpCode) {
+            val extractedOtp = VerificationCodeExtractor.extract(
+                subject = email.subject,
+                text = preview,
+            )
+            return if (extractedOtp != null &&
+                LiveUpdatePolicy.shouldPromoteOtp(settings, extractedOtp.code, sdkInt)
+            ) {
+                NotificationDecision.PromotedLiveUpdate(
+                    streamKey = streamKey,
+                    kind = LiveUpdateKind.OTP,
+                    silent = quietNow,
+                )
+            } else {
+                NotificationDecision.ImmediateAlert(
+                    streamKey = streamKey,
+                    silent = quietNow,
+                    urgentReason = UrgentReason.LIVE_UPDATE_OTP,
+                )
+            }
+        }
+
+        if (bypass.securityAlert) {
+            return NotificationDecision.ImmediateAlert(
+                streamKey = streamKey,
+                silent = quietNow,
+                urgentReason = UrgentReason.SECURITY_ALERT,
+            )
+        }
+
+        if (bypass.hasCalendar) {
+            val extractedSchedule = ScheduleExtractor.extract(
+                subject = email.subject,
+                text = preview,
+                nowMillis = nowMs,
+            )
+            return if (extractedSchedule != null &&
+                extractedSchedule.eventTimeMillis > nowMs &&
+                LiveUpdatePolicy.shouldPromoteSchedule(
+                    settings = settings,
+                    eventTimeMillis = extractedSchedule.eventTimeMillis,
+                    nowMillis = nowMs,
+                    sdkInt = sdkInt,
+                )
+            ) {
+                NotificationDecision.PromotedLiveUpdate(
+                    streamKey = streamKey,
+                    kind = LiveUpdateKind.SCHEDULE,
+                    silent = quietNow,
+                )
+            } else {
+                NotificationDecision.ImmediateAlert(
+                    streamKey = streamKey,
+                    silent = quietNow,
+                    urgentReason = UrgentReason.CALENDAR_INVITE,
+                )
+            }
+        }
+
+        if (bypass.userRepliedOrStarred) {
+            return NotificationDecision.ImmediateAlert(
+                streamKey = streamKey,
+                silent = quietNow,
+                urgentReason = UrgentReason.STARRED_OR_REPLIED,
+            )
+        }
 
         val extractedOtp = VerificationCodeExtractor.extract(
             subject = email.subject,
@@ -347,17 +433,6 @@ object NotificationPolicy {
                 streamKey = streamKey,
                 silent = quietNow,
                 urgentReason = UrgentReason.CALENDAR_INVITE,
-            )
-        }
-
-        if (message.category == Category.PRIMARY &&
-            !message.signals.hasAnyAutomatedSignal() &&
-            message.listId.isNullOrBlank()
-        ) {
-            return NotificationDecision.ImmediateAlert(
-                streamKey = streamKey,
-                silent = quietNow,
-                urgentReason = UrgentReason.HUMAN_PRIMARY,
             )
         }
 

@@ -639,7 +639,14 @@ fn send_queues_a_message_carrying_its_attachments() {
     let Operation::Send { raw, .. } = serde_json::from_str(&queued[0].payload).unwrap() else {
         panic!("not a send");
     };
-    let rendered = mail_mime::render(raw.as_bytes()).unwrap();
+    assert!(raw.is_empty(), "send metadata must not embed raw RFC822");
+    let raw_bytes = fixture
+        .engine
+        .store
+        .operation_blob(queued[0].id)
+        .unwrap()
+        .unwrap();
+    let rendered = mail_mime::render(&raw_bytes).unwrap();
     assert_eq!(rendered.attachments[0].filename, "plan.pdf");
     assert_eq!(rendered.attachments[0].size, 2_048);
 }
@@ -664,6 +671,16 @@ fn send_from_an_identity_uses_it_as_sender_and_envelope() {
     else {
         panic!("not a send");
     };
+    assert!(raw.is_empty(), "send metadata must not embed raw RFC822");
+    let raw = String::from_utf8(
+        fixture
+            .engine
+            .store
+            .operation_blob(queued[0].id)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(envelope_from, "info@shop.example");
     assert!(raw.contains("From: Support <info@shop.example>"));
     assert!(
@@ -684,8 +701,23 @@ fn queued_raw(fixture: &Fixture, kind: &str) -> String {
         .store
         .waiting_operations("alice", kind)
         .unwrap();
-    match serde_json::from_str(&queued.last().unwrap().payload).unwrap() {
-        Operation::AppendDraft { raw, .. } | Operation::Send { raw, .. } => raw,
+    let last = queued.last().unwrap();
+    match serde_json::from_str(&last.payload).unwrap() {
+        Operation::AppendDraft { raw, .. } | Operation::Send { raw, .. } => {
+            if !raw.is_empty() {
+                raw
+            } else {
+                String::from_utf8(
+                    fixture
+                        .engine
+                        .store
+                        .operation_blob(last.id)
+                        .unwrap()
+                        .unwrap(),
+                )
+                .unwrap()
+            }
+        }
         _ => panic!("no message in {kind}"),
     }
 }
@@ -937,6 +969,16 @@ fn mailto_unsubscribe_queues_a_message() {
     else {
         panic!("not a send");
     };
+    assert!(raw.is_empty(), "send metadata must not embed raw RFC822");
+    let raw = String::from_utf8(
+        fixture
+            .engine
+            .store
+            .operation_blob(queued[0].id)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
     assert_eq!(recipients, vec!["leave@x.example"]);
     assert!(raw.contains("Subject: stop now"));
     assert!(
@@ -2676,6 +2718,7 @@ fn startup_reset_marks_interrupted_send_failed_and_emits_outbox_changed() {
                 .into(),
             envelope_from: "alice@example.com".into(),
             recipients: vec!["bob@example.org".into()],
+            subject: None,
             state: operations::SendState::Sending,
         };
         let payload = serde_json::to_string(&op).unwrap();
@@ -2860,4 +2903,290 @@ fn empty_mailbox_rejects_non_trash_and_non_junk_mailboxes() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[test]
+fn pre_migration_inline_raw_rows_list_retry_edit_and_send_without_data_loss() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let directory = std::env::temp_dir().join(format!("mail-sync-legacy-{}", uuid::Uuid::new_v4()));
+    let dst_dir = directory.join("edit-attachments");
+    std::fs::create_dir_all(&dst_dir).unwrap();
+
+    let built = mail_mime::build_message(mail_mime::OutgoingMessage {
+        message_id: "legacy-1@example.com",
+        from: &Address {
+            name: Some("Alice".into()),
+            email: "alice@example.com".into(),
+        },
+        to: &[Address {
+            name: Some("Bob".into()),
+            email: "bob@example.org".into(),
+        }],
+        cc: &[],
+        bcc: &[],
+        subject: "Legacy Inline Send",
+        body_text: "Body preserved across migration.",
+        body_html: None,
+        in_reply_to: None,
+        references: &[],
+        attachments: vec![mail_mime::AttachmentContent {
+            filename: "report.bin".into(),
+            mime_type: "application/octet-stream".into(),
+            bytes: vec![0xAB; 4096],
+        }],
+        calendar: None,
+        draft: false,
+    })
+    .unwrap();
+    let raw_str = String::from_utf8(built.raw).unwrap();
+
+    // Seed a legacy inline-raw row directly in pending_op (without pending_op_blob and without subject).
+    {
+        let store = Store::open(&directory.join("mail.db")).unwrap();
+        store.insert_account(&account("alice")).unwrap();
+        let legacy_json = serde_json::json!({
+            "kind": "send",
+            "raw": raw_str,
+            "envelope_from": "alice@example.com",
+            "recipients": ["bob@example.org"],
+            "state": "sending"
+        })
+        .to_string();
+        let op_id = store
+            .enqueue_operation("alice", "send", &legacy_json, &[], 0)
+            .unwrap();
+        store.begin_operation(op_id).unwrap();
+        assert_eq!(store.operation_blob(op_id).unwrap(), None);
+    }
+
+    let engine = Engine::open(&directory, runtime.handle().clone()).unwrap();
+    let outbox = engine.list_outbox(None).unwrap();
+    assert_eq!(outbox.len(), 1);
+    assert_eq!(outbox[0].subject, "Legacy Inline Send");
+    assert_eq!(outbox[0].status, OutboxStatus::Failed);
+    let op_id = outbox[0].id;
+
+    // Retry resets state to Queued without losing inline raw payload.
+    engine.retry_outbox_message(op_id).unwrap();
+    let retried = engine.list_outbox(None).unwrap();
+    assert_eq!(retried[0].status, OutboxStatus::Queued);
+    assert_eq!(retried[0].subject, "Legacy Inline Send");
+
+    // Edit reconstructs the full draft including attachment bytes from legacy inline payload.
+    let draft = engine.edit_outbox_message(op_id, &dst_dir).unwrap();
+    assert_eq!(draft.subject, "Legacy Inline Send");
+    assert!(draft.body_text.contains("Body preserved across migration."));
+    assert_eq!(draft.attachments.len(), 1);
+    assert_eq!(draft.attachments[0].filename, "report.bin");
+    assert_eq!(
+        std::fs::read(&draft.attachments[0].path).unwrap(),
+        vec![0xAB; 4096]
+    );
+    assert!(engine.list_outbox(None).unwrap().is_empty());
+
+    std::fs::remove_dir_all(&directory).ok();
+}
+
+#[test]
+fn metadata_ops_and_send_transitions_never_embed_or_rewrite_large_blobs() {
+    let fixture = Fixture::new(WITH_DRAFTS);
+    let big_file = file_of_size(256 * 1024);
+
+    // Enqueue two drafts replacing the same draft_email_id; deduplication reads only compact metadata.
+    let mut draft1 = draft_with(vec![OutgoingAttachment {
+        path: big_file.clone(),
+        filename: "big.bin".into(),
+        mime_type: "application/octet-stream".into(),
+    }]);
+    draft1.subject = "Draft v1".into();
+    draft1.draft_email_id = Some(99);
+    fixture.engine.save_draft(draft1.clone()).unwrap();
+    let first_id = fixture
+        .engine
+        .store
+        .waiting_operations("alice", "append_draft")
+        .unwrap()[0]
+        .id;
+    let first_blob = String::from_utf8(
+        fixture
+            .engine
+            .store
+            .operation_blob(first_id)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(first_blob.contains("Subject: Draft v1"));
+
+    let mut draft2 = draft1;
+    draft2.subject = "Draft v2".into();
+    fixture.engine.save_draft(draft2).unwrap();
+    let drafts = fixture
+        .engine
+        .store
+        .waiting_operations("alice", "append_draft")
+        .unwrap();
+    assert_eq!(drafts.len(), 1);
+    let replaced_blob = String::from_utf8(
+        fixture
+            .engine
+            .store
+            .operation_blob(drafts[0].id)
+            .unwrap()
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(replaced_blob.contains("Subject: Draft v2"));
+    assert!(!replaced_blob.contains("Subject: Draft v1"));
+    assert!(
+        drafts[0].payload.len() < 512,
+        "draft metadata payload must be compact, got {} bytes",
+        drafts[0].payload.len()
+    );
+
+    // Cancel waiting drafts cascades blob deletion without reading blob.
+    operations::cancel_waiting_drafts(&fixture.engine.store, "alice", Some(99)).unwrap();
+    assert_eq!(
+        fixture.engine.store.operation_blob(drafts[0].id).unwrap(),
+        None
+    );
+
+    // Queue a send with large attachment and verify compact metadata & state transitions.
+    fixture
+        .engine
+        .send(draft_with(vec![OutgoingAttachment {
+            path: big_file,
+            filename: "big.bin".into(),
+            mime_type: "application/octet-stream".into(),
+        }]))
+        .unwrap();
+    let outbox_rows = fixture.engine.store.list_outbox_operations(None).unwrap();
+    assert_eq!(outbox_rows.len(), 1);
+    let op_id = outbox_rows[0].id;
+    assert!(
+        outbox_rows[0].payload.len() < 512,
+        "send metadata payload must be compact, got {} bytes",
+        outbox_rows[0].payload.len()
+    );
+    assert!(!outbox_rows[0].payload.contains("\"raw\""));
+    let blob_before = fixture.engine.store.operation_blob(op_id).unwrap().unwrap();
+    assert!(blob_before.len() > 256 * 1024);
+
+    // State transitions update only compact metadata row and leave blob identical.
+    operations::update_send_state(&fixture.engine.store, op_id, operations::SendState::Sending)
+        .unwrap();
+    operations::update_send_state(
+        &fixture.engine.store,
+        op_id,
+        operations::SendState::SmtpSent,
+    )
+    .unwrap();
+    let after_row = fixture
+        .engine
+        .store
+        .outbox_operation(op_id)
+        .unwrap()
+        .unwrap();
+    assert!(after_row.payload.len() < 512);
+    assert_eq!(
+        fixture
+            .engine
+            .store
+            .operation_blob(op_id)
+            .unwrap()
+            .unwrap()
+            .len(),
+        blob_before.len()
+    );
+}
+
+#[test]
+fn benchmark_pending_op_blob_outbox_list_send_transitions_and_edit() {
+    let fixture = Fixture::new(STANDARD);
+    let dst_dir = std::env::temp_dir().join(format!("outbox-bench-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&dst_dir).unwrap();
+
+    // Create 5 attachments of 1 MB each (~6.7 MB base64 RFC822 message).
+    let attachments: Vec<OutgoingAttachment> = (0..5)
+        .map(|i| OutgoingAttachment {
+            path: file_of_size(1024 * 1024),
+            filename: format!("part-{i}.bin"),
+            mime_type: "application/octet-stream".into(),
+        })
+        .collect();
+    fixture.engine.send(draft_with(attachments)).unwrap();
+
+    let outbox_rows = fixture.engine.store.list_outbox_operations(None).unwrap();
+    let op_id = outbox_rows[0].id;
+    let compact_payload_bytes = outbox_rows[0].payload.len();
+    let raw_blob = fixture.engine.store.operation_blob(op_id).unwrap().unwrap();
+    let raw_blob_bytes = raw_blob.len();
+
+    // 1. Outbox listing benchmark (20 iterations)
+    let list_start = std::time::Instant::now();
+    for _ in 0..20 {
+        let items = fixture.engine.list_outbox(None).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].subject, "Documents");
+    }
+    let list_elapsed = list_start.elapsed();
+
+    // 2. Send state transition bytes written comparison (2 transitions per send)
+    let transition_start = std::time::Instant::now();
+    operations::update_send_state(&fixture.engine.store, op_id, operations::SendState::Sending)
+        .unwrap();
+    operations::update_send_state(
+        &fixture.engine.store,
+        op_id,
+        operations::SendState::SmtpSent,
+    )
+    .unwrap();
+    let transition_elapsed = transition_start.elapsed();
+    let bytes_written_split = compact_payload_bytes * 2;
+    let bytes_written_legacy = raw_blob_bytes * 2;
+    assert!(
+        bytes_written_split * 1000 < bytes_written_legacy,
+        "split state transitions must write <0.1% of legacy bytes ({bytes_written_split} vs {bytes_written_legacy})"
+    );
+
+    // 3. Single-pass outbox edit vs legacy K+2 parse baseline
+    let legacy_edit_start = std::time::Instant::now();
+    let legacy_saved = mail_mime::read_message(&raw_blob).unwrap();
+    for att in &legacy_saved.body.attachments {
+        let _ = mail_mime::attachment(&raw_blob, att.index).unwrap();
+    }
+    let legacy_edit_elapsed = legacy_edit_start.elapsed();
+
+    let single_pass_start = std::time::Instant::now();
+    let parsed = mail_mime::read_message_with_attachments(&raw_blob).unwrap();
+    let single_pass_elapsed = single_pass_start.elapsed();
+    assert_eq!(parsed.attachments.len(), 5);
+
+    let edit_start = std::time::Instant::now();
+    let draft = fixture.engine.edit_outbox_message(op_id, &dst_dir).unwrap();
+    let edit_elapsed = edit_start.elapsed();
+    assert_eq!(draft.attachments.len(), 5);
+
+    eprintln!(
+        "BENCHMARK (5 x 1MB attachments, raw={} bytes, metadata={} bytes):\n  \
+         list_outbox x20: {:?}\n  \
+         send transitions (2x): {:?} ({} bytes vs {} legacy bytes)\n  \
+         MIME parse single-pass: {:?} vs legacy K+1 pass: {:?}\n  \
+         full edit_outbox_message: {:?}",
+        raw_blob_bytes,
+        compact_payload_bytes,
+        list_elapsed,
+        transition_elapsed,
+        bytes_written_split,
+        bytes_written_legacy,
+        single_pass_elapsed,
+        legacy_edit_elapsed,
+        edit_elapsed,
+    );
+    assert!(
+        single_pass_elapsed < legacy_edit_elapsed,
+        "single-pass parse ({single_pass_elapsed:?}) should be faster than legacy K+1 pass ({legacy_edit_elapsed:?})"
+    );
+
+    std::fs::remove_dir_all(&dst_dir).ok();
 }

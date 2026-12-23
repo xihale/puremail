@@ -2,6 +2,8 @@ package top.xihale.puremail.feature.inbox
 
 import app.cash.turbine.test
 import top.xihale.puremail.R
+import top.xihale.puremail.core.Address
+import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailSummary
@@ -10,6 +12,10 @@ import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.RenderedBody
+import top.xihale.puremail.core.StreamScopeKind
+import top.xihale.puremail.core.ThreadFilter
+import top.xihale.puremail.core.ThreadPage
+import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
 import top.xihale.puremail.data.MailRepository
@@ -571,5 +577,105 @@ class ThreadViewModelTest {
             "updates",
             vm.scopeValueFor(top.xihale.puremail.core.StreamScopeKind.CATEGORY),
         )
+    }
+
+    @Test
+    fun categoryScopeValueUsesActualThreadCategoryAndUpdatesOnSetSenderCategory() = runTest {
+        val (settings, repo) = createRepo(backgroundScope)
+        repo.boot()
+
+        // Thread 202 is seeded as Category.TRANSACTIONS (not prefetched into Primary cache)
+        val vm = ThreadViewModel(repo, settings, threadId = "202", mailboxId = "1")
+        advanceUntilIdle()
+
+        assertEquals(Category.TRANSACTIONS, vm.uiState.value.threadCategory)
+        assertEquals("transactions", vm.scopeValueFor(StreamScopeKind.CATEGORY))
+
+        // Re-categorizing the sender updates both uiState.threadCategory and scopeValueFor
+        vm.setSenderCategory(Category.PROMOTIONS)
+        advanceUntilIdle()
+
+        assertEquals(Category.PROMOTIONS, vm.uiState.value.threadCategory)
+        assertEquals("promotions", vm.scopeValueFor(StreamScopeKind.CATEGORY))
+    }
+
+    @Test
+    fun categoryScopeValueResolvesFromCachedThreadPageWithoutQueryingGateway() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        var listThreadsCallsAfterPrime = 0
+        var counting = false
+        val trackingGateway = object : MailCoreGateway by delegate {
+            override suspend fun listThreads(
+                scope: ThreadScope,
+                filter: ThreadFilter,
+                category: Category?,
+                cursor: String?,
+                limit: Int,
+            ): ThreadPage {
+                if (counting) listThreadsCallsAfterPrime++
+                return delegate.listThreads(scope, filter, category, cursor, limit)
+            }
+        }
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = trackingGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot(prefetchUi = false)
+        // Prime cache with Updates threads (contains thread 203 in mailbox 1)
+        repo.listInboxItems(scope = ThreadScope.Mailbox("1"), category = Category.UPDATES, limit = 50)
+        counting = true
+
+        val vm = ThreadViewModel(repo, settings, threadId = "203", mailboxId = "1")
+        advanceUntilIdle()
+
+        assertEquals(0, listThreadsCallsAfterPrime)
+        assertEquals(Category.UPDATES, vm.uiState.value.threadCategory)
+        assertEquals("updates", vm.scopeValueFor(StreamScopeKind.CATEGORY))
+    }
+
+    @Test
+    fun categoryScopeValueFallsBackToLatestEmailStreamKeyWhenThreadQueryMisses() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        delegate.seedEmail(
+            email = EmailSummary(
+                id = "901",
+                accountId = "acc-1",
+                threadId = "299",
+                subject = "Order shipped",
+                from = listOf(Address("Shop", "orders@shop.example")),
+                receivedAt = 1_765_850_100_000.0,
+                streamKey = "sender:orders@shop.example|transactions|auto",
+            ),
+            mailboxId = "1",
+            category = Category.TRANSACTIONS,
+        )
+        val emptyListGateway = object : MailCoreGateway by delegate {
+            override suspend fun listThreads(
+                scope: ThreadScope,
+                filter: ThreadFilter,
+                category: Category?,
+                cursor: String?,
+                limit: Int,
+            ): ThreadPage = ThreadPage(threads = emptyList(), nextCursor = null)
+        }
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = emptyListGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot(prefetchUi = false)
+
+        val vm = ThreadViewModel(repo, settings, threadId = "299", mailboxId = "1")
+        advanceUntilIdle()
+
+        assertEquals(Category.TRANSACTIONS, vm.uiState.value.threadCategory)
+        assertEquals("transactions", vm.scopeValueFor(StreamScopeKind.CATEGORY))
     }
 }

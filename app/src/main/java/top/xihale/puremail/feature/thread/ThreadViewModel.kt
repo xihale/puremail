@@ -24,6 +24,7 @@ import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.push.NotificationPolicy
+import top.xihale.puremail.ui.components.StreamScopeFormatter
 import top.xihale.puremail.util.ExtractedVerificationCode
 import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.VerificationCodeExtractor
@@ -168,6 +169,13 @@ class ThreadViewModel(
         }
     }
 
+    private data class ThreadLoadResult(
+        val emails: List<EmailSummary>,
+        val reminder: ThreadReminder,
+        val initialBodyResult: Pair<String, Pair<RenderedBody, PreparedBodyMeta>>?,
+        val threadCategory: Category,
+    )
+
     fun loadThread() {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
@@ -184,6 +192,11 @@ class ThreadViewModel(
                                 mailRepository.threadReminder(mailboxId, threadId)
                             }.getOrDefault(ThreadReminder())
                         }
+                        val categoryDeferred = async {
+                            runSuspendCatching {
+                                mailRepository.threadCategoryOrNull(mailboxId, threadId)
+                            }.getOrNull()
+                        }
                         val emails = emailsDeferred.await()
                         val latest = emails.lastOrNull()
                         val initialBodyResult = latest?.let { email ->
@@ -191,10 +204,23 @@ class ThreadViewModel(
                                 email.id to (body to prepareBodyMeta(body, email.subject))
                             }
                         }
-                        Triple(emails, reminderDeferred.await(), initialBodyResult)
+                        val resolvedCategory = categoryDeferred.await()
+                            ?: latest?.category?.takeIf { it != Category.PRIMARY }
+                            ?: StreamScopeFormatter.parseCategoryFromStreamKey(latest?.streamKey)
+                            ?: latest?.category
+                            ?: Category.PRIMARY
+                        ThreadLoadResult(
+                            emails = emails,
+                            reminder = reminderDeferred.await(),
+                            initialBodyResult = initialBodyResult,
+                            threadCategory = resolvedCategory,
+                        )
                     }
                 }
-            }.onSuccess { (emails, reminder, initialBodyResult) ->
+            }.onSuccess { result ->
+                val emails = result.emails
+                val reminder = result.reminder
+                val initialBodyResult = result.initialBodyResult
                 val defaultExpanded = emails.lastOrNull()?.id?.let { setOf(it) }.orEmpty()
                 val initialBodies = initialBodyResult?.let { (id, pair) -> mapOf(id to pair.first) }.orEmpty()
                 val initialMeta = initialBodyResult?.let { (id, pair) -> mapOf(id to pair.second) }.orEmpty()
@@ -205,7 +231,7 @@ class ThreadViewModel(
                         bodyMeta = it.bodyMeta + initialMeta,
                         expandedEmailIds = defaultExpanded,
                         reminder = reminder,
-                        threadCategory = emails.lastOrNull()?.category ?: Category.PRIMARY,
+                        threadCategory = result.threadCategory,
                         isLoading = false,
                         errorMessage = null,
                         errorMessageRes = null,

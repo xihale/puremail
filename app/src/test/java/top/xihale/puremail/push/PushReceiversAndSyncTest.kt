@@ -1,5 +1,6 @@
 package top.xihale.puremail.push
 
+import android.content.Intent
 import androidx.work.ListenableWorker
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -34,41 +35,54 @@ class PushReceiversAndSyncTest {
                 UnifiedPushConnector.DEFAULT_INSTANCE_TOKEN,
             ),
         )
+        assertFalse(
+            UnifiedPushReceiver.isValidInstanceToken(
+                UnifiedPushConnector.DEFAULT_INSTANCE_TOKEN,
+                randomToken,
+            ),
+        )
 
-        // Distributor sender validation
+        // Transport mode gating: UnifiedPushReceiver only processes broadcasts when enabled and in UNIFIED_PUSH mode
+        assertTrue(UnifiedPushReceiver.isUnifiedPushActive(true, PushTransportMode.UNIFIED_PUSH))
+        assertFalse(UnifiedPushReceiver.isUnifiedPushActive(false, PushTransportMode.UNIFIED_PUSH))
+        assertFalse(UnifiedPushReceiver.isUnifiedPushActive(true, PushTransportMode.WEBHOOK_POLL))
+        assertFalse(UnifiedPushReceiver.isUnifiedPushActive(false, PushTransportMode.WEBHOOK_POLL))
+
+        // Distributor sender validation (strict pinning on Android 14+ where senderPackage != null)
         assertTrue(
             UnifiedPushReceiver.isValidDistributorSender(
                 senderPackage = null,
                 expectedDistributorPackage = "io.heckel.ntfy",
-                installedDistributorPackages = setOf("io.heckel.ntfy"),
             ),
         )
         assertTrue(
             UnifiedPushReceiver.isValidDistributorSender(
                 senderPackage = "io.heckel.ntfy",
                 expectedDistributorPackage = "io.heckel.ntfy",
-                installedDistributorPackages = setOf("io.heckel.ntfy"),
             ),
         )
         assertFalse(
             UnifiedPushReceiver.isValidDistributorSender(
                 senderPackage = "com.evil.spoof",
                 expectedDistributorPackage = "io.heckel.ntfy",
-                installedDistributorPackages = setOf("io.heckel.ntfy"),
             ),
         )
-        assertTrue(
+        assertFalse(
             UnifiedPushReceiver.isValidDistributorSender(
                 senderPackage = "io.heckel.ntfy",
                 expectedDistributorPackage = "",
-                installedDistributorPackages = setOf("io.heckel.ntfy"),
+            ),
+        )
+        assertFalse(
+            UnifiedPushReceiver.isValidDistributorSender(
+                senderPackage = "io.heckel.ntfy",
+                expectedDistributorPackage = "   ",
             ),
         )
         assertFalse(
             UnifiedPushReceiver.isValidDistributorSender(
                 senderPackage = "com.evil.spoof",
                 expectedDistributorPackage = "",
-                installedDistributorPackages = setOf("io.heckel.ntfy"),
             ),
         )
 
@@ -83,34 +97,55 @@ class PushReceiversAndSyncTest {
         assertTrue(UnifiedPushReceiver.isRegisteredForWakeups(true, "https://ntfy.sh/up_abc123"))
         assertFalse(UnifiedPushReceiver.isRegisteredForWakeups(false, "https://ntfy.sh/up_abc123"))
         assertFalse(UnifiedPushReceiver.isRegisteredForWakeups(true, ""))
+    }
 
-        // Legacy token auto-migration only fires for trusted distributors when push relay is enabled
+    @Test
+    fun bootReceiver_migratesLegacyRegistrationOnlyOnUpgradeInUnifiedPushMode() {
+        val unifiedPushSettings = UserSettings(
+            pushRelayEnabled = true,
+            pushRelayMode = PushTransportMode.UNIFIED_PUSH,
+            unifiedPushEndpoint = "https://ntfy.sh/up_legacy",
+        )
         assertTrue(
-            UnifiedPushReceiver.shouldMigrateLegacyToken(
-                receivedToken = UnifiedPushConnector.DEFAULT_INSTANCE_TOKEN,
-                pushRelayEnabled = true,
-                trustedSender = true,
+            BootReceiver.shouldMigrateLegacyRegistrationOnUpgrade(
+                action = Intent.ACTION_MY_PACKAGE_REPLACED,
+                settings = unifiedPushSettings,
+                existingInstanceToken = null,
             ),
         )
         assertFalse(
-            UnifiedPushReceiver.shouldMigrateLegacyToken(
-                receivedToken = UnifiedPushConnector.DEFAULT_INSTANCE_TOKEN,
-                pushRelayEnabled = false,
-                trustedSender = true,
+            BootReceiver.shouldMigrateLegacyRegistrationOnUpgrade(
+                action = Intent.ACTION_BOOT_COMPLETED,
+                settings = unifiedPushSettings,
+                existingInstanceToken = null,
             ),
         )
         assertFalse(
-            UnifiedPushReceiver.shouldMigrateLegacyToken(
-                receivedToken = UnifiedPushConnector.DEFAULT_INSTANCE_TOKEN,
-                pushRelayEnabled = true,
-                trustedSender = false,
+            BootReceiver.shouldMigrateLegacyRegistrationOnUpgrade(
+                action = Intent.ACTION_MY_PACKAGE_REPLACED,
+                settings = unifiedPushSettings.copy(pushRelayMode = PushTransportMode.WEBHOOK_POLL),
+                existingInstanceToken = null,
             ),
         )
         assertFalse(
-            UnifiedPushReceiver.shouldMigrateLegacyToken(
-                receivedToken = randomToken,
-                pushRelayEnabled = true,
-                trustedSender = true,
+            BootReceiver.shouldMigrateLegacyRegistrationOnUpgrade(
+                action = Intent.ACTION_MY_PACKAGE_REPLACED,
+                settings = unifiedPushSettings.copy(pushRelayEnabled = false),
+                existingInstanceToken = null,
+            ),
+        )
+        assertFalse(
+            BootReceiver.shouldMigrateLegacyRegistrationOnUpgrade(
+                action = Intent.ACTION_MY_PACKAGE_REPLACED,
+                settings = unifiedPushSettings.copy(unifiedPushEndpoint = ""),
+                existingInstanceToken = null,
+            ),
+        )
+        assertFalse(
+            BootReceiver.shouldMigrateLegacyRegistrationOnUpgrade(
+                action = Intent.ACTION_MY_PACKAGE_REPLACED,
+                settings = unifiedPushSettings,
+                existingInstanceToken = "already-migrated-token",
             ),
         )
     }

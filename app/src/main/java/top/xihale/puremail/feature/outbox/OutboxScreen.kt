@@ -76,6 +76,7 @@ import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
 import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.ErrorOutline
 import top.xihale.puremail.ui.icons.Schedule
+import top.xihale.puremail.util.UserFacingErrorMapper
 import java.io.File
 
 private val OutboxCardShape = RoundedCornerShape(16.dp)
@@ -112,10 +113,8 @@ fun OutboxScreen(
 
     LaunchedEffect(Unit) {
         viewModel.snackbarEvents.collect { event ->
-            val base = resources.getString(event.messageResId)
-            val text = if (!event.detail.isNullOrBlank()) "$base: ${event.detail}" else base
             snackbarHostState.showSnackbar(
-                message = text,
+                message = resources.getString(event.messageResId),
                 duration = SnackbarDuration.Short,
             )
         }
@@ -425,15 +424,17 @@ private fun OutboxMessageCard(
                 }
             }
 
-            val lastError = message.lastError
-            if (isFailed && !lastError.isNullOrBlank()) {
+            if (isFailed) {
+                val mappedError = remember(message.lastError) {
+                    UserFacingErrorMapper.mapOutboxError(message.lastError)
+                }
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer,
                     shape = StationeryIconBadgeShape,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = lastError,
+                        text = stringResource(mappedError.messageRes),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onErrorContainer,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
