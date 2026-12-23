@@ -83,6 +83,7 @@ async fn smtp_send_marks_sent_before_append_so_retries_do_not_duplicate() {
         raw: "From: alice@example.com\r\nSubject: Hi\r\n\r\nBody".into(),
         envelope_from: "alice@example.com".into(),
         recipients: vec!["bob@example.com".into()],
+        subject: Some("Hi".into()),
         state: operations::SendState::Queued,
     };
     operations::enqueue(&store, "alice", &op).unwrap();
@@ -90,6 +91,7 @@ async fn smtp_send_marks_sent_before_append_so_retries_do_not_duplicate() {
     let op_id = pending[0].id;
     let payload = store.begin_operation(op_id).unwrap().unwrap();
     let mut operation: Operation = serde_json::from_str(&payload).unwrap();
+    let raw_bytes = operations::load_raw(&store, op_id, "").unwrap();
 
     let smtp_calls = AtomicUsize::new(0);
     let append_calls = AtomicUsize::new(0);
@@ -97,6 +99,7 @@ async fn smtp_send_marks_sent_before_append_so_retries_do_not_duplicate() {
         &store,
         op_id,
         &mut operation,
+        &raw_bytes,
         async |_, _, _| {
             // State must already be persisted as Sending before SMTP runs.
             let stored = store.due_operations("alice", i64::MAX).unwrap();
@@ -140,6 +143,7 @@ async fn smtp_send_marks_sent_before_append_so_retries_do_not_duplicate() {
         &store,
         op_id,
         &mut resumed,
+        &raw_bytes,
         async |_, _, _| {
             smtp_calls.fetch_add(1, Ordering::SeqCst);
             Ok(false)
@@ -165,6 +169,7 @@ fn crash_while_smtp_sending_does_not_requeue_duplicate_send() {
         raw: "Subject: Hi\r\n\r\nBody".into(),
         envelope_from: "alice@example.com".into(),
         recipients: vec!["bob@example.com".into()],
+        subject: Some("Hi".into()),
         state: operations::SendState::Sending,
     };
     operations::enqueue(&store, "alice", &op).unwrap();

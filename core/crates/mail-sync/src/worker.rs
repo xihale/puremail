@@ -1050,7 +1050,7 @@ impl Worker {
                         &self.events,
                         pending.id,
                         self.account.id.clone(),
-                        "",
+                        None,
                         &[],
                         "unreadable operation".into(),
                     );
@@ -1135,16 +1135,23 @@ impl Worker {
                         });
                         if let Operation::Send {
                             ref raw,
+                            ref subject,
                             ref recipients,
                             ..
                         } = operation
                         {
+                            let failed_subject = match subject {
+                                Some(subject) => Some(subject.clone()),
+                                None => {
+                                    crate::legacy_subject_from_raw(&self.store, pending.id, raw)
+                                }
+                            };
                             crate::emit_outbox_failed_raw(
                                 &self.store,
                                 &self.events,
                                 pending.id,
                                 self.account.id.clone(),
-                                raw,
+                                failed_subject,
                                 recipients,
                                 error_text,
                             );
@@ -1378,10 +1385,16 @@ impl Worker {
             }
             Operation::Send { .. } => {
                 let store = self.store.clone();
-                let store_for_sent = self.store.clone();
+                let store_for_load = self.store.clone();
                 let account_id = self.account.id.clone();
-                let sent_mailbox = run_bg_blocking(&self.bg_blocking, move || {
-                    store_for_sent.mailbox_by_role(&account_id, MailboxRole::Sent)
+                let inline_raw = match operation {
+                    Operation::Send { raw, .. } => raw.clone(),
+                    _ => String::new(),
+                };
+                let (sent_mailbox, raw_bytes) = run_bg_blocking(&self.bg_blocking, move || {
+                    let sent = store_for_load.mailbox_by_role(&account_id, MailboxRole::Sent)?;
+                    let raw_bytes = operations::load_raw(&store_for_load, op_id, &inline_raw)?;
+                    Ok((sent, raw_bytes))
                 })
                 .await?;
                 let account = self.account.clone();
@@ -1393,6 +1406,7 @@ impl Worker {
                     &store,
                     op_id,
                     operation,
+                    &raw_bytes,
                     async |envelope_from, recipients, raw_bytes| {
                         let override_secret = smtp_secret
                             .read()
@@ -1449,15 +1463,20 @@ impl Worker {
             Operation::AppendSent { raw } => {
                 let store = self.store.clone();
                 let account_id = self.account.id.clone();
-                let Some(sent) = run_bg_blocking(&self.bg_blocking, move || {
-                    store.mailbox_by_role(&account_id, MailboxRole::Sent)
+                let inline_raw = raw.clone();
+                let Some((sent, raw_bytes)) = run_bg_blocking(&self.bg_blocking, move || {
+                    let Some(sent) = store.mailbox_by_role(&account_id, MailboxRole::Sent)? else {
+                        return Ok(None);
+                    };
+                    let raw_bytes = operations::load_raw(&store, op_id, &inline_raw)?;
+                    Ok(Some((sent, raw_bytes)))
                 })
                 .await?
                 else {
                     return Ok(());
                 };
                 self.with_imap(None, async |connection| {
-                    connection.append(&sent.remote_name, raw.as_bytes()).await
+                    connection.append(&sent.remote_name, &raw_bytes).await
                 })
                 .await?;
                 changed_mailboxes.insert(sent.id);
@@ -1466,8 +1485,14 @@ impl Worker {
             Operation::AppendDraft { raw, .. } => {
                 let store = self.store.clone();
                 let account_id = self.account.id.clone();
-                let Some(drafts) = run_bg_blocking(&self.bg_blocking, move || {
-                    store.mailbox_by_role(&account_id, MailboxRole::Drafts)
+                let inline_raw = raw.clone();
+                let Some((drafts, raw_bytes)) = run_bg_blocking(&self.bg_blocking, move || {
+                    let Some(drafts) = store.mailbox_by_role(&account_id, MailboxRole::Drafts)?
+                    else {
+                        return Ok(None);
+                    };
+                    let raw_bytes = operations::load_raw(&store, op_id, &inline_raw)?;
+                    Ok(Some((drafts, raw_bytes)))
                 })
                 .await?
                 else {
@@ -1475,7 +1500,7 @@ impl Worker {
                 };
                 self.with_imap(None, async |connection| {
                     connection
-                        .append_draft(&drafts.remote_name, raw.as_bytes())
+                        .append_draft(&drafts.remote_name, &raw_bytes)
                         .await
                 })
                 .await?;
@@ -1605,6 +1630,7 @@ async fn execute_send_with<FSmtp, FAppend>(
     store: &Arc<Store>,
     op_id: i64,
     operation: &mut Operation,
+    raw_bytes: &[u8],
     send_smtp: FSmtp,
     append_sent: FAppend,
 ) -> Result<bool>
@@ -1621,12 +1647,12 @@ where
             *state = operations::SendState::Sending;
         }
         let store_for_update = store.clone();
-        let op_snapshot = operation.clone();
-        run_blocking(move || operations::update_payload(&store_for_update, op_id, &op_snapshot))
-            .await?;
+        run_blocking(move || {
+            operations::update_send_state(&store_for_update, op_id, operations::SendState::Sending)
+        })
+        .await?;
         let filed_by_server = {
             let Operation::Send {
-                raw,
                 envelope_from,
                 recipients,
                 ..
@@ -1634,23 +1660,24 @@ where
             else {
                 return Ok(false);
             };
-            send_smtp(envelope_from, recipients, raw.as_bytes()).await?
+            send_smtp(envelope_from, recipients, raw_bytes).await?
         };
         if let Operation::Send { state, .. } = operation {
             *state = operations::SendState::SmtpSent;
         }
         let store_for_update = store.clone();
-        let op_snapshot = operation.clone();
-        run_blocking(move || operations::update_payload(&store_for_update, op_id, &op_snapshot))
-            .await?;
+        run_blocking(move || {
+            operations::update_send_state(&store_for_update, op_id, operations::SendState::SmtpSent)
+        })
+        .await?;
         if filed_by_server {
             return Ok(true);
         }
     }
-    let Operation::Send { raw, .. } = operation else {
+    if !matches!(operation, Operation::Send { .. }) {
         return Ok(false);
-    };
-    append_sent(raw.as_bytes()).await
+    }
+    append_sent(raw_bytes).await
 }
 
 fn sends_through_graph(authentication: Authentication, error: &Error) -> bool {
