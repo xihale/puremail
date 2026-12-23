@@ -272,9 +272,9 @@ fun MailboxesDrawerContent(
 @Composable
 private fun DrawerHeader(
     syncStates: Map<String, SyncStatus>,
+    modifier: Modifier = Modifier,
     animateSyncIndicator: Boolean = true,
     onSyncAll: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
 ) {
     val aggregateStatus = remember(syncStates) {
         when {
@@ -342,8 +342,8 @@ private enum class AggregateSyncState {
 @Composable
 private fun SyncStatusPill(
     state: AggregateSyncState,
-    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
 ) {
     val containerColor = when (state) {
         AggregateSyncState.FAILED -> MaterialTheme.colorScheme.errorContainer

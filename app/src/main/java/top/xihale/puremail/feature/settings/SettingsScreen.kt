@@ -32,6 +32,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -65,11 +66,11 @@ fun SettingsScreen(
     onOpenNotifications: () -> Unit,
     onOpenAccessibility: () -> Unit,
     onOpenAbout: () -> Unit,
+    modifier: Modifier = Modifier,
     onOpenBackup: () -> Unit = {},
     onOpenSecurity: () -> Unit = {},
     onOpenStorage: () -> Unit = {},
     onOpenPushRelay: () -> Unit = {},
-    modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = viewModel(
         factory = SettingsViewModel.factory(mailRepository, settingsRepository),
     ),
@@ -127,7 +128,7 @@ fun SettingsScreen(
                     }
                 },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.largeTopAppBarColors(
+                colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
                     scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 ),
@@ -158,7 +159,7 @@ fun SettingsScreen(
                     icon = Icons.Rounded.AccountCircle,
                     showIconBadge = true,
                     badgeText = if (authIssuesCount > 0) {
-                        stringResource(R.string.settings_accounts_reconnect_badge, authIssuesCount)
+                        pluralStringResource(R.plurals.settings_accounts_reconnect_badge, authIssuesCount, authIssuesCount)
                     } else {
                         state.accounts.size.toString()
                     },

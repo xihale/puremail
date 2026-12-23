@@ -35,7 +35,6 @@ internal class PureMailNavViewModel(
 
     override fun onCleared() {
         controller.clearAll()
-        super.onCleared()
     }
 
     companion object {

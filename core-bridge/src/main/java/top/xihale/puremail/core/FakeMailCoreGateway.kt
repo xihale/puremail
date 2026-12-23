@@ -949,8 +949,8 @@ class FakeMailCoreGateway(
                 if (hasAttachment && !email.hasAttachment) return@filter false
                 if (isUnread != null && email.isSeen == isUnread) return@filter false
                 if (isStarred && !email.isFlagged) return@filter false
-                if (afterMs != null && email.receivedAt < afterMs!!) return@filter false
-                if (beforeMs != null && email.receivedAt >= beforeMs!!) return@filter false
+                if (afterMs != null && email.receivedAt < afterMs) return@filter false
+                if (beforeMs != null && email.receivedAt >= beforeMs) return@filter false
                 if (fromFilters.any { needle ->
                         email.from.none {
                             it.email.lowercase().contains(needle) ||

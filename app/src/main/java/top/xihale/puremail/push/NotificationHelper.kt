@@ -401,7 +401,7 @@ class NotificationHelper(private val context: Context) {
             .setContentIntent(openPending)
 
         when {
-            promoteOtpLiveUpdate && extractedOtp != null -> {
+            extractedOtp != null && promoteOtpLiveUpdate -> {
                 val timeoutMs = LiveUpdatePolicy.parseExpiryDurationMillis(extractedOtp.expiryHint)
                 val shortChip = LiveUpdatePolicy.formatShortCriticalText(extractedOtp.code)
                 builder
@@ -413,7 +413,7 @@ class NotificationHelper(private val context: Context) {
                     .setShowWhen(true)
                     .setGroupSummary(false)
             }
-            promotePickupLiveUpdate && extractedPickup != null -> {
+            extractedPickup != null && promotePickupLiveUpdate -> {
                 val shortChip = LiveUpdatePolicy.formatShortCriticalText(extractedPickup.code)
                 builder
                     .setOngoing(true)
@@ -423,7 +423,7 @@ class NotificationHelper(private val context: Context) {
                     .setShowWhen(true)
                     .setGroupSummary(false)
             }
-            promoteScheduleLiveUpdate && extractedSchedule != null -> {
+            extractedSchedule != null && promoteScheduleLiveUpdate -> {
                 val timeoutMs = LiveUpdatePolicy.scheduleTimeoutMillis(extractedSchedule.eventTimeMillis, nowMs)
                 builder
                     .setOngoing(true)
@@ -602,7 +602,7 @@ class NotificationHelper(private val context: Context) {
         val summaryTitle = account?.displayName?.takeIf { it.isNotBlank() }
             ?: account?.email
             ?: appName
-        val summaryText = appContext.getString(R.string.notif_summary_new_messages, messages.size)
+        val summaryText = appContext.resources.getQuantityString(R.plurals.notif_summary_new_messages, messages.size, messages.size)
 
         val inboxStyle = NotificationCompat.InboxStyle()
             .setBigContentTitle(summaryTitle)
@@ -766,12 +766,12 @@ class NotificationHelper(private val context: Context) {
         val contentText = if (decision.burstCount <= 1) {
             latestSubject
         } else {
-            appContext.getString(R.string.notif_burst_summary_text, decision.burstCount, latestSubject)
+            appContext.resources.getQuantityString(R.plurals.notif_burst_summary_text, decision.burstCount, decision.burstCount, latestSubject)
         }
 
         val inboxStyle = NotificationCompat.InboxStyle()
             .setBigContentTitle(sender)
-            .setSummaryText(account?.email ?: appContext.getString(R.string.notif_summary_new_messages, decision.burstCount))
+            .setSummaryText(account?.email ?: appContext.resources.getQuantityString(R.plurals.notif_summary_new_messages, decision.burstCount, decision.burstCount))
         val lines = recentLines.ifEmpty { listOf(latestSubject) }
         for (line in lines.take(6)) {
             inboxStyle.addLine(line)
@@ -877,7 +877,7 @@ class NotificationHelper(private val context: Context) {
             ?: account?.email
             ?: appContext.getString(R.string.app_name)
         val title = appContext.getString(R.string.notif_digest_title, accountLabel)
-        val summaryText = appContext.getString(R.string.notif_digest_summary_text, items.size)
+        val summaryText = appContext.resources.getQuantityString(R.plurals.notif_digest_summary_text, items.size, items.size)
 
         val inboxStyle = NotificationCompat.InboxStyle()
             .setBigContentTitle(title)
@@ -942,7 +942,7 @@ class NotificationHelper(private val context: Context) {
         val redactedText = if (count <= 1) {
             appContext.getString(R.string.notif_redacted_single)
         } else {
-            appContext.getString(R.string.notif_redacted_multiple, count)
+            appContext.resources.getQuantityString(R.plurals.notif_redacted_multiple, count, count)
         }
         return NotificationCompat.Builder(appContext, channelId)
             .setSmallIcon(R.drawable.ic_stat_puremail)
@@ -1061,7 +1061,7 @@ class NotificationHelper(private val context: Context) {
         ensureChannels()
 
         val title = if (failedCount > 1) {
-            appContext.getString(R.string.notification_send_failed_title_multiple, failedCount)
+            appContext.resources.getQuantityString(R.plurals.notification_send_failed_title_multiple, failedCount, failedCount)
         } else {
             appContext.getString(R.string.notification_send_failed_title)
         }
@@ -1109,7 +1109,7 @@ class NotificationHelper(private val context: Context) {
             .build()
 
         runCatching {
-            NotificationManagerCompat.from(appContext).notify(SEND_FAILURE_NOTIFICATION_ID, notification)
+            notificationManager.notify(SEND_FAILURE_NOTIFICATION_ID, notification)
         }.onFailure { err ->
             Log.w(TAG, "Failed to post send failure notification", err)
         }

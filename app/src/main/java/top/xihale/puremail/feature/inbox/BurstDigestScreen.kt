@@ -32,6 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -40,7 +41,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -150,11 +152,11 @@ fun BurstDigestScreen(
         )
     }
     val subtitleText = if (unreadCount > 0) {
-        stringResource(R.string.burst_digest_subtitle_unread, windowText, unreadCount)
+        pluralStringResource(R.plurals.burst_digest_subtitle_unread, unreadCount, windowText, unreadCount)
     } else {
-        stringResource(R.string.burst_digest_subtitle_all_read, windowText, memberThreads.size)
+        pluralStringResource(R.plurals.burst_digest_subtitle_all_read, memberThreads.size, windowText, memberThreads.size)
     }
-    val archiveUndoMessage = stringResource(R.string.inbox_undo_archived_count, memberThreads.size)
+    val archiveUndoMessage = pluralStringResource(R.plurals.inbox_undo_archived_count, memberThreads.size, memberThreads.size)
     val undoLabel = stringResource(R.string.inbox_undo)
     val cadenceSavedLabel = stringResource(R.string.burst_cadence_updated)
 
@@ -554,7 +556,10 @@ fun DeliveryCadenceSheet(
     onSelectCadence: (StreamDeliveryCadence) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,

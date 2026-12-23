@@ -52,8 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -534,10 +533,10 @@ fun ServersSettingsScreen(
                         onValueChange = { newPassword = it },
                         label = { Text(stringResource(R.string.account_update_password_label)) },
                         singleLine = true,
-                        visualTransformation = if (passwordVisible) {
-                            VisualTransformation.None
+                        obfuscationMode = if (passwordVisible) {
+                            TextObfuscationMode.Visible
                         } else {
-                            PasswordVisualTransformation()
+                            TextObfuscationMode.Hidden
                         },
                         trailingIcon = {
                             IconButton(onClick = { passwordVisible = !passwordVisible }) {

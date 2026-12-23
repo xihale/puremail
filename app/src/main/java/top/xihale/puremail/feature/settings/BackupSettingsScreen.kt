@@ -28,7 +28,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -49,12 +48,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -73,6 +72,7 @@ import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.StationeryTextField
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import top.xihale.puremail.ui.icons.FileDownload
 import top.xihale.puremail.ui.icons.FileUpload
@@ -94,8 +94,8 @@ fun BackupSettingsScreen(
     settingsRepository: SettingsRepository,
     secretStore: SecretStore,
     onNavigateBack: () -> Unit,
-    onOpenAddAccount: (EmailProvider) -> Unit = {},
     modifier: Modifier = Modifier,
+    onOpenAddAccount: (EmailProvider) -> Unit = {},
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -252,7 +252,7 @@ fun BackupSettingsScreen(
                             }
                         }
 
-                        OutlinedTextField(
+                        StationeryTextField(
                             value = exportPassphrase,
                             onValueChange = { exportPassphrase = it },
                             label = { Text(stringResource(R.string.backup_passphrase_label)) },
@@ -260,10 +260,10 @@ fun BackupSettingsScreen(
                             enabled = !isExporting,
                             shape = StationeryInputShape,
                             colors = stationeryTextFieldColors(),
-                            visualTransformation = if (showExportPassphrase) {
-                                VisualTransformation.None
+                            obfuscationMode = if (showExportPassphrase) {
+                                TextObfuscationMode.Visible
                             } else {
-                                PasswordVisualTransformation()
+                                TextObfuscationMode.Hidden
                             },
                             keyboardOptions = KeyboardOptions(
                                 keyboardType = KeyboardType.Password,
@@ -290,7 +290,7 @@ fun BackupSettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                         )
 
-                        OutlinedTextField(
+                        StationeryTextField(
                             value = confirmPassphrase,
                             onValueChange = { confirmPassphrase = it },
                             label = { Text(stringResource(R.string.backup_confirm_passphrase_label)) },
@@ -304,14 +304,14 @@ fun BackupSettingsScreen(
                             } else {
                                 {
                                     Text(
-                                        stringResource(R.string.backup_export_summary, accounts.size),
+                                        pluralStringResource(R.plurals.backup_export_summary, accounts.size, accounts.size),
                                     )
                                 }
                             },
-                            visualTransformation = if (showExportPassphrase) {
-                                VisualTransformation.None
+                            obfuscationMode = if (showExportPassphrase) {
+                                TextObfuscationMode.Visible
                             } else {
-                                PasswordVisualTransformation()
+                                TextObfuscationMode.Hidden
                             },
                             keyboardOptions = KeyboardOptions(
                                 keyboardType = KeyboardType.Password,

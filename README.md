@@ -54,7 +54,7 @@
 
 ### Requirements
 
-- JDK 21 & Android SDK (`minSdk = 26`, `targetSdk = 36`, NDK 27 for rebuilding Rust `.so`)
+- JDK 21 & Android SDK (`minSdk = 26`, `targetSdk = 37`, NDK 27 for rebuilding Rust `.so`)
 - Rust toolchain via `rustup` (`core/rust-toolchain.toml` pins Android `arm64-v8a` target `aarch64-linux-android`)
 
 ### Build & Test

@@ -206,8 +206,8 @@ fun PureMailLogo(
  */
 @Composable
 fun PureMailAppIconBadge(
-    size: Dp = 80.dp,
     modifier: Modifier = Modifier,
+    size: Dp = 80.dp,
 ) {
     val shape = RoundedCornerShape(size * 0.24f)
     val isLight = MaterialTheme.colorScheme.surface.luminance() >= 0.5f

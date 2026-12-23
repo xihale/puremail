@@ -6,6 +6,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
+import androidx.core.content.edit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.security.KeyStore
@@ -151,7 +152,7 @@ class AndroidKeystoreSecretStore(
                         secretKey = secretKey,
                         aad = aad,
                     )
-                    prefs.edit().putString(key, migrated).apply()
+                    prefs.edit { putString(key, migrated) }
                     Log.i(TAG, "Migrated legacy v1 secret entry to v2 AAD format")
                     legacyPlaintext
                 }
@@ -171,21 +172,21 @@ class AndroidKeystoreSecretStore(
                 secretKey = getOrCreateSecretKey(),
                 aad = buildAad(keyAlias, key),
             )
-            prefs.edit().putString(key, encoded).apply()
+            prefs.edit { putString(key, encoded) }
             cache[key] = value
         }
     }
 
     override fun delete(key: String) {
         synchronized(ioLock) {
-            prefs.edit().remove(key).apply()
+            prefs.edit { remove(key) }
             cache[key] = ABSENT
         }
     }
 
     override fun clear() {
         synchronized(ioLock) {
-            prefs.edit().clear().apply()
+            prefs.edit { clear() }
             cache.clear()
             cachedKey = null
         }

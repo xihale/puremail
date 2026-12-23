@@ -65,6 +65,7 @@ class ComposeViewModelTest {
                 mode = ComposeMode.NEW,
                 mailtoUri = "mailto:alice@example.com,bob@example.com?cc=carol@example.com&subject=Hello%20World&body=Test%20body",
             ),
+            savedStateHandle = SavedStateHandle(),
         )
         advanceUntilIdle()
 
@@ -98,6 +99,7 @@ class ComposeViewModelTest {
                 threadId = "204",
                 mailboxId = "11",
             ),
+            savedStateHandle = SavedStateHandle(),
         )
         advanceUntilIdle()
 
@@ -137,7 +139,7 @@ class ComposeViewModelTest {
         repo.boot()
         advanceUntilIdle()
 
-        val vm = ComposeViewModel(repo, settings)
+        val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
         advanceUntilIdle()
 
         // Identities include primary + alias
@@ -181,7 +183,7 @@ class ComposeViewModelTest {
         repo.boot()
         advanceUntilIdle()
 
-        val vm = ComposeViewModel(repo, settings)
+        val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
         advanceUntilIdle()
 
         vm.updateSubject("No recipient")
@@ -204,7 +206,7 @@ class ComposeViewModelTest {
         repo.boot()
         advanceUntilIdle()
 
-        val vm = ComposeViewModel(repo, settings)
+        val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
         advanceUntilIdle()
 
         vm.updateRecipientInput(RecipientField.TO, "valid@example.com,")
@@ -232,7 +234,7 @@ class ComposeViewModelTest {
         repo.boot()
         advanceUntilIdle()
 
-        val emptyVm = ComposeViewModel(repo, settings)
+        val emptyVm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
         advanceUntilIdle()
         assertFalse(emptyVm.uiState.value.shouldConfirmDiscard)
 
@@ -248,6 +250,7 @@ class ComposeViewModelTest {
                 mode = ComposeMode.NEW,
                 sharedAttachments = listOf(sharedAttachment),
             ),
+            savedStateHandle = SavedStateHandle(),
         )
         assertTrue(sharedVm.uiState.value.shouldConfirmDiscard)
         advanceUntilIdle()
@@ -264,7 +267,7 @@ class ComposeViewModelTest {
         repo.boot()
         advanceUntilIdle()
 
-        val vm = ComposeViewModel(repo, settings)
+        val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
         advanceUntilIdle()
 
         vm.updateRecipientInput(RecipientField.TO, "alice@example.com,")
@@ -318,6 +321,7 @@ class ComposeViewModelTest {
                 threadId = "204",
                 mailboxId = "11",
             ),
+            savedStateHandle = SavedStateHandle(),
             onUndoSend = { reopenedParams = it },
         )
         advanceUntilIdle()
@@ -360,6 +364,7 @@ class ComposeViewModelTest {
             mailRepository = repo,
             settingsRepository = settings,
             initialParams = restored,
+            savedStateHandle = SavedStateHandle(),
         )
         advanceUntilIdle()
         val restoredState = restoredVm.uiState.value
@@ -385,7 +390,7 @@ class ComposeViewModelTest {
         repo.boot()
         advanceUntilIdle()
 
-        val vm = ComposeViewModel(repo, settings)
+        val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
         advanceUntilIdle()
 
         vm.updateRecipientInput(RecipientField.TO, "instant@example.com,")
@@ -444,6 +449,7 @@ class ComposeViewModelTest {
                 threadId = draftThread.threadId,
                 mailboxId = draftsMailbox.id,
             ),
+            savedStateHandle = SavedStateHandle(),
         )
         advanceUntilIdle()
 
@@ -475,6 +481,7 @@ class ComposeViewModelTest {
         val vm = ComposeViewModel(
             mailRepository = repo,
             settingsRepository = settings,
+            savedStateHandle = SavedStateHandle(),
             autosaveDebounceMs = 500L,
         )
         advanceUntilIdle()
@@ -526,6 +533,7 @@ class ComposeViewModelTest {
         val vm = ComposeViewModel(
             mailRepository = repo,
             settingsRepository = settings,
+            savedStateHandle = SavedStateHandle(),
             autosaveDebounceMs = 5_000L,
         )
         advanceUntilIdle()

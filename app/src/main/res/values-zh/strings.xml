@@ -6,7 +6,6 @@
 
     <!-- Common -->
     <string name="common_cancel">取消</string>
-    <string name="common_starting_app">正在启动 PureMail…</string>
 
     <!-- Categories -->
     <string name="category_primary">主要</string>
@@ -60,23 +59,16 @@
     <string name="notif_pickup_content_text">取件码：%1$s · %2$s</string>
     <string name="notif_pickup_content_text_station">取件码：%1$s · %2$s</string>
     <string name="notif_action_copy_pickup">复制 %1$s</string>
-    <string name="notif_summary_new_messages">%1$d 封新邮件</string>
     <string name="notif_redacted_single">新邮件</string>
-    <string name="notif_redacted_multiple">%1$d 封新邮件</string>
     <string name="notif_action_move_to_digest">改为摘要</string>
     <string name="notif_action_silence_stream">静音</string>
-    <string name="notif_burst_summary_text">%1$d 条更新 · %2$s</string>
     <string name="notif_digest_title">邮件摘要 · %1$s</string>
-    <string name="notif_digest_summary_text">%1$d 封摘要邮件</string>
     <string name="notif_inline_reply_failed_title">回复发送失败</string>
     <string name="notif_inline_reply_failed_draft_saved">发给 %1$s 的回复已保存至草稿箱。</string>
     <string name="notif_inline_reply_failed_body">发给 %1$s 的回复未能发送，点击打开 PureMail。</string>
 
     <!-- Self-Hosted Push Relay -->
     <string name="settings_push_relay_title">自建推送中转</string>
-    <string name="settings_push_relay_subtitle_off">未配置 · 仅支持用户自部署</string>
-    <string name="settings_push_relay_subtitle_on">已启用 · %1$s</string>
-    <string name="settings_push_relay_notice">不提供官方推送，请连接自建服务（puremail-pushd）。</string>
     <string name="settings_push_relay_section_connection">中转服务器</string>
     <string name="settings_push_relay_enable_title">启用自建推送中转</string>
     <string name="settings_push_relay_enable_subtitle">通过自建中转即时唤醒</string>
@@ -106,7 +98,6 @@
     <string name="settings_push_relay_status_unauthorized">认证失败（HTTP %1$d）</string>
     <string name="settings_push_relay_status_http_error">服务器返回 HTTP %1$d</string>
     <string name="settings_push_relay_status_network_error">连接失败：%1$s</string>
-    <string name="settings_push_relay_privacy_note">已勾选的 IMAP 密码账号会同步至中转服务器，OAuth 账号不同步。</string>
     <string name="settings_push_relay_risk_title">安全与部署提示</string>
     <string name="settings_push_relay_risk_body">不提供官方推送，请仅连接可控的 HTTPS 自建服务（puremail-pushd）。勾选的 IMAP 凭据将上传至该服务器，建议使用应用专用密码。</string>
     <string name="settings_push_relay_consent_title">确认启用推送中转？</string>
@@ -114,11 +105,8 @@
     <string name="settings_push_relay_consent_confirm">我已知晓风险并启用</string>
     <string name="settings_push_relay_consent_cancel">取消</string>
     <string name="settings_push_relay_section_accounts">云端同步账号</string>
-    <string name="settings_push_relay_accounts_desc">默认勾选全部密码认证的 IMAP 账号；取消勾选并点击「保存并同步」即可删除云端信息。</string>
     <string name="settings_push_relay_accounts_empty">尚未配置邮箱账号。</string>
     <string name="settings_push_relay_account_oauth_unsupported">OAuth 账号 · 不支持推送中转</string>
-    <string name="settings_push_relay_account_opt_in_enabled">已勾选 · 同步至云端</string>
-    <string name="settings_push_relay_account_opt_in_disabled">未勾选 · 同步后从云端删除</string>
     <string name="settings_push_relay_auto_sync_new_title">自动同步新添加的邮箱</string>
     <string name="settings_push_relay_auto_sync_new_subtitle">添加密码认证邮箱时自动加入监听列表并同步至云端</string>
     <string name="settings_push_relay_unsaved_hint">有未同步的更改，点击「保存并同步」生效。</string>
@@ -126,16 +114,11 @@
     <string name="settings_push_relay_cleanup_failed_body">未能从 %1$s 清除凭据：%2$s\n\n可重试，或强制断开并手动吊销密码。</string>
     <string name="settings_push_relay_cleanup_retry">重试清理</string>
     <string name="settings_push_relay_cleanup_force">强制断开</string>
-    <string name="settings_push_relay_section_status">中转状态与分发器</string>
     <string name="settings_push_relay_distributor_label">UnifiedPush 分发器</string>
     <string name="settings_push_relay_distributor_found">已检测到：%1$s</string>
     <string name="settings_push_relay_distributor_missing">未检测到 UnifiedPush 分发器（如 ntfy）。</string>
-    <string name="settings_push_relay_register_distributor">注册端点</string>
-    <string name="settings_push_relay_register_sent">已向 %1$s 请求注册端点。</string>
     <string name="settings_push_relay_health_summary">用户：%1$s · 设备：%2$d · 监听：%3$d</string>
-    <string name="settings_push_relay_sync_button">立即同步账号</string>
     <string name="settings_push_relay_syncing">同步中…</string>
-    <string name="settings_push_relay_sync_success">已同步 %1$d 个账号。</string>
     <string name="settings_push_relay_sync_no_accounts">已从云端清除全部账号信息。</string>
     <string name="settings_push_relay_clear_button">清除云端数据</string>
     <string name="settings_push_relay_clearing">清除中…</string>
@@ -149,9 +132,6 @@
 
     <!-- ==================== Onboarding, Compose, Search & Attachments ==================== -->
 <!-- Compose -->
-    <string name="compose_discard_dialog_title">保存草稿？</string>
-    <string name="compose_discard_dialog_message">此邮件有尚未保存的更改。</string>
-    <string name="compose_save_draft">保存草稿</string>
     <string name="compose_discard">丢弃</string>
     <string name="compose_discard_draft">丢弃草稿</string>
     <string name="compose_discard_draft_dialog_title">丢弃草稿？</string>
@@ -168,9 +148,6 @@
     <string name="compose_close">关闭</string>
     <string name="compose_attach_file">添加附件</string>
     <string name="compose_send">发送</string>
-    <string name="compose_snippet_bold">**粗体**</string>
-    <string name="compose_snippet_italic">_斜体_</string>
-    <string name="compose_snippet_link">[链接文字](https://)</string>
     <string name="compose_preparing_message">正在准备邮件…</string>
     <string name="compose_dismiss_error">关闭错误提示</string>
     <string name="compose_field_from">发件人</string>
@@ -183,7 +160,6 @@
     <string name="compose_field_bcc">密送</string>
     <string name="compose_field_subject">主题</string>
     <string name="compose_body_placeholder">撰写邮件内容…</string>
-    <string name="compose_signature_label">签名</string>
     <string name="compose_sent_from_footer">发自 PureMail</string>
     <string name="compose_hide_quoted">隐藏引用邮件</string>
     <string name="compose_show_quoted">显示引用邮件</string>
@@ -207,8 +183,6 @@
     <string name="compose_error_send_failed">发送邮件失败。</string>
     <string name="compose_error_save_draft_failed">保存草稿失败。</string>
     <string name="compose_error_auth_required">此账号需要重新验证身份。</string>
-    <string name="compose_error_network">网络错误：%1$s</string>
-    <string name="compose_error_server">服务器错误：%1$s</string>
 
     <!-- Search -->
     <string name="search_back">返回</string>
@@ -246,7 +220,6 @@
     <string name="search_remote_action">搜索</string>
     <string name="search_remote_retry">重试</string>
     <string name="search_remote_searching">正在搜索服务器…</string>
-    <string name="search_remote_found_count">在服务器上找到 %1$d 封更早邮件</string>
     <string name="search_remote_none_found">服务器上没有更多匹配邮件</string>
     <string name="search_remote_partial_failure">无法连接 %1$s 的服务器，已保留本地结果。</string>
     <string name="search_remote_failed">无法连接服务器，请检查网络后重试。</string>
@@ -287,16 +260,10 @@
 
     <!-- Onboarding -->
     <string name="onboarding_brand_name">PureMail</string>
-    <string name="onboarding_welcome_title">PureMail</string>
     <string name="onboarding_welcome_subtitle">轻快、简约的原生邮箱</string>
     <string name="onboarding_editorial_headline">PureMail</string>
     <string name="onboarding_import_backup">从备份恢复</string>
-    <string name="onboarding_import_backup_subtitle">从加密备份恢复</string>
     <string name="onboarding_add_account_cta">添加邮箱</string>
-    <string name="onboarding_feature_local">本地存储</string>
-    <string name="onboarding_feature_direct">可选自建中转</string>
-    <string name="onboarding_feature_backup">加密备份</string>
-    <string name="onboarding_privacy_footer">凭据仅加密保存在本地设备 · AGPL-3.0</string>
 
     <!-- Permission & Background Setup Guide -->
     <string name="setup_guide_title">通知与后台</string>
@@ -327,7 +294,6 @@
     <string name="setup_guide_battery_friendly">低耗电</string>
     <string name="setup_guide_battery_granted">已允许后台</string>
     <string name="setup_guide_battery_needed">需忽略电池优化</string>
-    <string name="setup_guide_battery_on_select">选择时申请</string>
     <string name="setup_guide_battery_action">允许</string>
     <string name="setup_guide_manual_title">仅手动刷新</string>
     <string name="setup_guide_manual_desc">打开应用时同步</string>
@@ -346,15 +312,10 @@
     <string name="inbox_undo">撤销</string>
     <string name="inbox_undo_sending">正在发送…</string>
     <string name="inbox_undo_archived">已归档会话</string>
-    <string name="inbox_undo_archived_count">已归档 %1$d 封会话</string>
     <string name="inbox_undo_moved_to_trash">已移至回收站</string>
-    <string name="inbox_undo_moved_to_trash_count">已将 %1$d 封会话移至回收站</string>
     <string name="inbox_undo_moved">已移动会话</string>
-    <string name="inbox_undo_moved_count">已移动 %1$d 封会话</string>
     <string name="inbox_undo_moved_to_inbox">已移至收件箱</string>
-    <string name="inbox_undo_moved_to_inbox_count">已将 %1$d 封会话移至收件箱</string>
     <string name="inbox_undo_moved_to_junk">已移至垃圾邮件</string>
-    <string name="inbox_undo_moved_to_junk_count">已将 %1$d 封会话移至垃圾邮件</string>
     <string name="inbox_search_mail">搜索邮件</string>
     <string name="inbox_search_mailbox">搜索 %1$s</string>
     <string name="inbox_mailbox_fallback">邮箱</string>
@@ -365,8 +326,6 @@
     <string name="inbox_empty_filtered_subtitle">请尝试调整或清除当前筛选条件。</string>
     <string name="inbox_empty_subtitle">下拉刷新以检查新邮件。</string>
     <string name="inbox_empty_remote_unread_title">当前窗口暂无未读邮件</string>
-    <string name="inbox_empty_remote_unread_subtitle">服务端有 %1$d 封更早未读。</string>
-    <string name="inbox_remote_unread_banner">服务端还有 %1$d 封未读</string>
     <string name="inbox_remote_unread_sync_action">同步</string>
     <string name="inbox_sync_banner_auth_required">需要重新登录 · 请重连以继续同步</string>
     <string name="inbox_sync_banner_reconnect">重连</string>
@@ -385,8 +344,6 @@
     <string name="inbox_cd_account_switcher">切换账户</string>
     <string name="inbox_cd_account_switcher_current">%1$s，切换账户</string>
     <string name="account_switcher_title">切换账户</string>
-    <string name="account_switcher_cd_unread">%1$d 封未读</string>
-    <string name="inbox_selected_count">已选择 %1$d 项</string>
     <string name="inbox_cd_cancel_selection">取消选择</string>
     <string name="inbox_cd_select_all">全选</string>
     <string name="inbox_move_to_folder">移至文件夹</string>
@@ -405,7 +362,6 @@
     <string name="inbox_cd_copied_code">已复制验证码</string>
     <string name="inbox_attachment_badge">附件</string>
     <string name="inbox_attachments_sheet_title">附件</string>
-    <string name="inbox_cd_more_attachments">查看另外 %1$d 个附件</string>
     <string name="inbox_cd_copy_code">复制验证码</string>
 
     <!-- Mailboxes Drawer -->
@@ -497,7 +453,6 @@
     <string name="thread_unavailable_subtitle">此会话可能已被移动或删除。</string>
     <string name="thread_cd_unflag_conversation">取消会话星标</string>
     <string name="thread_cd_flag_conversation">为会话标星</string>
-    <string name="thread_category_chip">分类</string>
     <string name="thread_remind_chip">提醒 · %1$s</string>
     <string name="thread_to_recipients">发给 %1$s</string>
     <string name="thread_recipient_me">我</string>
@@ -505,8 +460,6 @@
     <string name="thread_cd_view_options">邮件显示选项</string>
     <string name="thread_draft_badge">草稿</string>
     <string name="thread_cd_edit_draft">编辑草稿</string>
-    <string name="thread_view_dark_email">深色邮件视图</string>
-    <string name="thread_view_light_email">浅色邮件视图</string>
     <string name="thread_view_formatted">富文本视图</string>
     <string name="thread_view_plain_text">纯文本视图</string>
     <string name="thread_view_translate">翻译</string>
@@ -566,14 +519,12 @@
     <string name="settings_appearance_dynamic_suffix">%1$s · 动态取色</string>
     <string name="settings_notifications_off">已关闭</string>
     <string name="settings_notifications_on_push">已开启 · 后台推送运行中</string>
-    <string name="settings_notifications_on_periodic">已开启 · 定时检查</string>
     <string name="settings_notifications_on_periodic_interval">已开启 · 每 %1$d 分钟</string>
     <string name="settings_notifications_on_relay">已开启 · UnifiedPush 中转</string>
     <string name="settings_notifications_on_manual">已开启 · 仅手动刷新</string>
     <string name="settings_section_mail">邮件</string>
     <string name="settings_accounts_title">账号</string>
     <string name="settings_accounts_empty_subtitle">添加你的第一个邮箱账号</string>
-    <string name="settings_accounts_reconnect_badge">%1$d 个需重连</string>
     <string name="settings_section_preferences">偏好设置</string>
     <string name="settings_appearance_title">外观</string>
     <string name="settings_reading_title">阅读与操作</string>
@@ -598,7 +549,6 @@
     <string name="settings_accessibility_reduce_motion_subtitle">简化弹性过渡动画</string>
     <string name="settings_accessibility_haptics_title">触感反馈</string>
     <string name="settings_accessibility_haptics_subtitle">滑动与选择轻震动</string>
-    <string name="settings_about_logo_cd">PureMail</string>
     <string name="settings_about_app_name">PureMail</string>
     <string name="settings_about_version_full">版本 %1$s (%2$d)</string>
     <string name="settings_about_maintainer">由 xihale 维护 · 2026</string>
@@ -659,7 +609,6 @@
     <string name="settings_reading_undo_send">撤销发送</string>
     <string name="settings_reading_undo_send_dialog">撤销发送延迟</string>
     <string name="settings_undo_send_off">关闭</string>
-    <string name="settings_undo_send_seconds">%1$d 秒</string>
     <string name="settings_notifications_quiet_start_dialog">免打扰开始时间</string>
     <string name="settings_notifications_quiet_end_dialog">免打扰结束时间</string>
     <string name="settings_notifications_section_delivery">推送与接收</string>
@@ -798,9 +747,6 @@
     <string name="account_provider_google_subtitle">Gmail 与 Google Workspace</string>
     <string name="account_provider_google_hint">请使用 16 位应用专用密码（自动去除空格）。</string>
     <string name="account_provider_google_oauth_hint">通过 Chrome Custom Tabs 使用 Google 账号登录。</string>
-    <string name="account_provider_google_badge">应用密码</string>
-    <string name="account_google_app_password_label">16 位应用密码</string>
-    <string name="account_google_app_password_helper">自动去除空格</string>
     <string name="account_google_guide_title">如何获取应用密码</string>
     <string name="account_google_guide_step1">1. Google 账号 → 安全性</string>
     <string name="account_google_guide_step2">2. 开启“两步验证”</string>
@@ -815,10 +761,8 @@
     <string name="account_provider_netease163">163 网易邮箱</string>
     <string name="account_provider_netease163_subtitle">@163.com · 授权码登录</string>
     <string name="account_provider_netease163_hint">请在网页版开启 IMAP/SMTP，填写客户端授权码。</string>
-    <string name="account_step_indicator">%1$d / 2</string>
     <string name="account_step_editorial">0%1$d / 02</string>
     <string name="account_step1_title">选择邮箱</string>
-    <string name="account_step1_subtitle">自动预填 IMAP / SMTP</string>
     <string name="account_provider_change">更换</string>
     <string name="account_provider_netease163_short">163 网易</string>
     <string name="account_provider_icloud_short">iCloud</string>
@@ -827,9 +771,7 @@
     <string name="account_guide_open_icloud">打开 Apple 账户</string>
     <string name="account_guide_open_fastmail">打开 Fastmail 安全设置</string>
     <string name="account_guide_open_qq">前往 QQ 邮箱网页版</string>
-    <string name="account_auth_code_label">授权码</string>
     <string name="account_advanced_server_title">高级设置</string>
-    <string name="account_advanced_server_summary">%1$s:%2$s %3$s · %4$s:%5$s %6$s</string>
     <string name="account_advanced_server_unconfigured">配置 IMAP / SMTP</string>
     <string name="account_provider_microsoft">Microsoft</string>
     <string name="account_provider_microsoft_subtitle">Outlook、Hotmail 与 Office 365</string>
@@ -843,7 +785,6 @@
     <string name="account_provider_custom">自定义 IMAP / SMTP</string>
     <string name="account_provider_custom_subtitle">任意标准邮件服务器</string>
     <string name="account_provider_custom_hint">输入邮箱自动发现，或手动填写。</string>
-    <string name="account_add_provider_title">添加 %1$s</string>
     <string name="account_your_name_label">您的姓名</string>
     <string name="account_your_name_placeholder">张三</string>
     <string name="account_email_address_label">邮箱地址</string>
@@ -854,7 +795,6 @@
     <string name="account_use_manual_setup">手动配置</string>
     <string name="account_discovering_servers">正在自动发现服务器…</string>
     <string name="account_autodiscover_button">自动发现服务器</string>
-    <string name="account_password_label">密码 / 应用专用密码</string>
     <string name="account_hide_password_cd">隐藏密码</string>
     <string name="account_show_password_cd">显示密码</string>
     <string name="account_imap_host_placeholder">imap.example.com</string>
@@ -886,8 +826,6 @@
     <string name="account_error_valid_smtp_port">SMTP 端口无效（1–65535）。</string>
     <string name="account_error_auth_failed">验证失败，请检查邮箱与密码/授权码。</string>
     <string name="account_error_already_added">该账号已添加。</string>
-    <string name="account_error_network">网络错误：%1$s</string>
-    <string name="account_error_server">邮件服务器错误：%1$s</string>
     <string name="account_error_cancelled">已取消登录。</string>
 
     <!-- 备份与恢复 -->
@@ -897,7 +835,6 @@
     <string name="backup_error_invalid_extension">仅支持 .ombak 文件。</string>
     <string name="backup_error_invalid_magic">无效的 .ombak 备份文件。</string>
     <string name="backup_error_unreadable">无法读取所选文件。</string>
-    <string name="backup_import_title">导入备份</string>
     <string name="backup_section_export">导出加密备份</string>
     <string name="backup_include_passwords_title">包含账号密码</string>
     <string name="backup_include_passwords_subtitle">随备份重新加密；OAuth 需重登。</string>
@@ -907,7 +844,6 @@
     <string name="backup_show_passphrase_cd">显示密码</string>
     <string name="backup_confirm_passphrase_label">确认密码</string>
     <string name="backup_passphrase_mismatch">两次输入的密码不一致</string>
-    <string name="backup_export_summary">将导出 %1$d 个账号与设置（.ombak）</string>
     <string name="backup_encrypting">正在加密备份…</string>
     <string name="backup_export_button">导出 .ombak 文件</string>
     <string name="backup_section_restore">从备份恢复</string>
@@ -924,16 +860,12 @@
     <string name="backup_decrypt_button">解密</string>
     <string name="backup_preview_dialog_title">备份预览</string>
     <string name="backup_preview_exported_at">导出于 %1$s</string>
-    <string name="backup_preview_accounts_line">%1$d 个账号</string>
     <string name="backup_preview_credentials_included">含凭据与设置</string>
     <string name="backup_preview_credentials_excluded">仅含设置（不含凭据）</string>
-    <string name="backup_preview_settings_included">应用设置与偏好：已包含</string>
     <string name="backup_preview_oauth_note">OAuth 账号恢复后需重新登录</string>
     <string name="backup_conflict_handling_title">冲突处理</string>
     <string name="backup_policy_merge_label">合并</string>
     <string name="backup_policy_merge_desc">保留现有，补全缺失</string>
-    <string name="backup_policy_skip_label">保留已有项</string>
-    <string name="backup_policy_skip_desc">仅添加新账号</string>
     <string name="backup_policy_overwrite_label">覆盖</string>
     <string name="backup_policy_overwrite_desc">替换同名账号与设置</string>
     <string name="backup_error_open_file">无法打开备份文件</string>
@@ -954,27 +886,22 @@
     <string name="settings_storage_title">存储与缓存</string>
     <string name="settings_storage_subtitle">缓存与容量管理</string>
     <string name="storage_summary_label">可清理缓存</string>
-    <string name="storage_summary_memory_hint">内存缓存：%1$d 个文件夹视图 · %2$d 封正文（%3$s）</string>
     <string name="storage_action_clear_all">一键清理全部缓存</string>
     <string name="storage_action_confirm">确认</string>
     <string name="storage_calculating">正在计算…</string>
     <string name="storage_section_breakdown">缓存占用明细</string>
     <string name="storage_section_policies">缓存策略</string>
     <string name="storage_item_bodies">邮件正文缓存</string>
-    <string name="storage_item_bodies_subtitle">%1$s · %2$d 封</string>
     <string name="storage_item_attachments">附件预览缓存</string>
-    <string name="storage_item_attachments_subtitle">%1$s · %2$d 个文件</string>
     <string name="storage_item_images">图片与头像缓存</string>
     <string name="storage_item_webview_temp">WebView 与临时文件</string>
     <string name="storage_item_size_only_subtitle">%1$s · 点击清理</string>
     <string name="storage_item_database">邮件数据库索引</string>
-    <string name="storage_item_database_subtitle">%1$s · %2$d 封 · 点击压缩</string>
     <string name="storage_policy_attachment_limit">附件缓存上限</string>
     <string name="storage_policy_body_limit">离线正文缓存上限</string>
     <string name="storage_policy_body_retention">离线正文保留时长</string>
     <string name="storage_policy_prefetch">后台预取邮件正文</string>
     <string name="storage_option_unlimited">不限制</string>
-    <string name="storage_option_days">%1$d 天</string>
     <string name="storage_prefetch_wifi_only">仅 Wi-Fi</string>
     <string name="storage_prefetch_always">始终（Wi-Fi 与移动网络）</string>
     <string name="storage_prefetch_off">关闭</string>
@@ -1034,12 +961,6 @@
     <string name="settings_notifications_cadence_updated">已更新</string>
     <string name="settings_notifications_cadence_deleted">已恢复默认</string>
     <!-- Virtual burst bundles & Unified Digest Reader -->
-    <string name="burst_unread_count_pill">%1$d 未读</string>
-    <string name="burst_total_count_pill">%1$d 封</string>
-    <string name="burst_summary_fallback">共 %1$d 封</string>
-    <string name="burst_row_cd">%1$s 合并流，共 %2$d 个会话，%3$d 未读，%4$s</string>
-    <string name="burst_digest_subtitle_unread">%1$s · %2$d 未读</string>
-    <string name="burst_digest_subtitle_all_read">%1$s · 共 %2$d 封</string>
     <string name="burst_cd_more_options">更多合并流操作</string>
     <string name="burst_action_mark_all_read">全部已读</string>
     <string name="burst_action_archive">归档</string>
@@ -1094,10 +1015,8 @@
     <string name="channel_send_failures_name">发送失败提醒</string>
     <string name="channel_send_failures_description">当外发邮件未能送达时发出通知</string>
     <string name="notification_send_failed_title">邮件发送失败</string>
-    <string name="notification_send_failed_title_multiple">%1$d 封邮件发送失败</string>
     <string name="drawer_outbox">发件箱</string>
     <string name="inbox_send_failed_banner_single">1 封邮件发送失败</string>
-    <string name="inbox_send_failed_banner_multiple">%1$d 封邮件发送失败</string>
     <string name="inbox_send_failed_view_outbox">查看发件箱</string>
     <string name="compose_queued_snackbar">正在发送…</string>
     <string name="outbox_title">发件箱</string>
@@ -1122,4 +1041,103 @@
     <string name="outbox_snackbar_retrying_all">正在重试所有失败邮件…</string>
     <string name="outbox_snackbar_cancelled">已取消发送</string>
     <string name="outbox_snackbar_action_failed">操作失败</string>
+    <plurals name="account_switcher_cd_unread">
+        <item quantity="other">%1$d 封未读</item>
+    </plurals>
+    <plurals name="backup_export_summary">
+        <item quantity="other">将导出 %1$d 个账号与设置（.ombak）</item>
+    </plurals>
+    <plurals name="backup_preview_accounts_line">
+        <item quantity="other">%1$d 个账号</item>
+    </plurals>
+    <plurals name="burst_digest_subtitle_all_read">
+        <item quantity="other">%1$s · 共 %2$d 封</item>
+    </plurals>
+    <plurals name="burst_digest_subtitle_unread">
+        <item quantity="other">%1$s · %2$d 未读</item>
+    </plurals>
+    <plurals name="burst_row_cd">
+        <item quantity="other">%1$s 合并流，共 %2$d 个会话，%3$d 未读，%4$s</item>
+    </plurals>
+    <plurals name="burst_summary_fallback">
+        <item quantity="other">共 %1$d 封</item>
+    </plurals>
+    <plurals name="burst_total_count_pill">
+        <item quantity="other">%1$d 封</item>
+    </plurals>
+    <plurals name="burst_unread_count_pill">
+        <item quantity="other">%1$d 未读</item>
+    </plurals>
+    <plurals name="inbox_cd_more_attachments">
+        <item quantity="other">查看另外 %1$d 个附件</item>
+    </plurals>
+    <plurals name="inbox_empty_remote_unread_subtitle">
+        <item quantity="other">服务端有 %1$d 封更早未读。</item>
+    </plurals>
+    <plurals name="inbox_remote_unread_banner">
+        <item quantity="other">服务端还有 %1$d 封未读</item>
+    </plurals>
+    <plurals name="inbox_selected_count">
+        <item quantity="other">已选择 %1$d 项</item>
+    </plurals>
+    <plurals name="inbox_send_failed_banner_multiple">
+        <item quantity="other">%1$d 封邮件发送失败</item>
+    </plurals>
+    <plurals name="inbox_undo_archived_count">
+        <item quantity="other">已归档 %1$d 封会话</item>
+    </plurals>
+    <plurals name="inbox_undo_moved_count">
+        <item quantity="other">已移动 %1$d 封会话</item>
+    </plurals>
+    <plurals name="inbox_undo_moved_to_inbox_count">
+        <item quantity="other">已将 %1$d 封会话移至收件箱</item>
+    </plurals>
+    <plurals name="inbox_undo_moved_to_junk_count">
+        <item quantity="other">已将 %1$d 封会话移至垃圾邮件</item>
+    </plurals>
+    <plurals name="inbox_undo_moved_to_trash_count">
+        <item quantity="other">已将 %1$d 封会话移至回收站</item>
+    </plurals>
+    <plurals name="notif_burst_summary_text">
+        <item quantity="other">%1$d 条更新 · %2$s</item>
+    </plurals>
+    <plurals name="notif_digest_summary_text">
+        <item quantity="other">%1$d 封摘要邮件</item>
+    </plurals>
+    <plurals name="notif_redacted_multiple">
+        <item quantity="other">%1$d 封新邮件</item>
+    </plurals>
+    <plurals name="notif_summary_new_messages">
+        <item quantity="other">%1$d 封新邮件</item>
+    </plurals>
+    <plurals name="notification_send_failed_title_multiple">
+        <item quantity="other">%1$d 封邮件发送失败</item>
+    </plurals>
+    <plurals name="search_remote_found_count">
+        <item quantity="other">在服务器上找到 %1$d 封更早邮件</item>
+    </plurals>
+    <plurals name="settings_accounts_reconnect_badge">
+        <item quantity="other">%1$d 个需重连</item>
+    </plurals>
+    <plurals name="settings_push_relay_sync_success">
+        <item quantity="other">已同步 %1$d 个账号。</item>
+    </plurals>
+    <plurals name="settings_undo_send_seconds">
+        <item quantity="other">%1$d 秒</item>
+    </plurals>
+    <plurals name="storage_item_attachments_subtitle">
+        <item quantity="other">%1$s · %2$d 个文件</item>
+    </plurals>
+    <plurals name="storage_item_bodies_subtitle">
+        <item quantity="other">%1$s · %2$d 封</item>
+    </plurals>
+    <plurals name="storage_item_database_subtitle">
+        <item quantity="other">%1$s · %2$d 封 · 点击压缩</item>
+    </plurals>
+    <plurals name="storage_option_days">
+        <item quantity="other">%1$d 天</item>
+    </plurals>
+    <plurals name="storage_summary_memory_hint">
+        <item quantity="other">内存缓存：%1$d 个文件夹视图 · %2$d 封正文（%3$s）</item>
+    </plurals>
 </resources>

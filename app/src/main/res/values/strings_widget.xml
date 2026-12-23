@@ -3,7 +3,6 @@
     <string name="widget_inbox_label">PureMail Inbox</string>
     <string name="widget_inbox_description">Recent &amp; unread mail</string>
     <string name="widget_inbox_title">Inbox</string>
-    <string name="widget_unread_count_badge">%1$d unread</string>
     <string name="widget_unread_zero">All caught up</string>
     <string name="widget_action_compose">Compose</string>
     <string name="widget_action_refresh">Refresh inbox</string>
@@ -17,4 +16,8 @@
     <string name="widget_unknown_sender">Unknown sender</string>
     <string name="widget_error_fallback">Unable to load PureMail widget</string>
     <string name="widget_time_yesterday">Yesterday</string>
+    <plurals name="widget_unread_count_badge">
+        <item quantity="one">%1$d unread</item>
+        <item quantity="other">%1$d unread</item>
+    </plurals>
 </resources>

@@ -31,7 +31,6 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -48,12 +47,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -77,6 +76,7 @@ import top.xihale.puremail.feature.accounts.EmailProvider
 import top.xihale.puremail.feature.accounts.launchCustomTab
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.StationeryTextField
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import top.xihale.puremail.ui.icons.Backup
@@ -386,7 +386,7 @@ fun BackupImportDialogs(
                         text = stringResource(R.string.backup_decrypt_dialog_message),
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    OutlinedTextField(
+                    StationeryTextField(
                         value = controller.importPassphrase,
                         onValueChange = {
                             controller.importPassphrase = it
@@ -399,10 +399,10 @@ fun BackupImportDialogs(
                         supportingText = controller.importPassphraseError?.let { err -> { Text(err) } },
                         shape = StationeryInputShape,
                         colors = stationeryTextFieldColors(),
-                        visualTransformation = if (controller.showImportPassphrase) {
-                            VisualTransformation.None
+                        obfuscationMode = if (controller.showImportPassphrase) {
+                            TextObfuscationMode.Visible
                         } else {
-                            PasswordVisualTransformation()
+                            TextObfuscationMode.Hidden
                         },
                         trailingIcon = {
                             IconButton(
@@ -470,8 +470,9 @@ fun BackupImportDialogs(
             SimpleDateFormat("MMM d, yyyy · HH:mm", Locale.getDefault())
                 .format(Date(activePreview.exportedAtEpochMs))
         }
-        val accountsLine = stringResource(
-            R.string.backup_preview_accounts_line,
+        val accountsLine = pluralStringResource(
+            R.plurals.backup_preview_accounts_line,
+            activePreview.accountCount,
             activePreview.accountCount,
         )
         val credentialsLine = if (activePreview.includesCredentials) {
@@ -636,11 +637,11 @@ internal fun ImportResultSummaryContent(
     result: BackupImportResult,
     onSignInOAuth: (OAuthAccountHint) -> Unit,
     onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
     onContinueToInbox: (() -> Unit)? = null,
-    modifier: Modifier = Modifier.padding(OpenMailboxSpacing.lg),
 ) {
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().padding(OpenMailboxSpacing.lg),
         verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

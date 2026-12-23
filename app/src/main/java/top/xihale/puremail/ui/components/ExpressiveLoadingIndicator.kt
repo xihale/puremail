@@ -54,8 +54,8 @@ fun ExpressiveLoadingIndicator(
 
 @Composable
 fun FullScreenExpressiveLoading(
-    message: String? = null,
     modifier: Modifier = Modifier,
+    message: String? = null,
 ) {
     Box(
         modifier = modifier.fillMaxSize(),

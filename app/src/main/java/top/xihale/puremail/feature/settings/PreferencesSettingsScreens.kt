@@ -66,6 +66,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -73,6 +74,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -510,7 +512,7 @@ private fun UndoSendDelayPickerDialog(
 private fun undoSendDelayLabel(seconds: Int): String = if (seconds <= 0) {
     stringResource(R.string.settings_undo_send_off)
 } else {
-    stringResource(R.string.settings_undo_send_seconds, seconds)
+    pluralStringResource(R.plurals.settings_undo_send_seconds, seconds, seconds)
 }
 
 /**
@@ -523,9 +525,9 @@ fun NotificationsSettingsScreen(
     mailRepository: MailRepository,
     settingsRepository: SettingsRepository,
     onNavigateBack: () -> Unit,
+    modifier: Modifier = Modifier,
     onOpenPushRelay: () -> Unit = {},
     onOpenSetupGuide: () -> Unit = {},
-    modifier: Modifier = Modifier,
     viewModel: SettingsViewModel = viewModel(
         factory = SettingsViewModel.factory(mailRepository, settingsRepository),
     ),
@@ -542,7 +544,7 @@ fun NotificationsSettingsScreen(
     val relayActive = settings.pushRelayEnabled && settings.unifiedPushEndpoint.isNotBlank()
     val showIntervalSlider = settings.notificationsEnabled && settings.backgroundSyncEnabled && !settings.pushEnabled && !relayActive
     var sliderMinutes by remember(settings.backgroundSyncIntervalMinutes) {
-        mutableStateOf(settings.backgroundSyncIntervalMinutes)
+        mutableIntStateOf(settings.backgroundSyncIntervalMinutes)
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {

@@ -118,10 +118,10 @@ fun AttachmentPreviewScreen(
     attachmentIndex: Int,
     filename: String,
     mimeType: String,
-    sizeBytes: Double = 0.0,
-    emlFilePath: String? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    sizeBytes: Double = 0.0,
+    emlFilePath: String? = null,
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current

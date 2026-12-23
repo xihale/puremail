@@ -20,7 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
@@ -230,7 +230,7 @@ fun OutboxScreen(
         ) {
             if (messages.isEmpty()) {
                 EmptyState(
-                    icon = Icons.Outlined.Send,
+                    icon = Icons.AutoMirrored.Outlined.Send,
                     title = stringResource(R.string.outbox_empty_title),
                     subtitle = stringResource(R.string.outbox_empty_subtitle),
                     modifier = Modifier.align(Alignment.Center),

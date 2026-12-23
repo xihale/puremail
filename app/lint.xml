@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<lint>
+    <!-- Cursor results are closed by Kotlin `use {}`; lint's Recycle check misses the `?.use` form. -->
+    <issue id="Recycle">
+        <ignore path="src/main/java/top/xihale/puremail/MainActivity.kt" />
+        <ignore path="src/main/java/top/xihale/puremail/feature/compose/ComposeScreen.kt" />
+        <ignore path="src/main/java/top/xihale/puremail/feature/settings/BackupImportFlow.kt" />
+    </issue>
+    <!-- Compile-time inlined constants; every use is guarded by an SDK_INT check or is a plain string action. -->
+    <issue id="InlinedApi">
+        <ignore path="src/main/java/top/xihale/puremail/ui/haptics/PureMailHaptics.kt" />
+        <ignore path="src/main/java/top/xihale/puremail/feature/thread/MessageTranslationHelper.kt" />
+    </issue>
+    <!-- The Rust core cross-compiles only for arm64-v8a (the single NDK target), so x86_64 cannot be shipped. -->
+    <issue id="ChromeOsAbiSupport">
+        <ignore path="build.gradle.kts" />
+    </issue>
+</lint>

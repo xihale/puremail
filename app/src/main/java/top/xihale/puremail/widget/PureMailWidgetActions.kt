@@ -3,6 +3,7 @@ package top.xihale.puremail.widget
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.core.net.toUri
 import androidx.glance.GlanceId
 import androidx.glance.action.Action
 import androidx.glance.action.ActionParameters
@@ -36,7 +37,7 @@ object PureMailWidgetIntents {
         }
 
     fun openComposeIntent(context: Context): Intent =
-        Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"), context, MainActivity::class.java).apply {
+        Intent(Intent.ACTION_SENDTO, "mailto:".toUri(), context, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
 
@@ -46,9 +47,7 @@ object PureMailWidgetIntents {
         mailboxId: String,
     ): Intent = Intent(NotificationHelper.ACTION_OPEN_THREAD, null, context, MainActivity::class.java).apply {
         // Distinct data URI prevents PendingIntent collapse across rows in the same widget.
-        data = Uri.parse(
-            "puremail-widget://thread/${Uri.encode(mailboxId)}/${Uri.encode(threadId)}",
-        )
+        data = "puremail-widget://thread/${Uri.encode(mailboxId)}/${Uri.encode(threadId)}".toUri()
         putExtra(NotificationHelper.EXTRA_THREAD_ID, threadId)
         putExtra(NotificationHelper.EXTRA_MAILBOX_ID, mailboxId)
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)

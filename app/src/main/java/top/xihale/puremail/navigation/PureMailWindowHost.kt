@@ -3,6 +3,7 @@ package top.xihale.puremail.navigation
 import android.animation.ValueAnimator
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
+import androidx.core.graphics.drawable.toDrawable
 import android.view.WindowManager
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.ReportDrawnWhen
@@ -173,7 +174,7 @@ internal fun PureMailWindowHost(
         DisposableEffect(activity, surfaceArgb) {
             val currentBg = activity.window.decorView.background as? ColorDrawable
             if (currentBg?.color != surfaceArgb) {
-                activity.window.setBackgroundDrawable(ColorDrawable(surfaceArgb))
+                activity.window.setBackgroundDrawable(surfaceArgb.toDrawable())
             }
             onDispose {}
         }

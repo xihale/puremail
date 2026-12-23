@@ -277,7 +277,8 @@ class NotificationActionWorker(
         ) {
             val streamKey = inputData.getString(NotificationActionReceiver.KEY_STREAM_KEY)
             val accountId = inputData.getString(NotificationActionReceiver.KEY_ACCOUNT_ID)
-            val emailIds = inputData.getStringArray(NotificationActionReceiver.KEY_EMAIL_IDS)
+            val emailIds = inputData.getNullableStringArray(NotificationActionReceiver.KEY_EMAIL_IDS)
+                ?.filterNotNull()
                 ?.filter { it.isNotBlank() }
                 .orEmpty()
             val notificationId = inputData.getInt(

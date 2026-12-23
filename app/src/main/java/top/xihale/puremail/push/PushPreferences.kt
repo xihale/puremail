@@ -3,6 +3,7 @@ package top.xihale.puremail.push
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.edit
 import top.xihale.puremail.R
 
 /**
@@ -25,7 +26,7 @@ object PushPreferences {
             NotificationManagerCompat.from(context.applicationContext).areNotificationsEnabled()
 
     fun setEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(KEY_ENABLED, enabled).apply()
+        prefs(context).edit { putBoolean(KEY_ENABLED, enabled) }
     }
 
     fun title(context: Context): String =
@@ -52,12 +53,12 @@ object PushPreferences {
         channelName: String? = null,
         stoppedText: String? = null,
     ) {
-        prefs(context).edit().apply {
+        prefs(context).edit {
             putBoolean(KEY_ENABLED, enabled)
             if (title != null) putString(KEY_TITLE, title)
             if (text != null) putString(KEY_TEXT, text)
             if (channelName != null) putString(KEY_CHANNEL_NAME, channelName)
             if (stoppedText != null) putString(KEY_STOPPED_TEXT, stoppedText)
-        }.apply()
+        }
     }
 }

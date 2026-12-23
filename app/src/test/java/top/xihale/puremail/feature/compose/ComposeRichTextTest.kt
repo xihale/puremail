@@ -1,7 +1,8 @@
 package top.xihale.puremail.feature.compose
 
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.toTextFieldBuffer
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -66,26 +67,37 @@ class ComposeRichTextTest {
     }
 
     @Test
-    fun visualTransformation_hidesDelimitersStylesBoldItalicAndMapsAllOffsetsSafely() {
-        val transformation = ComposeMarkdownVisualTransformation(
+    fun outputTransformation_hidesDelimitersAndStylesBoldItalic() {
+        val transformation = ComposeMarkdownOutputTransformation(
             linkColor = Color.Blue,
             markerColor = Color.Gray,
         )
         val raw = "Hi **bold** and *italic*!"
-        val result = transformation.filter(AnnotatedString(raw))
+        val result = transformation.computeOutput(raw)
 
-        assertEquals("Hi bold and italic!", result.text.text)
-        assertTrue(result.text.spanStyles.any { it.item.fontWeight == FontWeight.Bold && it.start == 3 && it.end == 7 })
-        assertTrue(result.text.spanStyles.any { it.item.fontStyle == FontStyle.Italic && it.start == 12 && it.end == 18 })
+        assertEquals("Hi bold and italic!", result.text)
+        assertTrue(result.spans.any { it.style.fontWeight == FontWeight.Bold && it.start == 3 && it.end == 7 })
+        assertTrue(result.spans.any { it.style.fontStyle == FontStyle.Italic && it.start == 12 && it.end == 18 })
+        result.spans.forEach { span ->
+            assertTrue("span range out of bounds: ${span.start}..${span.end}", span.start in 0..result.text.length)
+            assertTrue("span range out of bounds: ${span.start}..${span.end}", span.end in 0..result.text.length)
+        }
+    }
 
-        for (i in 0..raw.length) {
-            val t = result.offsetMapping.originalToTransformed(i)
-            assertTrue("origToTrans($i)=$t out of bounds", t in 0..result.text.length)
+    @Test
+    fun outputTransformation_appliesToTextFieldBuffer() {
+        val transformation = ComposeMarkdownOutputTransformation(
+            linkColor = Color.Blue,
+            markerColor = Color.Gray,
+        )
+        val raw = "Hi **bold** and *italic*!\n- item"
+        val buffer = TextFieldState(raw).toTextFieldBuffer()
+
+        with(transformation) {
+            buffer.transformOutput()
         }
-        for (j in 0..result.text.length) {
-            val o = result.offsetMapping.transformedToOriginal(j)
-            assertTrue("transToOrig($j)=$o out of bounds", o in 0..raw.length)
-        }
+
+        assertEquals("Hi bold and italic!\n• item", buffer.toString())
     }
 
     @Test
@@ -110,36 +122,32 @@ class ComposeRichTextTest {
 
     @Test
     fun cjkItalicAndBoldItalic_applySyntheticSkewTransformAndVisualBullets() {
-        val transformation = ComposeMarkdownVisualTransformation(
+        val transformation = ComposeMarkdownOutputTransformation(
             linkColor = Color.Blue,
             markerColor = Color.Gray,
         )
         val raw = "*中文斜体* 和 ***粗斜体***\n- 第一条"
-        val result = transformation.filter(AnnotatedString(raw))
+        val result = transformation.computeOutput(raw)
 
-        assertEquals("中文斜体 和 粗斜体\n• 第一条", result.text.text)
+        assertEquals("中文斜体 和 粗斜体\n• 第一条", result.text)
         assertTrue(
-            result.text.spanStyles.any {
-                it.item.fontStyle == FontStyle.Italic &&
-                    it.item.textGeometricTransform?.skewX == ComposeRichText.CJK_ITALIC_SKEW_X &&
+            result.spans.any {
+                it.style.fontStyle == FontStyle.Italic &&
+                    it.style.textGeometricTransform?.skewX == ComposeRichText.CJK_ITALIC_SKEW_X &&
                     it.start == 0 && it.end == 4
             },
         )
         assertTrue(
-            result.text.spanStyles.any {
-                it.item.fontWeight == FontWeight.Bold &&
-                    it.item.fontStyle == FontStyle.Italic &&
-                    it.item.textGeometricTransform?.skewX == ComposeRichText.CJK_ITALIC_SKEW_X &&
+            result.spans.any {
+                it.style.fontWeight == FontWeight.Bold &&
+                    it.style.fontStyle == FontStyle.Italic &&
+                    it.style.textGeometricTransform?.skewX == ComposeRichText.CJK_ITALIC_SKEW_X &&
                     it.start == 7 && it.end == 10
             },
         )
-        for (i in 0..raw.length) {
-            val t = result.offsetMapping.originalToTransformed(i)
-            assertTrue("origToTrans($i)=$t out of bounds", t in 0..result.text.length)
-        }
-        for (j in 0..result.text.length) {
-            val o = result.offsetMapping.transformedToOriginal(j)
-            assertTrue("transToOrig($j)=$o out of bounds", o in 0..raw.length)
+        result.spans.forEach { span ->
+            assertTrue("span range out of bounds: ${span.start}..${span.end}", span.start in 0..result.text.length)
+            assertTrue("span range out of bounds: ${span.start}..${span.end}", span.end in 0..result.text.length)
         }
 
         val html = ComposeRichText.toHtml(raw)

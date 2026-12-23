@@ -1,15 +1,13 @@
 package top.xihale.puremail.feature.compose
 
+import androidx.compose.foundation.text.input.OutputTransformation
+import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.OffsetMapping
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.input.TransformedText
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextGeometricTransform
 
@@ -26,7 +24,7 @@ data class ActiveFormatState(
 )
 
 /**
- * Pure Kotlin rich-text formatter, WYSIWYG [VisualTransformation] (with CJK-compatible synthetic
+ * Pure Kotlin rich-text formatter, WYSIWYG [OutputTransformation] (with CJK-compatible synthetic
  * italic slant via [TextGeometricTransform]), and HTML/plain-text serializer for Compose.
  */
 object ComposeRichText {
@@ -469,18 +467,36 @@ object ComposeRichText {
     }
 }
 
+internal data class ComposeMarkdownEdit(
+    val start: Int,
+    val end: Int,
+    val replacement: String,
+)
+
+internal data class ComposeMarkdownSpan(
+    val start: Int,
+    val end: Int,
+    val style: SpanStyle,
+)
+
+internal data class ComposeMarkdownOutput(
+    val text: String,
+    val edits: List<ComposeMarkdownEdit>,
+    val spans: List<ComposeMarkdownSpan>,
+)
+
 /**
- * WYSIWYG [VisualTransformation] that:
+ * WYSIWYG [OutputTransformation] that:
  * - Hides matched `***bold+italic***`, `**bold**`, and `*italic*` delimiters
  * - Applies **bold** (`FontWeight.Bold`) and CJK-compatible *italic*
  *   (`FontStyle.Italic` + `TextGeometricTransform(skewX = -0.22f)`) so both Chinese and Latin slant visibly
- * - Renders `- ` at line start as a clean colored bullet `• ` (1:1 offset mapping)
+ * - Renders `- ` at line start as a clean colored bullet `• `
  * - Highlights `[label](url)` with primary underlined label and muted URL syntax
  */
-class ComposeMarkdownVisualTransformation(
+class ComposeMarkdownOutputTransformation(
     private val linkColor: Color,
     private val markerColor: Color,
-) : VisualTransformation {
+) : OutputTransformation {
 
     private val italicStyle = SpanStyle(
         fontStyle = FontStyle.Italic,
@@ -501,17 +517,28 @@ class ComposeMarkdownVisualTransformation(
     )
     private val bulletStyle = SpanStyle(color = linkColor, fontWeight = FontWeight.Bold)
 
-    override fun filter(text: AnnotatedString): TransformedText {
-        val raw = text.text
+    override fun TextFieldBuffer.transformOutput() {
+        val output = computeOutput(originalText.toString())
+        for (edit in output.edits) {
+            replace(edit.start, edit.end, edit.replacement)
+        }
+        for (span in output.spans) {
+            if (span.start < span.end) {
+                addStyle(span.style, span.start, span.end)
+            }
+        }
+    }
+
+    internal fun computeOutput(raw: String): ComposeMarkdownOutput {
         if (raw.isEmpty()) {
-            return TransformedText(text, OffsetMapping.Identity)
+            return ComposeMarkdownOutput(raw, emptyList(), emptyList())
         }
 
         val hasAsterisk = raw.indexOf('*') >= 0
         val hasBracket = raw.indexOf('[') >= 0
         val hasBullet = raw.startsWith("- ") || raw.indexOf("\n- ") >= 0
         if (!hasAsterisk && !hasBracket && !hasBullet) {
-            return TransformedText(text, OffsetMapping.Identity)
+            return ComposeMarkdownOutput(raw, emptyList(), emptyList())
         }
 
         val boldItalicMatches = if (hasAsterisk) ComposeRichText.BOLD_ITALIC_REGEX.findAll(raw).toList() else emptyList()
@@ -575,28 +602,45 @@ class ComposeMarkdownVisualTransformation(
             }
         }
 
-        // Build transformed string + exact bidirectional offset maps
+        // Build transformed string + offset map for span styles
         val origToTrans = IntArray(raw.length + 1)
-        val transToOrigList = ArrayList<Int>(raw.length + 1)
         val out = StringBuilder(raw.length)
         var tIdx = 0
         for (i in raw.indices) {
             origToTrans[i] = tIdx
             if (!hidden[i]) {
-                transToOrigList.add(i)
                 out.append(if (bulletIndices != null && i in bulletIndices) '•' else raw[i])
                 tIdx++
             }
         }
         origToTrans[raw.length] = tIdx
-        transToOrigList.add(raw.length)
 
-        val builder = AnnotatedString.Builder(out.toString())
+        val edits = ArrayList<ComposeMarkdownEdit>()
+        var runStart = -1
+        for (i in raw.indices) {
+            if (hidden[i]) {
+                if (runStart < 0) runStart = i
+            } else if (runStart >= 0) {
+                edits.add(ComposeMarkdownEdit(runStart, i, ""))
+                runStart = -1
+            }
+        }
+        if (runStart >= 0) {
+            edits.add(ComposeMarkdownEdit(runStart, raw.length, ""))
+        }
+        if (bulletIndices != null) {
+            for (pos in bulletIndices) {
+                edits.add(ComposeMarkdownEdit(pos, pos + 1, "•"))
+            }
+        }
+        edits.sortByDescending { it.start }
+
+        val transformedSpans = ArrayList<ComposeMarkdownSpan>()
         for ((origStart, origEnd, style) in spans) {
             val ts = origToTrans[origStart.coerceIn(0, raw.length)]
             val te = origToTrans[origEnd.coerceIn(0, raw.length)]
             if (ts < te) {
-                builder.addStyle(style, ts, te)
+                transformedSpans.add(ComposeMarkdownSpan(ts, te, style))
             }
         }
 
@@ -607,22 +651,17 @@ class ComposeMarkdownVisualTransformation(
                 if (!hidden[idx] && raw[idx] == '*') {
                     val ts = origToTrans[idx]
                     if (ts < tIdx) {
-                        builder.addStyle(markerStyle, ts, ts + 1)
+                        transformedSpans.add(ComposeMarkdownSpan(ts, ts + 1, markerStyle))
                     }
                 }
                 idx++
             }
         }
 
-        val transToOrig = transToOrigList.toIntArray()
-        val mapping = object : OffsetMapping {
-            override fun originalToTransformed(offset: Int): Int =
-                origToTrans[offset.coerceIn(0, raw.length)]
-
-            override fun transformedToOriginal(offset: Int): Int =
-                transToOrig[offset.coerceIn(0, transToOrig.lastIndex)]
-        }
-
-        return TransformedText(builder.toAnnotatedString(), mapping)
+        return ComposeMarkdownOutput(
+            text = out.toString(),
+            edits = edits,
+            spans = transformedSpans,
+        )
     }
 }

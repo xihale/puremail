@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
@@ -43,10 +44,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -60,6 +62,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -90,6 +93,7 @@ import top.xihale.puremail.ui.components.AdaptiveCenteredRowContainer
 import top.xihale.puremail.ui.components.AdaptiveReaderMaxWidth
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.ErrorState
+import top.xihale.puremail.ui.components.rememberSyncedTextFieldState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.InlineErrorBanner
 import top.xihale.puremail.ui.components.StationeryInputShape
@@ -119,10 +123,10 @@ private val SearchCardShape = RoundedCornerShape(16.dp)
 fun SearchScreen(
     mailRepository: MailRepository,
     settingsRepository: SettingsRepository,
-    initialMailboxId: String? = null,
     onBack: () -> Unit,
     onOpenThread: (threadId: String, mailboxId: String) -> Unit,
     modifier: Modifier = Modifier,
+    initialMailboxId: String? = null,
     viewModel: SearchViewModel = viewModel(
         factory = SearchViewModel.Factory(mailRepository, settingsRepository, initialMailboxId),
     ),
@@ -131,6 +135,7 @@ fun SearchScreen(
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
     val mailboxes by viewModel.mailboxes.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val queryFieldState = rememberSyncedTextFieldState(uiState.query, viewModel::onQueryChange)
 
     val focusRequester = remember { FocusRequester() }
     var showFromDialog by remember { mutableStateOf(false) }
@@ -218,18 +223,21 @@ fun SearchScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
+                                val queryKeyboardOptions = KeyboardOptions(imeAction = ImeAction.Search)
                                 BasicTextField(
-                                    value = uiState.query,
-                                    onValueChange = viewModel::onQueryChange,
-                                    singleLine = true,
+                                    state = queryFieldState,
                                     textStyle = MaterialTheme.typography.bodyLarge.copy(
                                         color = MaterialTheme.colorScheme.onSurface,
                                     ),
                                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                    keyboardActions = KeyboardActions(
-                                        onSearch = { viewModel.submitQuery() },
-                                    ),
+                                    keyboardOptions = queryKeyboardOptions,
+                                    onKeyboardAction = { performDefaultAction ->
+                                        when (queryKeyboardOptions.imeAction) {
+                                            ImeAction.Search -> viewModel.submitQuery()
+                                            else -> performDefaultAction()
+                                        }
+                                    },
+                                    lineLimits = TextFieldLineLimits.SingleLine,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .focusRequester(focusRequester),
@@ -643,8 +651,9 @@ private fun SearchOnServerCard(
             R.string.search_remote_partial_failure,
             uiState.remoteFailedAccounts.joinToString(", "),
         )
-        uiState.remoteSearchDone && uiState.remoteFetchedCount > 0 -> stringResource(
-            R.string.search_remote_found_count,
+        uiState.remoteSearchDone && uiState.remoteFetchedCount > 0 -> pluralStringResource(
+            R.plurals.search_remote_found_count,
+            uiState.remoteFetchedCount,
             uiState.remoteFetchedCount,
         )
         uiState.remoteSearchDone -> stringResource(R.string.search_remote_none_found)
@@ -798,7 +807,10 @@ private fun DateFilterBottomSheet(
     onDismiss: () -> Unit,
     onSelectPreset: (SearchDatePreset?) -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+    )
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,

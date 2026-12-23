@@ -268,7 +268,7 @@ class PushReceiversAndSyncTest {
         )
         assertEquals(
             listOf("e-1", "e-2"),
-            digestData.getStringArray(NotificationActionReceiver.KEY_EMAIL_IDS)?.toList(),
+            digestData.getNullableStringArray(NotificationActionReceiver.KEY_EMAIL_IDS)?.filterNotNull()?.toList(),
         )
         assertEquals(9001, digestData.getInt(NotificationActionReceiver.KEY_NOTIFICATION_ID, -1))
 

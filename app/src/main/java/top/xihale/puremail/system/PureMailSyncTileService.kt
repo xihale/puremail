@@ -147,7 +147,7 @@ class PureMailSyncTileService : TileService() {
             TileSubtitle.Syncing -> getString(R.string.qs_tile_syncing)
             TileSubtitle.Locked -> getString(R.string.qs_tile_locked)
             TileSubtitle.AllCaughtUp -> getString(R.string.qs_tile_all_caught_up)
-            is TileSubtitle.Unread -> getString(R.string.qs_tile_unread_count, sub.count)
+            is TileSubtitle.Unread -> resources.getQuantityString(R.plurals.qs_tile_unread_count, sub.count, sub.count)
         }
 
         tile.state = presentation.state

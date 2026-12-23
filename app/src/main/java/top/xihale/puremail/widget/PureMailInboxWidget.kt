@@ -281,7 +281,7 @@ private fun CompactInboxWidget(
             )
             Text(
                 text = if (snapshot.unreadCount > 0) {
-                    context.getString(R.string.widget_unread_count_badge, snapshot.unreadCount)
+                    context.resources.getQuantityString(R.plurals.widget_unread_count_badge, snapshot.unreadCount, snapshot.unreadCount)
                 } else {
                     context.getString(R.string.widget_unread_zero)
                 },

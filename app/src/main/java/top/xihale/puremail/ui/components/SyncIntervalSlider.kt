@@ -18,7 +18,9 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -87,6 +89,17 @@ fun SyncIntervalSlider(
     val selectedIndex = SyncIntervalOptions.indexOfMinutes(selectedMinutes)
     val snappedMinutes = SyncIntervalOptions.minutesAtIndex(selectedIndex)
     val warning = SyncIntervalOptions.batteryWarningLevel(snappedMinutes)
+    val sliderState = rememberSliderState(
+        value = selectedIndex.toFloat(),
+        steps = SyncIntervalOptions.VALUES_MINUTES.size - 2,
+        trackRange = 0f..SyncIntervalOptions.VALUES_MINUTES.lastIndex.toFloat(),
+    )
+    LaunchedEffect(selectedIndex) {
+        val target = selectedIndex.toFloat()
+        if (sliderState.value != target) {
+            sliderState.value = target
+        }
+    }
 
     val accentColor = when (warning) {
         SyncBatteryWarning.HIGH -> scheme.error
@@ -123,7 +136,7 @@ fun SyncIntervalSlider(
         Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
 
         Slider(
-            value = selectedIndex.toFloat(),
+            state = sliderState,
             onValueChange = { raw ->
                 val nextIndex = raw.roundToInt().coerceIn(0, SyncIntervalOptions.VALUES_MINUTES.lastIndex)
                 val nextMinutes = SyncIntervalOptions.minutesAtIndex(nextIndex)
@@ -132,8 +145,6 @@ fun SyncIntervalSlider(
                 }
             },
             onValueChangeFinished = onMinutesChangeFinished,
-            valueRange = 0f..SyncIntervalOptions.VALUES_MINUTES.lastIndex.toFloat(),
-            steps = SyncIntervalOptions.VALUES_MINUTES.size - 2,
             enabled = enabled,
             colors = SliderDefaults.colors(
                 thumbColor = accentColor,

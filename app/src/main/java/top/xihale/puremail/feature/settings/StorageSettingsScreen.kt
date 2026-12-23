@@ -56,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -347,8 +348,9 @@ fun StorageSettingsScreen(
                         0 -> SectionItem(
                             title = stringResource(R.string.storage_item_bodies),
                             subtitle = if (stats != null) {
-                                stringResource(
-                                    R.string.storage_item_bodies_subtitle,
+                                pluralStringResource(
+                                    R.plurals.storage_item_bodies_subtitle,
+                                    stats.bodyCount.toInt(),
                                     formatBytes(stats.bodyCacheBytes),
                                     stats.bodyCount,
                                 )
@@ -364,8 +366,9 @@ fun StorageSettingsScreen(
                         1 -> SectionItem(
                             title = stringResource(R.string.storage_item_attachments),
                             subtitle = if (stats != null) {
-                                stringResource(
-                                    R.string.storage_item_attachments_subtitle,
+                                pluralStringResource(
+                                    R.plurals.storage_item_attachments_subtitle,
+                                    stats.attachmentFileCount,
                                     formatBytes(stats.attachmentCacheBytes),
                                     stats.attachmentFileCount,
                                 )
@@ -413,8 +416,9 @@ fun StorageSettingsScreen(
                         else -> SectionItem(
                             title = stringResource(R.string.storage_item_database),
                             subtitle = if (stats != null) {
-                                stringResource(
-                                    R.string.storage_item_database_subtitle,
+                                pluralStringResource(
+                                    R.plurals.storage_item_database_subtitle,
+                                    stats.emailCount.toInt(),
                                     formatBytes(stats.databaseBytes),
                                     stats.emailCount,
                                 )
@@ -520,8 +524,9 @@ private fun StorageSummaryCard(
             }
             if (breakdown != null) {
                 Text(
-                    text = stringResource(
-                        R.string.storage_summary_memory_hint,
+                    text = pluralStringResource(
+                        R.plurals.storage_summary_memory_hint,
+                        breakdown.memoryStats.threadPageCount,
                         breakdown.memoryStats.threadPageCount,
                         breakdown.memoryStats.bodyCount,
                         formatBytes(breakdown.memoryStats.estimatedBodyBytes),
@@ -603,7 +608,7 @@ private fun formatLimitMb(limitMb: Int, resources: android.content.res.Resources
 
 private fun formatRetentionDays(days: Int, resources: android.content.res.Resources): String = when {
     days <= 0 -> resources.getString(R.string.storage_option_unlimited)
-    else -> resources.getString(R.string.storage_option_days, days)
+    else -> resources.getQuantityString(R.plurals.storage_option_days, days, days)
 }
 
 private fun formatPrefetchPolicy(policy: BodyPrefetchPolicy, resources: android.content.res.Resources): String =

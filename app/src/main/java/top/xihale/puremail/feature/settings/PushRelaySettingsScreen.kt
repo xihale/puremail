@@ -56,8 +56,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
@@ -81,6 +80,7 @@ import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
 import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.StationeryTextField
 import top.xihale.puremail.ui.components.rememberOnResumeState
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import top.xihale.puremail.ui.components.thingsDialogContainerColor
@@ -222,7 +222,7 @@ fun PushRelaySettingsScreen(
         return when (res) {
             is PushRelayResult.Success -> {
                 refreshHealth(url, tok)
-                true to resources.getString(R.string.settings_push_relay_sync_success, payloads.size)
+                true to resources.getQuantityString(R.plurals.settings_push_relay_sync_success, payloads.size, payloads.size)
             }
             is PushRelayResult.Failure -> false to formatFailure(res)
         }
@@ -627,7 +627,7 @@ fun PushRelaySettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                         )
 
-                        OutlinedTextField(
+                        StationeryTextField(
                             value = bearerToken,
                             onValueChange = {
                                 bearerToken = it
@@ -638,10 +638,10 @@ fun PushRelaySettingsScreen(
                             singleLine = true,
                             shape = StationeryInputShape,
                             colors = stationeryTextFieldColors(),
-                            visualTransformation = if (showToken) {
-                                VisualTransformation.None
+                            obfuscationMode = if (showToken) {
+                                TextObfuscationMode.Visible
                             } else {
-                                PasswordVisualTransformation()
+                                TextObfuscationMode.Hidden
                             },
                             trailingIcon = {
                                 IconButton(onClick = { showToken = !showToken }) {

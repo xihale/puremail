@@ -34,8 +34,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import top.xihale.puremail.ui.icons.FormatListBulleted
@@ -96,8 +96,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.SAVED_STATE_REGISTRY_OWNER_KEY
+import androidx.lifecycle.VIEW_MODEL_STORE_OWNER_KEY
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.CreationExtras
+import androidx.lifecycle.viewmodel.MutableCreationExtras
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.savedstate.compose.LocalSavedStateRegistryOwner
 import kotlinx.coroutines.Dispatchers
@@ -124,6 +129,7 @@ import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.horizontalCutoutPadding
+import top.xihale.puremail.ui.components.rememberSyncedTextFieldState
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import top.xihale.puremail.ui.components.thingsPaperBorder
@@ -131,6 +137,20 @@ import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.motion.PureMailMotion
 import java.io.File
 import java.util.UUID
+
+@Composable
+private fun composeViewModelExtras(): CreationExtras {
+    val viewModelStoreOwner = LocalViewModelStoreOwner.current
+    val savedStateRegistryOwner = LocalSavedStateRegistryOwner.current
+    return remember(viewModelStoreOwner, savedStateRegistryOwner) {
+        MutableCreationExtras().apply {
+            set(SAVED_STATE_REGISTRY_OWNER_KEY, savedStateRegistryOwner)
+            if (viewModelStoreOwner != null) {
+                set(VIEW_MODEL_STORE_OWNER_KEY, viewModelStoreOwner)
+            }
+        }
+    }
+}
 
 private val ADDRESS_LABEL_MIN_WIDTH = 56.dp
 private val VERIFIED_TEAL = Color(0xFF0F766E)
@@ -160,9 +180,9 @@ fun ComposeScreen(
             mailRepository = mailRepository,
             settingsRepository = settingsRepository,
             initialParams = initialParams,
-            savedStateRegistryOwner = LocalSavedStateRegistryOwner.current,
             attachmentCacheDir = LocalContext.current.cacheDir,
         ),
+        extras = composeViewModelExtras(),
     ),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -317,7 +337,7 @@ fun ComposeScreen(
     val linkColor = MaterialTheme.colorScheme.primary
     val markerColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
     val markdownTransformation = remember(linkColor, markerColor) {
-        ComposeMarkdownVisualTransformation(
+        ComposeMarkdownOutputTransformation(
             linkColor = linkColor,
             markerColor = markerColor,
         )
@@ -725,68 +745,62 @@ fun ComposeScreen(
             Spacer(modifier = Modifier.height(20.dp))
 
             // 2. Open, unconstrained Subject + Body writing canvas directly on `surface`
-            BasicTextField(
-                value = state.subject,
-                onValueChange = viewModel::updateSubject,
-                singleLine = true,
-                textStyle = MaterialTheme.typography.titleLarge.copy(
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.3).sp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                ),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                modifier = Modifier.fillMaxWidth(),
-                decorationBox = { innerTextField ->
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        if (state.subject.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.compose_field_subject),
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontSize = 22.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = (-0.3).sp,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                            )
-                        }
-                        innerTextField()
-                    }
-                },
-            )
+            val subjectFieldState = rememberSyncedTextFieldState(state.subject, viewModel::updateSubject)
+            Box(modifier = Modifier.fillMaxWidth()) {
+                if (state.subject.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.compose_field_subject),
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.3).sp,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                    )
+                }
+                BasicTextField(
+                    state = subjectFieldState,
+                    textStyle = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.3).sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            BasicTextField(
-                value = state.bodyValue,
-                onValueChange = viewModel::updateBodyValue,
-                visualTransformation = markdownTransformation,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                    fontSize = 16.sp,
-                    lineHeight = 25.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                ),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 300.dp),
-                decorationBox = { innerTextField ->
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        if (state.bodyValue.text.isEmpty()) {
-                            Text(
-                                text = stringResource(R.string.compose_body_placeholder),
-                                style = MaterialTheme.typography.bodyLarge.copy(
-                                    fontSize = 16.sp,
-                                    lineHeight = 25.sp,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.50f),
-                            )
-                        }
-                        innerTextField()
-                    }
-                },
-            )
+            val bodyFieldState = rememberSyncedTextFieldState(state.bodyValue, viewModel::updateBodyValue)
+            Box(modifier = Modifier.fillMaxWidth()) {
+                if (state.bodyValue.text.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.compose_body_placeholder),
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            fontSize = 16.sp,
+                            lineHeight = 25.sp,
+                        ),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.50f),
+                    )
+                }
+                BasicTextField(
+                    state = bodyFieldState,
+                    outputTransformation = markdownTransformation,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                        fontSize = 16.sp,
+                        lineHeight = 25.sp,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 300.dp),
+                )
+            }
 
             // Inline type-specific attachment chips
             if (state.attachments.isNotEmpty()) {
@@ -1020,38 +1034,43 @@ private fun RecipientChipRow(
                     }
                 }
             }
-            BasicTextField(
-                value = input,
-                onValueChange = onInputChange,
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyMedium.copy(
-                    color = MaterialTheme.colorScheme.onSurface,
-                ),
-                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Email,
-                    imeAction = ImeAction.Next,
-                ),
-                keyboardActions = KeyboardActions(
-                    onNext = { onCommit() },
-                    onDone = { onCommit() },
-                ),
+            val inputFieldState = rememberSyncedTextFieldState(input, onInputChange)
+            val inputKeyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Email,
+                imeAction = ImeAction.Next,
+            )
+            Box(
                 modifier = Modifier
                     .then(if (recipients.isEmpty()) Modifier.weight(1f) else Modifier)
                     .widthIn(min = 120.dp)
-                    .padding(vertical = 6.dp)
-                    .focusRequester(focusRequester),
-                decorationBox = { innerTextField ->
-                    if (input.isEmpty() && recipients.isEmpty()) {
-                        Text(
-                            text = stringResource(R.string.compose_add_recipient),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                        )
-                    }
-                    innerTextField()
-                },
-            )
+                    .padding(vertical = 6.dp),
+            ) {
+                if (input.isEmpty() && recipients.isEmpty()) {
+                    Text(
+                        text = stringResource(R.string.compose_add_recipient),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                    )
+                }
+                BasicTextField(
+                    state = inputFieldState,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface,
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    keyboardOptions = inputKeyboardOptions,
+                    onKeyboardAction = { performDefaultAction ->
+                        when (inputKeyboardOptions.imeAction) {
+                            ImeAction.Next, ImeAction.Done -> onCommit()
+                            else -> performDefaultAction()
+                        }
+                    },
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    modifier = Modifier
+                        .then(if (recipients.isEmpty()) Modifier.fillMaxWidth() else Modifier)
+                        .focusRequester(focusRequester),
+                )
+            }
         }
         if (trailingAction != null) {
             Spacer(modifier = Modifier.width(6.dp))

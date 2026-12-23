@@ -2,7 +2,7 @@ package top.xihale.puremail.feature.accounts
 
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import androidx.annotation.DrawableRes
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.AnimatedVisibility
@@ -26,9 +26,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicSecureTextField
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -65,8 +68,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -86,6 +87,8 @@ import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.StationeryPrimaryButton
 import top.xihale.puremail.ui.components.StationeryTileShape
 import top.xihale.puremail.ui.components.iconRes
+import top.xihale.puremail.ui.components.rememberSyncedTextFieldState
+import top.xihale.puremail.ui.components.toKeyboardActionHandler
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
@@ -107,7 +110,7 @@ private val PrimaryActionShape = CircleShape
  * if no Custom Tabs provider is installed.
  */
 fun launchCustomTab(context: Context, url: String) {
-    val uri = Uri.parse(url)
+    val uri = url.toUri()
     runCatching {
         val customTabsIntent = CustomTabsIntent.Builder()
             .setShowTitle(true)
@@ -738,10 +741,10 @@ internal fun EditorialCredentialsStep(
                                 value = state.password,
                                 onValueChange = callbacks.onUpdatePassword,
                                 placeholder = "••••••••",
-                                visualTransformation = if (passwordVisible) {
-                                    VisualTransformation.None
+                                obfuscationMode = if (passwordVisible) {
+                                    TextObfuscationMode.Visible
                                 } else {
-                                    PasswordVisualTransformation()
+                                    TextObfuscationMode.Hidden
                                 },
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Password,
@@ -1110,10 +1113,10 @@ internal fun EditorialCredentialsStep(
                                                     value = state.smtpPassword,
                                                     onValueChange = callbacks.onUpdateSmtpPassword,
                                                     placeholder = "••••••••",
-                                                    visualTransformation = if (smtpPasswordVisible) {
-                                                        VisualTransformation.None
+                                                    obfuscationMode = if (smtpPasswordVisible) {
+                                                        TextObfuscationMode.Visible
                                                     } else {
-                                                        PasswordVisualTransformation()
+                                                        TextObfuscationMode.Hidden
                                                     },
                                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                                                     trailing = {
@@ -1343,12 +1346,21 @@ private fun GroupedInputRow(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
-    visualTransformation: VisualTransformation = VisualTransformation.None,
+    obfuscationMode: TextObfuscationMode? = null,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
+    val fieldState = rememberSyncedTextFieldState(value, onValueChange)
+    val onKeyboardAction = remember(keyboardOptions, keyboardActions) {
+        keyboardActions.toKeyboardActionHandler(keyboardOptions)
+    }
+    val textStyle = MaterialTheme.typography.bodyLarge.copy(
+        fontSize = 15.5.sp,
+        color = scheme.onSurface,
+        fontFeatureSettings = if (keyboardOptions.keyboardType == KeyboardType.Number) "tnum" else null,
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1386,21 +1398,27 @@ private fun GroupedInputRow(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(
-                        fontSize = 15.5.sp,
-                        color = scheme.onSurface,
-                        fontFeatureSettings = if (keyboardOptions.keyboardType == KeyboardType.Number) "tnum" else null,
-                    ),
-                    cursorBrush = SolidColor(scheme.onSurface),
-                    visualTransformation = visualTransformation,
-                    keyboardOptions = keyboardOptions,
-                    keyboardActions = keyboardActions,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                if (obfuscationMode != null) {
+                    BasicSecureTextField(
+                        state = fieldState,
+                        textStyle = textStyle,
+                        cursorBrush = SolidColor(scheme.onSurface),
+                        keyboardOptions = keyboardOptions,
+                        onKeyboardAction = onKeyboardAction,
+                        textObfuscationMode = obfuscationMode,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                } else {
+                    BasicTextField(
+                        state = fieldState,
+                        textStyle = textStyle,
+                        cursorBrush = SolidColor(scheme.onSurface),
+                        keyboardOptions = keyboardOptions,
+                        onKeyboardAction = onKeyboardAction,
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
         trailing?.invoke()

@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -1042,8 +1043,8 @@ internal fun attachmentIconFor(filename: String, mimeType: String): ImageVector 
 @Composable
 private fun AttachmentPreviewChip(
     attachment: ThreadAttachmentPreview,
-    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
 ) {
     val fallbackTitle = stringResource(R.string.inbox_attachment_badge)
     val display = remember(attachment.filename, attachment.mimeType, fallbackTitle) {
@@ -1121,10 +1122,10 @@ private fun AttachmentPreviewChip(
 @Composable
 private fun AttachmentOverflowPill(
     count: Int,
-    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
 ) {
-    val description = stringResource(R.string.inbox_cd_more_attachments, count)
+    val description = pluralStringResource(R.plurals.inbox_cd_more_attachments, count, count)
     val pillContent: @Composable () -> Unit = {
         Text(
             text = "+$count",
@@ -1162,8 +1163,8 @@ private fun AttachmentOverflowPill(
 
 @Composable
 private fun AttachmentBadgePill(
-    onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
 ) {
     val pillContent: @Composable () -> Unit = {
         Row(

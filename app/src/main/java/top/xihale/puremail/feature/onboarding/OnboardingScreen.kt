@@ -55,10 +55,10 @@ import top.xihale.puremail.ui.motion.PureMailMotion
 @Composable
 fun OnboardingScreen(
     onSelectProvider: (EmailProvider) -> Unit,
+    modifier: Modifier = Modifier,
     onImportBackup: () -> Unit = {},
     isImportingBackup: Boolean = false,
     snackbarHostState: SnackbarHostState = remember { SnackbarHostState() },
-    modifier: Modifier = Modifier,
 ) {
     val isLandscape = isLandscapeOrientation()
     val scheme = MaterialTheme.colorScheme
@@ -195,8 +195,8 @@ private fun HeroMarkAndCopy(compact: Boolean) {
 private fun OnboardingActions(
     onAddAccount: () -> Unit,
     onImportBackup: () -> Unit,
-    isImportingBackup: Boolean = false,
     modifier: Modifier = Modifier,
+    isImportingBackup: Boolean = false,
 ) {
     val scheme = MaterialTheme.colorScheme
 

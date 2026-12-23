@@ -44,6 +44,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -210,11 +211,11 @@ internal fun resolveSetupGuideChoices(
 @Composable
 fun PermissionSetupScreen(
     settingsRepository: SettingsRepository,
-    fromSettings: Boolean = false,
     onOpenPushRelay: () -> Unit,
     onCompleted: () -> Unit,
-    onNavigateBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
+    fromSettings: Boolean = false,
+    onNavigateBack: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -239,7 +240,7 @@ fun PermissionSetupScreen(
         resolveInitialBackgroundOption(fromSettings = fromSettings, settings = settings)
     }
     var backgroundOption by remember { mutableStateOf(initialBackgroundOption) }
-    var syncIntervalMinutes by remember { mutableStateOf(settings.backgroundSyncIntervalMinutes) }
+    var syncIntervalMinutes by remember { mutableIntStateOf(settings.backgroundSyncIntervalMinutes) }
 
     val relayConnected = settings.pushRelayEnabled && settings.unifiedPushEndpoint.isNotBlank()
 

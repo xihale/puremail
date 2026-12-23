@@ -31,17 +31,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import top.xihale.puremail.R
 import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.data.SwipeAction
@@ -78,28 +81,13 @@ fun BurstBundleRow(
     isActiveDetail: Boolean = false,
 ) {
     val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
+    val coroutineScope = rememberCoroutineScope()
     val currentOnSwipeAction by rememberUpdatedState(onSwipeAction)
     val currentHaptics by rememberUpdatedState(haptics)
     val currentSwipeLeftAction by rememberUpdatedState(swipeLeftAction)
     val currentSwipeRightAction by rememberUpdatedState(swipeRightAction)
 
     val dismissState = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            val action = when (value) {
-                SwipeToDismissBoxValue.EndToStart -> currentSwipeLeftAction
-                SwipeToDismissBoxValue.StartToEnd -> currentSwipeRightAction
-                SwipeToDismissBoxValue.Settled -> SwipeAction.NONE
-            }
-            if (action != SwipeAction.NONE) {
-                if (action == SwipeAction.DELETE) {
-                    currentHaptics.reject()
-                } else {
-                    currentHaptics.confirm()
-                }
-                currentOnSwipeAction(action)
-            }
-            false
-        },
         positionalThreshold = { totalDistance -> totalDistance * 0.40f },
     )
 
@@ -133,6 +121,28 @@ fun BurstBundleRow(
         state = dismissState,
         enableDismissFromStartToEnd = enableStartToEnd,
         enableDismissFromEndToStart = enableEndToStart,
+        onDismiss = { value ->
+            val action = when (value) {
+                SwipeToDismissBoxValue.EndToStart -> currentSwipeLeftAction
+                SwipeToDismissBoxValue.StartToEnd -> currentSwipeRightAction
+                SwipeToDismissBoxValue.Settled -> SwipeAction.NONE
+            }
+            if (action != SwipeAction.NONE) {
+                if (action == SwipeAction.DELETE) {
+                    currentHaptics.reject()
+                } else {
+                    currentHaptics.confirm()
+                }
+                currentOnSwipeAction(action)
+            }
+            if (value != SwipeToDismissBoxValue.Settled) {
+                // Reset back to Settled so the row can be restored via Undo
+                // without retaining a stale dismissed state.
+                coroutineScope.launch {
+                    dismissState.reset()
+                }
+            }
+        },
         backgroundContent = {
             val direction = dismissState.dismissDirection
             if (direction != SwipeToDismissBoxValue.Settled) {
@@ -208,12 +218,13 @@ private fun BurstBundleCardContent(
         )
     }
     val countPillText = if (hasUnread) {
-        stringResource(R.string.burst_unread_count_pill, bundle.unreadCount)
+        pluralStringResource(R.plurals.burst_unread_count_pill, bundle.unreadCount, bundle.unreadCount)
     } else {
-        stringResource(R.string.burst_total_count_pill, bundle.threadCount)
+        pluralStringResource(R.plurals.burst_total_count_pill, bundle.threadCount, bundle.threadCount)
     }
-    val accessibilityDesc = stringResource(
-        R.string.burst_row_cd,
+    val accessibilityDesc = pluralStringResource(
+        R.plurals.burst_row_cd,
+        bundle.threadCount,
         bundle.streamLabel,
         bundle.threadCount,
         bundle.unreadCount,
@@ -336,7 +347,7 @@ private fun BurstBundleCardContent(
                 ) {
                     Text(
                         text = bundle.summaryRollup.ifBlank {
-                            stringResource(R.string.burst_summary_fallback, bundle.threadCount)
+                            pluralStringResource(R.plurals.burst_summary_fallback, bundle.threadCount, bundle.threadCount)
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

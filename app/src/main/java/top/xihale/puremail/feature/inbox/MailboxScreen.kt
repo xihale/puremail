@@ -101,6 +101,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -123,6 +124,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -189,6 +191,7 @@ private sealed interface DetailPaneTarget {
 fun MailboxScreen(
     mailRepository: MailRepository,
     settingsRepository: SettingsRepository,
+    modifier: Modifier = Modifier,
     initialScope: ThreadScope = ThreadScope.Unified,
     onOpenThread: (threadId: String, mailboxId: String) -> Unit,
     onOpenBurstDigest: (InboxListItem.BurstBundle) -> Unit = {},
@@ -202,7 +205,6 @@ fun MailboxScreen(
     onReply: ((threadId: String, mailboxId: String, emailId: String, replyAll: Boolean) -> Unit)? = null,
     onForward: ((threadId: String, mailboxId: String, emailId: String) -> Unit)? = null,
     onOpenAttachment: ((emailId: String, attachment: Attachment) -> Unit)? = null,
-    modifier: Modifier = Modifier,
     viewModel: MailboxViewModel = viewModel(
         factory = MailboxViewModel.Factory(
             mailRepository = mailRepository,
@@ -557,7 +559,7 @@ fun MailboxScreen(
                                         text = if (failedSendCount == 1) {
                                             stringResource(R.string.inbox_send_failed_banner_single)
                                         } else {
-                                            stringResource(R.string.inbox_send_failed_banner_multiple, failedSendCount)
+                                            pluralStringResource(R.plurals.inbox_send_failed_banner_multiple, failedSendCount, failedSendCount)
                                         },
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onErrorContainer,
@@ -617,7 +619,7 @@ fun MailboxScreen(
                                         modifier = Modifier.size(16.dp),
                                     )
                                     Text(
-                                        text = stringResource(R.string.inbox_remote_unread_banner, scopedUnfetchedUnread),
+                                        text = pluralStringResource(R.plurals.inbox_remote_unread_banner, scopedUnfetchedUnread, scopedUnfetchedUnread),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                                         maxLines = 1,
@@ -684,7 +686,7 @@ fun MailboxScreen(
                         val reduceMotion = LocalReduceMotion.current
                         val categorySlideSpec = PureMailMotion.noBounceSpatialSpec<Float>()
                         val categoryFadeSpec = PureMailMotion.fastEffectsSpec<Float>()
-                        var previousCategoryOrdinal by remember { mutableStateOf(uiState.selectedCategory.ordinal) }
+                        var previousCategoryOrdinal by remember { mutableIntStateOf(uiState.selectedCategory.ordinal) }
                         val categoryOffsetPx = remember { Animatable(0f) }
                         val categoryAlpha = remember { Animatable(1f) }
                         LaunchedEffect(uiState.selectedCategory, reduceMotion) {
@@ -872,12 +874,14 @@ fun MailboxScreen(
                                                     viewModel.performBundleSwipeAction(
                                                         bundle = item,
                                                         action = action,
-                                                        archiveUndoMessage = resources.getString(
-                                                            R.string.inbox_undo_archived_count,
+                                                        archiveUndoMessage = resources.getQuantityString(
+                                                            R.plurals.inbox_undo_archived_count,
+                                                            item.threadCount,
                                                             item.threadCount,
                                                         ),
-                                                        deleteUndoMessage = resources.getString(
-                                                            R.string.inbox_undo_moved_to_trash_count,
+                                                        deleteUndoMessage = resources.getQuantityString(
+                                                            R.plurals.inbox_undo_moved_to_trash_count,
+                                                            item.threadCount,
                                                             item.threadCount,
                                                         ),
                                                     )
@@ -991,7 +995,7 @@ fun MailboxScreen(
                                     EmptyState(
                                         icon = Icons.Outlined.Inbox,
                                         title = stringResource(R.string.inbox_empty_remote_unread_title),
-                                        subtitle = stringResource(R.string.inbox_empty_remote_unread_subtitle, remoteUnreadCount),
+                                        subtitle = pluralStringResource(R.plurals.inbox_empty_remote_unread_subtitle, remoteUnreadCount, remoteUnreadCount),
                                         actionLabel = stringResource(R.string.inbox_load_older_action),
                                         onAction = viewModel::loadOlderExplicitly,
                                         modifier = Modifier.fillMaxSize(),
@@ -1074,7 +1078,7 @@ fun MailboxScreen(
                                     if (count == 1) {
                                         resources.getString(R.string.inbox_undo_archived)
                                     } else {
-                                        resources.getString(R.string.inbox_undo_archived_count, count)
+                                        resources.getQuantityString(R.plurals.inbox_undo_archived_count, count, count)
                                     }
                                 }
                             },
@@ -1088,7 +1092,7 @@ fun MailboxScreen(
                                     if (count == 1) {
                                         resources.getString(R.string.inbox_undo_moved_to_trash)
                                     } else {
-                                        resources.getString(R.string.inbox_undo_moved_to_trash_count, count)
+                                        resources.getQuantityString(R.plurals.inbox_undo_moved_to_trash_count, count, count)
                                     }
                                 }
                             },
@@ -1178,10 +1182,10 @@ fun MailboxScreen(
                                 showBackButton = false,
                                 onBack = { selectedDetailTarget = null },
                                 onReply = { emailId, replyAll ->
-                                    onReply!!(detail.threadId, detail.mailboxId, emailId, replyAll)
+                                    onReply(detail.threadId, detail.mailboxId, emailId, replyAll)
                                 },
                                 onForward = { emailId ->
-                                    onForward!!(detail.threadId, detail.mailboxId, emailId)
+                                    onForward(detail.threadId, detail.mailboxId, emailId)
                                 },
                                 onEditDraft = onEditDraft?.let { editDraft ->
                                     { draftEmailId, accountId ->
@@ -1189,7 +1193,7 @@ fun MailboxScreen(
                                     }
                                 },
                                 onOpenAttachment = { emailId, attachment ->
-                                    onOpenAttachment!!(emailId, attachment)
+                                    onOpenAttachment(emailId, attachment)
                                 },
                             )
                         }
@@ -1628,7 +1632,7 @@ private fun SelectionTopBar(
         modifier = modifier,
         title = {
             Text(
-                text = stringResource(R.string.inbox_selected_count, selectedCount),
+                text = pluralStringResource(R.plurals.inbox_selected_count, selectedCount, selectedCount),
                 style = MaterialTheme.typography.titleLarge,
             )
         },
@@ -1720,27 +1724,27 @@ internal fun moveUndoMessage(
     Destination.Archive -> if (count == 1) {
         resources.getString(R.string.inbox_undo_archived)
     } else {
-        resources.getString(R.string.inbox_undo_archived_count, count)
+        resources.getQuantityString(R.plurals.inbox_undo_archived_count, count, count)
     }
     Destination.Trash -> if (count == 1) {
         resources.getString(R.string.inbox_undo_moved_to_trash)
     } else {
-        resources.getString(R.string.inbox_undo_moved_to_trash_count, count)
+        resources.getQuantityString(R.plurals.inbox_undo_moved_to_trash_count, count, count)
     }
     Destination.Inbox -> if (count == 1) {
         resources.getString(R.string.inbox_undo_moved_to_inbox)
     } else {
-        resources.getString(R.string.inbox_undo_moved_to_inbox_count, count)
+        resources.getQuantityString(R.plurals.inbox_undo_moved_to_inbox_count, count, count)
     }
     Destination.Junk -> if (count == 1) {
         resources.getString(R.string.inbox_undo_moved_to_junk)
     } else {
-        resources.getString(R.string.inbox_undo_moved_to_junk_count, count)
+        resources.getQuantityString(R.plurals.inbox_undo_moved_to_junk_count, count, count)
     }
     is Destination.Mailbox -> if (count == 1) {
         resources.getString(R.string.inbox_undo_moved)
     } else {
-        resources.getString(R.string.inbox_undo_moved_count, count)
+        resources.getQuantityString(R.plurals.inbox_undo_moved_count, count, count)
     }
 }
 
@@ -1877,14 +1881,6 @@ private fun MoveDestinationRow(
         modifier = Modifier.fillMaxWidth(),
     ) {
         ListItem(
-            headlineContent = {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            },
             leadingContent = {
                 Icon(
                     imageVector = icon,
@@ -1895,7 +1891,14 @@ private fun MoveDestinationRow(
             colors = ListItemDefaults.colors(
                 containerColor = Color.Transparent,
             ),
-        )
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -1976,14 +1979,6 @@ private fun ThreadAttachmentsSheet(
                         enabled = attachment.emailId.isNotBlank(),
                     ) {
                         ListItem(
-                            headlineContent = {
-                                Text(
-                                    text = attachment.filename.ifBlank { fallbackTitle },
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
                             supportingContent = if (meta.isNotBlank()) {
                                 {
                                     Text(
@@ -2007,7 +2002,14 @@ private fun ThreadAttachmentsSheet(
                             colors = ListItemDefaults.colors(
                                 containerColor = Color.Transparent,
                             ),
-                        )
+                        ) {
+                            Text(
+                                text = attachment.filename.ifBlank { fallbackTitle },
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }

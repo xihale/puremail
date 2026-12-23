@@ -5,12 +5,13 @@ import androidx.annotation.StringRes
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
-import androidx.lifecycle.AbstractSavedStateViewModelFactory
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.viewModelScope
-import androidx.savedstate.SavedStateRegistryOwner
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -159,7 +160,7 @@ class ComposeViewModel(
     private val mailRepository: MailRepository,
     private val settingsRepository: SettingsRepository,
     private val initialParams: ComposeInitialParams = ComposeInitialParams(),
-    private val savedStateHandle: SavedStateHandle = SavedStateHandle(),
+    private val savedStateHandle: SavedStateHandle,
     private val operationScope: CoroutineScope = mailRepository.applicationScope,
     private val onUndoSend: (ComposeInitialParams) -> Unit = { params ->
         RouteLaunchState.pendingUndoSendReopen.value = params
@@ -1263,36 +1264,16 @@ class ComposeViewModel(
             mailRepository: MailRepository,
             settingsRepository: SettingsRepository,
             initialParams: ComposeInitialParams = ComposeInitialParams(),
-            savedStateRegistryOwner: SavedStateRegistryOwner? = null,
             attachmentCacheDir: File? = null,
-        ): ViewModelProvider.Factory = if (savedStateRegistryOwner != null) {
-            object : AbstractSavedStateViewModelFactory(savedStateRegistryOwner, null) {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(
-                    key: String,
-                    modelClass: Class<T>,
-                    handle: SavedStateHandle,
-                ): T {
-                    return ComposeViewModel(
-                        mailRepository = mailRepository,
-                        settingsRepository = settingsRepository,
-                        initialParams = initialParams,
-                        savedStateHandle = handle,
-                        attachmentCacheDir = attachmentCacheDir,
-                    ) as T
-                }
-            }
-        } else {
-            object : ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return ComposeViewModel(
-                        mailRepository = mailRepository,
-                        settingsRepository = settingsRepository,
-                        initialParams = initialParams,
-                        attachmentCacheDir = attachmentCacheDir,
-                    ) as T
-                }
+        ): ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                ComposeViewModel(
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    initialParams = initialParams,
+                    savedStateHandle = createSavedStateHandle(),
+                    attachmentCacheDir = attachmentCacheDir,
+                )
             }
         }
     }

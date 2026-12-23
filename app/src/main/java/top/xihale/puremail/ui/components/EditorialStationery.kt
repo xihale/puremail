@@ -13,8 +13,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActionScope
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.KeyboardActionHandler
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
@@ -28,12 +35,15 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.SheetState
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.TextFieldColors
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.TextFieldLabelScope
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -41,7 +51,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -52,7 +64,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -166,7 +179,14 @@ class StationerySheetState internal constructor(
 fun rememberStationerySheetState(
     skipPartiallyExpanded: Boolean = true,
 ): StationerySheetState {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = skipPartiallyExpanded)
+    val sheetState = rememberBottomSheetState(
+        initialValue = SheetValue.Hidden,
+        enabledValues = if (skipPartiallyExpanded) {
+            setOf(SheetValue.Hidden, SheetValue.Expanded)
+        } else {
+            setOf(SheetValue.Hidden, SheetValue.PartiallyExpanded, SheetValue.Expanded)
+        },
+    )
     val scope = rememberCoroutineScope()
     return remember(sheetState, scope) {
         StationerySheetState(
@@ -330,6 +350,97 @@ fun StationeryDialog(
 }
 
 /**
+ * Bridges a hoisted [String] value to a [TextFieldState] so state-based Compose text fields keep
+ * their existing ViewModel contracts.
+ */
+@Composable
+fun rememberSyncedTextFieldState(
+    value: String,
+    onValueChange: (String) -> Unit,
+): TextFieldState {
+    val state = rememberTextFieldState(value)
+    val currentValue by rememberUpdatedState(value)
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
+
+    LaunchedEffect(state) {
+        snapshotFlow { state.text.toString() }.collect { text ->
+            if (text != currentValue) currentOnValueChange(text)
+        }
+    }
+    LaunchedEffect(state) {
+        snapshotFlow { currentValue }.collect { target ->
+            if (state.text.toString() != target) {
+                state.setTextAndPlaceCursorAtEnd(target)
+            }
+        }
+    }
+    return state
+}
+
+/**
+ * Bridges a hoisted [TextFieldValue] (text, selection, composition) to a [TextFieldState].
+ */
+@Composable
+fun rememberSyncedTextFieldState(
+    value: TextFieldValue,
+    onValueChange: (TextFieldValue) -> Unit,
+): TextFieldState {
+    val state = rememberTextFieldState(value.text, value.selection)
+    val currentValue by rememberUpdatedState(value)
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
+
+    LaunchedEffect(state) {
+        snapshotFlow {
+            TextFieldValue(
+                text = state.text.toString(),
+                selection = state.selection,
+                composition = state.composition,
+            )
+        }.collect { current ->
+            if (current != currentValue) currentOnValueChange(current)
+        }
+    }
+    LaunchedEffect(state) {
+        snapshotFlow { currentValue }.collect { target ->
+            val currentText = state.text.toString()
+            if (currentText != target.text || state.selection != target.selection) {
+                state.edit {
+                    if (currentText != target.text) {
+                        replace(0, length, target.text)
+                    }
+                    selection = target.selection
+                }
+            }
+        }
+    }
+    return state
+}
+
+/**
+ * Adapts legacy [KeyboardActions] callbacks to the state-based field [KeyboardActionHandler].
+ */
+fun KeyboardActions.toKeyboardActionHandler(keyboardOptions: KeyboardOptions): KeyboardActionHandler {
+    val action = when (keyboardOptions.imeAction) {
+        ImeAction.Done -> onDone
+        ImeAction.Go -> onGo
+        ImeAction.Next -> onNext
+        ImeAction.Previous -> onPrevious
+        ImeAction.Search -> onSearch
+        ImeAction.Send -> onSend
+        else -> null
+    }
+    return KeyboardActionHandler { performDefaultAction ->
+        if (action != null) {
+            action(object : KeyboardActionScope {
+                override fun defaultKeyboardAction(imeAction: ImeAction) = performDefaultAction()
+            })
+        } else {
+            performDefaultAction()
+        }
+    }
+}
+
+/**
  * Tactile `OutlinedTextField` enforcing [StationeryInputShape] (`16.dp`) and
  * [stationeryTextFieldColors] per `DESIGN.md` §4.
  */
@@ -341,13 +452,13 @@ fun StationeryTextField(
     enabled: Boolean = true,
     readOnly: Boolean = false,
     textStyle: TextStyle = LocalTextStyle.current,
-    label: (@Composable () -> Unit)? = null,
+    label: (@Composable TextFieldLabelScope.() -> Unit)? = null,
     placeholder: (@Composable () -> Unit)? = null,
     leadingIcon: (@Composable () -> Unit)? = null,
     trailingIcon: (@Composable () -> Unit)? = null,
     supportingText: (@Composable () -> Unit)? = null,
     isError: Boolean = false,
-    visualTransformation: VisualTransformation = VisualTransformation.None,
+    obfuscationMode: TextObfuscationMode? = null,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     singleLine: Boolean = false,
@@ -356,28 +467,55 @@ fun StationeryTextField(
     shape: Shape = StationeryInputShape,
     colors: TextFieldColors = stationeryTextFieldColors(),
 ) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = modifier,
-        enabled = enabled,
-        readOnly = readOnly,
-        textStyle = textStyle,
-        label = label,
-        placeholder = placeholder,
-        leadingIcon = leadingIcon,
-        trailingIcon = trailingIcon,
-        supportingText = supportingText,
-        isError = isError,
-        visualTransformation = visualTransformation,
-        keyboardOptions = keyboardOptions,
-        keyboardActions = keyboardActions,
-        singleLine = singleLine,
-        maxLines = maxLines,
-        minLines = minLines,
-        shape = shape,
-        colors = colors,
-    )
+    val state = rememberSyncedTextFieldState(value, onValueChange)
+    val onKeyboardAction = remember(keyboardOptions, keyboardActions) {
+        keyboardActions.toKeyboardActionHandler(keyboardOptions)
+    }
+    if (obfuscationMode != null) {
+        OutlinedSecureTextField(
+            state = state,
+            modifier = modifier,
+            enabled = enabled,
+            textStyle = textStyle,
+            label = label,
+            placeholder = placeholder,
+            leadingIcon = leadingIcon,
+            trailingIcon = trailingIcon,
+            supportingText = supportingText,
+            isError = isError,
+            textObfuscationMode = obfuscationMode,
+            keyboardOptions = keyboardOptions,
+            onKeyboardAction = onKeyboardAction,
+            shape = shape,
+            colors = colors,
+        )
+    } else {
+        OutlinedTextField(
+            state = state,
+            modifier = modifier,
+            enabled = enabled,
+            readOnly = readOnly,
+            textStyle = textStyle,
+            label = label,
+            placeholder = placeholder,
+            leadingIcon = leadingIcon,
+            trailingIcon = trailingIcon,
+            supportingText = supportingText,
+            isError = isError,
+            keyboardOptions = keyboardOptions,
+            onKeyboardAction = onKeyboardAction,
+            lineLimits = if (singleLine) {
+                TextFieldLineLimits.SingleLine
+            } else {
+                TextFieldLineLimits.MultiLine(
+                    minHeightInLines = minLines,
+                    maxHeightInLines = maxLines,
+                )
+            },
+            shape = shape,
+            colors = colors,
+        )
+    }
 }
 
 /**

@@ -6,7 +6,7 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Build
 import android.os.PersistableBundle
 import androidx.compose.animation.AnimatedVisibility
@@ -194,8 +194,8 @@ fun ThreadScreen(
     onReply: (emailId: String, replyAll: Boolean) -> Unit,
     onForward: (emailId: String) -> Unit,
     onOpenAttachment: (emailId: String, attachment: Attachment) -> Unit,
-    onEditDraft: ((draftEmailId: String, accountId: String) -> Unit)? = null,
     modifier: Modifier = Modifier,
+    onEditDraft: ((draftEmailId: String, accountId: String) -> Unit)? = null,
     showBackButton: Boolean = true,
     showUndoSnackbar: Boolean = showBackButton,
     viewModel: ThreadViewModel = viewModel(
@@ -233,7 +233,7 @@ fun ThreadScreen(
                 is ThreadEvent.NavigateBack -> onBack()
                 is ThreadEvent.OpenUrl -> {
                     runCatching {
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(event.url))
+                        val intent = Intent(Intent.ACTION_VIEW, event.url.toUri())
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         context.startActivity(intent)
                     }
@@ -1029,7 +1029,7 @@ private fun MessageCard(
                                         messageMenuExpanded = false
                                         val translationText = MessageTranslationHelper.extractTranslationText(
                                             subject = threadSubject,
-                                            bodyText = body?.text,
+                                            bodyText = body.text,
                                             bodyHtml = html,
                                         )
                                         if (translationText.isNotEmpty()) {
@@ -1785,12 +1785,6 @@ private fun CategoryPickerSheet(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     ListItem(
-                        headlineContent = {
-                            Text(
-                                text = category.displayLabel(),
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                        },
                         leadingContent = {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Outlined.Label,
@@ -1801,7 +1795,12 @@ private fun CategoryPickerSheet(
                         colors = ListItemDefaults.colors(
                             containerColor = Color.Transparent,
                         ),
-                    )
+                    ) {
+                        Text(
+                            text = category.displayLabel(),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                    }
                 }
             }
         }
