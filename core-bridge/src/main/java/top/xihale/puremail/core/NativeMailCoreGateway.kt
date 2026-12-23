@@ -206,6 +206,16 @@ class NativeMailCoreGateway private constructor(
         ).toDomain()
     }
 
+    override suspend fun unreadCategories(
+        scope: ThreadScope,
+        filter: ThreadFilter,
+    ): List<Category> = withIo {
+        core.unreadCategories(
+            scope = scope.toFfi(),
+            filter = filter.toFfi(),
+        ).map { it.toDomain() }
+    }
+
     override suspend fun listActiveBursts(
         accountId: String,
         mailboxId: String,

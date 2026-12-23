@@ -23,14 +23,47 @@ pub use images::readable_png;
 const PREVIEW_LENGTH: usize = 180;
 const INLINE_IMAGE_LIMIT: usize = 2 * 1024 * 1024;
 
-pub fn parse_summary(header: &[u8], partial_text: &[u8]) -> ParsedHeaders {
-    let mut raw = Vec::with_capacity(header.len() + partial_text.len() + 2);
-    raw.extend_from_slice(header);
-    if !header.ends_with(b"\r\n\r\n") && !header.ends_with(b"\n\n") {
-        raw.extend_from_slice(b"\r\n");
+fn header_section(bytes: &[u8]) -> &[u8] {
+    let crlf = bytes
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .map(|index| index + 4);
+    let lf = bytes
+        .windows(2)
+        .position(|window| window == b"\n\n")
+        .map(|index| index + 2);
+    match (crlf, lf) {
+        (Some(a), Some(b)) => &bytes[..a.min(b)],
+        (Some(a), None) => &bytes[..a],
+        (None, Some(b)) => &bytes[..b],
+        (None, None) => bytes,
     }
-    raw.extend_from_slice(partial_text);
-    let Some(message) = charsets::parse(&raw) else {
+}
+
+pub fn parse_summary(header: &[u8], partial_text: &[u8]) -> ParsedHeaders {
+    let owned: Vec<u8>;
+    let slice: &[u8] = if partial_text.is_empty() {
+        let header = header_section(header);
+        if header.ends_with(b"\r\n\r\n") || header.ends_with(b"\n\n") {
+            header
+        } else {
+            let mut raw = Vec::with_capacity(header.len() + 2);
+            raw.extend_from_slice(header);
+            raw.extend_from_slice(b"\r\n");
+            owned = raw;
+            &owned
+        }
+    } else {
+        let mut raw = Vec::with_capacity(header.len() + partial_text.len() + 2);
+        raw.extend_from_slice(header);
+        if !header.ends_with(b"\r\n\r\n") && !header.ends_with(b"\n\n") {
+            raw.extend_from_slice(b"\r\n");
+        }
+        raw.extend_from_slice(partial_text);
+        owned = raw;
+        &owned
+    };
+    let Some(message) = charsets::parse(slice) else {
         return ParsedHeaders::default();
     };
     let empty_cids = HashSet::new();
@@ -228,8 +261,27 @@ pub fn with_bcc_header(raw: &[u8], recipients: &[String]) -> Vec<u8> {
     with_header
 }
 
+pub struct DecodedAttachment {
+    pub index: u32,
+    pub filename: String,
+    pub mime_type: String,
+    pub bytes: Vec<u8>,
+}
+
+pub struct ParsedMessageWithAttachments {
+    pub message: SavedMessage,
+    pub attachments: Vec<DecodedAttachment>,
+}
+
 pub fn render(raw: &[u8]) -> Result<RenderedBody> {
     let message = charsets::parse(raw).ok_or_else(|| Error::Server("unreadable message".into()))?;
+    Ok(render_parsed(&message, false).0)
+}
+
+fn render_parsed(
+    message: &Message,
+    extract_attachments: bool,
+) -> (RenderedBody, Vec<DecodedAttachment>) {
     let has_html = message
         .html_body()
         .any(|part| part.is_content_type("text", "html"));
@@ -240,31 +292,47 @@ pub fn render(raw: &[u8]) -> Result<RenderedBody> {
         let joined = message.html_bodies().collect::<Vec<_>>().join("\n");
         let sanitized = sanitize::sanitize_html(&joined);
         has_remote_content = references_remote_content(&sanitized);
-        embed_inline_images(&message, sanitized, &mut inline_content_ids)
+        embed_inline_images(message, sanitized, &mut inline_content_ids)
     });
-    let attachments = message
+    let mut attachments = Vec::new();
+    let mut decoded_attachments = Vec::new();
+    for (index, part) in message
         .attachments()
         .enumerate()
         .filter(|(_, part)| is_user_attachment(part, &inline_content_ids))
-        .map(|(index, part)| {
-            let filename = attachment_filename(&part, index);
-            Attachment {
+    {
+        let filename = attachment_filename(&part, index);
+        let mime_type = attachment_mime_type(&part, &filename);
+        let size = if extract_attachments {
+            let bytes = part.decoded().into_owned();
+            let size = bytes.len() as u64;
+            decoded_attachments.push(DecodedAttachment {
                 index: index as u32,
-                mime_type: attachment_mime_type(&part, &filename),
-                filename,
-                size: part.decoded_len() as u64,
-            }
-        })
-        .collect();
-    Ok(RenderedBody {
+                filename: filename.clone(),
+                mime_type: mime_type.clone(),
+                bytes,
+            });
+            size
+        } else {
+            part.decoded_len() as u64
+        };
+        attachments.push(Attachment {
+            index: index as u32,
+            mime_type,
+            filename,
+            size,
+        });
+    }
+    let body = RenderedBody {
         html,
         text,
         bcc: addresses(message.bcc()),
         has_remote_content,
         attachments,
-        unsubscribe: unsubscribe(&message),
-        calendar: calendar(&message),
-    })
+        unsubscribe: unsubscribe(message),
+        calendar: calendar(message),
+    };
+    (body, decoded_attachments)
 }
 
 fn calendar(message: &Message) -> Option<String> {
@@ -578,49 +646,80 @@ pub fn read_message(raw: &[u8]) -> Result<SavedMessage> {
     if let Some(tnef) = tnef::read(raw) {
         return tnef_message(tnef);
     }
-    let headers = parse_summary(raw, b"");
-    Ok(SavedMessage {
-        subject: headers.subject.unwrap_or_default(),
-        from: headers.from,
-        to: headers.to,
-        cc: headers.cc,
-        date: headers.date,
-        body: render(raw)?,
+    let message = charsets::parse(raw).ok_or_else(|| Error::Server("unreadable message".into()))?;
+    let (body, _) = render_parsed(&message, false);
+    Ok(saved_message_from_parsed(&message, body))
+}
+
+pub fn read_message_with_attachments(raw: &[u8]) -> Result<ParsedMessageWithAttachments> {
+    if let Some(tnef) = tnef::read(raw) {
+        return tnef_message_with_attachments(tnef);
+    }
+    let message = charsets::parse(raw).ok_or_else(|| Error::Server("unreadable message".into()))?;
+    let (body, attachments) = render_parsed(&message, true);
+    Ok(ParsedMessageWithAttachments {
+        message: saved_message_from_parsed(&message, body),
+        attachments,
     })
 }
 
+fn saved_message_from_parsed(message: &Message, body: RenderedBody) -> SavedMessage {
+    SavedMessage {
+        subject: message.subject().map(str::to_owned).unwrap_or_default(),
+        from: addresses(message.from()),
+        to: addresses(message.to()),
+        cc: addresses(message.cc()),
+        date: message.date().map(|date| date.to_timestamp() * 1000),
+        body,
+    }
+}
+
 fn tnef_message(tnef: tnef::Tnef) -> Result<SavedMessage> {
+    tnef_message_with_attachments(tnef).map(|parsed| parsed.message)
+}
+
+fn tnef_message_with_attachments(tnef: tnef::Tnef) -> Result<ParsedMessageWithAttachments> {
     if tnef.files.is_empty() {
         return Err(Error::NotFound);
     }
-    let attachments = tnef
-        .files
-        .into_iter()
-        .enumerate()
-        .map(|(index, file)| Attachment {
+    let mut attachments = Vec::with_capacity(tnef.files.len());
+    let mut decoded_attachments = Vec::with_capacity(tnef.files.len());
+    for (index, file) in tnef.files.into_iter().enumerate() {
+        let mime_type = file
+            .mime_type
+            .unwrap_or_else(|| tnef::guessed_mime_type(&file.filename).to_owned());
+        let size = file.data.len() as u64;
+        attachments.push(Attachment {
             index: index as u32,
-            mime_type: file
-                .mime_type
-                .unwrap_or_else(|| tnef::guessed_mime_type(&file.filename).to_owned()),
-            size: file.data.len() as u64,
+            mime_type: mime_type.clone(),
+            size,
+            filename: file.filename.clone(),
+        });
+        decoded_attachments.push(DecodedAttachment {
+            index: index as u32,
             filename: file.filename,
-        })
-        .collect();
-    Ok(SavedMessage {
-        subject: tnef.subject.unwrap_or_default(),
-        from: Vec::new(),
-        to: Vec::new(),
-        cc: Vec::new(),
-        date: None,
-        body: RenderedBody {
-            html: None,
-            text: String::new(),
-            bcc: Vec::new(),
-            has_remote_content: false,
-            attachments,
-            unsubscribe: None,
-            calendar: None,
+            mime_type,
+            bytes: file.data,
+        });
+    }
+    Ok(ParsedMessageWithAttachments {
+        message: SavedMessage {
+            subject: tnef.subject.unwrap_or_default(),
+            from: Vec::new(),
+            to: Vec::new(),
+            cc: Vec::new(),
+            date: None,
+            body: RenderedBody {
+                html: None,
+                text: String::new(),
+                bcc: Vec::new(),
+                has_remote_content: false,
+                attachments,
+                unsubscribe: None,
+                calendar: None,
+            },
         },
+        attachments: decoded_attachments,
     })
 }
 

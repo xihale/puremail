@@ -1022,6 +1022,14 @@ impl Engine {
             .list_threads(scope, filter, category, cursor, limit)
     }
 
+    pub fn unread_categories(
+        &self,
+        scope: ThreadScope,
+        filter: &ThreadFilter,
+    ) -> Result<Vec<Category>> {
+        self.store.unread_categories(scope, filter)
+    }
+
     pub fn list_active_bursts(
         &self,
         account_id: &str,
@@ -1719,15 +1727,14 @@ impl Engine {
         }
         let built = self.build(&draft, false)?;
         operations::cancel_waiting_drafts(&self.store, &draft.account_id, draft.draft_email_id)?;
-        operations::enqueue(
+        operations::enqueue_send(
             &self.store,
             &draft.account_id,
-            &Operation::Send {
-                raw: built.raw,
-                envelope_from: built.envelope_from,
-                recipients: built.recipients,
-                state: operations::SendState::Queued,
-            },
+            built.raw.as_bytes(),
+            built.envelope_from,
+            built.recipients,
+            draft.subject.clone(),
+            operations::SendState::Queued,
         )?;
         if let Some(email_id) = draft.in_reply_to_email_id {
             self.set_keywords(&[email_id], &[Keyword::Answered], &[])?;
@@ -1752,7 +1759,10 @@ impl Engine {
 
     pub fn list_outbox(&self, account_id: Option<&str>) -> Result<Vec<OutboxMessage>> {
         let rows = self.store.list_outbox_operations(account_id)?;
-        Ok(rows.into_iter().map(parse_outbox_message).collect())
+        Ok(rows
+            .into_iter()
+            .map(|op| parse_outbox_message(&self.store, op))
+            .collect())
     }
 
     pub fn retry_outbox_message(&self, op_id: i64) -> Result<()> {
@@ -1762,25 +1772,7 @@ impl Engine {
         if existing.in_flight {
             return Err(Error::InvalidInput("send is currently in progress".into()));
         }
-        let updated_payload = match serde_json::from_str::<Operation>(&existing.payload) {
-            Ok(Operation::Send {
-                raw,
-                envelope_from,
-                recipients,
-                state: operations::SendState::Sending,
-            }) => serde_json::to_string(&Operation::Send {
-                raw,
-                envelope_from,
-                recipients,
-                state: operations::SendState::Queued,
-            })
-            .ok(),
-            _ => None,
-        };
-        let Some(account_id) = self
-            .store
-            .retry_outbox_operation(op_id, updated_payload.as_deref())?
-        else {
+        let Some(account_id) = self.store.retry_outbox_operation(op_id, None)? else {
             return Err(Error::InvalidInput("send is currently in progress".into()));
         };
         emit_outbox_changed(&self.store, &self.events, Some(account_id.clone()));
@@ -1809,10 +1801,10 @@ impl Engine {
         if existing.in_flight {
             return Err(Error::InvalidInput("send is currently in progress".into()));
         }
-        let Some(deleted) = self.store.delete_outbox_operation(op_id)? else {
+        let Some((deleted, raw_blob)) = self.store.take_outbox_operation_with_blob(op_id)? else {
             return Err(Error::InvalidInput("send is currently in progress".into()));
         };
-        let draft = reconstruct_draft_from_outbox(&deleted, attachment_directory)?;
+        let draft = reconstruct_draft_from_outbox(&deleted, raw_blob, attachment_directory)?;
         emit_outbox_changed(&self.store, &self.events, Some(deleted.account_id));
         Ok(draft)
     }
@@ -2627,17 +2619,27 @@ pub fn readable_image(path: &Path) -> Result<Option<String>> {
     Ok(Some(target.to_string_lossy().into_owned()))
 }
 
-fn parse_outbox_message(op: OutboxOperation) -> OutboxMessage {
+fn legacy_subject_from_raw(store: &Store, op_id: i64, inline_raw: &str) -> Option<String> {
+    if !inline_raw.is_empty() {
+        return mail_mime::parse_summary(inline_raw.as_bytes(), &[]).subject;
+    }
+    let blob = store.operation_blob(op_id).ok().flatten()?;
+    mail_mime::parse_summary(&blob, &[]).subject
+}
+
+fn parse_outbox_message(store: &Store, op: OutboxOperation) -> OutboxMessage {
     let (recipients, subject, send_state) = match serde_json::from_str::<Operation>(&op.payload) {
         Ok(Operation::Send {
             raw,
             recipients,
+            subject,
             state,
             ..
         }) => {
-            let subject = mail_mime::parse_summary(raw.as_bytes(), &[])
-                .subject
-                .unwrap_or_default();
+            let subject = match subject {
+                Some(subject) => subject,
+                None => legacy_subject_from_raw(store, op.id, &raw).unwrap_or_default(),
+            };
             (recipients, subject, state)
         }
         _ => (Vec::new(), String::new(), operations::SendState::Queued),
@@ -2664,6 +2666,7 @@ fn parse_outbox_message(op: OutboxOperation) -> OutboxMessage {
 
 fn reconstruct_draft_from_outbox(
     op: &OutboxOperation,
+    raw_blob: Option<Vec<u8>>,
     attachment_directory: &Path,
 ) -> Result<Draft> {
     let Operation::Send {
@@ -2674,8 +2677,13 @@ fn reconstruct_draft_from_outbox(
         return Err(Error::InvalidInput("operation is not a send".into()));
     };
 
-    let raw_bytes = raw.as_bytes();
-    let saved = mail_mime::read_message(raw_bytes)?;
+    let raw_bytes = match raw_blob {
+        Some(blob) => blob,
+        None if !raw.is_empty() => raw.into_bytes(),
+        None => return Err(Error::InvalidInput("missing outbox raw payload".into())),
+    };
+    let parsed = mail_mime::read_message_with_attachments(&raw_bytes)?;
+    let saved = parsed.message;
 
     let mut known_visible: std::collections::HashSet<String> = saved
         .to
@@ -2695,21 +2703,19 @@ fn reconstruct_draft_from_outbox(
         }
     }
 
-    let mut attachments = Vec::with_capacity(saved.body.attachments.len());
-    for attachment in &saved.body.attachments {
-        if let Some((filename, bytes)) = mail_mime::attachment(raw_bytes, attachment.index) {
-            let path = write_contained_file(
-                attachment_directory,
-                &format!("outbox-{}-{}", op.id, attachment.index),
-                &filename,
-                &bytes,
-            )?;
-            attachments.push(OutgoingAttachment {
-                path,
-                filename,
-                mime_type: attachment.mime_type.clone(),
-            });
-        }
+    let mut attachments = Vec::with_capacity(parsed.attachments.len());
+    for attachment in parsed.attachments {
+        let path = write_contained_file(
+            attachment_directory,
+            &format!("outbox-{}-{}", op.id, attachment.index),
+            &attachment.filename,
+            &attachment.bytes,
+        )?;
+        attachments.push(OutgoingAttachment {
+            path,
+            filename: attachment.filename,
+            mime_type: attachment.mime_type,
+        });
     }
 
     Ok(Draft {
@@ -2745,16 +2751,12 @@ pub(crate) fn emit_outbox_failed_raw(
     events: &Events,
     op_id: i64,
     account_id: String,
-    raw: &str,
+    subject: Option<String>,
     recipients: &[String],
     error_message: String,
 ) {
     let failed_count = store.failed_send_count(None).unwrap_or(1);
-    let subject = if raw.is_empty() {
-        None
-    } else {
-        mail_mime::parse_summary(raw.as_bytes(), &[]).subject
-    };
+    let subject = subject.filter(|value| !value.is_empty());
     let recipient = recipients.first().cloned();
     events.emit(CoreEvent::OutboxChanged {
         account_id: Some(account_id),
@@ -2767,18 +2769,27 @@ pub(crate) fn emit_outbox_failed_raw(
 }
 
 pub(crate) fn emit_outbox_failed_op(store: &Store, events: &Events, op: &OutboxOperation) {
-    let (raw, recipients) = match serde_json::from_str::<Operation>(&op.payload) {
+    let (subject, recipients) = match serde_json::from_str::<Operation>(&op.payload) {
         Ok(Operation::Send {
-            raw, recipients, ..
-        }) => (raw, recipients),
-        _ => (String::new(), Vec::new()),
+            raw,
+            recipients,
+            subject,
+            ..
+        }) => {
+            let subject = match subject {
+                Some(subject) => Some(subject),
+                None => legacy_subject_from_raw(store, op.id, &raw),
+            };
+            (subject, recipients)
+        }
+        _ => (None, Vec::new()),
     };
     emit_outbox_failed_raw(
         store,
         events,
         op.id,
         op.account_id.clone(),
-        &raw,
+        subject,
         &recipients,
         op.last_error
             .clone()

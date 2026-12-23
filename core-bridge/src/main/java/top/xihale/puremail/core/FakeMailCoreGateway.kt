@@ -499,13 +499,11 @@ class FakeMailCoreGateway(
         _events.tryEmit(CoreEvent.MailboxesChanged(listOf(mailboxId)))
     }
 
-    override suspend fun listThreads(
+    private fun filteredThreads(
         scope: ThreadScope,
         filter: ThreadFilter,
         category: Category?,
-        cursor: String?,
-        limit: Int,
-    ): ThreadPage {
+    ): List<ThreadSummary> {
         val inboxMailboxIds = mailboxes.filter { it.role == MailboxRole.INBOX }.map { it.id }.toSet()
         val targetMailboxIds = when (scope) {
             is ThreadScope.Unified -> inboxMailboxIds
@@ -569,7 +567,7 @@ class FakeMailCoreGateway(
                     candidates.firstOrNull { it.mailboxId in inboxMailboxIds } ?: candidates.first()
                 }
         }
-        val filteredThreads = scopedThreads.filter { thread ->
+        return scopedThreads.filter { thread ->
             if (category != null && thread.category != category) return@filter false
             if (filter.unread && thread.unreadCount == 0 && thread.threadId !in filter.keepThreadIds) return@filter false
             if (filter.flagged && !thread.isFlagged && thread.threadId !in filter.keepThreadIds) return@filter false
@@ -578,6 +576,16 @@ class FakeMailCoreGateway(
             if (filter.since != null && thread.lastReceivedAt < filter.since) return@filter false
             true
         }
+    }
+
+    override suspend fun listThreads(
+        scope: ThreadScope,
+        filter: ThreadFilter,
+        category: Category?,
+        cursor: String?,
+        limit: Int,
+    ): ThreadPage {
+        val filteredThreads = filteredThreads(scope, filter, category)
         val allThreads = when (scope) {
             is ThreadScope.Snoozed -> filteredThreads.sortedBy { it.remindAt ?: Double.MAX_VALUE }
             is ThreadScope.Unified, is ThreadScope.Mailbox -> filteredThreads.sortedByDescending { it.lastReceivedAt }
@@ -587,6 +595,16 @@ class FakeMailCoreGateway(
         val pageSlice = allThreads.drop(offset).take(limit)
         val nextCursor = if (offset + pageSlice.size < allThreads.size) (offset + pageSlice.size).toString() else null
         return ThreadPage(threads = pageSlice, nextCursor = nextCursor)
+    }
+
+    override suspend fun unreadCategories(
+        scope: ThreadScope,
+        filter: ThreadFilter,
+    ): List<Category> {
+        val unreadFilter = filter.copy(unread = true)
+        val matching = filteredThreads(scope, unreadFilter, category = null)
+            .mapTo(HashSet()) { it.category }
+        return Category.entries.filter { it in matching }
     }
 
     override suspend fun listActiveBursts(

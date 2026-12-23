@@ -50,6 +50,7 @@ import top.xihale.puremail.push.isPromotedNotificationsSupported
 import top.xihale.puremail.push.openAppNotificationPromotionSettings
 import top.xihale.puremail.push.requestIgnoreBatteryOptimizations
 import top.xihale.puremail.ui.components.SyncIntervalSlider
+import top.xihale.puremail.ui.components.formatStreamScopeValue
 import top.xihale.puremail.ui.components.rememberOnResumeState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -1047,6 +1048,7 @@ fun NotificationsSettingsScreen(
                         accountsById[id]?.let { it.displayName.ifBlank { it.email } }
                     } ?: stringResource(R.string.settings_notifications_cadence_all_accounts)
                     val scopeLabel = rule.scopeKind.displayLabel()
+                    val formattedScopeValue = formatStreamScopeValue(rule.scopeKind, rule.scopeValue)
                     val modeLabel = rule.deliveryMode.displayLabel()
                     Row(
                         modifier = Modifier
@@ -1066,7 +1068,7 @@ fun NotificationsSettingsScreen(
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             Text(
-                                text = "$scopeLabel · ${rule.scopeValue}",
+                                text = "$scopeLabel · $formattedScopeValue",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
@@ -1129,7 +1131,7 @@ private fun DeliveryModePickerDialog(
                     style = MaterialTheme.typography.headlineSmall,
                 )
                 Text(
-                    text = rule.scopeValue,
+                    text = formatStreamScopeValue(rule.scopeKind, rule.scopeValue),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

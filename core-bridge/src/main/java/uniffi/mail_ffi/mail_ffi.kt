@@ -821,6 +821,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_unlock_smtp(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_unread_categories(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_unread_inbox_email_ids(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_unsubscribe(
@@ -1016,6 +1018,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_unlock_account(`ptr`: Long,`acco
 ): Unit
 external fun uniffi_mail_ffi_fn_method_mailcore_unlock_smtp(`ptr`: Long,`accountId`: RustBuffer.ByValue,`secret`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
+external fun uniffi_mail_ffi_fn_method_mailcore_unread_categories(`ptr`: Long,`scope`: RustBuffer.ByValue,`filter`: RustBuffer.ByValue,
+): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_unread_inbox_email_ids(`ptr`: Long,`emailIds`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_unsubscribe(`ptr`: Long,`emailId`: RustBuffer.ByValue,
@@ -1377,6 +1381,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_unlock_smtp() != 34255) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_unread_categories() != 9083) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_unread_inbox_email_ids() != 51799) {
@@ -2398,6 +2405,8 @@ public interface MailCoreInterface {
     fun `unlockAccount`(`accountId`: kotlin.String, `secret`: kotlin.String)
     
     fun `unlockSmtp`(`accountId`: kotlin.String, `secret`: kotlin.String)
+    
+    suspend fun `unreadCategories`(`scope`: ThreadScope, `filter`: ThreadFilter): List<Category>
     
     suspend fun `unreadInboxEmailIds`(`emailIds`: List<kotlin.String>): List<kotlin.String>
     
@@ -4044,6 +4053,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     }
     
     
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `unreadCategories`(`scope`: ThreadScope, `filter`: ThreadFilter) : List<Category> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_unread_categories(
+                uniffiHandle,
+                FfiConverterTypeThreadScope.lower(`scope`),FfiConverterTypeThreadFilter.lower(`filter`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeCategory.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
 
     
     @Throws(CoreException::class)
@@ -8364,6 +8394,34 @@ public object FfiConverterSequenceTypeThreadSummary: FfiConverterRustBuffer<List
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeThreadSummary.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeCategory: FfiConverterRustBuffer<List<Category>> {
+    override fun read(buf: ByteBuffer): List<Category> {
+        val len = buf.getInt()
+        return List<Category>(len) {
+            FfiConverterTypeCategory.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<Category>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeCategory.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<Category>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeCategory.write(it, buf)
         }
     }
 }
