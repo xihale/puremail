@@ -43,6 +43,40 @@ impl Store {
         })
     }
 
+    pub fn enqueue_operation_with_blob(
+        &self,
+        account_id: &str,
+        kind: &str,
+        payload: &str,
+        raw: &[u8],
+        rewrites: &[OperationRewrite],
+        not_before: i64,
+    ) -> Result<i64> {
+        self.write(|transaction| {
+            let id =
+                enqueue_operation_tx(transaction, account_id, kind, payload, rewrites, not_before)?;
+            transaction
+                .execute(
+                    "INSERT INTO pending_op_blob (op_id, raw) VALUES (?1, ?2)",
+                    params![id, raw],
+                )
+                .storage()?;
+            Ok(id)
+        })
+    }
+
+    pub fn operation_blob(&self, op_id: i64) -> Result<Option<Vec<u8>>> {
+        let connection = self.read();
+        connection
+            .query_row(
+                "SELECT raw FROM pending_op_blob WHERE op_id = ?1",
+                [op_id],
+                |row| row.get(0),
+            )
+            .optional()
+            .storage()
+    }
+
     pub fn waiting_operations(
         &self,
         account_id: &str,
@@ -170,6 +204,20 @@ impl Store {
         })
     }
 
+    pub fn update_send_state(&self, id: i64, state: &str) -> Result<()> {
+        self.write(|transaction| {
+            transaction
+                .execute(
+                    "UPDATE pending_op
+                     SET payload = json_set(payload, '$.state', ?2)
+                     WHERE id = ?1 AND kind = 'send' AND json_valid(payload)",
+                    params![id, state],
+                )
+                .storage()?;
+            Ok(())
+        })
+    }
+
     pub fn reset_operation_retries(&self, account_id: &str) -> Result<()> {
         self.write(|transaction| {
             transaction
@@ -269,7 +317,15 @@ impl Store {
                 None => transaction
                     .query_row(
                         "UPDATE pending_op
-                         SET failed = 0, attempts = 0, next_retry_at = 0, last_error = NULL
+                         SET failed = 0,
+                             attempts = 0,
+                             next_retry_at = 0,
+                             last_error = NULL,
+                             payload = CASE
+                               WHEN json_valid(payload) AND json_extract(payload, '$.state') = 'sending'
+                               THEN json_set(payload, '$.state', 'queued')
+                               ELSE payload
+                             END
                          WHERE id = ?1 AND kind = 'send' AND in_flight = 0
                          RETURNING account_id",
                         [id],
@@ -305,6 +361,44 @@ impl Store {
                 )
                 .optional()
                 .storage()
+        })
+    }
+
+    pub fn take_outbox_operation_with_blob(
+        &self,
+        id: i64,
+    ) -> Result<Option<(OutboxOperation, Option<Vec<u8>>)>> {
+        self.write(|transaction| {
+            let raw: Option<Vec<u8>> = transaction
+                .query_row(
+                    "SELECT raw FROM pending_op_blob WHERE op_id = ?1",
+                    [id],
+                    |row| row.get(0),
+                )
+                .optional()
+                .storage()?;
+            let deleted = transaction
+                .query_row(
+                    "DELETE FROM pending_op
+                     WHERE id = ?1 AND kind = 'send' AND in_flight = 0
+                     RETURNING id, account_id, payload, attempts, in_flight, failed, last_error, created_at",
+                    [id],
+                    |row| {
+                        Ok(OutboxOperation {
+                            id: row.get(0)?,
+                            account_id: row.get(1)?,
+                            payload: row.get(2)?,
+                            attempts: row.get(3)?,
+                            in_flight: row.get::<_, i64>(4)? != 0,
+                            failed: row.get::<_, i64>(5)? != 0,
+                            last_error: row.get(6)?,
+                            created_at: row.get(7)?,
+                        })
+                    },
+                )
+                .optional()
+                .storage()?;
+            Ok(deleted.map(|op| (op, raw)))
         })
     }
 

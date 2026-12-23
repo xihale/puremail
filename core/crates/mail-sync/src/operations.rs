@@ -37,6 +37,16 @@ pub enum SendState {
     SmtpSent,
 }
 
+impl SendState {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            SendState::Queued => "queued",
+            SendState::Sending => "sending",
+            SendState::SmtpSent => "smtp_sent",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Operation {
@@ -56,16 +66,21 @@ pub enum Operation {
         mailbox_id: i64,
     },
     Send {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
         raw: String,
         envelope_from: String,
         recipients: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subject: Option<String>,
         #[serde(default)]
         state: SendState,
     },
     AppendSent {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
         raw: String,
     },
     AppendDraft {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
         raw: String,
         #[serde(default)]
         message_id: Option<String>,
@@ -343,8 +358,43 @@ pub fn invalidate_mailbox_uids(
     store.rewrite_operations(&rewrites)
 }
 
-pub fn update_payload(store: &Store, id: i64, operation: &Operation) -> Result<()> {
-    store.update_operation_payload(id, &serialize(operation))
+pub fn update_send_state(store: &Store, id: i64, state: SendState) -> Result<()> {
+    store.update_send_state(id, state.as_str())
+}
+
+pub fn load_raw(store: &Store, op_id: i64, inline_raw: &str) -> Result<Vec<u8>> {
+    if !inline_raw.is_empty() {
+        return Ok(inline_raw.as_bytes().to_vec());
+    }
+    store
+        .operation_blob(op_id)?
+        .ok_or_else(|| mail_model::Error::InvalidInput("missing operation raw payload".into()))
+}
+
+pub fn enqueue_send(
+    store: &Store,
+    account_id: &str,
+    raw: &[u8],
+    envelope_from: String,
+    recipients: Vec<String>,
+    subject: String,
+    state: SendState,
+) -> Result<i64> {
+    let operation = Operation::Send {
+        raw: String::new(),
+        envelope_from,
+        recipients,
+        subject: Some(subject),
+        state,
+    };
+    store.enqueue_operation_with_blob(
+        account_id,
+        operation.kind(),
+        &serialize(&operation),
+        raw,
+        &[],
+        0,
+    )
 }
 
 pub fn enqueue_draft(
@@ -368,14 +418,15 @@ pub fn enqueue_draft(
         }
     }
     let operation = Operation::AppendDraft {
-        raw,
+        raw: String::new(),
         message_id: Some(message_id),
         replaces_email_id,
     };
-    store.enqueue_operation(
+    store.enqueue_operation_with_blob(
         account_id,
         operation.kind(),
         &serialize(&operation),
+        raw.as_bytes(),
         &rewrites,
         0,
     )?;
@@ -431,8 +482,65 @@ pub fn enqueue_empty_mailbox_tx(
     Ok(())
 }
 
+#[cfg(test)]
 pub fn enqueue(store: &Store, account_id: &str, operation: &Operation) -> Result<()> {
-    store.enqueue_operation(account_id, operation.kind(), &serialize(operation), &[], 0)?;
+    match operation {
+        Operation::Send {
+            raw,
+            envelope_from,
+            recipients,
+            subject,
+            state,
+        } if !raw.is_empty() => {
+            let resolved_subject = subject.clone().unwrap_or_else(|| {
+                mail_mime::parse_summary(raw.as_bytes(), &[])
+                    .subject
+                    .unwrap_or_default()
+            });
+            enqueue_send(
+                store,
+                account_id,
+                raw.as_bytes(),
+                envelope_from.clone(),
+                recipients.clone(),
+                resolved_subject,
+                *state,
+            )?;
+        }
+        Operation::AppendSent { raw } if !raw.is_empty() => {
+            let metadata = Operation::AppendSent { raw: String::new() };
+            store.enqueue_operation_with_blob(
+                account_id,
+                metadata.kind(),
+                &serialize(&metadata),
+                raw.as_bytes(),
+                &[],
+                0,
+            )?;
+        }
+        Operation::AppendDraft {
+            raw,
+            message_id,
+            replaces_email_id,
+        } if !raw.is_empty() => {
+            let metadata = Operation::AppendDraft {
+                raw: String::new(),
+                message_id: message_id.clone(),
+                replaces_email_id: *replaces_email_id,
+            };
+            store.enqueue_operation_with_blob(
+                account_id,
+                metadata.kind(),
+                &serialize(&metadata),
+                raw.as_bytes(),
+                &[],
+                0,
+            )?;
+        }
+        _ => {
+            store.enqueue_operation(account_id, operation.kind(), &serialize(operation), &[], 0)?;
+        }
+    }
     Ok(())
 }
 
