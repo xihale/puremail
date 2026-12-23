@@ -30,6 +30,7 @@ const BODY_FAST_RETRY_WINDOW: Duration = Duration::from_secs(4);
 const CONNECTION_CHECK_AFTER_MS: i64 = 30 * 1000;
 const MAILBOX_LIST_MAX_AGE: Duration = Duration::from_secs(15 * 60);
 const FLAG_RESYNC_INTERVAL_MS: i64 = 5 * 60 * 1000;
+const OLDER_UID_RECONCILE_INTERVAL_MS: i64 = 6 * 60 * 60 * 1000;
 const ONE_DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const SYNC_WINDOW_MS: i64 = 30 * ONE_DAY_MS;
 const MAX_ACTIVE_MAILBOXES: usize = 5;
@@ -66,7 +67,7 @@ pub enum Command {
     SearchRemote {
         query: String,
         mailbox_ids: Vec<i64>,
-        max_per_mailbox: usize,
+        max_total: usize,
         reply: oneshot::Sender<Result<u32>>,
     },
     CreateMailbox {
@@ -105,6 +106,7 @@ pub struct Worker {
     active_mailboxes: VecDeque<i64>,
     bodystructure_cache: VecDeque<((String, u32), Vec<BodyPart>)>,
     mailbox_list_refreshed_at: Option<Instant>,
+    older_uid_checked_at: HashMap<i64, i64>,
     failed: bool,
     synced_at: Option<i64>,
     pending_draft_message_ids: Vec<String>,
@@ -138,6 +140,7 @@ impl Worker {
             active_mailboxes: VecDeque::new(),
             bodystructure_cache: VecDeque::new(),
             mailbox_list_refreshed_at: None,
+            older_uid_checked_at: HashMap::new(),
             failed: false,
             synced_at: None,
             pending_draft_message_ids: Vec::new(),
@@ -255,7 +258,7 @@ impl Worker {
         }
     }
 
-    async fn handle_urgent(&mut self, command: Command) {
+    async fn handle_interactive_read(&mut self, command: Command) {
         match command {
             Command::FetchBody { email_id, reply } => {
                 if reply.is_closed() {
@@ -318,10 +321,19 @@ impl Worker {
                 }
                 let _ = reply.send(result);
             }
+            other => self.deferred.push_back(other),
+        }
+    }
+
+    async fn handle_urgent(&mut self, command: Command) {
+        match command {
+            command @ (Command::FetchBody { .. }
+            | Command::SaveAttachment { .. }
+            | Command::SaveSource { .. }) => self.handle_interactive_read(command).await,
             Command::SearchRemote {
                 query,
                 mailbox_ids,
-                max_per_mailbox,
+                max_total,
                 reply,
             } => {
                 if reply.is_closed() {
@@ -329,12 +341,12 @@ impl Worker {
                 }
                 let reused = self.connection.is_some();
                 let mut result = self
-                    .search_remote(&query, &mailbox_ids, max_per_mailbox)
+                    .search_remote(&query, &mailbox_ids, max_total, || reply.is_closed())
                     .await;
                 if reused && !reply.is_closed() && retry_on_new_connection(&result) {
                     self.connection = None;
                     result = self
-                        .search_remote(&query, &mailbox_ids, max_per_mailbox)
+                        .search_remote(&query, &mailbox_ids, max_total, || reply.is_closed())
                         .await;
                 }
                 if let Err(error) = &result {
@@ -419,6 +431,27 @@ impl Worker {
                 | Command::CreateMailbox { .. }
                 | Command::RenameMailbox { .. }
                 | Command::DeleteMailbox { .. }) => self.handle_urgent(command).await,
+                other => self.deferred.push_back(other),
+            }
+        }
+    }
+
+    async fn serve_urgent_non_search(&mut self) {
+        while let Ok(command) = self.receiver.try_recv() {
+            match command {
+                Command::DrainOperations => match self.drain_operations().await {
+                    Ok(refresh) if !refresh.is_empty() => {
+                        self.deferred.push_back(Command::Sync {
+                            mailbox_ids: Some(refresh),
+                            force: false,
+                        });
+                    }
+                    Ok(_) => {}
+                    Err(error) => self.report(error),
+                },
+                command @ (Command::FetchBody { .. }
+                | Command::SaveAttachment { .. }
+                | Command::SaveSource { .. }) => self.handle_interactive_read(command).await,
                 other => self.deferred.push_back(other),
             }
         }
@@ -854,20 +887,27 @@ impl Worker {
         &mut self,
         query: &str,
         mailbox_ids: &[i64],
-        max_per_mailbox: usize,
+        max_total: usize,
+        is_cancelled: impl Fn() -> bool,
     ) -> Result<u32> {
         let parsed = ParsedSearchQuery::parse(query);
-        if parsed.is_empty() {
+        if parsed.is_empty() || max_total == 0 {
             return Ok(0);
         }
         let store = Arc::clone(&self.store);
         let account_id = self.account.id.clone();
-        let account_mailboxes = {
+        let (account_mailboxes, synced_mailbox_ids) = {
             let store = Arc::clone(&store);
             let account_id = account_id.clone();
-            run_blocking(move || store.list_mailboxes(Some(&account_id))).await?
+            run_blocking(move || {
+                let mailboxes = store.list_mailboxes(Some(&account_id))?;
+                let synced = store.synced_mailbox_ids(&account_id)?;
+                Ok((mailboxes, synced))
+            })
+            .await?
         };
-        let targets = select_remote_search_mailboxes(&account_mailboxes, mailbox_ids);
+        let targets =
+            select_remote_search_mailboxes(&account_mailboxes, mailbox_ids, &synced_mailbox_ids);
         if targets.is_empty() {
             return Ok(0);
         }
@@ -879,7 +919,8 @@ impl Worker {
             &account_id,
             &targets,
             &parsed,
-            max_per_mailbox,
+            max_total,
+            is_cancelled,
         )
         .await
     }
@@ -1957,6 +1998,20 @@ fn defer_selected_target(targets: &mut [Mailbox], selected: &str) {
     }
 }
 
+fn should_reconcile_older_uids(
+    force: bool,
+    local_count: usize,
+    server_total: u32,
+    previous_total: u32,
+    last_checked_at: Option<i64>,
+    now: i64,
+) -> bool {
+    force
+        || local_count > server_total as usize
+        || server_total < previous_total
+        || last_checked_at.is_some_and(|at| now - at >= OLDER_UID_RECONCILE_INTERVAL_MS)
+}
+
 fn should_skip_status(
     state: &MailboxSyncState,
     force: bool,
@@ -2114,6 +2169,13 @@ trait MailboxSyncClient {
         uids: &[u32],
     ) -> Result<Vec<(u32, bool)>>;
     async fn yield_urgent(&mut self) {}
+    fn older_uid_checked_at(&self, _mailbox_id: i64) -> Option<i64> {
+        None
+    }
+    fn record_older_uid_checked(&mut self, _mailbox_id: i64, _at: i64) {}
+    async fn yield_urgent_non_search(&mut self) {
+        self.yield_urgent().await;
+    }
     fn blocking_semaphore(&self) -> Option<Arc<Semaphore>> {
         None
     }
@@ -2216,6 +2278,18 @@ impl MailboxSyncClient for Worker {
         self.serve_urgent().await;
     }
 
+    fn older_uid_checked_at(&self, mailbox_id: i64) -> Option<i64> {
+        self.older_uid_checked_at.get(&mailbox_id).copied()
+    }
+
+    fn record_older_uid_checked(&mut self, mailbox_id: i64, at: i64) {
+        self.older_uid_checked_at.insert(mailbox_id, at);
+    }
+
+    async fn yield_urgent_non_search(&mut self) {
+        self.serve_urgent_non_search().await;
+    }
+
     fn blocking_semaphore(&self) -> Option<Arc<Semaphore>> {
         Some(self.bg_blocking.clone())
     }
@@ -2230,7 +2304,6 @@ struct PendingMailboxSync {
     window_start: i64,
     state: MailboxSyncState,
     local_uids: HashSet<u32>,
-    server_uids: HashSet<u32>,
     removed_any: bool,
     older_flag_updates: Vec<(u32, mail_model::Flags)>,
     unfetched_unseen: Option<u32>,
@@ -2287,28 +2360,38 @@ async fn fetch_summary_batches_with<C: MailboxSyncClient>(
 fn select_remote_search_mailboxes(
     account_mailboxes: &[Mailbox],
     scoped_mailbox_ids: &[i64],
+    synced_mailbox_ids: &HashSet<i64>,
 ) -> Vec<Mailbox> {
+    let is_searchable = |mailbox: &Mailbox| {
+        mailbox.selectable
+            && !(mailbox.total_count == 0 && synced_mailbox_ids.contains(&mailbox.id))
+    };
     if !scoped_mailbox_ids.is_empty() {
         let scope: HashSet<i64> = scoped_mailbox_ids.iter().copied().collect();
         return account_mailboxes
             .iter()
-            .filter(|mailbox| scope.contains(&mailbox.id))
+            .filter(|mailbox| scope.contains(&mailbox.id) && is_searchable(mailbox))
             .cloned()
             .collect();
     }
     if let Some(all_mail) = account_mailboxes
         .iter()
-        .find(|mailbox| mailbox.role == Some(MailboxRole::All))
+        .find(|mailbox| mailbox.role == Some(MailboxRole::All) && mailbox.selectable)
     {
-        return vec![all_mail.clone()];
+        return if is_searchable(all_mail) {
+            vec![all_mail.clone()]
+        } else {
+            Vec::new()
+        };
     }
     let mut targets: Vec<Mailbox> = account_mailboxes
         .iter()
         .filter(|mailbox| {
-            !matches!(
-                mailbox.role,
-                Some(MailboxRole::Trash | MailboxRole::Junk | MailboxRole::Flagged)
-            )
+            is_searchable(mailbox)
+                && !matches!(
+                    mailbox.role,
+                    Some(MailboxRole::Trash | MailboxRole::Junk | MailboxRole::Flagged)
+                )
         })
         .cloned()
         .collect();
@@ -2322,6 +2405,7 @@ fn select_remote_search_mailboxes(
     targets
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn search_remote_mailboxes_with<C: MailboxSyncClient>(
     client: &mut C,
     store: &Arc<Store>,
@@ -2329,14 +2413,25 @@ async fn search_remote_mailboxes_with<C: MailboxSyncClient>(
     account_id: &str,
     mailboxes: &[Mailbox],
     query: &ParsedSearchQuery,
-    max_per_mailbox: usize,
+    max_total: usize,
+    is_cancelled: impl Fn() -> bool,
 ) -> Result<u32> {
-    let cap = max_per_mailbox.max(1);
+    if max_total == 0 {
+        return Ok(0);
+    }
+    let mut total_fetched: usize = 0;
     let mut total_inserted: u32 = 0;
     let mut first_error: Option<Error> = None;
     let mut any_succeeded = false;
 
-    for mailbox in mailboxes {
+    for (mailbox_index, mailbox) in mailboxes.iter().enumerate() {
+        if is_cancelled() {
+            return Ok(total_inserted);
+        }
+        let remaining = max_total.saturating_sub(total_fetched);
+        if remaining == 0 {
+            break;
+        }
         let mut matched_uids = match client.search_messages(&mailbox.remote_name, query).await {
             Ok(uids) => {
                 any_succeeded = true;
@@ -2346,10 +2441,22 @@ async fn search_remote_mailboxes_with<C: MailboxSyncClient>(
                 if first_error.is_none() {
                     first_error = Some(error);
                 }
+                if is_cancelled() {
+                    return Ok(total_inserted);
+                }
+                if mailbox_index + 1 < mailboxes.len() {
+                    client.yield_urgent_non_search().await;
+                }
                 continue;
             }
         };
         if matched_uids.is_empty() {
+            if is_cancelled() {
+                return Ok(total_inserted);
+            }
+            if mailbox_index + 1 < mailboxes.len() {
+                client.yield_urgent_non_search().await;
+            }
             continue;
         }
         matched_uids.sort_unstable_by(|a, b| b.cmp(a));
@@ -2361,14 +2468,24 @@ async fn search_remote_mailboxes_with<C: MailboxSyncClient>(
         let to_fetch: Vec<u32> = matched_uids
             .into_iter()
             .filter(|uid| !local.contains(uid))
-            .take(cap)
+            .take(remaining)
             .collect();
         if to_fetch.is_empty() {
+            if is_cancelled() {
+                return Ok(total_inserted);
+            }
+            if mailbox_index + 1 < mailboxes.len() {
+                client.yield_urgent_non_search().await;
+            }
             continue;
         }
         let remote_name = mailbox.remote_name.as_str();
         for batch in to_fetch.chunks(FETCH_BATCH_SIZE) {
+            if is_cancelled() {
+                return Ok(total_inserted);
+            }
             let summaries = client.fetch_summaries(remote_name, batch).await?;
+            total_fetched = total_fetched.saturating_add(batch.len());
             let store_for_batch = store.clone();
             let account_id_owned = account_id.to_owned();
             let inserted = run_blocking(move || {
@@ -2399,6 +2516,7 @@ async fn search_remote_mailboxes_with<C: MailboxSyncClient>(
                 total_inserted = total_inserted.saturating_add(inserted as u32);
                 events.mailboxes_changed([mailbox_id]);
             }
+            client.yield_urgent_non_search().await;
         }
     }
 
@@ -2441,14 +2559,15 @@ async fn sync_mailbox_step_with<C: MailboxSyncClient>(
     let mailbox_id = mailbox.id;
     let mailbox_role = mailbox.role;
     let store_for_state = store.clone();
-    let (state, mut window_start, skip_status) =
+    let (state, previous_total, mut window_start, skip_status) =
         run_bg_blocking_opt(semaphore.clone(), move || {
             let state = store_for_state.mailbox_sync_state(mailbox_id)?;
+            let previous_total = store_for_state.mailbox(mailbox_id)?.total_count;
             let window_start = state
                 .sync_since
                 .unwrap_or_else(|| now_millis() - SYNC_WINDOW_MS);
             let skip = should_skip_status(&state, force, known_condstore, now);
-            Ok((state, window_start, skip))
+            Ok((state, previous_total, window_start, skip))
         })
         .await?;
     let status = if skip_status {
@@ -2560,29 +2679,53 @@ async fn sync_mailbox_step_with<C: MailboxSyncClient>(
         None if server_total == 0 => local_uids.iter().copied().collect(),
         None => Vec::new(),
     };
-    let older_local_uids: Vec<u32> = match min_since_uid {
-        Some(min_uid) => local_uids
-            .iter()
-            .copied()
-            .filter(|uid| *uid < min_uid)
-            .collect(),
-        None if server_total > 0 => local_uids.iter().copied().collect(),
-        None => Vec::new(),
-    };
+    let changed_since = state.highest_modseq.filter(|_| condstore && same_validity);
     let mut older_flag_updates = Vec::new();
-    for chunk in older_local_uids.chunks(UID_CHECK_BATCH_SIZE) {
-        let set = uid_set(chunk);
-        let checked = client.fetch_flags(remote_name, &set, None).await?;
-        let mut alive = HashSet::with_capacity(checked.len());
-        for update in checked {
-            if !update.flags.deleted {
-                alive.insert(update.uid);
-                older_flag_updates.push((update.uid, update.flags));
-            }
-        }
-        for &uid in chunk {
-            if !alive.contains(&uid) {
-                removed.push(uid);
+    if changed_since.is_some() {
+        let mut older_local_uids: Vec<u32> = match min_since_uid {
+            Some(min_uid) => local_uids
+                .iter()
+                .copied()
+                .filter(|uid| *uid < min_uid)
+                .collect(),
+            None if server_total > 0 => local_uids.iter().copied().collect(),
+            None => Vec::new(),
+        };
+        if older_local_uids.is_empty() {
+            client.record_older_uid_checked(mailbox_id, now);
+        } else {
+            let last_older_check = client.older_uid_checked_at(mailbox_id).or(state.synced_at);
+            if should_reconcile_older_uids(
+                force,
+                local_uids.len(),
+                server_total,
+                previous_total,
+                last_older_check,
+                now,
+            ) {
+                older_local_uids.sort_unstable();
+                for chunk in older_local_uids.chunks(UID_CHECK_BATCH_SIZE) {
+                    let set = uid_set(chunk);
+                    let checked = client.fetch_flags(remote_name, &set, None).await?;
+                    let mut alive = HashSet::with_capacity(checked.len());
+                    for update in checked {
+                        if !update.flags.deleted {
+                            alive.insert(update.uid);
+                            older_flag_updates.push((update.uid, update.flags));
+                        }
+                    }
+                    for &uid in chunk {
+                        if !alive.contains(&uid) {
+                            removed.push(uid);
+                        }
+                    }
+                    client.yield_urgent().await;
+                }
+                client.record_older_uid_checked(mailbox_id, now);
+            } else if client.older_uid_checked_at(mailbox_id).is_none()
+                && let Some(at) = state.synced_at
+            {
+                client.record_older_uid_checked(mailbox_id, at);
             }
         }
     }
@@ -2688,7 +2831,6 @@ async fn sync_mailbox_step_with<C: MailboxSyncClient>(
         window_start,
         state,
         local_uids,
-        server_uids,
         removed_any,
         older_flag_updates,
         unfetched_unseen,
@@ -2720,7 +2862,6 @@ async fn finish_mailbox_sync_with<C: MailboxSyncClient>(
         window_start,
         state,
         local_uids,
-        server_uids,
         removed_any,
         older_flag_updates,
         unfetched_unseen,
@@ -2731,29 +2872,56 @@ async fn finish_mailbox_sync_with<C: MailboxSyncClient>(
             .await?;
     }
 
-    let known_uids: Vec<u32> = local_uids.intersection(&server_uids).copied().collect();
     let changed_since = state.highest_modseq.filter(|_| condstore && same_validity);
-    let flag_updates = match changed_since {
-        Some(modseq) => client.fetch_flags(remote_name, "1:*", Some(modseq)).await?,
-        None if !known_uids.is_empty() => {
-            let mut collected = Vec::new();
-            for chunk in known_uids.chunks(UID_CHECK_BATCH_SIZE) {
+    let mut updates = older_flag_updates;
+    let mut removed_from_flags = Vec::new();
+    match changed_since {
+        Some(modseq) => {
+            let flag_updates = client.fetch_flags(remote_name, "1:*", Some(modseq)).await?;
+            for update in flag_updates {
+                if update.flags.deleted {
+                    if local_uids.contains(&update.uid) {
+                        removed_from_flags.push(update.uid);
+                    }
+                } else {
+                    updates.push((update.uid, update.flags));
+                }
+            }
+        }
+        None => {
+            let mut uids_to_check: Vec<u32> = local_uids.iter().copied().collect();
+            uids_to_check.sort_unstable();
+            for chunk in uids_to_check.chunks(UID_CHECK_BATCH_SIZE) {
                 let set = uid_set(chunk);
-                collected.extend(client.fetch_flags(remote_name, &set, None).await?);
+                let checked = client.fetch_flags(remote_name, &set, None).await?;
+                let mut alive = HashSet::with_capacity(checked.len());
+                for update in checked {
+                    if !update.flags.deleted {
+                        alive.insert(update.uid);
+                        updates.push((update.uid, update.flags));
+                    }
+                }
+                for &uid in chunk {
+                    if !alive.contains(&uid) {
+                        removed_from_flags.push(uid);
+                    }
+                }
                 client.yield_urgent().await;
             }
-            collected
+            client.record_older_uid_checked(mailbox.id, now_millis());
         }
-        None => Vec::new(),
-    };
-    let mut updates: Vec<_> = flag_updates
-        .iter()
-        .map(|update| (update.uid, update.flags))
-        .collect();
-    updates.extend(older_flag_updates);
+    }
     let mut changed = removed_any;
-    let store_for_unverified = store.clone();
     let mailbox_id = mailbox.id;
+    if !removed_from_flags.is_empty() {
+        let store_for_remove = store.clone();
+        run_bg_blocking_opt(semaphore.clone(), move || {
+            store_for_remove.remove_uids(mailbox_id, &removed_from_flags)
+        })
+        .await?;
+        changed = true;
+    }
+    let store_for_unverified = store.clone();
     let unverified = run_bg_blocking_opt(semaphore.clone(), move || {
         store_for_unverified.unverified_attachment_uids(mailbox_id)
     })

@@ -262,13 +262,15 @@ class MailRepository(
                                     ThreadFilter()
                                 }
                                 val category = if (currentSettings.categoriesEnabled) Category.PRIMARY else null
+                                val burstConfig = burstBundleConfigFrom(currentSettings)
                                 runSuspendCatching {
-                                    val page = gateway.listThreads(
+                                    val page = gateway.listInboxItems(
                                         scope = ThreadScope.Unified,
                                         filter = filter,
                                         category = category,
                                         cursor = null,
                                         limit = INITIAL_PREFETCH_LIMIT,
+                                        config = burstConfig,
                                     )
                                     Triple(filter, category, page)
                                 }.getOrNull()
@@ -284,7 +286,7 @@ class MailRepository(
                         val prefetched = initialPageDeferred?.await()
                         if (prefetched != null) {
                             val (filter, category, page) = prefetched
-                            memoryCache.putThreadPage(
+                            memoryCache.putInboxListPage(
                                 ThreadPageCacheKey(ThreadScope.Unified, filter, category),
                                 page,
                             )
@@ -727,12 +729,6 @@ class MailRepository(
 
     // --- Mailbox & Thread Queries ---
 
-    fun getCachedThreadPage(
-        scope: ThreadScope,
-        filter: ThreadFilter = ThreadFilter(),
-        category: Category? = null,
-    ): ThreadPage? = memoryCache.getThreadPage(ThreadPageCacheKey(scope, filter, category))
-
     fun getCachedInboxListPage(
         scope: ThreadScope,
         filter: ThreadFilter = ThreadFilter(),
@@ -746,11 +742,7 @@ class MailRepository(
         cursor: String? = null,
         limit: Int = 50,
     ): ThreadPage = withContext(ioDispatcher) {
-        val page = gateway.listThreads(scope, filter, category, cursor, limit)
-        if (cursor == null && limit >= 20) {
-            memoryCache.putThreadPage(ThreadPageCacheKey(scope, filter, category), page)
-        }
-        page
+        gateway.listThreads(scope, filter, category, cursor, limit)
     }
 
     suspend fun listActiveBursts(
@@ -782,8 +774,10 @@ class MailRepository(
         page
     }
 
-    fun defaultBurstBundleConfig(): BurstBundleConfig {
-        val current = settingsRepository.settings.value
+    fun defaultBurstBundleConfig(): BurstBundleConfig =
+        burstBundleConfigFrom(settingsRepository.settings.value)
+
+    private fun burstBundleConfigFrom(settings: UserSettings): BurstBundleConfig {
         val instantStreams = _streamRules.value
             .asSequence()
             .filter { it.scopeKind == StreamScopeKind.STREAM && it.deliveryMode == DeliveryMode.INSTANT }
@@ -792,7 +786,7 @@ class MailRepository(
             .distinct()
             .toList()
         return BurstBundleConfig(
-            unbundledBundleIds = current.unbundledBundleIds.toList(),
+            unbundledBundleIds = settings.unbundledBundleIds.toList(),
             instantStreamKeys = instantStreams,
         )
     }
