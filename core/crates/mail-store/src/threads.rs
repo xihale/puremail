@@ -295,20 +295,24 @@ fn list_inbox_items_query(
         Box::new(cursor_key),
         Box::new(cursor_row_id),
         Box::new(limit),
-        Box::new(category.map(Category::code)),
     ];
+    let category_sql = match category {
+        Some(category) => {
+            values.push(Box::new(category.code()));
+            "\n               AND mt.category = ?5"
+        }
+        None => "",
+    };
     let filter_sql = filter_sql(filter, &mut values);
     let sql = format!(
         "SELECT mt.rowid, mt.thread_id, mt.mailbox_id, mt.message_count, mt.unread_count, mt.is_flagged,
            mt.has_attachment, mt.last_received_at, mt.category, mt.remind_at, mt.reminded,
-           mt.bypass_signals, COALESCE(e.signals, 0), e.list_id,
-           {SCOPED_EMAIL_COLUMNS}
+           mt.bypass_signals, COALESCE(e.signals, 0), e.list_id, {SCOPED_EMAIL_COLUMNS}
          FROM mailbox_thread mt
          JOIN email e ON e.id = mt.latest_email_id
          LEFT JOIN email_mailbox em ON em.mailbox_id = mt.mailbox_id AND em.email_id = e.id
          WHERE {scope_filter}
-           AND {filter_sql}
-           AND (?5 IS NULL OR mt.category = ?5)
+           AND {filter_sql}{category_sql}
            AND {cursor_clause}
          {order_clause}
          LIMIT ?4"
