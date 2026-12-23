@@ -2258,6 +2258,12 @@ impl MailCore {
         .await
     }
 
+    pub async fn empty_mailbox(&self, mailbox_id: String) -> CoreResult<()> {
+        let mailbox_id = parse_id(&mailbox_id)?;
+        self.blocking(move |engine| engine.empty_mailbox(mailbox_id))
+            .await
+    }
+
     pub async fn send(&self, draft: Draft) -> CoreResult<()> {
         let draft = model_draft(draft)?;
         self.blocking(move |engine| engine.send(draft)).await

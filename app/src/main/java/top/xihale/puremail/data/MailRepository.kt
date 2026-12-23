@@ -929,6 +929,10 @@ class MailRepository(
         relocations.map { Relocation(emailIds = it.emailIds, targetMailboxId = it.targetMailboxId) }
     }
 
+    suspend fun emptyMailbox(mailboxId: String) = withContext(ioDispatcher) {
+        gateway.emptyMailbox(mailboxId)
+    }
+
     suspend fun moveEmailsWithUndo(
         emailIds: List<String>,
         fromMailboxId: String,

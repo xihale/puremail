@@ -1071,6 +1071,20 @@
     <string name="drawer_outbox">Outbox</string>
     <string name="inbox_send_failed_banner_single">1 message failed to send</string>
     <string name="inbox_send_failed_view_outbox">View Outbox</string>
+
+    <!-- Empty Trash & Empty Spam -->
+    <string name="mailbox_empty_trash_banner_message">Items in Trash are not deleted automatically</string>
+    <string name="mailbox_empty_spam_banner_message">Messages in Spam are not deleted automatically</string>
+    <string name="mailbox_empty_trash_now_action">Empty Trash now</string>
+    <string name="mailbox_empty_spam_now_action">Empty Spam now</string>
+    <string name="mailbox_emptying_action">Emptying…</string>
+    <string name="mailbox_empty_trash_dialog_title">Empty Trash?</string>
+    <string name="mailbox_empty_spam_dialog_title">Empty Spam?</string>
+    <string name="mailbox_empty_trash_dialog_message">All messages in Trash will be permanently deleted. This action cannot be undone.</string>
+    <string name="mailbox_empty_spam_dialog_message">All messages in Spam will be permanently deleted. This action cannot be undone.</string>
+    <string name="mailbox_empty_trash_confirm">Empty Trash</string>
+    <string name="mailbox_empty_spam_confirm">Empty Spam</string>
+    <string name="mailbox_error_empty">Could not empty folder</string>
     <string name="compose_queued_snackbar">Sending…</string>
     <string name="outbox_title">Outbox</string>
     <string name="outbox_back">Back</string>

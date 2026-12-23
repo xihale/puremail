@@ -559,6 +559,9 @@ internal class LazyMailCoreGateway(
         holdMs: Int,
     ): List<Relocation> = awaitGateway().moveEmailsBatch(moves, holdMs)
 
+    override suspend fun emptyMailbox(mailboxId: String) =
+        awaitGateway().emptyMailbox(mailboxId)
+
     override suspend fun send(draft: Draft) =
         awaitGateway().send(draft)
 

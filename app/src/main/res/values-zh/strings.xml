@@ -1071,6 +1071,20 @@
     <string name="drawer_outbox">发件箱</string>
     <string name="inbox_send_failed_banner_single">1 封邮件发送失败</string>
     <string name="inbox_send_failed_view_outbox">查看发件箱</string>
+
+    <!-- Empty Trash & Empty Spam -->
+    <string name="mailbox_empty_trash_banner_message">废纸篓中的邮件不会自动删除</string>
+    <string name="mailbox_empty_spam_banner_message">垃圾邮件中的邮件不会自动删除</string>
+    <string name="mailbox_empty_trash_now_action">立即清空废纸篓</string>
+    <string name="mailbox_empty_spam_now_action">立即清空垃圾邮件</string>
+    <string name="mailbox_emptying_action">正在清空…</string>
+    <string name="mailbox_empty_trash_dialog_title">清空废纸篓？</string>
+    <string name="mailbox_empty_spam_dialog_title">清空垃圾邮件？</string>
+    <string name="mailbox_empty_trash_dialog_message">废纸篓中的所有邮件都将被永久删除，且无法撤销。</string>
+    <string name="mailbox_empty_spam_dialog_message">垃圾邮件中的所有邮件都将被永久删除，且无法撤销。</string>
+    <string name="mailbox_empty_trash_confirm">清空废纸篓</string>
+    <string name="mailbox_empty_spam_confirm">清空垃圾邮件</string>
+    <string name="mailbox_error_empty">无法清空文件夹</string>
     <string name="compose_queued_snackbar">正在发送…</string>
     <string name="outbox_title">发件箱</string>
     <string name="outbox_back">返回</string>

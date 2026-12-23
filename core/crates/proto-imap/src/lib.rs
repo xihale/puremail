@@ -1283,6 +1283,10 @@ impl ImapConnection {
         .await
     }
 
+    pub async fn purge_mailbox(&mut self) -> Result<()> {
+        purge_mailbox_on_session(&mut self.session, &mut self.poisoned).await
+    }
+
     pub async fn create_mailbox(&mut self, remote_name: &str) -> Result<()> {
         timed_on(
             &mut self.poisoned,
@@ -1883,6 +1887,28 @@ where
         })
         .await?;
     }
+    Ok(())
+}
+
+async fn purge_mailbox_on_session<T>(
+    session: &mut async_imap::Session<T>,
+    poisoned: &mut bool,
+) -> Result<()>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
+{
+    timed_on(poisoned, NETWORK_TIMEOUT, async {
+        session
+            .uid_store("1:*", "+FLAGS.SILENT (\\Deleted)")
+            .await?
+            .try_collect::<Vec<_>>()
+            .await
+    })
+    .await?;
+    timed_on(poisoned, NETWORK_TIMEOUT, async {
+        session.expunge().await?.try_collect::<Vec<_>>().await
+    })
+    .await?;
     Ok(())
 }
 
@@ -2748,6 +2774,56 @@ mod regression_tests {
         assert!(
             commands.iter().any(|cmd| cmd.contains("UID EXPUNGE 10,20")),
             "expected UID EXPUNGE in {commands:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn purge_mailbox_flags_all_and_expunges() {
+        let (client_stream, server_stream) = tokio::io::duplex(4096);
+        let server = tokio::spawn(async move {
+            use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+            let mut reader = BufReader::new(server_stream);
+            reader
+                .get_mut()
+                .write_all(b"* OK mock ready\r\n")
+                .await
+                .unwrap();
+            let mut commands = Vec::new();
+            let mut line = String::new();
+            while reader.read_line(&mut line).await.unwrap() > 0 {
+                let trimmed = line.trim_end().to_string();
+                let tag = trimmed.split_whitespace().next().unwrap_or("A").to_string();
+                commands.push(trimmed);
+                reader
+                    .get_mut()
+                    .write_all(format!("{tag} OK done\r\n").as_bytes())
+                    .await
+                    .unwrap();
+                line.clear();
+            }
+            commands
+        });
+
+        let client = async_imap::Client::new(client_stream);
+        let mut session = client.login("user", "pass").await.unwrap();
+        let mut poisoned = false;
+        purge_mailbox_on_session(&mut session, &mut poisoned)
+            .await
+            .unwrap();
+        drop(session);
+        let commands = server.await.unwrap();
+
+        let store_idx = commands
+            .iter()
+            .position(|cmd| cmd.contains("UID STORE 1:* +FLAGS.SILENT (\\Deleted)"))
+            .unwrap_or_else(|| panic!("expected UID STORE 1:* in {commands:?}"));
+        let expunge_idx = commands
+            .iter()
+            .position(|cmd| cmd.ends_with(" EXPUNGE"))
+            .unwrap_or_else(|| panic!("expected EXPUNGE in {commands:?}"));
+        assert!(
+            store_idx < expunge_idx,
+            "expected UID STORE before EXPUNGE in {commands:?}"
         );
     }
 

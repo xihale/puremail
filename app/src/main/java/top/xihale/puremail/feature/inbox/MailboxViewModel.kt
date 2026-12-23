@@ -99,6 +99,8 @@ data class MailboxUiState(
     val selectedThreadKeys: Set<String> = emptySet(),
     val unreadCategories: Set<Category> = emptySet(),
     val activeSheet: MailboxSheet? = null,
+    val showEmptyMailboxDialog: Boolean = false,
+    val isEmptyingMailbox: Boolean = false,
 ) {
     val isSelectionMode: Boolean get() = selectedThreadKeys.isNotEmpty()
     val isLoadingMore: Boolean
@@ -352,6 +354,7 @@ class MailboxViewModel(
             it.copy(
                 scope = scope,
                 selectedCategory = category,
+                showEmptyMailboxDialog = false,
                 displayItems = cached?.items ?: it.displayItems,
                 threads = cachedThreads ?: it.threads,
                 rawThreadCount = cached?.rawThreadCount ?: it.rawThreadCount,
@@ -1183,6 +1186,50 @@ class MailboxViewModel(
 
     fun clearSelection() {
         _uiState.update { it.copy(selectedThreadKeys = emptySet()) }
+    }
+
+    fun openEmptyMailboxDialog() {
+        val current = _uiState.value
+        if (current.isEmptyingMailbox) return
+        val mailbox = currentEmptyableMailbox() ?: return
+        if (current.threads.isEmpty() && mailbox.totalCount == 0) return
+        _uiState.update { it.copy(showEmptyMailboxDialog = true) }
+    }
+
+    fun dismissEmptyMailboxDialog() {
+        _uiState.update { it.copy(showEmptyMailboxDialog = false) }
+    }
+
+    fun emptyCurrentMailbox() {
+        if (_uiState.value.isEmptyingMailbox) return
+        val mailbox = currentEmptyableMailbox() ?: run {
+            _uiState.update { it.copy(showEmptyMailboxDialog = false) }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                showEmptyMailboxDialog = false,
+                isEmptyingMailbox = true,
+                selectedThreadKeys = emptySet(),
+            )
+        }
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.emptyMailbox(mailbox.id)
+            }.onSuccess {
+                _uiState.update { it.copy(isEmptyingMailbox = false) }
+                requestSoftReload()
+            }.onFailure { err ->
+                _uiState.update { it.copy(isEmptyingMailbox = false) }
+                reportError(err, R.string.mailbox_error_empty)
+            }
+        }
+    }
+
+    private fun currentEmptyableMailbox(): Mailbox? {
+        val scope = _uiState.value.scope as? ThreadScope.Mailbox ?: return null
+        val mailbox = mailboxes.value.firstOrNull { it.id == scope.mailboxId } ?: return null
+        return mailbox.takeIf { it.role == MailboxRole.TRASH || it.role == MailboxRole.JUNK }
     }
 
     fun batchArchive(
