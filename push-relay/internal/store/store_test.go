@@ -445,6 +445,9 @@ func TestEncryptedStorePermissionsAndClose(t *testing.T) {
 	if st.Enabled() {
 		t.Fatal("expected store to be disabled after Close()")
 	}
+	if err := st.Save(PersistentState{Users: map[string]UserState{}}); err == nil || err.Error() != "store: closed" {
+		t.Fatalf("expected Save() after Close() to return \"store: closed\", got: %v", err)
+	}
 	st.mu.RLock()
 	hasCachedKey := len(st.cachedKey) > 0
 	hasCachedSalt := len(st.cachedSalt) > 0
@@ -452,6 +455,123 @@ func TestEncryptedStorePermissionsAndClose(t *testing.T) {
 	st.mu.RUnlock()
 	if hasCachedKey || hasCachedSalt || cachedSaves != 0 {
 		t.Fatalf("expected Close() to zeroize cached KDF material (key=%v, salt=%v, saves=%d)", hasCachedKey, hasCachedSalt, cachedSaves)
+	}
+}
+
+func TestEncryptedStoreEnabledAndLoadDoNotBlockDuringSaveIO(t *testing.T) {
+	var nilStore *EncryptedStore
+	if nilStore.Enabled() {
+		t.Fatal("expected nil store to report Enabled() == false")
+	}
+	disabledStore, err := NewEncryptedStore("", "")
+	if err != nil {
+		t.Fatalf("NewEncryptedStore disabled: %v", err)
+	}
+	if disabledStore.Enabled() {
+		t.Fatal("expected disabled store to report Enabled() == false")
+	}
+	if err := disabledStore.Save(PersistentState{Users: map[string]UserState{}}); err != nil {
+		t.Fatalf("expected Save() on disabled store to be a no-op, got: %v", err)
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "state.enc")
+	st, err := NewEncryptedStore(path, strings.Repeat("9d", 32))
+	if err != nil {
+		t.Fatalf("NewEncryptedStore: %v", err)
+	}
+	defer st.Close()
+
+	in1 := PersistentState{
+		Users: map[string]UserState{
+			"alice": {
+				Devices: map[string]DeviceRecord{
+					"https://ntfy.example/a": {Endpoint: "https://ntfy.example/a", Mode: "unified_push"},
+				},
+			},
+		},
+	}
+	if err := st.Save(in1); err != nil {
+		t.Fatalf("initial Save: %v", err)
+	}
+
+	inIO := make(chan struct{})
+	releaseIO := make(chan struct{})
+	var hookOnce sync.Once
+	st.syncDirFn = func(d string) error {
+		hookOnce.Do(func() {
+			close(inIO)
+			<-releaseIO
+		})
+		return syncDir(d)
+	}
+
+	in2 := PersistentState{
+		Users: map[string]UserState{
+			"alice": {
+				Devices: map[string]DeviceRecord{
+					"https://ntfy.example/b": {Endpoint: "https://ntfy.example/b", Mode: "unified_push"},
+				},
+			},
+		},
+	}
+
+	saveErrCh := make(chan error, 1)
+	go func() {
+		saveErrCh <- st.Save(in2)
+	}()
+
+	select {
+	case <-inIO:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for Save to enter disk I/O")
+	}
+
+	// Enabled() must complete immediately without blocking on Save's disk I/O lock.
+	enabledDone := make(chan bool, 1)
+	go func() {
+		enabledDone <- st.Enabled()
+	}()
+	select {
+	case got := <-enabledDone:
+		if !got {
+			t.Fatal("expected Enabled() == true during active Save")
+		}
+	case <-time.After(200 * time.Millisecond):
+		close(releaseIO)
+		t.Fatal("Enabled() blocked behind active Save disk I/O")
+	}
+
+	// Load() must complete without blocking on Save's disk I/O lock or holding mu across os.ReadFile.
+	loadDone := make(chan error, 1)
+	go func() {
+		_, err := st.Load()
+		loadDone <- err
+	}()
+	select {
+	case err := <-loadDone:
+		if err != nil {
+			close(releaseIO)
+			t.Fatalf("Load() during active Save failed: %v", err)
+		}
+	case <-time.After(500 * time.Millisecond):
+		close(releaseIO)
+		t.Fatal("Load() blocked behind active Save disk I/O")
+	}
+
+	// Unblock Save and verify it completes cleanly.
+	close(releaseIO)
+	if err := <-saveErrCh; err != nil {
+		t.Fatalf("blocked Save failed: %v", err)
+	}
+
+	// Close() clears atomic enabled flag and causes subsequent Save() to fail with "store: closed".
+	st.Close()
+	if st.Enabled() {
+		t.Fatal("expected Enabled() == false after Close()")
+	}
+	if err := st.Save(in2); err == nil || err.Error() != "store: closed" {
+		t.Fatalf("expected Save() after Close() to return \"store: closed\", got: %v", err)
 	}
 }
 
@@ -621,4 +741,59 @@ func BenchmarkEncryptedStoreSaveLoad(b *testing.B) {
 			}
 		}
 	})
+}
+
+func BenchmarkEncryptedStoreEnabledDuringSave(b *testing.B) {
+	path := filepath.Join(b.TempDir(), "state.enc")
+	st, err := NewEncryptedStore(path, strings.Repeat("ab", 32))
+	if err != nil {
+		b.Fatalf("NewEncryptedStore: %v", err)
+	}
+	defer st.Close()
+
+	sample := PersistentState{
+		Users: map[string]UserState{
+			"alice": {
+				Devices: map[string]DeviceRecord{
+					"https://ntfy.example/a": {Endpoint: "https://ntfy.example/a", Mode: "unified_push", RegisteredAt: time.Unix(1765900000, 0).UTC()},
+				},
+			},
+		},
+	}
+	if err := st.Save(sample); err != nil {
+		b.Fatalf("warmup Save: %v", err)
+	}
+
+	stop := make(chan struct{})
+	started := make(chan struct{}, 1)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				_ = st.Save(sample)
+			}
+		}
+	}()
+	<-started
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if !st.Enabled() {
+			b.Fatal("expected store to remain enabled")
+		}
+	}
+	b.StopTimer()
+
+	close(stop)
+	wg.Wait()
 }
