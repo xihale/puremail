@@ -185,12 +185,12 @@ class HtmlBodyWebViewTest {
     }
 
     @Test
-    fun buildStyledHtmlDocument_originalMode_preservesOriginalStylingAndCspOnWhitePaper() {
+    fun buildStyledHtmlDocument_originalModeLight_preservesOriginalStylingAndCspOnWhitePaper() {
         val doc = buildStyledHtmlDocument(
             bodyHtml = """<div style="background:#ffeeaa"><p>Newsletter</p></div>""",
             allowRemoteImages = false,
             renderMode = HtmlRenderMode.ORIGINAL,
-            palette = darkPalette,
+            palette = lightPalette,
         )
 
         assertTrue(doc.contains("script-src 'none'"))
@@ -200,6 +200,27 @@ class HtmlBodyWebViewTest {
         assertTrue(doc.contains("padding: 14px 16px !important;"))
         assertTrue(doc.contains("background-color: #ffffff;"))
         assertTrue(doc.contains("color: #1c1b1f;"))
+        assertFalse(doc.contains("""<style id="om-md3-theme">"""))
+        assertTrue(doc.contains("""img[src^="http://" i]"""))
+        assertTrue(doc.contains("""<div style="background:#ffeeaa"><p>Newsletter</p></div>"""))
+    }
+
+    @Test
+    fun buildStyledHtmlDocument_originalModeDark_usesDarkColorSchemeAndSurfaceWithoutCleanOverride() {
+        val doc = buildStyledHtmlDocument(
+            bodyHtml = """<div style="background:#ffeeaa"><p>Newsletter</p></div>""",
+            allowRemoteImages = false,
+            renderMode = HtmlRenderMode.ORIGINAL,
+            palette = darkPalette,
+        )
+
+        assertTrue(doc.contains("script-src 'none'"))
+        assertTrue(doc.contains("""data-om-mode="original""""))
+        assertTrue(doc.contains("""<meta name="color-scheme" content="dark" />"""))
+        assertTrue(doc.contains("margin: 0 !important;"))
+        assertTrue(doc.contains("padding: 14px 16px !important;"))
+        assertTrue(doc.contains("background-color: #242932;"))
+        assertTrue(doc.contains("color: #F2F4F8;"))
         assertFalse(doc.contains("""<style id="om-md3-theme">"""))
         assertTrue(doc.contains("""img[src^="http://" i]"""))
         assertTrue(doc.contains("""<div style="background:#ffeeaa"><p>Newsletter</p></div>"""))

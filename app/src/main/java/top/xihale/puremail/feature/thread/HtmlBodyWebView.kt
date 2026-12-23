@@ -70,7 +70,8 @@ private const val CLAMPED_HORIZONTAL_PADDING_PX = 0
  *
  * - [CLEAN]: Unified Editorial Reader that harmonizes typography, flattens layout tables,
  *   prunes empty remote-image voids, unifies CTAs, and collapses boilerplate footers.
- * - [ORIGINAL]: Lossless original HTML rendered on crisp `#FFFFFF` paper.
+ * - [ORIGINAL]: Lossless original HTML rendered with light/dark theme adaptation
+ *   (`#FFFFFF` paper in light mode, app surface + dark color-scheme in dark mode).
  */
 enum class HtmlRenderMode {
     CLEAN,
@@ -86,7 +87,8 @@ enum class HtmlRenderMode {
  * minimalist editorial reading flow matching the active Material 3
  * [MaterialTheme.colorScheme] (disabling Chromium algorithmic darkening so dark/light
  * email traps never invert or black out). When [HtmlRenderMode.ORIGINAL] is selected,
- * renders the original email styling on a crisp white paper surface.
+ * preserves the original email layout and follows the active light/dark theme
+ * (enabling Chromium algorithmic darkening on API 33+ in dark mode).
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -154,8 +156,8 @@ fun HtmlBodyWebView(
         )
     }
 
-    val containerBgColor = if (isOriginalMode) Color.White else surfaceColor
-    val webViewBgColorArgb = if (isOriginalMode) AndroidColor.WHITE else surfaceColor.toArgb()
+    val containerBgColor = surfaceColor
+    val webViewBgColorArgb = surfaceColor.toArgb()
 
     var pendingSuspiciousLink by remember { mutableStateOf<Pair<String?, String>?>(null) }
 
@@ -306,7 +308,7 @@ fun HtmlBodyWebView(
                             setSupportMultipleWindows(false)
                             safeBrowsingEnabled = true
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                isAlgorithmicDarkeningAllowed = false
+                                isAlgorithmicDarkeningAllowed = isOriginalMode && isDarkTheme
                             }
                             useWideViewPort = false
                             loadWithOverviewMode = false
@@ -404,7 +406,7 @@ fun HtmlBodyWebView(
                     if (wrappedHtml != null && webView.tag != renderKey) {
                         webView.settings.apply {
                             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                isAlgorithmicDarkeningAllowed = false
+                                isAlgorithmicDarkeningAllowed = isOriginalMode && isDarkTheme
                             }
                             cacheMode = if (allowRemoteImages) {
                                 WebSettings.LOAD_DEFAULT
@@ -2030,16 +2032,10 @@ internal fun buildStyledHtmlDocument(
         ""
     }
 
-    val colorSchemeMeta = if (!isCleanMode) {
-        "light"
-    } else if (palette.isDark) {
-        "dark"
-    } else {
-        "light"
-    }
+    val colorSchemeMeta = if (palette.isDark) "dark" else "light"
 
-    val baseBgHex = if (!isCleanMode) "#ffffff" else palette.surfaceHex
-    val baseFgHex = if (!isCleanMode) "#1c1b1f" else palette.onSurfaceHex
+    val baseBgHex = if (!isCleanMode && !palette.isDark) "#ffffff" else palette.surfaceHex
+    val baseFgHex = if (!isCleanMode && !palette.isDark) "#1c1b1f" else palette.onSurfaceHex
 
     val harmonizedOverrideBlock = if (isCleanMode) {
         """
