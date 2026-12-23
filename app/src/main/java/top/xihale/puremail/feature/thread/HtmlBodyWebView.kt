@@ -214,7 +214,7 @@ fun HtmlBodyWebView(
             null
         }
     }
-    val asyncWrappedHtml by produceState<String?>(
+    val asyncWrappedHtml by produceState<Pair<HtmlRenderKey, String>?>(
         initialValue = null,
         key1 = renderKey,
         key2 = syncWrappedHtml != null,
@@ -223,7 +223,8 @@ fun HtmlBodyWebView(
             value = null
             return@produceState
         }
-        value = withContext(Dispatchers.Default) {
+        value = null
+        val styled = withContext(Dispatchers.Default) {
             buildStyledHtmlDocument(
                 bodyHtml = html,
                 allowRemoteImages = allowRemoteImages,
@@ -231,8 +232,9 @@ fun HtmlBodyWebView(
                 palette = themePalette,
             )
         }
+        value = renderKey to styled
     }
-    val wrappedHtml = syncWrappedHtml ?: asyncWrappedHtml
+    val wrappedHtml = syncWrappedHtml ?: asyncWrappedHtml?.takeIf { it.first == renderKey }?.second
 
     var webViewRef by remember { mutableStateOf<AutoSizingWebView?>(null) }
     val currentScrollingProvider by rememberUpdatedState(isParentScrollingProvider)
@@ -262,11 +264,15 @@ fun HtmlBodyWebView(
         }
     }
 
-    val horizontalPadding = if (isOriginalMode) 0.dp else 16.dp
+    val containerPadding = if (isOriginalMode) {
+        Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+    } else {
+        Modifier.padding(horizontal = 16.dp)
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = horizontalPadding)
+            .then(containerPadding)
             .background(containerBgColor),
     ) {
         AndroidView(
