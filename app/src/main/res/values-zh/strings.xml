@@ -63,6 +63,7 @@
     <string name="notif_action_move_to_digest">改为摘要</string>
     <string name="notif_action_silence_stream">静音</string>
     <string name="notif_digest_title">邮件摘要 · %1$s</string>
+    <string name="notif_digest_default_label">邮件摘要</string>
     <string name="notif_inline_reply_failed_title">回复发送失败</string>
     <string name="notif_inline_reply_failed_draft_saved">发给 %1$s 的回复已保存至草稿箱。</string>
     <string name="notif_inline_reply_failed_body">发给 %1$s 的回复未能发送，点击打开 PureMail。</string>
@@ -709,6 +710,14 @@
     <string name="settings_notifications_live_updates_subtitle">在状态栏胶囊显示验证码</string>
     <string name="settings_notifications_live_updates_subtitle_permission">开启系统“实时通知/推广通知”权限后生效</string>
     <string name="settings_notifications_live_updates_subtitle_privacy">已开启锁屏隐藏内容，验证码暂不上岛</string>
+    <string name="settings_notifications_section_digest">定时摘要与突发合并</string>
+    <string name="settings_notifications_digest_title">定时摘要</string>
+    <string name="settings_notifications_digest_subtitle_on">每天 %1$s 汇总送达</string>
+    <string name="settings_notifications_digest_subtitle_off">将摘要邮件流汇总为每日定时通知</string>
+    <string name="settings_notifications_digest_time_title">摘要送达时间</string>
+    <string name="settings_notifications_digest_time_dialog">摘要送达时间</string>
+    <string name="settings_notifications_burst_window_title">突发合并窗口</string>
+    <string name="settings_notifications_burst_window_dialog">突发合并窗口</string>
     <string name="settings_notifications_section_quiet">免打扰时段</string>
     <string name="settings_notifications_quiet_title">免打扰时段静音</string>
     <string name="settings_notifications_quiet_subtitle_off">在设定时段内静默送达通知</string>
@@ -1197,6 +1206,9 @@
     </plurals>
     <plurals name="notif_digest_summary_text">
         <item quantity="other">%1$d 封摘要邮件</item>
+    </plurals>
+    <plurals name="settings_notifications_burst_window_minutes">
+        <item quantity="other">%1$d 分钟</item>
     </plurals>
     <plurals name="notif_redacted_multiple">
         <item quantity="other">%1$d 封新邮件</item>

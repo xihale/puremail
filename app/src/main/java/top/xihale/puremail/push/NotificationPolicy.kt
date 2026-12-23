@@ -583,6 +583,12 @@ object NotificationPolicy {
         return "%02d:00".format(normalized)
     }
 
+    fun formatTime(hour: Int, minute: Int): String {
+        val normalizedHour = hour.coerceIn(0, 23)
+        val normalizedMinute = minute.coerceIn(0, 59)
+        return "%02d:%02d".format(normalizedHour, normalizedMinute)
+    }
+
     fun streamKeyFor(message: NewMessage): String? =
         message.streamKey ?: message.email.streamKey
 

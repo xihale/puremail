@@ -10,15 +10,17 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import top.xihale.puremail.PureMailApp
+import top.xihale.puremail.util.runSuspendCatching
 
 /**
- * Restores the single configured background sync / push mode after device reboot or app update.
+ * Restores the single configured background sync / push mode after device reboot or app update,
+ * and reschedules `RTC_WAKEUP` digest alarms when the device timezone or system clock changes.
  */
 class BootReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
-        if (action != Intent.ACTION_BOOT_COMPLETED && action != Intent.ACTION_MY_PACKAGE_REPLACED) {
+        if (!isSupportedAction(action)) {
             return
         }
 
@@ -31,6 +33,23 @@ class BootReceiver : BroadcastReceiver() {
                     container.settingsRepository.isLoaded.first { it }
                 }
                 val settings = container.settingsRepository.settings.value
+                if (isTimeChangeAction(action)) {
+                    if (settings.setupGuideCompleted) {
+                        val hasDigestStreams = if (settings.notificationsEnabled && !settings.notificationDigestEnabled) {
+                            runSuspendCatching {
+                                container.mailRepository.hasScheduledDigestActivity()
+                            }.getOrDefault(false)
+                        } else {
+                            false
+                        }
+                        container.syncScheduler.reconcileDigestSchedule(
+                            settings = settings,
+                            hasDigestStreams = hasDigestStreams,
+                        )
+                    }
+                    return@launch
+                }
+
                 if (action == Intent.ACTION_MY_PACKAGE_REPLACED &&
                     settings.pushRelayEnabled &&
                     settings.unifiedPushEndpoint.isNotBlank() &&
@@ -48,20 +67,6 @@ class BootReceiver : BroadcastReceiver() {
                 }
                 if (settings.setupGuideCompleted) {
                     container.reconcileBackgroundSync(settings)
-                    if (settings.notificationsEnabled && !settings.notificationDigestEnabled) {
-                        val hasDigest = runCatching {
-                            if (!container.mailRepository.isBooted.value) {
-                                container.mailRepository.boot(prefetchUi = false)
-                            }
-                            container.mailRepository.hasScheduledDigestActivity()
-                        }.getOrDefault(false)
-                        if (hasDigest) {
-                            container.syncScheduler.reconcileDigestSchedule(
-                                settings = settings,
-                                hasDigestStreams = true,
-                            )
-                        }
-                    }
                 }
             } finally {
                 pending.finish()
@@ -72,5 +77,13 @@ class BootReceiver : BroadcastReceiver() {
     companion object {
         private const val SETTINGS_LOAD_TIMEOUT_MS = 5_000L
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        internal fun isTimeChangeAction(action: String?): Boolean =
+            action == Intent.ACTION_TIMEZONE_CHANGED || action == Intent.ACTION_TIME_CHANGED
+
+        internal fun isSupportedAction(action: String?): Boolean =
+            action == Intent.ACTION_BOOT_COMPLETED ||
+                action == Intent.ACTION_MY_PACKAGE_REPLACED ||
+                isTimeChangeAction(action)
     }
 }

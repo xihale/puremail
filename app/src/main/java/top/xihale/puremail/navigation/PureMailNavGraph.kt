@@ -11,6 +11,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -108,6 +109,7 @@ sealed interface Route {
         val mailboxId: String,
         val windowStart: Double,
         val windowEnd: Double,
+        val memberThreadIds: List<String> = emptyList(),
     ) : Route
 
     @Serializable
@@ -191,6 +193,15 @@ sealed interface AppLaunchAction {
     data class OAuthCallback(val url: String) : AppLaunchAction
     data class OpenCompose(val params: ComposeInitialParams) : AppLaunchAction
     data class OpenThread(val threadId: String, val mailboxId: String) : AppLaunchAction
+    data class OpenDigest(
+        val accountId: String,
+        val mailboxId: String,
+        val streamKey: String,
+        val streamLabel: String,
+        val threadIds: List<String>,
+        val windowStart: Double = 0.0,
+        val windowEnd: Double = windowStart,
+    ) : AppLaunchAction
     data class OpenMessageFile(val filePath: String) : AppLaunchAction
     data class OpenSearch(val mailboxId: String? = null) : AppLaunchAction
     data object OpenInbox : AppLaunchAction
@@ -322,6 +333,28 @@ fun PureMailNavHost(
             }
             is AppLaunchAction.OpenThread -> {
                 navigateTo(Route.Thread(threadId = action.threadId, mailboxId = action.mailboxId))
+            }
+            is AppLaunchAction.OpenDigest -> {
+                if (mailRepository.accounts.value.isNotEmpty() || action.accountId.isNotBlank()) {
+                    val bundleId = buildDigestBundleId(
+                        accountId = action.accountId,
+                        streamKey = action.streamKey,
+                        threadIds = action.threadIds,
+                    )
+                    RouteLaunchState.pendingBurstBundle = null
+                    navigateTo(
+                        Route.BurstDigest(
+                            bundleId = bundleId,
+                            streamKey = action.streamKey,
+                            streamLabel = action.streamLabel,
+                            accountId = action.accountId,
+                            mailboxId = action.mailboxId,
+                            windowStart = action.windowStart,
+                            windowEnd = action.windowEnd,
+                            memberThreadIds = action.threadIds,
+                        ),
+                    )
+                }
             }
             is AppLaunchAction.OpenMessageFile -> {
                 navigateTo(Route.MessageFile(filePath = action.filePath))
@@ -661,17 +694,20 @@ fun PureMailRouteContent(
             }
 
             is Route.BurstDigest -> {
-                val bundle = remember(route.bundleId) {
+                val fallbackLabel = route.streamLabel.ifBlank {
+                    stringResource(top.xihale.puremail.R.string.notif_digest_default_label)
+                }
+                val bundle = remember(route.bundleId, fallbackLabel) {
                     RouteLaunchState.pendingBurstBundle?.takeIf { it.bundleId == route.bundleId }
                         ?: InboxListItem.BurstBundle(
                             bundleId = route.bundleId,
                             streamKey = route.streamKey,
-                            streamLabel = route.streamLabel,
+                            streamLabel = fallbackLabel,
                             accountId = route.accountId,
                             mailboxId = route.mailboxId,
                             windowStart = route.windowStart,
                             windowEnd = route.windowEnd,
-                            totalCount = 0,
+                            totalCount = route.memberThreadIds.size,
                             unreadCount = 0,
                             summaryRollup = "",
                             threads = emptyList(),
@@ -681,6 +717,7 @@ fun PureMailRouteContent(
                     bundle = bundle,
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
+                    initialMemberThreadIds = route.memberThreadIds,
                     onOpenThread = { threadId, mailboxId, queue ->
                         val queueId = RouteLaunchState.registerThreadQueue(queue)
                         onNavigate(Route.Thread(threadId = threadId, mailboxId = mailboxId, queueId = queueId))
@@ -946,4 +983,14 @@ private fun rememberActivitySettingsViewModel(
     viewModel(
         factory = SettingsViewModel.factory(mailRepository, settingsRepository),
     )
+}
+
+internal fun buildDigestBundleId(
+    accountId: String,
+    streamKey: String,
+    threadIds: List<String>,
+): String {
+    val scopePart = streamKey.ifBlank { accountId.ifBlank { "digest" } }
+    val threadsPart = threadIds.take(6).joinToString(",")
+    return "notif_digest:$scopePart:$threadsPart"
 }

@@ -30,6 +30,7 @@ class NotificationRouter(
     private val appContext = context.applicationContext
     private val routingMutex = Mutex()
     private val recentBurstSubjects = LinkedHashMap<Pair<String, String>, ArrayDeque<String>>()
+    private val recentBurstThreadIds = LinkedHashMap<Pair<String, String>, ArrayDeque<String>>()
 
     suspend fun processPendingNotifications(accountId: String? = null) {
         routingMutex.withLock {
@@ -111,12 +112,19 @@ class NotificationRouter(
                                 subject = message.email.subject?.takeIf { it.isNotBlank() } ?: "(No subject)",
                                 reset = decision.isInitialAlert,
                             )
+                            val recentThreadIds = recordRecentThreadId(
+                                accountId = msgAccountId,
+                                streamKey = decision.streamKey,
+                                threadId = message.email.threadId,
+                                reset = decision.isInitialAlert,
+                            )
                             notificationHelper.postCoalescedStreamSummaryNotification(
                                 message = message,
                                 account = accountsById[msgAccountId],
                                 settings = settings,
                                 decision = decision,
                                 recentLines = recentLines,
+                                recentThreadIds = recentThreadIds,
                             )
                         }
                         is NotificationDecision.EnqueueDigest -> {
@@ -173,6 +181,35 @@ class NotificationRouter(
             val oldestKey = recentBurstSubjects.keys.firstOrNull()
             if (oldestKey != null && oldestKey != key) {
                 recentBurstSubjects.remove(oldestKey)
+            }
+        }
+        return deque.toList()
+    }
+
+    private fun recordRecentThreadId(
+        accountId: String,
+        streamKey: String,
+        threadId: String,
+        reset: Boolean,
+    ): List<String> {
+        val key = accountId to streamKey
+        val deque = if (reset) {
+            ArrayDeque<String>().also { recentBurstThreadIds[key] = it }
+        } else {
+            recentBurstThreadIds.getOrPut(key) { ArrayDeque() }
+        }
+        val normalized = threadId.trim()
+        if (normalized.isNotEmpty()) {
+            deque.remove(normalized)
+            deque.addFirst(normalized)
+            while (deque.size > NotificationHelper.MAX_DIGEST_INTENT_THREAD_IDS) {
+                deque.removeLast()
+            }
+        }
+        if (recentBurstThreadIds.size > MAX_CACHED_STREAMS) {
+            val oldestKey = recentBurstThreadIds.keys.firstOrNull()
+            if (oldestKey != null && oldestKey != key) {
+                recentBurstThreadIds.remove(oldestKey)
             }
         }
         return deque.toList()

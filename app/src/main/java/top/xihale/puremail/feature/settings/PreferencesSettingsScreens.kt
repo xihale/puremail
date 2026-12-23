@@ -63,8 +63,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -619,6 +621,8 @@ fun NotificationsSettingsScreen(
     val settings = state.settings
     var pickingQuietStart by remember { mutableStateOf(false) }
     var pickingQuietEnd by remember { mutableStateOf(false) }
+    var pickingDigestTime by remember { mutableStateOf(false) }
+    var pickingBurstWindow by remember { mutableStateOf(false) }
     var editingStreamRule by remember { mutableStateOf<StreamRule?>(null) }
     val batteryIgnored by rememberOnResumeState(context) {
         isIgnoringBatteryOptimizations(context)
@@ -665,6 +669,30 @@ fun NotificationsSettingsScreen(
                 pickingQuietEnd = false
             },
             onDismiss = { pickingQuietEnd = false },
+        )
+    }
+
+    if (pickingDigestTime) {
+        DigestTimePickerDialog(
+            initialHour = settings.notificationDigestHour,
+            initialMinute = settings.notificationDigestMinute,
+            is24Hour = settings.timeFormat != TimeFormatPreference.H12,
+            onConfirm = { hour, minute ->
+                viewModel.setNotificationDigestTime(hour, minute)
+                pickingDigestTime = false
+            },
+            onDismiss = { pickingDigestTime = false },
+        )
+    }
+
+    if (pickingBurstWindow) {
+        BurstWindowPickerDialog(
+            selectedMinutes = settings.notificationBurstWindowMinutes,
+            onSelect = { minutes ->
+                viewModel.setNotificationBurstWindowMinutes(minutes)
+                pickingBurstWindow = false
+            },
+            onDismiss = { pickingBurstWindow = false },
         )
     }
 
@@ -820,6 +848,49 @@ fun NotificationsSettingsScreen(
                             }
                         },
                         enabled = settings.notificationsEnabled,
+                    )
+                }
+            }
+
+            SectionHeader(stringResource(R.string.settings_notifications_section_digest))
+            SectionCard(
+                itemCount = 3,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) { index ->
+                val formattedDigestTime = NotificationPolicy.formatTime(
+                    settings.notificationDigestHour,
+                    settings.notificationDigestMinute,
+                )
+                when (index) {
+                    0 -> SectionSwitchItem(
+                        title = stringResource(R.string.settings_notifications_digest_title),
+                        subtitle = if (settings.notificationDigestEnabled) {
+                            stringResource(R.string.settings_notifications_digest_subtitle_on, formattedDigestTime)
+                        } else {
+                            stringResource(R.string.settings_notifications_digest_subtitle_off)
+                        },
+                        icon = Icons.Rounded.Schedule,
+                        checked = settings.notificationDigestEnabled,
+                        onCheckedChange = viewModel::setNotificationDigestEnabled,
+                        enabled = settings.notificationsEnabled,
+                    )
+                    1 -> SectionItem(
+                        title = stringResource(R.string.settings_notifications_digest_time_title),
+                        subtitle = formattedDigestTime,
+                        icon = Icons.Rounded.Schedule,
+                        enabled = settings.notificationsEnabled,
+                        onClick = { pickingDigestTime = true },
+                    )
+                    else -> SectionItem(
+                        title = stringResource(R.string.settings_notifications_burst_window_title),
+                        subtitle = pluralStringResource(
+                            R.plurals.settings_notifications_burst_window_minutes,
+                            settings.notificationBurstWindowMinutes,
+                            settings.notificationBurstWindowMinutes,
+                        ),
+                        icon = Icons.Rounded.Tune,
+                        enabled = settings.notificationsEnabled,
+                        onClick = { pickingBurstWindow = true },
                     )
                 }
             }
@@ -1130,6 +1201,106 @@ private fun HourPickerDialog(
                         )
                         Text(
                             text = NotificationPolicy.formatHour(hour),
+                            style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(start = OpenMailboxSpacing.sm),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss, shape = CircleShape) {
+                Text(stringResource(R.string.settings_close))
+            }
+        },
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DigestTimePickerDialog(
+    initialHour: Int,
+    initialMinute: Int,
+    is24Hour: Boolean,
+    onConfirm: (hour: Int, minute: Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val timePickerState = rememberTimePickerState(
+        initialHour = initialHour.coerceIn(0, 23),
+        initialMinute = initialMinute.coerceIn(0, 59),
+        is24Hour = is24Hour,
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = thingsDialogContainerColor(),
+        title = {
+            Text(
+                text = stringResource(R.string.settings_notifications_digest_time_dialog),
+                style = MaterialTheme.typography.headlineSmall,
+            )
+        },
+        text = {
+            TimePicker(state = timePickerState)
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, shape = CircleShape) {
+                Text(stringResource(R.string.settings_cancel))
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(timePickerState.hour, timePickerState.minute) },
+                shape = CircleShape,
+            ) {
+                Text(stringResource(R.string.settings_save))
+            }
+        },
+    )
+}
+
+private val BURST_WINDOW_MINUTE_OPTIONS = listOf(5, 10, 15, 30, 60, 120)
+
+@Composable
+private fun BurstWindowPickerDialog(
+    selectedMinutes: Int,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val options = remember(selectedMinutes) {
+        (BURST_WINDOW_MINUTE_OPTIONS + selectedMinutes.coerceIn(1, 120)).distinct().sorted()
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = thingsDialogContainerColor(),
+        title = {
+            Text(
+                text = stringResource(R.string.settings_notifications_burst_window_dialog),
+                style = MaterialTheme.typography.headlineSmall,
+            )
+        },
+        text = {
+            Column {
+                options.forEach { minutes ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelect(minutes) }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = minutes == selectedMinutes,
+                            onClick = { onSelect(minutes) },
+                        )
+                        Text(
+                            text = pluralStringResource(
+                                R.plurals.settings_notifications_burst_window_minutes,
+                                minutes,
+                                minutes,
+                            ),
                             style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(start = OpenMailboxSpacing.sm),
