@@ -746,6 +746,13 @@ class MailRepository(
         gateway.listThreads(scope, filter, category, cursor, limit)
     }
 
+    suspend fun unreadCategories(
+        scope: ThreadScope,
+        filter: ThreadFilter = ThreadFilter(),
+    ): Set<Category> = withContext(ioDispatcher) {
+        gateway.unreadCategories(scope, filter).toSet()
+    }
+
     suspend fun listActiveBursts(
         accountId: String,
         mailboxId: String,

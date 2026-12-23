@@ -281,6 +281,38 @@ fn list_threads_query(
     (sql, values)
 }
 
+fn unread_categories_query(
+    scope: ThreadScope,
+    filter: &ThreadFilter,
+) -> (String, Vec<Box<dyn ToSql>>) {
+    let (scope_filter, scope_value) = scope_predicate(scope);
+    let mut values: Vec<Box<dyn ToSql>> = match scope {
+        ThreadScope::Mailbox(_) => vec![Box::new(scope_value)],
+        ThreadScope::Unified | ThreadScope::Snoozed => Vec::new(),
+    };
+    let mut unread_filter = filter.clone();
+    unread_filter.unread = true;
+    let filter_sql = filter_sql(&unread_filter, &mut values);
+    let categories = [
+        Category::Primary,
+        Category::Transactions,
+        Category::Updates,
+        Category::Promotions,
+    ];
+    let probes = categories
+        .iter()
+        .map(|category| {
+            format!(
+                "EXISTS (SELECT 1 FROM mailbox_thread mt WHERE {scope_filter} AND {filter_sql} AND mt.category = {})",
+                category.code()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",\n         ");
+    let sql = format!("SELECT\n         {probes}");
+    (sql, values)
+}
+
 #[cfg(test)]
 fn list_inbox_items_query(
     scope: ThreadScope,
@@ -333,6 +365,40 @@ fn list_inbox_items_query_from_pos(
 }
 
 impl Store {
+    pub fn unread_categories(
+        &self,
+        scope: ThreadScope,
+        filter: &ThreadFilter,
+    ) -> Result<Vec<Category>> {
+        let (sql, values) = unread_categories_query(scope, filter);
+        let connection = self.read();
+        let query_flags = |statement: &mut rusqlite::Statement<'_>| -> Result<[bool; 4]> {
+            statement
+                .query_row(params_from_iter(values.iter()), |row| {
+                    Ok([row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?])
+                })
+                .storage()
+        };
+        let flags = if !filter.account_ids.is_empty() || !filter.keep_thread_ids.is_empty() {
+            let mut statement = connection.prepare(&sql).storage()?;
+            query_flags(&mut statement)?
+        } else {
+            let mut statement = connection.prepare_cached(&sql).storage()?;
+            query_flags(&mut statement)?
+        };
+        let categories = [
+            Category::Primary,
+            Category::Transactions,
+            Category::Updates,
+            Category::Promotions,
+        ];
+        Ok(categories
+            .into_iter()
+            .zip(flags)
+            .filter_map(|(category, has_unread)| has_unread.then_some(category))
+            .collect())
+    }
+
     pub fn list_threads(
         &self,
         scope: ThreadScope,

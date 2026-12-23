@@ -357,6 +357,11 @@ internal class LazyMailCoreGateway(
         limit: Int,
     ): ThreadPage = awaitGateway().listThreads(scope, filter, category, cursor, limit)
 
+    override suspend fun unreadCategories(
+        scope: ThreadScope,
+        filter: ThreadFilter,
+    ): List<Category> = awaitGateway().unreadCategories(scope, filter)
+
     override suspend fun listActiveBursts(
         accountId: String,
         mailboxId: String,
