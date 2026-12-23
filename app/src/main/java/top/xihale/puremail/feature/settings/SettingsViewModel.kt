@@ -15,6 +15,7 @@ import top.xihale.puremail.core.SignInRequest
 import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.data.AccountIdentity
+import top.xihale.puremail.data.AutoAdvanceBehavior
 import top.xihale.puremail.data.BodyPrefetchPolicy
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
@@ -192,6 +193,10 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setSwipeRight(action) }
     }
 
+    fun setAutoAdvance(behavior: AutoAdvanceBehavior) {
+        viewModelScope.launch { settingsRepository.setAutoAdvance(behavior) }
+    }
+
     fun setUndoSendDelaySeconds(seconds: Int) {
         viewModelScope.launch { settingsRepository.setUndoSendDelaySeconds(seconds) }
     }
@@ -307,6 +312,12 @@ class SettingsViewModel(
 
     fun setHapticsEnabled(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setHapticsEnabled(enabled) }
+    }
+
+    // --- Diagnostics ---
+
+    fun setDebugLoggingEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setDebugLoggingEnabled(enabled) }
     }
 
     // --- Accounts, Identity & Servers ---

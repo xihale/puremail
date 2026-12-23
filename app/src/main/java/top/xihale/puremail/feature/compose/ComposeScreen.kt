@@ -86,6 +86,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -116,6 +117,7 @@ import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.feature.inbox.attachmentIconFor
 import top.xihale.puremail.feature.inbox.formatAttachmentChipDisplay
+import top.xihale.puremail.feature.inbox.formatFileSize
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AdaptiveCenteredBox
 import top.xihale.puremail.ui.components.AdaptiveReaderMaxWidth
@@ -202,10 +204,18 @@ fun ComposeScreen(
     ) { uris: List<Uri> ->
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
-            val copied = withContext(Dispatchers.IO) {
-                uris.mapNotNull { uri -> copyUriToAttachmentCache(context, uri) }
+            val results = withContext(Dispatchers.IO) {
+                uris.map { uri -> copyUriToAttachmentCache(context, uri) }
             }
-            viewModel.addAttachments(copied)
+            val added = results.filterIsInstance<AttachmentCopyResult.Added>()
+            val oversizedFilenames = results.filterIsInstance<AttachmentCopyResult.Oversized>().map { it.filename }
+            val unreadableFilenames = results.filterIsInstance<AttachmentCopyResult.Unreadable>().map { it.filename }
+            viewModel.addAttachments(
+                newAttachments = added.map { it.attachment },
+                knownSizes = added.associate { it.attachment.path to it.sizeBytes },
+                oversizedFilenames = oversizedFilenames,
+                unreadableFilenames = unreadableFilenames,
+            )
         }
     }
 
@@ -520,7 +530,9 @@ fun ComposeScreen(
                 Surface(
                     shape = StationeryInputShape,
                     color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = OpenMailboxSpacing.sm),
                 ) {
                     Row(
                         modifier = Modifier.padding(OpenMailboxSpacing.md),
@@ -802,20 +814,43 @@ fun ComposeScreen(
                 )
             }
 
-            // Inline type-specific attachment chips
+            // Inline attachment summary & type-specific attachment chips
             if (state.attachments.isNotEmpty()) {
-                FlowRow(
+                val formattedTotal = remember(state.totalAttachmentBytes) {
+                    formatFileSize(state.totalAttachmentBytes.toDouble())
+                }
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    state.attachments.forEach { attachment ->
-                        ComposeAttachmentChip(
-                            attachment = attachment,
-                            onRemove = { viewModel.removeAttachment(attachment.path) },
-                        )
+                    Text(
+                        text = pluralStringResource(
+                            id = R.plurals.compose_attachments_summary,
+                            count = state.attachments.size,
+                            state.attachments.size,
+                            formattedTotal,
+                        ),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (state.isAttachmentsOverLimit) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        state.attachments.forEach { attachment ->
+                            ComposeAttachmentChip(
+                                attachment = attachment,
+                                sizeBytes = state.attachmentSizes[attachment.path],
+                                onRemove = { viewModel.removeAttachment(attachment.path) },
+                            )
+                        }
                     }
                 }
             }
@@ -1082,6 +1117,7 @@ private fun RecipientChipRow(
 @Composable
 private fun ComposeAttachmentChip(
     attachment: OutgoingAttachment,
+    sizeBytes: Long?,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1095,6 +1131,9 @@ private fun ComposeAttachmentChip(
     }
     val icon = remember(attachment.filename, attachment.mimeType) {
         attachmentIconFor(attachment.filename, attachment.mimeType)
+    }
+    val formattedSize = remember(sizeBytes) {
+        sizeBytes?.takeIf { it >= 0L }?.let { formatFileSize(it.toDouble()) }
     }
 
     Surface(
@@ -1137,6 +1176,14 @@ private fun ComposeAttachmentChip(
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
                     )
                 }
+            }
+            if (formattedSize != null) {
+                Text(
+                    text = formattedSize,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.78f),
+                    maxLines = 1,
+                )
             }
             Icon(
                 imageVector = Icons.Rounded.Close,
@@ -1277,7 +1324,18 @@ private fun FormatToggleButton(
     }
 }
 
-private const val MAX_COMPOSE_ATTACHMENT_BYTES = 26_214_400L // Matches core mail_model::MAX_ATTACHMENTS_BYTES (25 MiB)
+internal sealed interface AttachmentCopyResult {
+    data class Added(
+        val attachment: OutgoingAttachment,
+        val sizeBytes: Long,
+    ) : AttachmentCopyResult
+
+    data class Oversized(val filename: String) : AttachmentCopyResult
+
+    data class Unreadable(val filename: String) : AttachmentCopyResult
+}
+
+private class AttachmentTooLargeException : Exception()
 
 private fun sanitizeAttachmentFilename(raw: String?): String {
     val cleaned = raw
@@ -1288,43 +1346,75 @@ private fun sanitizeAttachmentFilename(raw: String?): String {
     return cleaned?.takeIf { it.isNotBlank() && it != "." && it != ".." } ?: "attachment"
 }
 
-private fun copyUriToAttachmentCache(context: Context, uri: Uri): OutgoingAttachment? {
+private fun copyUriToAttachmentCache(context: Context, uri: Uri): AttachmentCopyResult {
     val resolver = context.contentResolver
     val mimeType = resolver.getType(uri) ?: "application/octet-stream"
     var rawFilename: String? = null
-    resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
-        if (cursor.moveToFirst()) {
-            val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-            if (idx >= 0) {
-                rawFilename = cursor.getString(idx)
+    var declaredSize: Long? = null
+    runCatching {
+        resolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                    rawFilename = cursor.getString(nameIdx)
+                }
+                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                    val size = cursor.getLong(sizeIdx)
+                    if (size >= 0L) {
+                        declaredSize = size
+                    }
+                }
             }
         }
     }
     val filename = sanitizeAttachmentFilename(rawFilename)
+    if (declaredSize != null && declaredSize!! > MAX_COMPOSE_ATTACHMENT_BYTES) {
+        return AttachmentCopyResult.Oversized(filename)
+    }
+
     val dir = File(context.cacheDir, "compose_attachments").apply { mkdirs() }
     val dest = File(dir, "${UUID.randomUUID()}_$filename")
-    return runCatching {
-        resolver.openInputStream(uri)?.use { input ->
+    return try {
+        var total = 0L
+        val stream = resolver.openInputStream(uri)
+        if (stream == null) {
+            dest.delete()
+            return AttachmentCopyResult.Unreadable(filename)
+        }
+        stream.use { input ->
             dest.outputStream().use { output ->
                 val buffer = ByteArray(16 * 1024)
-                var total = 0L
                 while (true) {
                     val read = input.read(buffer)
                     if (read <= 0) break
                     total += read
                     if (total > MAX_COMPOSE_ATTACHMENT_BYTES) {
-                        throw IllegalStateException("Attachment exceeds limit")
+                        throw AttachmentTooLargeException()
                     }
                     output.write(buffer, 0, read)
                 }
             }
-        } ?: return null
-        OutgoingAttachment(
-            path = dest.absolutePath,
-            filename = filename,
-            mimeType = mimeType,
+        }
+        AttachmentCopyResult.Added(
+            attachment = OutgoingAttachment(
+                path = dest.absolutePath,
+                filename = filename,
+                mimeType = mimeType,
+            ),
+            sizeBytes = total,
         )
-    }.onFailure {
+    } catch (_: AttachmentTooLargeException) {
         dest.delete()
-    }.getOrNull()
+        AttachmentCopyResult.Oversized(filename)
+    } catch (_: Exception) {
+        dest.delete()
+        AttachmentCopyResult.Unreadable(filename)
+    }
 }

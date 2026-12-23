@@ -425,6 +425,10 @@ impl Store {
         })
     }
 
+    pub fn clear_mailbox(&self, mailbox_id: i64) -> Result<()> {
+        self.write(|transaction| clear_mailbox_tx(transaction, mailbox_id))
+    }
+
     pub fn clear_unconfirmed_links(&self, mailbox_id: i64) -> Result<bool> {
         self.write(|transaction| {
             let unconfirmed: Vec<i64> = transaction
@@ -1380,6 +1384,38 @@ impl WriteTx<'_> {
     ) -> Result<Vec<MessageLocation>> {
         move_emails_tx(self.transaction, email_ids, from_mailbox_id, to_mailbox_id)
     }
+
+    pub fn clear_mailbox(&mut self, mailbox_id: i64) -> Result<()> {
+        clear_mailbox_tx(self.transaction, mailbox_id)
+    }
+}
+
+fn clear_mailbox_tx(transaction: &Transaction, mailbox_id: i64) -> Result<()> {
+    let email_ids: Vec<i64> = transaction
+        .prepare_cached("DELETE FROM email_mailbox WHERE mailbox_id = ?1 RETURNING email_id")
+        .storage()?
+        .query_map([mailbox_id], |row| row.get(0))
+        .storage()?
+        .collect::<rusqlite::Result<_>>()
+        .storage()?;
+    transaction
+        .execute(
+            "DELETE FROM ignored_uid WHERE mailbox_id = ?1",
+            [mailbox_id],
+        )
+        .storage()?;
+    transaction
+        .execute(
+            "UPDATE mailbox
+             SET total_count = 0, unread_count = 0, remote_unfetched_unread = 0
+             WHERE id = ?1",
+            [mailbox_id],
+        )
+        .storage()?;
+    if !email_ids.is_empty() {
+        remove_orphans(transaction, &email_ids)?;
+    }
+    Ok(())
 }
 
 fn set_keywords_tx(

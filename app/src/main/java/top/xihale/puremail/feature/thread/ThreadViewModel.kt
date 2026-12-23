@@ -46,8 +46,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
+enum class ThreadTriageAction {
+    ARCHIVE,
+    DELETE,
+    MARK_UNREAD,
+    MOVE,
+}
+
 sealed interface ThreadEvent {
     data object NavigateBack : ThreadEvent
+    data class ActionCompleted(val action: ThreadTriageAction) : ThreadEvent
     data class OpenUrl(val url: String) : ThreadEvent
     data class ShowMessage(val message: String) : ThreadEvent
     data class ShowMessageRes(
@@ -101,6 +109,7 @@ class ThreadViewModel(
     val threadId: String,
     val mailboxId: String,
     private val ioDispatcher: CoroutineDispatcher = mailRepository.ioDispatcher,
+    initiallyActive: Boolean = true,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -116,9 +125,46 @@ class ThreadViewModel(
     val streamRules: StateFlow<List<StreamRule>> = mailRepository.streamRules
 
     private var loadJob: Job? = null
+    private var isPageActive: Boolean = initiallyActive
+    private var hasMarkedReadForCurrentVisit: Boolean = false
 
     init {
         loadThread()
+    }
+
+    /**
+     * Updates whether this thread page is the settled active page in a pager.
+     * Unseen messages are only marked as read once the page becomes active.
+     */
+    fun setPageActive(active: Boolean) {
+        isPageActive = active
+        if (active && !hasMarkedReadForCurrentVisit) {
+            val emails = _uiState.value.emails
+            if (emails.isNotEmpty()) {
+                markUnseenAsRead(emails)
+            }
+        }
+    }
+
+    private fun markUnseenAsRead(emails: List<EmailSummary>) {
+        hasMarkedReadForCurrentVisit = true
+        val unseenIds = emails.filter { !it.isSeen }.map { it.id }
+        if (unseenIds.isNotEmpty()) {
+            val unseenSet = unseenIds.toSet()
+            viewModelScope.launch {
+                runSuspendCatching {
+                    mailRepository.setKeywords(unseenIds, add = listOf(Keyword.SEEN))
+                }.onSuccess {
+                    _uiState.update { state ->
+                        state.copy(
+                            emails = state.emails.map { email ->
+                                if (email.id in unseenSet) email.copy(isSeen = true) else email
+                            },
+                        )
+                    }
+                }
+            }
+        }
     }
 
     fun loadThread() {
@@ -163,14 +209,9 @@ class ThreadViewModel(
                         errorMessageRes = null,
                     )
                 }
-                // Mark unseen messages as read
-                val unseenIds = emails.filter { !it.isSeen }.map { it.id }
-                if (unseenIds.isNotEmpty()) {
-                    viewModelScope.launch {
-                        runSuspendCatching {
-                            mailRepository.setKeywords(unseenIds, add = listOf(Keyword.SEEN))
-                        }
-                    }
+                // Mark unseen messages as read only when this page is settled and active
+                if (isPageActive && !hasMarkedReadForCurrentVisit) {
+                    markUnseenAsRead(emails)
                 }
                 // Fallback: load any expanded email whose body wasn't already pipelined
                 defaultExpanded
@@ -302,7 +343,7 @@ class ThreadViewModel(
                     undoMessage = undoMessage,
                 )
             }.onSuccess {
-                _events.tryEmit(ThreadEvent.NavigateBack)
+                _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.ARCHIVE))
             }.onFailure { err ->
                 emitError(err, R.string.thread_error_archive)
             }
@@ -319,7 +360,7 @@ class ThreadViewModel(
                     undoMessage = undoMessage,
                 )
             }.onSuccess {
-                _events.tryEmit(ThreadEvent.NavigateBack)
+                _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.DELETE))
             }.onFailure { err ->
                 emitError(err, R.string.thread_error_delete)
             }
@@ -327,11 +368,12 @@ class ThreadViewModel(
     }
 
     fun markUnread() {
+        hasMarkedReadForCurrentVisit = true
         viewModelScope.launch {
             runSuspendCatching {
                 mailRepository.markThreadUnreadWithUndo(mailboxId, threadId)
             }.onSuccess {
-                _events.tryEmit(ThreadEvent.NavigateBack)
+                _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.MARK_UNREAD))
             }.onFailure { err ->
                 emitError(err, R.string.thread_error_mark_unread)
             }
@@ -530,7 +572,7 @@ class ThreadViewModel(
             runSuspendCatching {
                 mailRepository.moveThreadWithUndo(mailboxId, threadId, destination)
             }.onSuccess {
-                _events.tryEmit(ThreadEvent.NavigateBack)
+                _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.MOVE))
             }.onFailure { err ->
                 emitError(err, R.string.thread_error_move)
             }
@@ -587,8 +629,8 @@ class ThreadViewModel(
         }
     }
 
-    fun exportSource(directory: String) {
-        val targetId = _uiState.value.latestEmail?.id ?: return
+    fun exportSource(directory: String, emailId: String? = null) {
+        val targetId = emailId ?: _uiState.value.latestEmail?.id ?: return
         viewModelScope.launch {
             runSuspendCatching {
                 withContext(ioDispatcher) {
@@ -613,9 +655,16 @@ class ThreadViewModel(
         private val settingsRepository: SettingsRepository,
         private val threadId: String,
         private val mailboxId: String,
+        private val initiallyActive: Boolean = true,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            ThreadViewModel(mailRepository, settingsRepository, threadId, mailboxId) as T
+            ThreadViewModel(
+                mailRepository = mailRepository,
+                settingsRepository = settingsRepository,
+                threadId = threadId,
+                mailboxId = mailboxId,
+                initiallyActive = initiallyActive,
+            ) as T
     }
 }

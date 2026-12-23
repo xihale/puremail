@@ -60,6 +60,7 @@ import top.xihale.puremail.ui.icons.Archive
 import top.xihale.puremail.ui.icons.AttachFile
 import top.xihale.puremail.ui.icons.Code
 import top.xihale.puremail.ui.icons.DeleteOutline
+import top.xihale.puremail.ui.icons.Download
 import top.xihale.puremail.ui.icons.ExpandMore
 import top.xihale.puremail.ui.icons.HideImage
 import androidx.compose.material.icons.outlined.Edit
@@ -80,6 +81,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FloatingToolbarDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.HorizontalFloatingToolbar
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -200,9 +202,17 @@ fun ThreadScreen(
     onEditDraft: ((draftEmailId: String, accountId: String) -> Unit)? = null,
     showBackButton: Boolean = true,
     showUndoSnackbar: Boolean = showBackButton,
+    isActivePage: Boolean = true,
+    onTriageActionCompleted: ((ThreadTriageAction) -> Unit)? = null,
     viewModel: ThreadViewModel = viewModel(
         key = "${threadId}_${mailboxId}",
-        factory = ThreadViewModel.Factory(mailRepository, settingsRepository, threadId, mailboxId),
+        factory = ThreadViewModel.Factory(
+            mailRepository = mailRepository,
+            settingsRepository = settingsRepository,
+            threadId = threadId,
+            mailboxId = mailboxId,
+            initiallyActive = isActivePage,
+        ),
     ),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -229,10 +239,22 @@ fun ThreadScreen(
         enabled = showUndoSnackbar,
     )
 
-    LaunchedEffect(Unit) {
+    LaunchedEffect(viewModel, isActivePage) {
+        viewModel.setPageActive(isActivePage)
+    }
+
+    LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
                 is ThreadEvent.NavigateBack -> onBack()
+                is ThreadEvent.ActionCompleted -> {
+                    val handler = onTriageActionCompleted
+                    if (handler != null) {
+                        handler(event.action)
+                    } else {
+                        onBack()
+                    }
+                }
                 is ThreadEvent.OpenUrl -> {
                     runCatching {
                         val intent = Intent(Intent.ACTION_VIEW, event.url.toUri())
@@ -508,6 +530,13 @@ fun ThreadScreen(
                                         }
                                     },
                                     onOpenAttachment = { attachment -> onOpenAttachment(email.id, attachment) },
+                                    onReply = { onReply(email.id, false) },
+                                    onReplyAll = { onReply(email.id, true) },
+                                    onForward = { onForward(email.id) },
+                                    onExportSource = {
+                                        val dir = File(context.cacheDir, "eml")
+                                        viewModel.exportSource(dir.absolutePath, emailId = email.id)
+                                    },
                                     onEditDraft = if (email.isDraft && onEditDraft != null) {
                                         { onEditDraft(email.id, email.accountId) }
                                     } else {
@@ -741,6 +770,10 @@ private fun MessageCard(
     onAnswerInvite: (String) -> Unit,
     onAddToCalendar: (ParsedCalendarEvent) -> Unit = {},
     onOpenAttachment: (Attachment) -> Unit,
+    onReply: () -> Unit,
+    onReplyAll: () -> Unit,
+    onForward: () -> Unit,
+    onExportSource: () -> Unit,
     onEditDraft: (() -> Unit)? = null,
     onRetryBody: () -> Unit = {},
 ) {
@@ -781,6 +814,8 @@ private fun MessageCard(
     val hasRenderModeOption = isWebViewEmail
     val hasTranslateOption = !body?.text.isNullOrBlank() || !html.isNullOrBlank()
     val hasViewMenuOptions = hasPlainTextOption || hasRenderModeOption || hasTranslateOption
+    val hasMessageActions = !email.isDraft
+    val hasMenuOptions = hasMessageActions || hasViewMenuOptions
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -893,7 +928,7 @@ private fun MessageCard(
                         }
                         .padding(
                             start = 16.dp,
-                            end = if (hasViewMenuOptions) 4.dp else 16.dp,
+                            end = if (hasMenuOptions) 4.dp else 16.dp,
                             top = 12.dp,
                             bottom = 12.dp,
                         ),
@@ -989,104 +1024,178 @@ private fun MessageCard(
                         )
                     }
                 }
-                if (hasViewMenuOptions) {
-                    Box {
-                        StationeryIconButton(
-                            onClick = { messageMenuExpanded = true },
-                            imageVector = Icons.Outlined.MoreVert,
-                            contentDescription = stringResource(R.string.thread_cd_view_options),
-                            iconSize = 20.dp,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        DropdownMenu(
-                            expanded = messageMenuExpanded,
-                            onDismissRequest = { messageMenuExpanded = false },
-                        ) {
-                            if (hasRenderModeOption) {
-                                val switchToClean = renderMode == HtmlRenderMode.ORIGINAL
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            stringResource(
-                                                if (switchToClean) {
-                                                    R.string.thread_view_clean_reader
-                                                } else {
-                                                    R.string.thread_view_original_html
-                                                },
-                                            ),
-                                        )
+                if (hasMenuOptions) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (hasMessageActions) {
+                            StationeryIconButton(
+                                onClick = onReply,
+                                imageVector = Icons.AutoMirrored.Outlined.Reply,
+                                contentDescription = stringResource(R.string.thread_reply),
+                                iconSize = 20.dp,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Box {
+                            StationeryIconButton(
+                                onClick = { messageMenuExpanded = true },
+                                imageVector = Icons.Outlined.MoreVert,
+                                contentDescription = stringResource(
+                                    if (hasMessageActions) {
+                                        R.string.thread_cd_more_options
+                                    } else {
+                                        R.string.thread_cd_view_options
                                     },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = if (switchToClean) {
-                                                Icons.AutoMirrored.Outlined.Article
-                                            } else {
-                                                Icons.Outlined.Web
-                                            },
-                                            contentDescription = null,
-                                        )
-                                    },
-                                    onClick = {
-                                        messageMenuExpanded = false
-                                        showPlainTextFallback = false
-                                        renderMode = if (switchToClean) {
-                                            HtmlRenderMode.CLEAN
-                                        } else {
-                                            HtmlRenderMode.ORIGINAL
-                                        }
-                                    },
-                                )
-                            }
-                            if (hasPlainTextOption) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            stringResource(
-                                                if (showPlainTextFallback) {
-                                                    R.string.thread_view_formatted
-                                                } else {
-                                                    R.string.thread_view_plain_text
-                                                },
-                                            ),
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Code,
-                                            contentDescription = null,
-                                        )
-                                    },
-                                    onClick = {
-                                        messageMenuExpanded = false
-                                        showPlainTextFallback = !showPlainTextFallback
-                                    },
-                                )
-                            }
-                            if (hasTranslateOption) {
-                                DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.thread_view_translate)) },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Language,
-                                            contentDescription = null,
-                                        )
-                                    },
-                                    onClick = {
-                                        messageMenuExpanded = false
-                                        val translationText = MessageTranslationHelper.extractTranslationText(
-                                            subject = threadSubject,
-                                            bodyText = body.text,
-                                            bodyHtml = html,
-                                        )
-                                        if (translationText.isNotEmpty()) {
-                                            MessageTranslationHelper.launchExternalTranslation(
-                                                context = context,
-                                                text = translationText,
-                                                chooserTitle = translateChooserTitle,
+                                ),
+                                iconSize = 20.dp,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            DropdownMenu(
+                                expanded = messageMenuExpanded,
+                                onDismissRequest = { messageMenuExpanded = false },
+                            ) {
+                                if (hasMessageActions) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.thread_reply)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Outlined.Reply,
+                                                contentDescription = null,
                                             )
-                                        }
-                                    },
-                                )
+                                        },
+                                        onClick = {
+                                            messageMenuExpanded = false
+                                            onReply()
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.thread_reply_all)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Outlined.ReplyAll,
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            messageMenuExpanded = false
+                                            onReplyAll()
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.thread_forward)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Outlined.Forward,
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            messageMenuExpanded = false
+                                            onForward()
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.thread_menu_export_source)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Download,
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            messageMenuExpanded = false
+                                            onExportSource()
+                                        },
+                                    )
+                                    if (hasViewMenuOptions) {
+                                        HorizontalDivider()
+                                    }
+                                }
+                                if (hasRenderModeOption) {
+                                    val switchToClean = renderMode == HtmlRenderMode.ORIGINAL
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                stringResource(
+                                                    if (switchToClean) {
+                                                        R.string.thread_view_clean_reader
+                                                    } else {
+                                                        R.string.thread_view_original_html
+                                                    },
+                                                ),
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (switchToClean) {
+                                                    Icons.AutoMirrored.Outlined.Article
+                                                } else {
+                                                    Icons.Outlined.Web
+                                                },
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            messageMenuExpanded = false
+                                            showPlainTextFallback = false
+                                            renderMode = if (switchToClean) {
+                                                HtmlRenderMode.CLEAN
+                                            } else {
+                                                HtmlRenderMode.ORIGINAL
+                                            }
+                                        },
+                                    )
+                                }
+                                if (hasPlainTextOption) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                stringResource(
+                                                    if (showPlainTextFallback) {
+                                                        R.string.thread_view_formatted
+                                                    } else {
+                                                        R.string.thread_view_plain_text
+                                                    },
+                                                ),
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Code,
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            messageMenuExpanded = false
+                                            showPlainTextFallback = !showPlainTextFallback
+                                        },
+                                    )
+                                }
+                                if (hasTranslateOption) {
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.thread_view_translate)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Language,
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            messageMenuExpanded = false
+                                            val translationText = MessageTranslationHelper.extractTranslationText(
+                                                subject = threadSubject,
+                                                bodyText = body.text,
+                                                bodyHtml = html,
+                                            )
+                                            if (translationText.isNotEmpty()) {
+                                                MessageTranslationHelper.launchExternalTranslation(
+                                                    context = context,
+                                                    text = translationText,
+                                                    chooserTitle = translateChooserTitle,
+                                                )
+                                            }
+                                        },
+                                    )
+                                }
                             }
                         }
                     }

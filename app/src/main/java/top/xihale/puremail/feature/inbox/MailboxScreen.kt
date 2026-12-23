@@ -60,8 +60,10 @@ import top.xihale.puremail.ui.icons.MarkEmailRead
 import top.xihale.puremail.ui.icons.MarkEmailUnread
 import androidx.compose.material.icons.outlined.Menu
 import top.xihale.puremail.ui.icons.Schedule
+import top.xihale.puremail.ui.icons.ReportGmailerrorred
 import top.xihale.puremail.ui.icons.SelectAll
 import top.xihale.puremail.ui.icons.StarOutline
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.DrawerState
@@ -112,10 +114,12 @@ import top.xihale.puremail.core.ThreadAttachmentPreview
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.feature.thread.ThreadScreen
 import top.xihale.puremail.ui.components.PureMailLogo
+import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryIconButton
 import top.xihale.puremail.ui.components.horizontalCutoutPadding
 import top.xihale.puremail.ui.components.isTwoPaneLayout
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -149,6 +153,9 @@ import top.xihale.puremail.feature.mailboxes.mailboxDisplayName
 import top.xihale.puremail.feature.mailboxes.mailboxIconFor
 import top.xihale.puremail.feature.mailboxes.mailboxRoleDisplayName
 import top.xihale.puremail.feature.remind.RemindSheet
+import top.xihale.puremail.feature.thread.ThreadNavQueue
+import top.xihale.puremail.feature.thread.ThreadQueueItem
+import top.xihale.puremail.feature.thread.resolveTwoPaneAutoAdvance
 import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
@@ -194,7 +201,7 @@ fun MailboxScreen(
     settingsRepository: SettingsRepository,
     modifier: Modifier = Modifier,
     initialScope: ThreadScope = ThreadScope.Unified,
-    onOpenThread: (threadId: String, mailboxId: String) -> Unit,
+    onOpenThread: (threadId: String, mailboxId: String, queue: ThreadNavQueue) -> Unit,
     onOpenBurstDigest: (InboxListItem.BurstBundle) -> Unit = {},
     onOpenSearch: (mailboxId: String?) -> Unit,
     onOpenCompose: (accountId: String?) -> Unit,
@@ -202,6 +209,7 @@ fun MailboxScreen(
     onAddAccount: () -> Unit,
     onReconnectAccount: (accountId: String) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenHelpDiagnostics: () -> Unit = {},
     onOpenOutbox: () -> Unit = {},
     onReply: ((threadId: String, mailboxId: String, emailId: String, replyAll: Boolean) -> Unit)? = null,
     onForward: ((threadId: String, mailboxId: String, emailId: String) -> Unit)? = null,
@@ -251,7 +259,20 @@ fun MailboxScreen(
     val selectionCancelSpec = PureMailMotion.noBounceSpatialSpec<Float>()
     val isTwoPane = isTwoPaneLayout() && onReply != null && onForward != null && onOpenAttachment != null
     var selectedDetailTarget by remember { mutableStateOf<DetailPaneTarget?>(null) }
+    var lastSelectedThreadIndex by remember { mutableIntStateOf(-1) }
+    var lastAutoAdvancedFromTarget by remember { mutableStateOf<DetailPaneTarget.Thread?>(null) }
     var attachmentSheetThread by remember { mutableStateOf<ThreadSummary?>(null) }
+    val latestThreads by rememberUpdatedState(uiState.threads)
+
+    LaunchedEffect(selectedDetailTarget, uiState.threads) {
+        val threadTarget = selectedDetailTarget as? DetailPaneTarget.Thread ?: return@LaunchedEffect
+        val idx = uiState.threads.indexOfFirst {
+            it.threadId == threadTarget.threadId && it.mailboxId == threadTarget.mailboxId
+        }
+        if (idx >= 0) {
+            lastSelectedThreadIndex = idx
+        }
+    }
 
     PredictiveBackHandler(enabled = uiState.isSelectionMode) { progress ->
         try {
@@ -294,8 +315,18 @@ fun MailboxScreen(
     UndoSnackbarEffect(
         activeUndoFlow = viewModel.activeUndo,
         snackbarHostState = snackbarHostState,
-        onUndo = viewModel::undoLastAction,
-        onDismiss = viewModel::dismissUndo,
+        onUndo = {
+            viewModel.undoLastAction()
+            val previousTarget = lastAutoAdvancedFromTarget
+            if (isTwoPane && previousTarget != null) {
+                lastAutoAdvancedFromTarget = null
+                selectedDetailTarget = previousTarget
+            }
+        },
+        onDismiss = {
+            lastAutoAdvancedFromTarget = null
+            viewModel.dismissUndo()
+        },
     )
 
     val resolvedError = uiState.errorMessage?.takeIf { it.isNotBlank() }
@@ -374,6 +405,10 @@ fun MailboxScreen(
                 onOpenSettings = {
                     coroutineScope.launch { drawerState.close() }
                     onOpenSettings()
+                },
+                onOpenHelpDiagnostics = {
+                    coroutineScope.launch { drawerState.close() }
+                    onOpenHelpDiagnostics()
                 },
                 outboxCount = outboxMessages.size,
                 failedSendCount = failedSendCount,
@@ -535,6 +570,91 @@ fun MailboxScreen(
                             onEditFilters = viewModel::openFiltersSheet,
                             onClearFilters = viewModel::clearFilter,
                         )
+                    }
+
+                    val emptyableRole = currentMailbox?.role?.takeIf {
+                        it == MailboxRole.TRASH || it == MailboxRole.JUNK
+                    }
+                    val showEmptyMailboxBanner = emptyableRole != null &&
+                        !uiState.isLoading &&
+                        !settings.filterEnabled &&
+                        (uiState.threads.isNotEmpty() || currentMailbox.totalCount > 0)
+                    AnimatedVisibility(
+                        visible = showEmptyMailboxBanner,
+                        enter = PureMailMotion.expandEnter(),
+                        exit = PureMailMotion.shrinkExit(),
+                    ) {
+                        val isTrash = emptyableRole == MailboxRole.TRASH
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            shape = StationeryIconBadgeShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = OpenMailboxSpacing.md, vertical = OpenMailboxSpacing.xs),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        start = OpenMailboxSpacing.md,
+                                        end = OpenMailboxSpacing.xs,
+                                        top = 4.dp,
+                                        bottom = 4.dp,
+                                    ),
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(
+                                        imageVector = if (isTrash) {
+                                            Icons.Outlined.DeleteOutline
+                                        } else {
+                                            Icons.Outlined.ReportGmailerrorred
+                                        },
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text = stringResource(
+                                            if (isTrash) {
+                                                R.string.mailbox_empty_trash_banner_message
+                                            } else {
+                                                R.string.mailbox_empty_spam_banner_message
+                                            },
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                TextButton(
+                                    onClick = viewModel::openEmptyMailboxDialog,
+                                    enabled = !uiState.isEmptyingMailbox,
+                                ) {
+                                    Text(
+                                        text = stringResource(
+                                            when {
+                                                uiState.isEmptyingMailbox -> R.string.mailbox_emptying_action
+                                                isTrash -> R.string.mailbox_empty_trash_now_action
+                                                else -> R.string.mailbox_empty_spam_now_action
+                                            },
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (uiState.isEmptyingMailbox) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            MaterialTheme.colorScheme.error
+                                        },
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     AnimatedVisibility(
@@ -797,12 +917,23 @@ fun MailboxScreen(
                                                             thread.mailboxId,
                                                         )
                                                     } else if (isTwoPane) {
+                                                        lastAutoAdvancedFromTarget = null
                                                         selectedDetailTarget = DetailPaneTarget.Thread(
                                                             threadId = thread.threadId,
                                                             mailboxId = thread.mailboxId,
                                                         )
                                                     } else {
-                                                        onOpenThread(thread.threadId, thread.mailboxId)
+                                                        val queue = ThreadNavQueue.fromItems(
+                                                            items = latestThreads.map {
+                                                                ThreadQueueItem(
+                                                                    threadId = it.threadId,
+                                                                    mailboxId = it.mailboxId,
+                                                                )
+                                                            },
+                                                            selectedThreadId = thread.threadId,
+                                                            selectedMailboxId = thread.mailboxId,
+                                                        )
+                                                        onOpenThread(thread.threadId, thread.mailboxId, queue)
                                                     }
                                                 }
                                             }
@@ -1237,7 +1368,28 @@ fun MailboxScreen(
                                 threadId = detail.threadId,
                                 mailboxId = detail.mailboxId,
                                 showBackButton = false,
-                                onBack = { selectedDetailTarget = null },
+                                onBack = {
+                                    lastAutoAdvancedFromTarget = null
+                                    selectedDetailTarget = null
+                                },
+                                onTriageActionCompleted = { _ ->
+                                    val nextItem = resolveTwoPaneAutoAdvance(
+                                        liveThreads = latestThreads,
+                                        removedItem = ThreadQueueItem(
+                                            threadId = detail.threadId,
+                                            mailboxId = detail.mailboxId,
+                                        ),
+                                        lastKnownIndex = lastSelectedThreadIndex,
+                                        behavior = settings.autoAdvance,
+                                    )
+                                    lastAutoAdvancedFromTarget = detail
+                                    selectedDetailTarget = nextItem?.let {
+                                        DetailPaneTarget.Thread(
+                                            threadId = it.threadId,
+                                            mailboxId = it.mailboxId,
+                                        )
+                                    }
+                                },
                                 onReply = { emailId, replyAll ->
                                     onReply(detail.threadId, detail.mailboxId, emailId, replyAll)
                                 },
@@ -1263,7 +1415,8 @@ fun MailboxScreen(
                                 mailRepository = mailRepository,
                                 settingsRepository = settingsRepository,
                                 showBackButton = false,
-                                onOpenThread = { threadId, mailboxId ->
+                                onOpenThread = { threadId, mailboxId, _ ->
+                                    lastAutoAdvancedFromTarget = null
                                     selectedDetailTarget = DetailPaneTarget.Thread(
                                         threadId = threadId,
                                         mailboxId = mailboxId,
@@ -1368,6 +1521,94 @@ fun MailboxScreen(
         null -> Unit
     }
 
+    if (uiState.showEmptyMailboxDialog && currentMailbox != null &&
+        (currentMailbox.role == MailboxRole.TRASH || currentMailbox.role == MailboxRole.JUNK)
+    ) {
+        val isTrash = currentMailbox.role == MailboxRole.TRASH
+        StationeryDialog(
+            onDismissRequest = viewModel::dismissEmptyMailboxDialog,
+            icon = {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .background(
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = CircleShape,
+                        ),
+                ) {
+                    Icon(
+                        imageVector = if (isTrash) {
+                            Icons.Outlined.DeleteOutline
+                        } else {
+                            Icons.Outlined.ReportGmailerrorred
+                        },
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            },
+            title = {
+                Text(
+                    text = stringResource(
+                        if (isTrash) {
+                            R.string.mailbox_empty_trash_dialog_title
+                        } else {
+                            R.string.mailbox_empty_spam_dialog_title
+                        },
+                    ),
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(
+                        if (isTrash) {
+                            R.string.mailbox_empty_trash_dialog_message
+                        } else {
+                            R.string.mailbox_empty_spam_dialog_message
+                        },
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        haptics.confirm()
+                        viewModel.emptyCurrentMailbox()
+                    },
+                    enabled = !uiState.isEmptyingMailbox,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                ) {
+                    Text(
+                        text = stringResource(
+                            if (isTrash) {
+                                R.string.mailbox_empty_trash_confirm
+                            } else {
+                                R.string.mailbox_empty_spam_confirm
+                            },
+                        ),
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = viewModel::dismissEmptyMailboxDialog,
+                    shape = CircleShape,
+                ) {
+                    Text(text = stringResource(R.string.common_cancel))
+                }
+            },
+        )
+    }
+
     attachmentSheetThread?.let { targetThread ->
         if (onOpenAttachment != null) {
             ThreadAttachmentsSheet(
@@ -1409,6 +1650,7 @@ private fun MailboxDrawerHost(
     onReconnectAccount: (String) -> Unit,
     onAddAccount: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenHelpDiagnostics: () -> Unit = {},
     outboxCount: Int = 0,
     failedSendCount: Int = 0,
     snoozedCount: Int = 0,
@@ -1431,6 +1673,7 @@ private fun MailboxDrawerHost(
         onReconnectAccount = onReconnectAccount,
         onAddAccount = onAddAccount,
         onOpenSettings = onOpenSettings,
+        onOpenHelpDiagnostics = onOpenHelpDiagnostics,
         onSyncAll = viewModel::syncAll,
         outboxCount = outboxCount,
         failedSendCount = failedSendCount,

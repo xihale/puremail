@@ -79,7 +79,11 @@ object UserFacingErrorMapper {
             diagnosticDetail = sanitizeDiagnostic(error.cause?.message),
         )
         is MailCoreException.InvalidInput -> UserFacingError(
-            messageRes = R.string.error_invalid_input,
+            messageRes = if (error.detail.contains("attachments exceed", ignoreCase = true)) {
+                R.string.error_attachments_too_large
+            } else {
+                R.string.error_invalid_input
+            },
             diagnosticDetail = sanitizeDiagnostic(error.detail),
         )
         is MailCoreException.Cancelled -> UserFacingError(

@@ -38,6 +38,13 @@ enum class SwipeAction {
     NONE,
 }
 
+@Serializable
+enum class AutoAdvanceBehavior {
+    NEWER,
+    OLDER,
+    BACK_TO_LIST,
+}
+
 enum class TimeFormatPreference {
     SYSTEM,
     H12,
@@ -124,6 +131,7 @@ data class UserSettings(
     val inviteAnswers: Map<String, String> = emptyMap(),
     val swipeLeft: SwipeAction = SwipeAction.ARCHIVE,
     val swipeRight: SwipeAction = SwipeAction.MARK_READ,
+    val autoAdvance: AutoAdvanceBehavior = AutoAdvanceBehavior.BACK_TO_LIST,
     val undoSendDelaySeconds: Int = 5,
     // Security & Privacy
     val appLockEnabled: Boolean = false,
@@ -159,6 +167,8 @@ data class UserSettings(
     val streamCadences: Map<String, StreamDeliveryCadence> = emptyMap(),
     // Search History (local only, capped at 12)
     val recentSearchQueries: List<String> = emptyList(),
+    // Diagnostics
+    val debugLoggingEnabled: Boolean = false,
 )
 
 interface SettingsRepository {
@@ -289,6 +299,7 @@ interface SettingsRepository {
 
     suspend fun setSwipeLeft(action: SwipeAction) = update { it.copy(swipeLeft = action) }
     suspend fun setSwipeRight(action: SwipeAction) = update { it.copy(swipeRight = action) }
+    suspend fun setAutoAdvance(behavior: AutoAdvanceBehavior) = update { it.copy(autoAdvance = behavior) }
     suspend fun setUndoSendDelaySeconds(seconds: Int) = update {
         it.copy(undoSendDelaySeconds = seconds.coerceIn(0, 30))
     }
@@ -360,6 +371,10 @@ interface SettingsRepository {
         update { it.copy(bodyCacheRetentionDays = days.coerceAtLeast(0)) }
     suspend fun setBodyPrefetchPolicy(policy: BodyPrefetchPolicy) =
         update { it.copy(bodyPrefetchPolicy = policy) }
+
+    // Diagnostics
+    suspend fun setDebugLoggingEnabled(enabled: Boolean) =
+        update { it.copy(debugLoggingEnabled = enabled) }
 
     suspend fun resetAll() = update { UserSettings() }
 

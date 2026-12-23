@@ -84,6 +84,8 @@ import top.xihale.puremail.feature.inbox.cleanPreviewSnippet
 import top.xihale.puremail.feature.inbox.formatThreadTimestamp
 import top.xihale.puremail.feature.inbox.primarySenderEmail
 import top.xihale.puremail.feature.inbox.primarySenderLabel
+import top.xihale.puremail.feature.thread.ThreadNavQueue
+import top.xihale.puremail.feature.thread.ThreadQueueItem
 import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
@@ -124,7 +126,7 @@ fun SearchScreen(
     mailRepository: MailRepository,
     settingsRepository: SettingsRepository,
     onBack: () -> Unit,
-    onOpenThread: (threadId: String, mailboxId: String) -> Unit,
+    onOpenThread: (threadId: String, mailboxId: String, queue: ThreadNavQueue) -> Unit,
     modifier: Modifier = Modifier,
     initialMailboxId: String? = null,
     viewModel: SearchViewModel = viewModel(
@@ -480,7 +482,17 @@ fun SearchScreen(
                                     timeFormat = settings.timeFormat,
                                     onClick = {
                                         viewModel.recordRecentQuery(uiState.query)
-                                        onOpenThread(hit.email.threadId, hit.mailboxId)
+                                        val queue = ThreadNavQueue.fromItems(
+                                            items = uiState.results.map {
+                                                ThreadQueueItem(
+                                                    threadId = it.email.threadId,
+                                                    mailboxId = it.mailboxId,
+                                                )
+                                            },
+                                            selectedThreadId = hit.email.threadId,
+                                            selectedMailboxId = hit.mailboxId,
+                                        )
+                                        onOpenThread(hit.email.threadId, hit.mailboxId, queue)
                                     },
                                     modifier = if (reduceMotion) {
                                         Modifier
