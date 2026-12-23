@@ -124,6 +124,7 @@ class MainActivity : FragmentActivity() {
                             mailRepository = container.mailRepository,
                             settingsRepository = container.settingsRepository,
                             secretStore = container.secretStore,
+                            diagnosticLogStore = container.diagnosticLogStore,
                             pendingAction = action,
                             onActionConsumed = { pendingAction.value = null },
                             onSetupGuideCompleted = {

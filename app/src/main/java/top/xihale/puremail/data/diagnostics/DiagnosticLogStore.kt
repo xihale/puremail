@@ -1,0 +1,341 @@
+package top.xihale.puremail.data.diagnostics
+
+import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import top.xihale.puremail.core.Account
+import top.xihale.puremail.core.SyncStatus
+import top.xihale.puremail.util.UserFacingErrorMapper
+import java.io.File
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+enum class DiagnosticCategory {
+    SYNC,
+    AUTH,
+    NETWORK,
+    BACKUP,
+    APP,
+}
+
+enum class DiagnosticLevel {
+    DEBUG,
+    INFO,
+    WARN,
+    ERROR,
+}
+
+@Immutable
+data class DiagnosticLogEntry(
+    val timestampEpochMs: Long,
+    val level: DiagnosticLevel,
+    val category: DiagnosticCategory,
+    val message: String,
+) {
+    fun formatLine(): String {
+        val ts = ISO_UTC_FORMATTER.format(Instant.ofEpochMilli(timestampEpochMs))
+        return "[$ts] [${level.name}] [${category.name}] $message"
+    }
+
+    companion object {
+        private val ISO_UTC_FORMATTER: DateTimeFormatter =
+            DateTimeFormatter.ISO_INSTANT.withZone(ZoneOffset.UTC)
+    }
+}
+
+@Immutable
+data class DiagnosticLogSnapshot(
+    val entries: List<DiagnosticLogEntry> = emptyList(),
+    val totalBytes: Long = 0L,
+) {
+    val entryCount: Int
+        get() = entries.size
+}
+
+@Immutable
+data class DiagnosticDeviceMetadata(
+    val appVersionName: String,
+    val appVersionCode: Int,
+    val androidRelease: String,
+    val androidSdkInt: Int,
+    val deviceManufacturer: String,
+    val deviceModel: String,
+    val debugLoggingEnabled: Boolean,
+)
+
+/**
+ * Bounded, privacy-preserving on-device ring buffer for redacted diagnostic events.
+ *
+ * Enforces both [maxEntries] (default 500) and [maxBytes] (default 256 KiB) limits.
+ * Every recorded message is sanitized via [DiagnosticRedactor.sanitizeEntry] before
+ * being stored in memory or persisted to cache.
+ */
+class DiagnosticLogStore(
+    private val cacheDirectory: File? = null,
+    private val maxEntries: Int = DEFAULT_MAX_ENTRIES,
+    private val maxBytes: Long = DEFAULT_MAX_BYTES,
+    private val clock: () -> Long = { System.currentTimeMillis() },
+) {
+    private val lock = Any()
+    private val buffer = ArrayDeque<DiagnosticLogEntry>()
+    private var currentBytes: Long = 0L
+
+    @Volatile
+    private var verboseEnabled: Boolean = false
+
+    private val _snapshot = MutableStateFlow(DiagnosticLogSnapshot())
+    val snapshot: StateFlow<DiagnosticLogSnapshot> = _snapshot.asStateFlow()
+
+    init {
+        loadFromCache()
+    }
+
+    fun isVerboseEnabled(): Boolean = verboseEnabled
+
+    fun setVerboseEnabled(enabled: Boolean) {
+        verboseEnabled = enabled
+    }
+
+    /**
+     * Records a redacted event into the ring buffer.
+     *
+     * Events at [DiagnosticLevel.DEBUG] are only recorded when [verboseEnabled] is true.
+     * Events at [DiagnosticLevel.INFO], [DiagnosticLevel.WARN], and [DiagnosticLevel.ERROR]
+     * are always recorded so sync/auth/backup failures are captured when they occur.
+     */
+    fun record(
+        category: DiagnosticCategory,
+        level: DiagnosticLevel,
+        message: String?,
+        accountIndex: Int? = null,
+    ) {
+        if (level == DiagnosticLevel.DEBUG && !verboseEnabled) return
+        val sanitized = DiagnosticRedactor.sanitizeEntry(message) ?: return
+        val formattedMessage = if (accountIndex != null) {
+            "account=#$accountIndex $sanitized"
+        } else {
+            sanitized
+        }
+        val finalMessage = DiagnosticRedactor.sanitizeEntry(formattedMessage) ?: return
+        val entry = DiagnosticLogEntry(
+            timestampEpochMs = clock(),
+            level = level,
+            category = category,
+            message = finalMessage,
+        )
+        val entryBytes = serializedByteSize(entry)
+
+        synchronized(lock) {
+            buffer.addLast(entry)
+            currentBytes += entryBytes
+            trimToBoundsLocked()
+            val listCopy = buffer.toList()
+            _snapshot.value = DiagnosticLogSnapshot(
+                entries = listCopy,
+                totalBytes = currentBytes,
+            )
+            persistToCacheLocked(listCopy)
+        }
+    }
+
+    /**
+     * Deletes all buffered diagnostic entries from memory and removes cached log and export files.
+     */
+    fun clear() {
+        synchronized(lock) {
+            buffer.clear()
+            currentBytes = 0L
+            _snapshot.value = DiagnosticLogSnapshot()
+            clearCacheDirectoryLocked()
+        }
+    }
+
+    /**
+     * Builds a complete, redacted `.txt` diagnostic bundle suitable for preview or sharing.
+     */
+    fun buildExportBundle(
+        metadata: DiagnosticDeviceMetadata,
+        accounts: List<Account>,
+        syncStates: Map<String, SyncStatus>,
+        authRequiredAccountIds: Set<String>,
+    ): String {
+        val entriesSnapshot = synchronized(lock) { buffer.toList() }
+        val generatedAt = DateTimeFormatter.ISO_INSTANT
+            .withZone(ZoneOffset.UTC)
+            .format(Instant.ofEpochMilli(clock()))
+
+        val builder = StringBuilder()
+        builder.appendLine("PureMail Diagnostics Report")
+        builder.appendLine("Generated: $generatedAt")
+        builder.appendLine("App version: ${metadata.appVersionName} (${metadata.appVersionCode})")
+        builder.appendLine("Android: ${metadata.androidRelease} (API ${metadata.androidSdkInt})")
+        builder.appendLine("Device: ${metadata.deviceManufacturer} ${metadata.deviceModel}".trim())
+        builder.appendLine("Debug logging: ${if (metadata.debugLoggingEnabled) "enabled" else "paused"}")
+        builder.appendLine()
+        builder.appendLine("=== Sync & Connection Health (${accounts.size}) ===")
+        if (accounts.isEmpty()) {
+            builder.appendLine("No accounts configured")
+        } else {
+            accounts.forEachIndexed { idx, account ->
+                val accountNum = idx + 1
+                val needsAuth = account.id in authRequiredAccountIds
+                val status = syncStates[account.id]
+                val statusSummary = when {
+                    needsAuth -> {
+                        val failedDetail = (status as? SyncStatus.Failed)
+                            ?.let { UserFacingErrorMapper.mapSyncFailure(it).diagnosticDetail }
+                        if (failedDetail != null) {
+                            "AUTH_REQUIRED - $failedDetail"
+                        } else {
+                            "AUTH_REQUIRED"
+                        }
+                    }
+                    status is SyncStatus.Failed -> {
+                        val detail = UserFacingErrorMapper.mapSyncFailure(status).diagnosticDetail
+                        if (detail != null) {
+                            "FAILED (${status.kind.name}) - $detail"
+                        } else {
+                            "FAILED (${status.kind.name})"
+                        }
+                    }
+                    status is SyncStatus.Syncing -> "SYNCING"
+                    status is SyncStatus.Offline -> "OFFLINE"
+                    status is SyncStatus.Idle -> {
+                        val synced = status.lastSyncedAt?.let { secs ->
+                            DateTimeFormatter.ISO_INSTANT
+                                .withZone(ZoneOffset.UTC)
+                                .format(Instant.ofEpochSecond(secs.toLong()))
+                        }
+                        if (synced != null) "HEALTHY (last sync $synced)" else "HEALTHY"
+                    }
+                    else -> "HEALTHY"
+                }
+                builder.appendLine("Account #$accountNum (${account.authentication.name}): $statusSummary")
+            }
+        }
+        builder.appendLine()
+        builder.appendLine("=== Recent Diagnostic Events (${entriesSnapshot.size}) ===")
+        if (entriesSnapshot.isEmpty()) {
+            builder.appendLine("No diagnostic events recorded.")
+        } else {
+            entriesSnapshot.forEach { entry ->
+                builder.appendLine(entry.formatLine())
+            }
+        }
+
+        return DiagnosticRedactor.sanitizeExportBundle(builder.toString().trimEnd())
+    }
+
+    /**
+     * Writes the sanitized diagnostic bundle to a `.txt` file inside the diagnostics cache directory.
+     */
+    fun writeExportFile(
+        metadata: DiagnosticDeviceMetadata,
+        accounts: List<Account>,
+        syncStates: Map<String, SyncStatus>,
+        authRequiredAccountIds: Set<String>,
+    ): File {
+        val dir = requireNotNull(cacheDirectory) { "cacheDirectory must be configured to export logs" }
+        val diagnosticsDir = File(dir, DIR_DIAGNOSTICS).apply { mkdirs() }
+        // Remove stale export files so cache stays tidy.
+        diagnosticsDir.listFiles { file ->
+            file.isFile && file.name.startsWith(EXPORT_FILE_PREFIX) && file.name.endsWith(".txt")
+        }?.forEach { it.delete() }
+
+        val content = buildExportBundle(
+            metadata = metadata,
+            accounts = accounts,
+            syncStates = syncStates,
+            authRequiredAccountIds = authRequiredAccountIds,
+        )
+        val fileName = "${EXPORT_FILE_PREFIX}${clock()}.txt"
+        val exportFile = File(diagnosticsDir, fileName)
+        exportFile.writeText(content, Charsets.UTF_8)
+        return exportFile
+    }
+
+    private fun trimToBoundsLocked() {
+        while (buffer.size > maxEntries || (currentBytes > maxBytes && buffer.size > 1)) {
+            val removed = buffer.removeFirst()
+            currentBytes = (currentBytes - serializedByteSize(removed)).coerceAtLeast(0L)
+        }
+        if (buffer.size == 1 && currentBytes > maxBytes) {
+            buffer.clear()
+            currentBytes = 0L
+        }
+    }
+
+    private fun serializedByteSize(entry: DiagnosticLogEntry): Long =
+        (entry.formatLine().toByteArray(Charsets.UTF_8).size + 1).toLong()
+
+    private fun ringBufferFile(): File? =
+        cacheDirectory?.let { File(File(it, DIR_DIAGNOSTICS), RING_BUFFER_FILENAME) }
+
+    private fun loadFromCache() {
+        val file = ringBufferFile() ?: return
+        if (!file.isFile) return
+        val lines = runCatching { file.readLines(Charsets.UTF_8) }.getOrNull() ?: return
+        synchronized(lock) {
+            buffer.clear()
+            currentBytes = 0L
+            for (line in lines) {
+                val parsed = parsePersistedLine(line) ?: continue
+                buffer.addLast(parsed)
+                currentBytes += serializedByteSize(parsed)
+            }
+            trimToBoundsLocked()
+            _snapshot.value = DiagnosticLogSnapshot(
+                entries = buffer.toList(),
+                totalBytes = currentBytes,
+            )
+        }
+    }
+
+    private fun persistToCacheLocked(entries: List<DiagnosticLogEntry>) {
+        val file = ringBufferFile() ?: return
+        runCatching {
+            file.parentFile?.mkdirs()
+            val payload = entries.joinToString(separator = "\n") { it.formatLine() }
+            file.writeText(payload, Charsets.UTF_8)
+        }
+    }
+
+    private fun clearCacheDirectoryLocked() {
+        val dir = cacheDirectory?.let { File(it, DIR_DIAGNOSTICS) } ?: return
+        runCatching {
+            if (dir.isDirectory) {
+                dir.listFiles()?.forEach { child -> child.deleteRecursively() }
+            }
+        }
+    }
+
+    private fun parsePersistedLine(line: String): DiagnosticLogEntry? {
+        val match = PERSISTED_LINE_REGEX.matchEntire(line.trim()) ?: return null
+        val epochMs = runCatching { Instant.parse(match.groupValues[1]).toEpochMilli() }.getOrNull() ?: return null
+        val level = runCatching { DiagnosticLevel.valueOf(match.groupValues[2].uppercase(Locale.US)) }.getOrNull()
+            ?: return null
+        val category = runCatching { DiagnosticCategory.valueOf(match.groupValues[3].uppercase(Locale.US)) }.getOrNull()
+            ?: return null
+        val sanitizedMessage = DiagnosticRedactor.sanitizeEntry(match.groupValues[4]) ?: return null
+        return DiagnosticLogEntry(
+            timestampEpochMs = epochMs,
+            level = level,
+            category = category,
+            message = sanitizedMessage,
+        )
+    }
+
+    companion object {
+        const val DIR_DIAGNOSTICS = "diagnostics"
+        const val RING_BUFFER_FILENAME = "diagnostic_events.log"
+        const val EXPORT_FILE_PREFIX = "puremail-diagnostics-"
+        const val DEFAULT_MAX_ENTRIES = 500
+        const val DEFAULT_MAX_BYTES = 256L * 1024L
+
+        private val PERSISTED_LINE_REGEX =
+            Regex("""^\[([^\]]+)]\s+\[([A-Z]+)]\s+\[([A-Z]+)]\s+(.+)$""")
+    }
+}

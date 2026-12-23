@@ -8,6 +8,9 @@ import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SecretStore
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.UserSettings
+import top.xihale.puremail.data.diagnostics.DiagnosticCategory
+import top.xihale.puremail.data.diagnostics.DiagnosticLevel
+import top.xihale.puremail.data.diagnostics.DiagnosticLogStore
 import top.xihale.puremail.util.UserFacingError
 import top.xihale.puremail.util.UserFacingErrorMapper
 import kotlinx.coroutines.CoroutineDispatcher
@@ -34,6 +37,7 @@ class BackupManager(
     private val secretStore: SecretStore,
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val diagnosticLogStore: DiagnosticLogStore? = null,
 ) {
 
     private val json = Json {
@@ -117,6 +121,18 @@ class BackupManager(
                 val encrypted = BackupCrypto.encrypt(plaintext, passphrase)
                 outputStream.write(encrypted)
                 outputStream.flush()
+                diagnosticLogStore?.record(
+                    category = DiagnosticCategory.BACKUP,
+                    level = DiagnosticLevel.DEBUG,
+                    message = "Backup exported (${accountBackups.size} accounts, credentials=$includeCredentials)",
+                )
+            } catch (err: Throwable) {
+                diagnosticLogStore?.record(
+                    category = DiagnosticCategory.BACKUP,
+                    level = DiagnosticLevel.ERROR,
+                    message = "Backup export failed: ${err.message ?: err.javaClass.simpleName}",
+                )
+                throw err
             } finally {
                 Arrays.fill(plaintext, 0)
             }
@@ -220,7 +236,22 @@ class BackupManager(
         inputStream: InputStream,
         passphrase: CharArray,
         conflictPolicy: ConflictPolicy,
-    ): BackupImportResult = importBackup(readArchive(inputStream, passphrase), conflictPolicy)
+    ): BackupImportResult = try {
+        val result = importBackup(readArchive(inputStream, passphrase), conflictPolicy)
+        diagnosticLogStore?.record(
+            category = DiagnosticCategory.BACKUP,
+            level = if (result.errors.isEmpty()) DiagnosticLevel.DEBUG else DiagnosticLevel.WARN,
+            message = "Backup restore completed (imported=${result.importedCount}, updated=${result.updatedCount}, errors=${result.errors.size})",
+        )
+        result
+    } catch (err: Throwable) {
+        diagnosticLogStore?.record(
+            category = DiagnosticCategory.BACKUP,
+            level = DiagnosticLevel.ERROR,
+            message = "Backup restore failed: ${err.message ?: err.javaClass.simpleName}",
+        )
+        throw err
+    }
 
     /**
      * Restores settings and accounts from an already-decrypted [archive] using [conflictPolicy].

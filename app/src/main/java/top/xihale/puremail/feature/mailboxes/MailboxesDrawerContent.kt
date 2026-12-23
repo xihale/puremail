@@ -35,6 +35,7 @@ import top.xihale.puremail.ui.icons.MarkEmailRead
 import top.xihale.puremail.ui.icons.ReportGmailerrorred
 import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Settings
+import top.xihale.puremail.ui.icons.HelpOutline
 import top.xihale.puremail.ui.icons.StarOutline
 import top.xihale.puremail.ui.icons.Sync
 import top.xihale.puremail.ui.icons.WarningAmber
@@ -99,6 +100,7 @@ fun MailboxesDrawerContent(
     onAddAccount: () -> Unit,
     onOpenSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenHelpDiagnostics: () -> Unit = {},
     accountAvatars: Map<String, String> = emptyMap(),
     isDrawerVisible: Boolean = true,
     onSyncAll: (() -> Unit)? = null,
@@ -262,6 +264,12 @@ fun MailboxesDrawerContent(
                         icon = Icons.Outlined.Settings,
                         selected = false,
                         onClick = onOpenSettings,
+                    )
+                    DrawerRowItem(
+                        label = stringResource(R.string.drawer_help_diagnostics),
+                        icon = Icons.AutoMirrored.Rounded.HelpOutline,
+                        selected = false,
+                        onClick = onOpenHelpDiagnostics,
                     )
                 }
             }

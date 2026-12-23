@@ -6,6 +6,9 @@
     <cache-path
         name="eml_cache"
         path="eml/" />
+    <cache-path
+        name="diagnostics_cache"
+        path="diagnostics/" />
     <files-path
         name="attachments_files"
         path="attachments/" />

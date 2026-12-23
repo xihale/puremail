@@ -102,8 +102,16 @@ fun BackupSettingsScreen(
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val accounts by mailRepository.accounts.collectAsStateWithLifecycle()
-    val backupManager = remember(mailRepository, settingsRepository, secretStore) {
-        BackupManager(mailRepository, settingsRepository, secretStore)
+    val diagnosticLogStore = remember(context) {
+        (context.applicationContext as? top.xihale.puremail.PureMailApp)?.container?.diagnosticLogStore
+    }
+    val backupManager = remember(mailRepository, settingsRepository, secretStore, diagnosticLogStore) {
+        BackupManager(
+            mailRepository = mailRepository,
+            settingsRepository = settingsRepository,
+            secretStore = secretStore,
+            diagnosticLogStore = diagnosticLogStore,
+        )
     }
 
     // Export state

@@ -10,6 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -21,6 +22,7 @@ import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SecretStore
 import top.xihale.puremail.data.SettingsRepository
+import top.xihale.puremail.data.diagnostics.DiagnosticLogStore
 import top.xihale.puremail.feature.accounts.AddAccountCredentialsScreen
 import top.xihale.puremail.feature.accounts.AddAccountProviderScreen
 import top.xihale.puremail.feature.accounts.EmailProvider
@@ -42,6 +44,7 @@ import top.xihale.puremail.feature.settings.AccountDetailSettingsScreen
 import top.xihale.puremail.feature.settings.AccountsSettingsScreen
 import top.xihale.puremail.feature.settings.AppearanceSettingsScreen
 import top.xihale.puremail.feature.settings.BackupSettingsScreen
+import top.xihale.puremail.feature.settings.HelpDiagnosticsScreen
 import top.xihale.puremail.feature.settings.IdentitySettingsScreen
 import top.xihale.puremail.feature.settings.NotificationsSettingsScreen
 import top.xihale.puremail.feature.settings.PushRelaySettingsScreen
@@ -173,6 +176,9 @@ sealed interface Route {
     data object SettingsStorage : Route
 
     @Serializable
+    data object SettingsHelpDiagnostics : Route
+
+    @Serializable
     data object SettingsAbout : Route
 }
 
@@ -203,7 +209,14 @@ fun PureMailNavHost(
     onActionConsumed: () -> Unit,
     onSetupGuideCompleted: () -> Unit,
     modifier: Modifier = Modifier,
+    diagnosticLogStore: DiagnosticLogStore? = null,
 ) {
+    val context = LocalContext.current
+    val resolvedDiagnosticLogStore = remember(diagnosticLogStore, context) {
+        diagnosticLogStore
+            ?: (context.applicationContext as? top.xihale.puremail.PureMailApp)?.container?.diagnosticLogStore
+            ?: DiagnosticLogStore()
+    }
     val reduceMotion = LocalReduceMotion.current
     val settingsViewModelOwner = LocalViewModelStoreOwner.current
 
@@ -351,6 +364,7 @@ fun PureMailNavHost(
             },
             onResetToRoot = resetToRoot,
             settingsViewModelOwner = settingsViewModelOwner,
+            diagnosticLogStore = resolvedDiagnosticLogStore,
         )
     }
 }
@@ -369,7 +383,14 @@ fun PureMailRouteContent(
     onResetToRoot: () -> Unit,
     modifier: Modifier = Modifier,
     settingsViewModelOwner: ViewModelStoreOwner? = null,
+    diagnosticLogStore: DiagnosticLogStore? = null,
 ) {
+    val context = LocalContext.current
+    val resolvedDiagnosticLogStore = remember(diagnosticLogStore, context) {
+        diagnosticLogStore
+            ?: (context.applicationContext as? top.xihale.puremail.PureMailApp)?.container?.diagnosticLogStore
+            ?: DiagnosticLogStore()
+    }
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -489,6 +510,9 @@ fun PureMailRouteContent(
                     },
                     onOpenSettings = {
                         onNavigate(Route.Settings)
+                    },
+                    onOpenHelpDiagnostics = {
+                        onNavigate(Route.SettingsHelpDiagnostics)
                     },
                     onOpenOutbox = {
                         onNavigate(Route.Outbox)
@@ -733,6 +757,7 @@ fun PureMailRouteContent(
                     onOpenBackup = { onNavigate(Route.SettingsBackup) },
                     onOpenSecurity = { onNavigate(Route.SettingsSecurity) },
                     onOpenStorage = { onNavigate(Route.SettingsStorage) },
+                    onOpenHelpDiagnostics = { onNavigate(Route.SettingsHelpDiagnostics) },
                     onOpenAbout = { onNavigate(Route.SettingsAbout) },
                     viewModel = settingsViewModel,
                 )
@@ -874,6 +899,17 @@ fun PureMailRouteContent(
                 StorageSettingsScreen(
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
+                    onNavigateBack = onNavigateBack,
+                    viewModel = settingsViewModel,
+                )
+            }
+
+            Route.SettingsHelpDiagnostics -> {
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository, settingsViewModelOwner)
+                HelpDiagnosticsScreen(
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    diagnosticLogStore = resolvedDiagnosticLogStore,
                     onNavigateBack = onNavigateBack,
                     viewModel = settingsViewModel,
                 )
