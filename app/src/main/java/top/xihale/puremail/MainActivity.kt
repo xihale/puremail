@@ -49,6 +49,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.data.BootState
+import top.xihale.puremail.feature.compose.ComposeAttachmentStaging
 import top.xihale.puremail.feature.compose.ComposeInitialParams
 import top.xihale.puremail.feature.compose.ComposeMode
 import top.xihale.puremail.feature.compose.MAX_COMPOSE_ATTACHMENT_BYTES
@@ -329,7 +330,7 @@ class MainActivity : FragmentActivity() {
         if (!IncomingIntentUriValidator.isAllowedUri(this, uri)) return null
         val rawName = resolveDisplayName(uri) ?: fallbackName
         val safeName = File(rawName).name.takeIf { it.isNotBlank() && it != "." && it != ".." } ?: "shared_file"
-        val dir = File(cacheDir, "shared_intents").apply { mkdirs() }
+        val dir = ComposeAttachmentStaging.sharedDir(this)
         val target = File(dir, "${UUID.randomUUID()}_$safeName")
         val copied = IncomingIntentUriValidator.copyValidatedUriToTempFile(
             context = this,

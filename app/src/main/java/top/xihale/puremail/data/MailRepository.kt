@@ -1250,6 +1250,7 @@ class MailRepository(
         draft: Draft,
         holdMs: Long = UndoManager.DEFAULT_HOLD_MS,
         undoMessage: String = DEFAULT_SENDING_UNDO_MESSAGE,
+        onCommitted: suspend () -> Unit = {},
         onUndo: suspend () -> Unit = {},
     ): UndoEntry = undoManager.enqueue(
         message = undoMessage,
@@ -1257,6 +1258,7 @@ class MailRepository(
         showProgress = true,
         onCommit = {
             send(draft)
+            onCommitted()
         },
         onUndo = onUndo,
     )
