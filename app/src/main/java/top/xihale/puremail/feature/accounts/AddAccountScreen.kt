@@ -8,6 +8,7 @@ import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -57,6 +59,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -65,6 +69,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -83,6 +90,7 @@ import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryIconButton
 import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.StationeryPrimaryButton
 import top.xihale.puremail.ui.components.StationeryTileShape
@@ -1353,6 +1361,8 @@ private fun GroupedInputRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val fieldState = rememberSyncedTextFieldState(value, onValueChange)
+    val focusRequester = remember { FocusRequester() }
+    val interactionSource = remember { MutableInteractionSource() }
     val onKeyboardAction = remember(keyboardOptions, keyboardActions) {
         keyboardActions.toKeyboardActionHandler(keyboardOptions)
     }
@@ -1364,16 +1374,24 @@ private fun GroupedInputRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(
-                start = 16.dp,
-                end = if (trailing != null) 4.dp else 16.dp,
-                top = if (trailing != null) 6.dp else 10.dp,
-                bottom = if (trailing != null) 6.dp else 10.dp,
-            ),
+            .heightIn(min = StationeryMinTouchTarget)
+            .padding(end = if (trailing != null) 4.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = { focusRequester.requestFocus() },
+                )
+                .padding(
+                    start = 16.dp,
+                    end = if (trailing != null) 0.dp else 16.dp,
+                    top = 10.dp,
+                    bottom = 10.dp,
+                ),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Text(
@@ -1385,6 +1403,7 @@ private fun GroupedInputRow(
                 color = scheme.onSurfaceVariant.copy(alpha = 0.78f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clearAndSetSemantics {},
             )
             Box(modifier = Modifier.fillMaxWidth()) {
                 if (value.isEmpty()) {
@@ -1396,8 +1415,13 @@ private fun GroupedInputRow(
                         color = scheme.onSurfaceVariant.copy(alpha = 0.40f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clearAndSetSemantics {},
                     )
                 }
+                val fieldModifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester)
+                    .semantics { contentDescription = label }
                 if (obfuscationMode != null) {
                     BasicSecureTextField(
                         state = fieldState,
@@ -1406,7 +1430,7 @@ private fun GroupedInputRow(
                         keyboardOptions = keyboardOptions,
                         onKeyboardAction = onKeyboardAction,
                         textObfuscationMode = obfuscationMode,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = fieldModifier,
                     )
                 } else {
                     BasicTextField(
@@ -1416,7 +1440,7 @@ private fun GroupedInputRow(
                         keyboardOptions = keyboardOptions,
                         onKeyboardAction = onKeyboardAction,
                         lineLimits = TextFieldLineLimits.SingleLine,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = fieldModifier,
                     )
                 }
             }

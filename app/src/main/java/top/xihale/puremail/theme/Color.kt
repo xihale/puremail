@@ -1,9 +1,12 @@
 package top.xihale.puremail.theme
 
+import androidx.annotation.StringRes
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import top.xihale.puremail.R
 import kotlin.math.abs
 
 /**
@@ -114,23 +117,34 @@ fun ColorScheme.withPureDarkSurfaces(): ColorScheme = copy(
 
 val OpenMailboxPureDarkColorScheme = OpenMailboxDarkColorScheme.withPureDarkSurfaces()
 
+@Immutable
+data class AccountColorOption(
+    val color: Color,
+    @StringRes val labelRes: Int,
+)
+
+/**
+ * Preserved OpenMailbox multi-account dot palette (12 distinct hues) paired with localized labels.
+ */
+val ACCOUNT_COLOR_OPTIONS: List<AccountColorOption> = listOf(
+    AccountColorOption(Color(0xFF109BE6), R.string.account_color_blue),
+    AccountColorOption(Color(0xFF34C759), R.string.account_color_green),
+    AccountColorOption(Color(0xFFFF9500), R.string.account_color_orange),
+    AccountColorOption(Color(0xFFAF52DE), R.string.account_color_purple),
+    AccountColorOption(Color(0xFFFF2D55), R.string.account_color_pink),
+    AccountColorOption(Color(0xFF5AC8FA), R.string.account_color_cyan),
+    AccountColorOption(Color(0xFFFFCC00), R.string.account_color_yellow),
+    AccountColorOption(Color(0xFF8E8E93), R.string.account_color_grey),
+    AccountColorOption(Color(0xFF5856D6), R.string.account_color_indigo),
+    AccountColorOption(Color(0xFFFF3B30), R.string.account_color_red),
+    AccountColorOption(Color(0xFFA2845E), R.string.account_color_brown),
+    AccountColorOption(Color(0xFF00C7BE), R.string.account_color_mint),
+)
+
 /**
  * Preserved OpenMailbox multi-account dot palette (12 distinct hues).
  */
-val ACCOUNT_COLORS: List<Color> = listOf(
-    Color(0xFF109BE6), // Blue
-    Color(0xFF34C759), // Green
-    Color(0xFFFF9500), // Orange
-    Color(0xFFAF52DE), // Purple
-    Color(0xFFFF2D55), // Pink
-    Color(0xFF5AC8FA), // Cyan
-    Color(0xFFFFCC00), // Yellow
-    Color(0xFF8E8E93), // Grey
-    Color(0xFF5856D6), // Indigo
-    Color(0xFFFF3B30), // Red
-    Color(0xFFA2845E), // Brown
-    Color(0xFF00C7BE), // Mint
-)
+val ACCOUNT_COLORS: List<Color> = ACCOUNT_COLOR_OPTIONS.map { it.color }
 
 /**
  * Deterministic contact avatar fallback hues.
