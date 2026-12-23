@@ -8,6 +8,7 @@ import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -57,6 +59,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -65,6 +69,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -83,6 +90,7 @@ import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
 import top.xihale.puremail.ui.components.StationeryIconButton
 import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.StationeryPrimaryButton
 import top.xihale.puremail.ui.components.StationeryTileShape
@@ -1197,133 +1205,237 @@ internal fun EditorialCredentialsStep(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (showPrimaryOAuth && !state.showManualServerFields) {
-                StationeryPrimaryButton(
-                    onClick = callbacks.onStartOAuthSignIn,
-                    enabled = !state.isBusy,
-                    shape = PrimaryActionShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp),
-                ) {
-                    if (state.isConnecting) {
-                        ExpressiveLoadingIndicator(size = 18.dp, color = MaterialTheme.colorScheme.onPrimary)
-                        Spacer(modifier = Modifier.width(8.dp))
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.OpenInBrowser,
-                            contentDescription = null,
-                            modifier = Modifier.size(17.dp),
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                    }
-                    Text(
-                        text = if (state.provider.supportsOAuth) {
-                            stringResource(R.string.account_continue_with_provider, providerDisplayName)
+            val dockActions = resolveCredentialsDockActions(state)
+            when (dockActions.primary) {
+                CredentialsDockPrimaryAction.PROVIDER_OAUTH,
+                CredentialsDockPrimaryAction.SERVER_OAUTH -> {
+                    StationeryPrimaryButton(
+                        onClick = callbacks.onStartOAuthSignIn,
+                        enabled = !state.isBusy,
+                        shape = PrimaryActionShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp),
+                    ) {
+                        if (state.isConnecting) {
+                            ExpressiveLoadingIndicator(size = 18.dp, color = MaterialTheme.colorScheme.onPrimary)
+                            Spacer(modifier = Modifier.width(8.dp))
                         } else {
-                            stringResource(R.string.account_sign_in_server_oauth)
-                        },
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                    )
+                            Icon(
+                                imageVector = Icons.Rounded.OpenInBrowser,
+                                contentDescription = null,
+                                modifier = Modifier.size(17.dp),
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+                        Text(
+                            text = if (dockActions.primary == CredentialsDockPrimaryAction.PROVIDER_OAUTH) {
+                                stringResource(R.string.account_continue_with_provider, providerDisplayName)
+                            } else {
+                                stringResource(R.string.account_sign_in_server_oauth)
+                            },
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                        )
+                    }
                 }
 
-                if (state.provider.supportsOAuth) {
+                CredentialsDockPrimaryAction.MANUAL_CONNECT -> {
+                    StationeryPrimaryButton(
+                        onClick = callbacks.onConnectManual,
+                        enabled = !state.isBusy,
+                        shape = PrimaryActionShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp),
+                    ) {
+                        if (state.isConnecting) {
+                            ExpressiveLoadingIndicator(size = 18.dp, color = MaterialTheme.colorScheme.onPrimary)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = stringResource(R.string.account_connecting),
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                            )
+                        } else {
+                            Text(
+                                text = stringResource(R.string.account_connect_button),
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+
+            when (dockActions.secondary) {
+                CredentialsDockSecondaryAction.SHOW_APP_PASSWORD_FALLBACK -> {
                     TextButton(
                         onClick = { callbacks.onSetShowManualServerFields(true) },
                         shape = PrimaryActionShape,
                         modifier = Modifier.height(42.dp),
                     ) {
                         Text(
-                            text = stringResource(
-                                if (state.provider == EmailProvider.GOOGLE) {
-                                    R.string.account_use_app_password
-                                } else {
-                                    R.string.account_use_manual_setup
-                                },
-                            ),
+                            text = stringResource(R.string.account_use_app_password),
                             style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
-            } else {
-                StationeryPrimaryButton(
-                    onClick = callbacks.onConnectManual,
-                    enabled = !state.isBusy,
-                    shape = PrimaryActionShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp),
-                ) {
-                    if (state.isConnecting) {
-                        ExpressiveLoadingIndicator(size = 18.dp, color = MaterialTheme.colorScheme.onPrimary)
-                        Spacer(modifier = Modifier.width(8.dp))
+
+                CredentialsDockSecondaryAction.SHOW_MANUAL_SETUP -> {
+                    TextButton(
+                        onClick = { callbacks.onSetShowManualServerFields(true) },
+                        shape = PrimaryActionShape,
+                        modifier = Modifier.height(42.dp),
+                    ) {
                         Text(
-                            text = stringResource(R.string.account_connecting),
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = 15.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
+                            text = stringResource(R.string.account_use_manual_setup),
+                            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                    } else {
+                    }
+                }
+
+                CredentialsDockSecondaryAction.MANUAL_CONNECT -> {
+                    TextButton(
+                        onClick = callbacks.onConnectManual,
+                        enabled = !state.isBusy,
+                        shape = PrimaryActionShape,
+                        modifier = Modifier.height(42.dp),
+                    ) {
                         Text(
                             text = stringResource(R.string.account_connect_button),
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = 15.5.sp,
-                                fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Medium,
                             ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
 
-                when {
-                    state.provider.supportsOAuth && state.provider.defaultToAppPassword -> {
-                        TextButton(
-                            onClick = callbacks.onStartOAuthSignIn,
-                            enabled = !state.isBusy,
-                            shape = PrimaryActionShape,
-                            modifier = Modifier.height(42.dp),
-                        ) {
-                            Text(
-                                text = stringResource(R.string.account_use_google_oauth_instead),
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-
-                    state.provider.supportsOAuth && !state.provider.defaultToAppPassword -> {
-                        TextButton(
-                            onClick = { callbacks.onSetShowManualServerFields(false) },
-                            shape = PrimaryActionShape,
-                            modifier = Modifier.height(42.dp),
-                        ) {
-                            Text(
-                                text = stringResource(
-                                    if (state.provider == EmailProvider.GOOGLE) {
-                                        R.string.account_back_to_google_oauth
-                                    } else {
-                                        R.string.account_hide_manual_setup
-                                    },
-                                ),
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
+                CredentialsDockSecondaryAction.USE_GOOGLE_OAUTH_INSTEAD -> {
+                    TextButton(
+                        onClick = callbacks.onStartOAuthSignIn,
+                        enabled = !state.isBusy,
+                        shape = PrimaryActionShape,
+                        modifier = Modifier.height(42.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.account_use_google_oauth_instead),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
+
+                CredentialsDockSecondaryAction.BACK_TO_GOOGLE_OAUTH -> {
+                    TextButton(
+                        onClick = { callbacks.onSetShowManualServerFields(false) },
+                        shape = PrimaryActionShape,
+                        modifier = Modifier.height(42.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.account_back_to_google_oauth),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                CredentialsDockSecondaryAction.HIDE_MANUAL_SETUP -> {
+                    TextButton(
+                        onClick = { callbacks.onSetShowManualServerFields(false) },
+                        shape = PrimaryActionShape,
+                        modifier = Modifier.height(42.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.account_hide_manual_setup),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Medium,
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                null -> Unit
             }
         }
     }
+}
+
+internal enum class CredentialsDockPrimaryAction {
+    PROVIDER_OAUTH,
+    SERVER_OAUTH,
+    MANUAL_CONNECT,
+}
+
+internal enum class CredentialsDockSecondaryAction {
+    SHOW_APP_PASSWORD_FALLBACK,
+    SHOW_MANUAL_SETUP,
+    MANUAL_CONNECT,
+    USE_GOOGLE_OAUTH_INSTEAD,
+    BACK_TO_GOOGLE_OAUTH,
+    HIDE_MANUAL_SETUP,
+}
+
+internal data class CredentialsDockActions(
+    val primary: CredentialsDockPrimaryAction,
+    val secondary: CredentialsDockSecondaryAction?,
+)
+
+internal fun resolveCredentialsDockActions(state: AddAccountUiState): CredentialsDockActions {
+    if (state.provider.supportsOAuth && !state.provider.defaultToAppPassword && !state.showManualServerFields) {
+        val secondary = if (state.provider == EmailProvider.GOOGLE) {
+            CredentialsDockSecondaryAction.SHOW_APP_PASSWORD_FALLBACK
+        } else {
+            CredentialsDockSecondaryAction.SHOW_MANUAL_SETUP
+        }
+        return CredentialsDockActions(
+            primary = CredentialsDockPrimaryAction.PROVIDER_OAUTH,
+            secondary = secondary,
+        )
+    }
+
+    if (!state.provider.supportsOAuth && state.discoveredOAuthIssuer != null) {
+        return CredentialsDockActions(
+            primary = CredentialsDockPrimaryAction.SERVER_OAUTH,
+            secondary = if (state.showManualServerFields) {
+                CredentialsDockSecondaryAction.MANUAL_CONNECT
+            } else {
+                null
+            },
+        )
+    }
+
+    val secondary = when {
+        state.provider.supportsOAuth && state.provider.defaultToAppPassword ->
+            CredentialsDockSecondaryAction.USE_GOOGLE_OAUTH_INSTEAD
+        state.provider.supportsOAuth && !state.provider.defaultToAppPassword && state.provider == EmailProvider.GOOGLE ->
+            CredentialsDockSecondaryAction.BACK_TO_GOOGLE_OAUTH
+        state.provider.supportsOAuth && !state.provider.defaultToAppPassword ->
+            CredentialsDockSecondaryAction.HIDE_MANUAL_SETUP
+        else -> null
+    }
+    return CredentialsDockActions(
+        primary = CredentialsDockPrimaryAction.MANUAL_CONNECT,
+        secondary = secondary,
+    )
 }
 
 @Composable
@@ -1353,6 +1465,8 @@ private fun GroupedInputRow(
 ) {
     val scheme = MaterialTheme.colorScheme
     val fieldState = rememberSyncedTextFieldState(value, onValueChange)
+    val focusRequester = remember { FocusRequester() }
+    val interactionSource = remember { MutableInteractionSource() }
     val onKeyboardAction = remember(keyboardOptions, keyboardActions) {
         keyboardActions.toKeyboardActionHandler(keyboardOptions)
     }
@@ -1364,16 +1478,24 @@ private fun GroupedInputRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(
-                start = 16.dp,
-                end = if (trailing != null) 4.dp else 16.dp,
-                top = if (trailing != null) 6.dp else 10.dp,
-                bottom = if (trailing != null) 6.dp else 10.dp,
-            ),
+            .heightIn(min = StationeryMinTouchTarget)
+            .padding(end = if (trailing != null) 4.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = { focusRequester.requestFocus() },
+                )
+                .padding(
+                    start = 16.dp,
+                    end = if (trailing != null) 0.dp else 16.dp,
+                    top = 10.dp,
+                    bottom = 10.dp,
+                ),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             Text(
@@ -1385,6 +1507,7 @@ private fun GroupedInputRow(
                 color = scheme.onSurfaceVariant.copy(alpha = 0.78f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clearAndSetSemantics {},
             )
             Box(modifier = Modifier.fillMaxWidth()) {
                 if (value.isEmpty()) {
@@ -1396,8 +1519,13 @@ private fun GroupedInputRow(
                         color = scheme.onSurfaceVariant.copy(alpha = 0.40f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.clearAndSetSemantics {},
                     )
                 }
+                val fieldModifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester)
+                    .semantics { contentDescription = label }
                 if (obfuscationMode != null) {
                     BasicSecureTextField(
                         state = fieldState,
@@ -1406,7 +1534,7 @@ private fun GroupedInputRow(
                         keyboardOptions = keyboardOptions,
                         onKeyboardAction = onKeyboardAction,
                         textObfuscationMode = obfuscationMode,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = fieldModifier,
                     )
                 } else {
                     BasicTextField(
@@ -1416,7 +1544,7 @@ private fun GroupedInputRow(
                         keyboardOptions = keyboardOptions,
                         onKeyboardAction = onKeyboardAction,
                         lineLimits = TextFieldLineLimits.SingleLine,
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = fieldModifier,
                     )
                 }
             }

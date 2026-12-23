@@ -21,6 +21,7 @@ data class ParsedSearchFilters(
     val afterDate: String? = null,
     val beforeDate: String? = null,
     val freeText: String = "",
+    val freeTerms: List<String> = emptyList(),
 ) {
     val hasDateFilter: Boolean
         get() = !afterDate.isNullOrBlank() || !beforeDate.isNullOrBlank()
@@ -109,6 +110,7 @@ object SearchQueryHelper {
             afterDate = afterDate,
             beforeDate = beforeDate,
             freeText = freeTerms.joinToString(" "),
+            freeTerms = freeTerms.toList(),
         )
     }
 

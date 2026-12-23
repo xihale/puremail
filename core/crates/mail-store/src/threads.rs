@@ -676,15 +676,15 @@ impl Store {
                 mime == "text/calendar" || mime == "application/ics" || name.ends_with(".ics")
             });
 
-            // Strict bypass rules: never bundle Primary, OTP/verification, security alerts,
-            // calendar invites, flagged, reminded, or user-replied threads.
+            // Strict bypass rules: never bundle Primary, persisted bypass signals
+            // (OTP/verification, security alerts, calendar invites, human correspondents,
+            // flagged, or user-replied threads), reminded threads, or calendar attachments.
             let bypass = thread.category == Category::Primary
+                || thread.bypass_signals.any()
                 || thread.is_flagged
                 || thread.remind_at.is_some()
                 || thread.reminded
-                || thread.bypass_signals.user_replied_or_starred
                 || thread.latest.is_answered
-                || thread.bypass_signals.has_calendar
                 || has_calendar_attachment
                 || is_burst_bypass_subject_or_preview(
                     thread.latest.subject.as_deref(),

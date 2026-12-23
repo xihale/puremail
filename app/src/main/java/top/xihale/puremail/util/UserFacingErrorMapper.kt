@@ -9,6 +9,7 @@ import top.xihale.puremail.core.SyncErrorKind
 import top.xihale.puremail.core.SyncStatus
 import top.xihale.puremail.data.backup.BackupCryptoException
 import java.io.IOException
+import java.util.Locale
 
 /**
  * Localized, user-safe error representation.
@@ -126,6 +127,78 @@ object UserFacingErrorMapper {
         return UserFacingError(
             messageRes = messageRes,
             diagnosticDetail = sanitizeDiagnostic(status.message),
+        )
+    }
+
+    /**
+     * Maps raw [top.xihale.puremail.core.OutboxMessage.lastError] strings from the
+     * Rust store/sync worker to localized guidance without exposing backend text.
+     */
+    fun mapOutboxError(rawError: String?): UserFacingError {
+        val diagnostic = sanitizeDiagnostic(rawError)
+        if (rawError.isNullOrBlank()) {
+            return UserFacingError(
+                messageRes = R.string.outbox_error_send_failed,
+                diagnosticDetail = null,
+            )
+        }
+        val normalized = rawError.trim().lowercase(Locale.ROOT)
+        val messageRes = when {
+            normalized.contains("send interrupted") -> R.string.outbox_error_send_interrupted
+            normalized.startsWith("network:") -> R.string.error_network
+            normalized.startsWith("authentication failed") -> R.string.error_auth
+            normalized.startsWith("invalid input:") -> {
+                if (normalized.contains("attachments exceed")) {
+                    R.string.error_attachments_too_large
+                } else {
+                    R.string.error_invalid_input
+                }
+            }
+            normalized.startsWith("server:") -> R.string.error_server
+            normalized.startsWith("storage:") -> R.string.error_storage
+            normalized == "not found" || normalized.startsWith("not found:") -> R.string.error_not_found
+            normalized == "cancelled" || normalized == "canceled" -> R.string.error_cancelled
+            normalized.contains("attachments exceed") ||
+                normalized.contains("message too large") ||
+                normalized.contains("size limit") -> R.string.error_attachments_too_large
+            normalized.contains("auth") ||
+                normalized.contains("unauthorized") ||
+                normalized.contains("credential") ||
+                normalized.contains("login failed") ||
+                normalized.contains("token expired") ||
+                normalized.contains("535 ") -> R.string.error_auth
+            normalized.contains("timeout") ||
+                normalized.contains("timed out") ||
+                normalized.contains("connection") ||
+                normalized.contains("network") ||
+                normalized.contains("dns") ||
+                normalized.contains("offline") ||
+                normalized.contains("unreachable") ||
+                normalized.contains("tls") ||
+                normalized.contains("ssl") ||
+                normalized.contains("socket") ||
+                normalized.contains("broken pipe") -> R.string.error_network
+            normalized.contains("sqlite") ||
+                normalized.contains("storage") ||
+                normalized.contains("disk full") ||
+                normalized.contains("no space") -> R.string.error_storage
+            normalized.contains("smtp") ||
+                normalized.contains("server") ||
+                normalized.contains("rejected") ||
+                normalized.contains("unavailable") ||
+                normalized.contains("550 ") ||
+                normalized.contains("552 ") ||
+                normalized.contains("553 ") ||
+                normalized.contains("554 ") ||
+                normalized.contains("421 ") ||
+                normalized.contains("450 ") ||
+                normalized.contains("451 ") ||
+                normalized.contains("452 ") -> R.string.error_server
+            else -> R.string.outbox_error_send_failed
+        }
+        return UserFacingError(
+            messageRes = messageRes,
+            diagnosticDetail = diagnostic,
         )
     }
 
