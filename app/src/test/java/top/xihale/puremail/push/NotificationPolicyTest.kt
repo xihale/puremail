@@ -51,6 +51,7 @@ class NotificationPolicyTest {
         listId: String? = null,
         isFlagged: Boolean = false,
         isAnswered: Boolean = false,
+        bypassSignals: BypassSignals = BypassSignals(),
     ): NewMessage = NewMessage(
         mailboxId = "mb-inbox",
         category = category,
@@ -67,9 +68,11 @@ class NotificationPolicyTest {
             receivedAt = 1_700_000_000.0,
             isFlagged = isFlagged,
             isAnswered = isAnswered,
+            bypassSignals = bypassSignals,
         ),
         signals = signals,
         listId = listId,
+        bypassSignals = bypassSignals,
     )
 
     @Test
@@ -518,7 +521,7 @@ class NotificationPolicyTest {
         assertTrue(pickupDecision is NotificationDecision.PromotedLiveUpdate)
         assertEquals(LiveUpdateKind.PICKUP, (pickupDecision as NotificationDecision.PromotedLiveUpdate).kind)
 
-        // 3. Human PRIMARY without automated signals -> ImmediateAlert
+        // 3. Human PRIMARY without automated signals bypasses BURST_COALESCED -> ImmediateAlert
         val humanMsg = sampleMessage(
             fromEmail = "colleague@example.org",
             subject = "Lunch tomorrow?",
@@ -527,15 +530,15 @@ class NotificationPolicyTest {
             signals = SendingSignals(),
             listId = null,
         )
-        val humanDecision = NotificationPolicy.decideNotification(
+        val humanBurstDecision = NotificationPolicy.decideNotification(
             message = humanMsg,
             settings = settings,
-            streamState = digestState,
+            streamState = digestState.copy(deliveryMode = StreamDeliveryMode.BURST_COALESCED),
             nowMs = nowMs,
             currentHour = 14,
         )
-        assertTrue(humanDecision is NotificationDecision.ImmediateAlert)
-        assertEquals(UrgentReason.HUMAN_PRIMARY, (humanDecision as NotificationDecision.ImmediateAlert).urgentReason)
+        assertTrue(humanBurstDecision is NotificationDecision.ImmediateAlert)
+        assertEquals(UrgentReason.HUMAN_PRIMARY, (humanBurstDecision as NotificationDecision.ImmediateAlert).urgentReason)
 
         // 4. Security alert -> ImmediateAlert
         val securityMsg = sampleMessage(
@@ -861,5 +864,204 @@ class NotificationPolicyTest {
         assertTrue(NotificationPolicy.shouldNotifyMessage(msg, settings, listOf(instantRule)))
         assertFalse(NotificationPolicy.shouldNotifyMessage(msg, settings, listOf(digestRule)))
         assertFalse(NotificationPolicy.shouldNotifyMessage(msg, settings, listOf(silentRule)))
+    }
+
+    @Test
+    fun decideNotification_persistedBypassSignalsAlertInDefaultExcludedCategories() {
+        // Default UserSettings only enables PRIMARY and TRANSACTIONS (UPDATES & PROMOTIONS disabled)
+        val defaultSettings = UserSettings(
+            notificationsEnabled = true,
+            liveUpdatesEnabled = true,
+        )
+        val nowMs = 1_700_000_000_000L
+
+        for (category in listOf(Category.UPDATES, Category.PROMOTIONS)) {
+            // 1. OTP bypass without matching Kotlin regex -> ImmediateAlert(LIVE_UPDATE_OTP)
+            val otpFallback = NotificationPolicy.decideNotification(
+                message = sampleMessage(
+                    subject = "Account message",
+                    preview = "Sign-in step",
+                    category = category,
+                    bypassSignals = BypassSignals(otpCode = true),
+                ),
+                settings = defaultSettings,
+                streamState = null,
+                nowMs = nowMs,
+                currentHour = 14,
+                sdkInt = 36,
+            )
+            assertTrue("Expected ImmediateAlert for OTP in $category", otpFallback is NotificationDecision.ImmediateAlert)
+            assertEquals(UrgentReason.LIVE_UPDATE_OTP, (otpFallback as NotificationDecision.ImmediateAlert).urgentReason)
+
+            // 2. OTP bypass with extractable code on API 36 -> PromotedLiveUpdate(OTP)
+            val otpPromoted = NotificationPolicy.decideNotification(
+                message = sampleMessage(
+                    subject = "One-time code",
+                    preview = "Your verification code is 739104.",
+                    category = category,
+                    bypassSignals = BypassSignals(otpCode = true),
+                ),
+                settings = defaultSettings,
+                streamState = null,
+                nowMs = nowMs,
+                currentHour = 14,
+                sdkInt = 36,
+            )
+            assertTrue("Expected PromotedLiveUpdate for OTP in $category", otpPromoted is NotificationDecision.PromotedLiveUpdate)
+            assertEquals(LiveUpdateKind.OTP, (otpPromoted as NotificationDecision.PromotedLiveUpdate).kind)
+
+            // 3. Security alert bypass without keyword match -> ImmediateAlert(SECURITY_ALERT)
+            val security = NotificationPolicy.decideNotification(
+                message = sampleMessage(
+                    subject = "Account notice",
+                    preview = "Please review recent activity.",
+                    category = category,
+                    bypassSignals = BypassSignals(securityAlert = true),
+                ),
+                settings = defaultSettings,
+                streamState = null,
+                nowMs = nowMs,
+                currentHour = 14,
+            )
+            assertTrue("Expected ImmediateAlert for securityAlert in $category", security is NotificationDecision.ImmediateAlert)
+            assertEquals(UrgentReason.SECURITY_ALERT, (security as NotificationDecision.ImmediateAlert).urgentReason)
+
+            // 4. Calendar bypass (e.g. unopened BODYSTRUCTURE invite) without keyword match -> ImmediateAlert(CALENDAR_INVITE)
+            val calendar = NotificationPolicy.decideNotification(
+                message = sampleMessage(
+                    subject = "Quarterly sync",
+                    preview = "See attached details.",
+                    category = category,
+                    bypassSignals = BypassSignals(hasCalendar = true),
+                ),
+                settings = defaultSettings,
+                streamState = null,
+                nowMs = nowMs,
+                currentHour = 14,
+            )
+            assertTrue("Expected ImmediateAlert for hasCalendar in $category", calendar is NotificationDecision.ImmediateAlert)
+            assertEquals(UrgentReason.CALENDAR_INVITE, (calendar as NotificationDecision.ImmediateAlert).urgentReason)
+        }
+
+        // Master toggle, silenced account, and quiet hours still apply to persisted bypass signals
+        val urgentMsg = sampleMessage(
+            subject = "Account notice",
+            preview = "Review",
+            category = Category.UPDATES,
+            bypassSignals = BypassSignals(securityAlert = true),
+        )
+        val masterOff = NotificationPolicy.decideNotification(
+            message = urgentMsg,
+            settings = defaultSettings.copy(notificationsEnabled = false),
+            streamState = null,
+            nowMs = nowMs,
+            currentHour = 14,
+        )
+        assertTrue(masterOff is NotificationDecision.SuppressSilent)
+
+        val accountSilenced = NotificationPolicy.decideNotification(
+            message = urgentMsg,
+            settings = defaultSettings.copy(silencedAccountIds = setOf("acc-1")),
+            streamState = null,
+            nowMs = nowMs,
+            currentHour = 14,
+        )
+        assertTrue(accountSilenced is NotificationDecision.SuppressSilent)
+
+        val duringQuietHours = NotificationPolicy.decideNotification(
+            message = urgentMsg,
+            settings = defaultSettings.copy(
+                notificationQuietHoursEnabled = true,
+                quietHoursStartHour = 22,
+                quietHoursEndHour = 7,
+            ),
+            streamState = null,
+            nowMs = nowMs,
+            currentHour = 23,
+        )
+        assertTrue(duringQuietHours is NotificationDecision.ImmediateAlert)
+        assertTrue((duringQuietHours as NotificationDecision.ImmediateAlert).silent)
+    }
+
+    @Test
+    fun decideNotification_streamSilentAndDigestOverrideHumanPrimaryButNotUrgentSafetyBypasses() {
+        val settings = sampleSettings(digestEnabled = true)
+        val nowMs = 1_700_000_000_000L
+        val utc = TimeZone.getTimeZone("UTC")
+
+        val routineHumanPrimary = sampleMessage(
+            fromEmail = "colleague@example.org",
+            subject = "Lunch tomorrow?",
+            preview = "Are you free at noon?",
+            category = Category.PRIMARY,
+            signals = SendingSignals(),
+            listId = null,
+            bypassSignals = BypassSignals(humanCorrespondent = true),
+        )
+        val streamKey = StreamKeyResolver.resolve(routineHumanPrimary)
+        val silentState = StreamNotificationState(
+            accountId = "acc-1",
+            streamKey = streamKey,
+            deliveryMode = StreamDeliveryMode.SILENT,
+        )
+        val digestState = StreamNotificationState(
+            accountId = "acc-1",
+            streamKey = streamKey,
+            deliveryMode = StreamDeliveryMode.SCHEDULED_DIGEST,
+        )
+
+        // Routine human PRIMARY message respects explicit SILENT and SCHEDULED_DIGEST overrides
+        val silentDecision = NotificationPolicy.decideNotification(
+            message = routineHumanPrimary,
+            settings = settings,
+            streamState = silentState,
+            nowMs = nowMs,
+            currentHour = 14,
+            timeZone = utc,
+        )
+        assertTrue(silentDecision is NotificationDecision.SuppressSilent)
+        assertEquals("stream_silent", (silentDecision as NotificationDecision.SuppressSilent).reason)
+
+        val digestDecision = NotificationPolicy.decideNotification(
+            message = routineHumanPrimary,
+            settings = settings,
+            streamState = digestState,
+            nowMs = nowMs,
+            currentHour = 14,
+            timeZone = utc,
+        )
+        assertTrue(digestDecision is NotificationDecision.EnqueueDigest)
+
+        // Urgent safety bypasses from the SAME muted/digest stream still alert immediately
+        val urgentCases = listOf(
+            BypassSignals(otpCode = true) to UrgentReason.LIVE_UPDATE_OTP,
+            BypassSignals(securityAlert = true) to UrgentReason.SECURITY_ALERT,
+            BypassSignals(hasCalendar = true) to UrgentReason.CALENDAR_INVITE,
+        )
+        for (overrideState in listOf(silentState, digestState)) {
+            for ((bypass, expectedReason) in urgentCases) {
+                val urgentMsg = routineHumanPrimary.copy(
+                    bypassSignals = bypass,
+                    email = routineHumanPrimary.email.copy(
+                        subject = "Routine subject",
+                        preview = "Routine preview",
+                        bypassSignals = bypass,
+                    ),
+                )
+                val decision = NotificationPolicy.decideNotification(
+                    message = urgentMsg,
+                    settings = settings,
+                    streamState = overrideState,
+                    nowMs = nowMs,
+                    currentHour = 14,
+                    timeZone = utc,
+                )
+                assertTrue(
+                    "Expected ImmediateAlert for $bypass under ${overrideState.deliveryMode}, got $decision",
+                    decision is NotificationDecision.ImmediateAlert,
+                )
+                assertEquals(expectedReason, (decision as NotificationDecision.ImmediateAlert).urgentReason)
+            }
+        }
     }
 }
