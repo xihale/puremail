@@ -52,4 +52,27 @@ class MessageTranslationHelperTest {
         )
         assertEquals(MessageTranslationHelper.MAX_TRANSLATION_CHARS, result.length)
     }
+
+    @Test
+    fun selectUniqueTranslateActivities_deduplicatesAgainstExistingAndSelf() {
+        val extras = MessageTranslationHelper.selectUniqueTranslateActivities(
+            translatePackagesAndNames = listOf(
+                "com.google.android.apps.translate" to ".TranslateActivity",
+                "com.example.onlytranslate" to ".MainActivity",
+                "com.example.onlytranslate" to ".AltActivity",
+                "org.example.translator" to ".RunActivity",
+            ),
+            existingPackages = setOf(
+                "com.google.android.apps.translate",
+                "com.deepl.mobiletranslator",
+            ),
+        )
+        assertEquals(
+            listOf(
+                "com.example.onlytranslate" to ".MainActivity",
+                "org.example.translator" to ".RunActivity",
+            ),
+            extras,
+        )
+    }
 }

@@ -51,7 +51,9 @@ internal object MessageTranslationHelper {
 
     /**
      * Delegates translation to an installed system or third-party app with zero SDK dependencies.
-     * Preference order: `ACTION_TRANSLATE` -> `ACTION_PROCESS_TEXT` -> `ACTION_SEND` (`text/plain`).
+     * Merges `ACTION_PROCESS_TEXT` (`text/plain`, supported by most translation/dictionary apps)
+     * with any additional `ACTION_TRANSLATE` apps not already present; falls back to
+     * `ACTION_SEND` (`text/plain`) only when neither returns any candidates.
      */
     fun launchExternalTranslation(
         context: Context,
@@ -63,20 +65,39 @@ internal object MessageTranslationHelper {
 
         val pm = context.packageManager
 
-        val translateIntent = Intent(Intent.ACTION_TRANSLATE).apply {
-            putExtra(Intent.EXTRA_TEXT, trimmed)
-        }
-        if (pm.queryIntentActivities(translateIntent, 0).isNotEmpty()) {
-            return startChooserSafely(context, translateIntent, chooserTitle)
-        }
-
         val processTextIntent = Intent(Intent.ACTION_PROCESS_TEXT).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_PROCESS_TEXT, trimmed)
             putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
         }
-        if (pm.queryIntentActivities(processTextIntent, 0).isNotEmpty()) {
-            return startChooserSafely(context, processTextIntent, chooserTitle)
+        val translateIntent = Intent(Intent.ACTION_TRANSLATE).apply {
+            putExtra(Intent.EXTRA_TEXT, trimmed)
+        }
+
+        val processTextActivities = pm.queryIntentActivities(processTextIntent, 0)
+        val translateActivities = pm.queryIntentActivities(translateIntent, 0)
+
+        if (processTextActivities.isNotEmpty()) {
+            val processTextPackages = processTextActivities
+                .mapTo(HashSet()) { it.activityInfo.packageName }
+            val extraTranslateIntents = selectUniqueTranslateActivities(
+                translatePackagesAndNames = translateActivities.map {
+                    it.activityInfo.packageName to it.activityInfo.name
+                },
+                existingPackages = processTextPackages,
+            ).map { (pkg, cls) ->
+                Intent(translateIntent).setClassName(pkg, cls)
+            }
+            return startChooserSafely(
+                context = context,
+                target = processTextIntent,
+                chooserTitle = chooserTitle,
+                extraInitialIntents = extraTranslateIntents,
+            )
+        }
+
+        if (translateActivities.isNotEmpty()) {
+            return startChooserSafely(context, translateIntent, chooserTitle)
         }
 
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
@@ -86,14 +107,26 @@ internal object MessageTranslationHelper {
         return startChooserSafely(context, sendIntent, chooserTitle)
     }
 
+    internal fun selectUniqueTranslateActivities(
+        translatePackagesAndNames: List<Pair<String, String>>,
+        existingPackages: Set<String>,
+    ): List<Pair<String, String>> {
+        val seenPackages = existingPackages.toMutableSet()
+        return translatePackagesAndNames.filter { (pkg, _) -> seenPackages.add(pkg) }
+    }
+
     private fun startChooserSafely(
         context: Context,
         target: Intent,
         chooserTitle: String,
+        extraInitialIntents: List<Intent> = emptyList(),
     ): Boolean {
         return try {
             val chooser = Intent.createChooser(target, chooserTitle).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (extraInitialIntents.isNotEmpty()) {
+                    putExtra(Intent.EXTRA_INITIAL_INTENTS, extraInitialIntents.toTypedArray())
+                }
             }
             context.startActivity(chooser)
             true
