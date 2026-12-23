@@ -624,7 +624,16 @@ fun MailboxScreen(
                                     bottom = 96.dp,
                                 ),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .dragToSelect(
+                                        listState = listState,
+                                        items = uiState.displayItems,
+                                        selectedKeys = uiState.selectedThreadKeys,
+                                        isSelectionMode = isSelectionMode,
+                                        haptics = haptics,
+                                        onSelectionChange = viewModel::setSelection,
+                                    ),
                             ) {
                                 items(
                                     items = uiState.displayItems,

@@ -1143,6 +1143,16 @@ class MailboxViewModel(
         }
     }
 
+    fun setSelection(threadKeys: Set<String>) {
+        _uiState.update { current ->
+            if (current.selectedThreadKeys == threadKeys) {
+                current
+            } else {
+                current.copy(selectedThreadKeys = threadKeys)
+            }
+        }
+    }
+
     fun selectAll() {
         _uiState.update { current ->
             current.copy(selectedThreadKeys = current.threads.mapTo(LinkedHashSet()) { it.key })

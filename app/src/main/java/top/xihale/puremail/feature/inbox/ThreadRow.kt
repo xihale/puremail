@@ -328,7 +328,7 @@ private fun ThreadRowContent(
             .background(containerColor)
             .combinedClickable(
                 onClick = onClick,
-                onLongClick = onLongClick,
+                onLongClick = if (isSelectionMode) null else onLongClick,
             )
             .padding(
                 horizontal = OpenMailboxSpacing.lg,

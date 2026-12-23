@@ -489,6 +489,8 @@
     <string name="thread_view_light_email">Light email view</string>
     <string name="thread_view_formatted">Formatted view</string>
     <string name="thread_view_plain_text">Plain text</string>
+    <string name="thread_view_translate">Translate</string>
+    <string name="thread_translate_chooser_title">Translate with…</string>
     <string name="thread_header_from">From</string>
     <string name="thread_header_to">To</string>
     <string name="thread_header_cc">Cc</string>

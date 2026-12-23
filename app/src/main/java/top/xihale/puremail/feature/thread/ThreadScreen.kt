@@ -50,6 +50,7 @@ import top.xihale.puremail.ui.icons.Article
 import top.xihale.puremail.ui.icons.DriveFileMove
 import top.xihale.puremail.ui.icons.Forward
 import top.xihale.puremail.ui.icons.Label
+import top.xihale.puremail.ui.icons.Language
 import top.xihale.puremail.ui.icons.Reply
 import top.xihale.puremail.ui.icons.ReplyAll
 import androidx.compose.material.icons.filled.Star
@@ -674,6 +675,8 @@ private fun MessageCard(
     onOpenAttachment: (Attachment) -> Unit,
     onRetryBody: () -> Unit = {},
 ) {
+    val context = LocalContext.current
+    val translateChooserTitle = stringResource(R.string.thread_translate_chooser_title)
     val unknownSender = stringResource(R.string.inbox_unknown_sender)
     val yesterdayLabel = stringResource(R.string.inbox_yesterday)
     val senderName = remember(email.from, unknownSender) {
@@ -707,7 +710,8 @@ private fun MessageCard(
     val isWebViewEmail = !html.isNullOrBlank() && !canRenderNatively
     val hasPlainTextOption = isWebViewEmail && !body.text.isNullOrBlank()
     val hasRenderModeOption = isWebViewEmail
-    val hasViewMenuOptions = hasPlainTextOption || hasRenderModeOption
+    val hasTranslateOption = !body?.text.isNullOrBlank() || !html.isNullOrBlank()
+    val hasViewMenuOptions = hasPlainTextOption || hasRenderModeOption || hasTranslateOption
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -931,6 +935,32 @@ private fun MessageCard(
                                     onClick = {
                                         messageMenuExpanded = false
                                         showPlainTextFallback = !showPlainTextFallback
+                                    },
+                                )
+                            }
+                            if (hasTranslateOption) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.thread_view_translate)) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Language,
+                                            contentDescription = null,
+                                        )
+                                    },
+                                    onClick = {
+                                        messageMenuExpanded = false
+                                        val translationText = MessageTranslationHelper.extractTranslationText(
+                                            subject = threadSubject,
+                                            bodyText = body?.text,
+                                            bodyHtml = html,
+                                        )
+                                        if (translationText.isNotEmpty()) {
+                                            MessageTranslationHelper.launchExternalTranslation(
+                                                context = context,
+                                                text = translationText,
+                                                chooserTitle = translateChooserTitle,
+                                            )
+                                        }
                                     },
                                 )
                             }

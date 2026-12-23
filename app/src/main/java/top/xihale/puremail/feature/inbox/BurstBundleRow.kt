@@ -236,7 +236,7 @@ private fun BurstBundleCardContent(
                 .defaultMinSize(minHeight = 68.dp)
                 .combinedClickable(
                     onClick = onClick,
-                    onLongClick = onLongClick,
+                    onLongClick = if (isSelectionMode) null else onLongClick,
                 )
                 .padding(
                     horizontal = OpenMailboxSpacing.lg,

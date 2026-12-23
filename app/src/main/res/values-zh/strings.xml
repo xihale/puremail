@@ -489,6 +489,8 @@
     <string name="thread_view_light_email">浅色邮件视图</string>
     <string name="thread_view_formatted">富文本视图</string>
     <string name="thread_view_plain_text">纯文本视图</string>
+    <string name="thread_view_translate">翻译</string>
+    <string name="thread_translate_chooser_title">选择翻译应用</string>
     <string name="thread_header_from">发件人</string>
     <string name="thread_header_to">收件人</string>
     <string name="thread_header_cc">抄送</string>
