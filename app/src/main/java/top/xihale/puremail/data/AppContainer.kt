@@ -153,6 +153,10 @@ class DefaultAppContainer(context: Context) : AppContainer {
     @Volatile
     private var mailRepositoryInitialized = false
 
+    private val localDraftFallbackStore: LocalDraftFallbackStore by lazy {
+        FileLocalDraftFallbackStore(File(appContext.filesDir, "draft-fallback"))
+    }
+
     override val mailRepository: MailRepository by lazy {
         mailRepositoryInitialized = true
         MailRepository(
@@ -175,6 +179,7 @@ class DefaultAppContainer(context: Context) : AppContainer {
             },
             onSendFailuresCleared = { notificationHelper.cancelSendFailureNotification() },
             diagnosticLogStore = diagnosticLogStore,
+            localDraftFallbackStore = localDraftFallbackStore,
         )
     }
 

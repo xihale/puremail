@@ -505,6 +505,21 @@ fun PureMailRouteContent(
                             ),
                         )
                     },
+                    onEditLocalDraft = { localDraft ->
+                        RouteLaunchState.pendingComposePrefill = ComposeInitialParams(
+                            mode = ComposeMode.EDIT_DRAFT,
+                            accountId = localDraft.accountId,
+                            draftEmailId = localDraft.draftEmailId,
+                            localDraftId = localDraft.id,
+                        )
+                        onNavigate(
+                            Route.Compose(
+                                mode = ComposeMode.EDIT_DRAFT.name,
+                                accountId = localDraft.accountId,
+                                draftEmailId = localDraft.draftEmailId,
+                            ),
+                        )
+                    },
                     onAddAccount = {
                         onNavigate(Route.AddAccount(EmailProvider.GOOGLE.name))
                     },

@@ -116,6 +116,7 @@ class MailRepository(
     private val onSendFailureAlert: ((SendFailureAlert) -> Unit)? = null,
     private val onSendFailuresCleared: (() -> Unit)? = null,
     private val diagnosticLogStore: DiagnosticLogStore? = null,
+    private val localDraftFallbackStore: LocalDraftFallbackStore = InMemoryLocalDraftFallbackStore(),
 ) {
     internal val applicationScope: CoroutineScope
         get() = scope
@@ -177,7 +178,10 @@ class MailRepository(
     private val _draftSavedEvents = MutableSharedFlow<CoreEvent.DraftSaved>(extraBufferCapacity = 32)
     val draftSavedEvents: SharedFlow<CoreEvent.DraftSaved> = _draftSavedEvents.asSharedFlow()
 
+    val localFallbackDrafts: StateFlow<List<LocalFallbackDraft>> = localDraftFallbackStore.drafts
+
     private val bootMutex = Mutex()
+    private val drainLocalDraftsMutex = Mutex()
     private var eventJob: Job? = null
     private var mailboxRefreshJob: Job? = null
     private val mailboxRefreshLock = Any()
@@ -230,6 +234,9 @@ class MailRepository(
                         val snoozedDeferred = async {
                             runSuspendCatching { gateway.pendingReminders().size }.getOrDefault(0)
                         }
+                        val localDraftsDeferred = async {
+                            runSuspendCatching { localDraftFallbackStore.load() }
+                        }
 
                         val currentSettings = settingsDeferred.await()
                         val loadedAccounts = accountsDeferred.await()
@@ -270,6 +277,7 @@ class MailRepository(
                         updateMailboxesIfCurrent(bootGeneration, loadedMailboxes)
                         updateOutboxSnapshot(outboxDeferred.await())
                         _snoozedCount.value = snoozedDeferred.await()
+                        localDraftsDeferred.await()
                         val prefetched = initialPageDeferred?.await()
                         if (prefetched != null) {
                             val (filter, category, page) = prefetched
@@ -334,6 +342,9 @@ class MailRepository(
         val loadedMailboxes = gateway.listMailboxes(null)
         updateMailboxesIfCurrent(refreshGeneration, loadedMailboxes)
         accountAvatarRepository?.refreshInBackground(ordered)
+        if (localDraftFallbackStore.drafts.value.isNotEmpty()) {
+            runSuspendCatching { drainLocalFallbackDrafts() }
+        }
     }
 
     private fun unlockAllAccounts(accounts: List<Account>) {
@@ -544,6 +555,11 @@ class MailRepository(
         }
         memoryCache.invalidateThreadPages(changedIds, inboxIds)
         _mailboxChanges.tryEmit(changedIds)
+        if (localDraftFallbackStore.drafts.value.isNotEmpty() &&
+            effectiveMailboxes.any { it.role == MailboxRole.DRAFTS }
+        ) {
+            runSuspendCatching { drainLocalFallbackDrafts() }
+        }
     }
 
     private fun updateMailboxesIfCurrent(
@@ -1124,10 +1140,17 @@ class MailRepository(
 
     // --- Compose, Attachments & Misc ---
 
-    suspend fun send(draft: Draft) =
+    suspend fun send(draft: Draft, localDraftId: String? = null) =
         withContext(ioDispatcher) {
             awaitSecretsUnlocked()
             gateway.send(draft)
+            runSuspendCatching {
+                localDraftFallbackStore.removeMatching(
+                    localDraftId = localDraftId,
+                    accountId = draft.accountId,
+                    draftEmailId = draft.draftEmailId,
+                )
+            }
             refreshOutboxInternal()
             _sendQueuedEvents.tryEmit(Unit)
         }
@@ -1136,16 +1159,28 @@ class MailRepository(
         draft: Draft,
         holdMs: Long = UndoManager.DEFAULT_HOLD_MS,
         undoMessage: String = DEFAULT_SENDING_UNDO_MESSAGE,
+        localDraftId: String? = null,
         onUndo: suspend () -> Unit = {},
-    ): UndoEntry = undoManager.enqueue(
-        message = undoMessage,
-        holdMs = holdMs,
-        showProgress = true,
-        onCommit = {
-            send(draft)
-        },
-        onUndo = onUndo,
-    )
+    ): UndoEntry {
+        if (localDraftId != null || draft.draftEmailId != null) {
+            runSuspendCatching {
+                localDraftFallbackStore.removeMatching(
+                    localDraftId = localDraftId,
+                    accountId = draft.accountId,
+                    draftEmailId = draft.draftEmailId,
+                )
+            }
+        }
+        return undoManager.enqueue(
+            message = undoMessage,
+            holdMs = holdMs,
+            showProgress = true,
+            onCommit = {
+                send(draft, localDraftId = localDraftId)
+            },
+            onUndo = onUndo,
+        )
+    }
 
     suspend fun refreshOutbox(): List<OutboxMessage> =
         withContext(ioDispatcher) { refreshOutboxInternal() }
@@ -1189,11 +1224,90 @@ class MailRepository(
         }
     }
 
-    suspend fun saveDraft(draft: Draft) =
-        withContext(ioDispatcher) { gateway.saveDraft(draft) }
+    suspend fun saveDraft(draft: Draft, localDraftId: String? = null) =
+        withContext(ioDispatcher) {
+            gateway.saveDraft(draft)
+            if (localDraftId != null || draft.draftEmailId != null) {
+                runSuspendCatching {
+                    localDraftFallbackStore.removeMatching(
+                        localDraftId = localDraftId,
+                        accountId = draft.accountId,
+                        draftEmailId = draft.draftEmailId,
+                    )
+                }
+            }
+        }
 
-    suspend fun deleteDraft(accountId: String, emailId: String) =
-        withContext(ioDispatcher) { gateway.deleteDraft(accountId, emailId) }
+    suspend fun deleteDraft(
+        accountId: String,
+        emailId: String,
+        localDraftId: String? = null,
+    ) = withContext(ioDispatcher) {
+        gateway.deleteDraft(accountId, emailId)
+        runSuspendCatching {
+            localDraftFallbackStore.removeMatching(
+                localDraftId = localDraftId,
+                accountId = accountId,
+                draftEmailId = emailId,
+            )
+        }
+    }
+
+    suspend fun saveLocalFallbackDraft(draft: LocalFallbackDraft) =
+        withContext(ioDispatcher) {
+            localDraftFallbackStore.upsert(draft)
+        }
+
+    suspend fun deleteLocalFallbackDraft(
+        localDraftId: String,
+        accountId: String? = null,
+        draftEmailId: String? = null,
+    ) = withContext(ioDispatcher) {
+        localDraftFallbackStore.removeMatching(
+            localDraftId = localDraftId,
+            accountId = accountId,
+            draftEmailId = draftEmailId,
+        )
+    }
+
+    /**
+     * Replays queued local fallback drafts through [saveDraft] and removes entries that succeed.
+     * Serialized with [drainLocalDraftsMutex] to prevent duplicate concurrent uploads, and relies
+     * on `draftEmailId` + Rust `Operation::AppendDraft` coalescing to avoid duplicate server drafts.
+     */
+    suspend fun drainLocalFallbackDrafts(accountId: String? = null): Int =
+        withContext(ioDispatcher) {
+            val loaded = localDraftFallbackStore.load()
+            if (loaded.isEmpty()) return@withContext 0
+            drainLocalDraftsMutex.withLock {
+                val candidates = localDraftFallbackStore.load().filter { draft ->
+                    accountId == null || draft.accountId == accountId
+                }
+                if (candidates.isEmpty()) return@withLock 0
+                var drainedCount = 0
+                for (entry in candidates) {
+                    // Re-verify the entry wasn't discarded or replaced while draining earlier entries.
+                    val latest = localDraftFallbackStore.drafts.value.firstOrNull { it.id == entry.id }
+                        ?: continue
+                    if (latest.updatedAtMs != entry.updatedAtMs) continue
+                    val coreDraft = latest.toCoreDraft()
+                    val result = runSuspendCatching { gateway.saveDraft(coreDraft) }
+                    result.onSuccess {
+                        runSuspendCatching {
+                            localDraftFallbackStore.removeMatching(
+                                localDraftId = latest.id,
+                                accountId = latest.accountId,
+                                draftEmailId = latest.draftEmailId,
+                            )
+                        }
+                        drainedCount++
+                    }.onFailure { err ->
+                        Log.w(TAG, "Deferred local draft replay failed (${err::class.simpleName})")
+                    }
+                }
+                drainedCount
+            }
+        }
 
     suspend fun unsubscribe(emailId: String): UnsubscribeOutcome =
         withContext(ioDispatcher) { gateway.unsubscribe(emailId) }
@@ -1354,6 +1468,9 @@ class MailRepository(
         scope.launch(ioDispatcher) {
             awaitSecretsUnlocked()
             runSuspendCatching { gateway.onForeground() }
+            if (localDraftFallbackStore.drafts.value.isNotEmpty()) {
+                runSuspendCatching { drainLocalFallbackDrafts() }
+            }
         }
     }
 

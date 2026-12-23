@@ -13,8 +13,12 @@ import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.core.RenderedBody
 import top.xihale.puremail.data.AccountIdentity
+import top.xihale.puremail.data.FileLocalDraftFallbackStore
+import top.xihale.puremail.data.InMemoryLocalDraftFallbackStore
 import top.xihale.puremail.data.InMemorySecretStore
 import top.xihale.puremail.data.InMemorySettingsRepository
+import top.xihale.puremail.data.LocalDraftFallbackStore
+import top.xihale.puremail.data.LocalFallbackDraft
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.data.UndoManager
@@ -1092,5 +1096,301 @@ class ComposeViewModelTest {
         )
         assertEquals(R.string.compose_error_attachment_unreadable, vm.uiState.value.errorResId)
         assertEquals("secret.pdf", vm.uiState.value.errorArg)
+    }
+
+    @Test
+    fun `typing pending recipient without delimiter marks unsaved, clears saved badge, autosaves, and commits on close`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = ComposeViewModel(
+            mailRepository = repo,
+            settingsRepository = settings,
+            savedStateHandle = SavedStateHandle(),
+            autosaveDebounceMs = 500L,
+        )
+        advanceUntilIdle()
+
+        // First type a valid recipient without delimiter -> should mark unsaved & schedule autosave.
+        vm.updateRecipientInput(RecipientField.TO, "alice@example.com")
+        assertTrue(vm.uiState.value.hasUnsavedChanges)
+        assertEquals(DraftSaveStatus.IDLE, vm.uiState.value.draftSaveStatus)
+        assertEquals("alice@example.com", vm.uiState.value.toInput)
+
+        // Autosave fires, commits alice@example.com, and saves to server.
+        advanceTimeBy(600L)
+        advanceUntilIdle()
+        assertEquals(1, gateway.savedDrafts.size)
+        assertEquals(listOf("alice@example.com"), gateway.savedDrafts.first().to.map { it.email })
+        assertEquals(listOf("alice@example.com"), vm.uiState.value.to.map { it.email })
+        assertEquals("", vm.uiState.value.toInput)
+        assertEquals(DraftSaveStatus.SAVED, vm.uiState.value.draftSaveStatus)
+        assertFalse(vm.uiState.value.hasUnsavedChanges)
+
+        // Now type another valid recipient in CC without delimiter -> clears SAVED status and marks unsaved.
+        vm.updateRecipientInput(RecipientField.CC, "bob@example.com")
+        assertTrue(vm.uiState.value.hasUnsavedChanges)
+        assertEquals(DraftSaveStatus.IDLE, vm.uiState.value.draftSaveStatus)
+
+        // Closing immediately commits bob@example.com and saves before returning ReadyToClose.
+        val closeResult = vm.prepareToClose()
+        assertEquals(ComposeCloseResult.ReadyToClose, closeResult)
+        assertEquals(2, gateway.savedDrafts.size)
+        assertEquals(listOf("bob@example.com"), gateway.savedDrafts.last().cc.map { it.email })
+        assertEquals(listOf("bob@example.com"), vm.uiState.value.cc.map { it.email })
+        assertEquals("", vm.uiState.value.ccInput)
+        assertEquals(DraftSaveStatus.SAVED, vm.uiState.value.draftSaveStatus)
+    }
+
+    @Test
+    fun `server saveDraft failure writes durable local fallback draft and sets SAVED_LOCALLY`() = runTest(testDispatcher) {
+        val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+        val offlineGateway = object : MailCoreGateway by baseGateway {
+            override suspend fun saveDraft(draft: Draft) {
+                throw MailCoreException.Network("Offline")
+            }
+        }
+        val dir = createTempDirectory("compose-fallback-test").toFile()
+        try {
+            val fileStore = FileLocalDraftFallbackStore(dir)
+            val settings = InMemorySettingsRepository()
+            val repo = MailRepository(
+                gateway = offlineGateway,
+                secretStore = InMemorySecretStore(),
+                settingsRepository = settings,
+                undoManager = UndoManager(backgroundScope),
+                scope = backgroundScope,
+                localDraftFallbackStore = fileStore,
+            )
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = ComposeViewModel(
+                mailRepository = repo,
+                settingsRepository = settings,
+                savedStateHandle = SavedStateHandle(),
+                autosaveDebounceMs = 500L,
+            )
+            advanceUntilIdle()
+
+            vm.updateRecipientInput(RecipientField.TO, "offline@example.com")
+            vm.updateSubject("Offline note")
+            vm.updateBody("Saved while offline")
+
+            val closeResult = vm.prepareToClose()
+            assertEquals(ComposeCloseResult.ReadyToClose, closeResult)
+            assertEquals(DraftSaveStatus.SAVED_LOCALLY, vm.uiState.value.draftSaveStatus)
+            assertFalse(vm.uiState.value.hasUnsavedChanges)
+            assertEquals(1, repo.localFallbackDrafts.value.size)
+
+            // Verify persistence across a fresh store instance reading from disk.
+            val reloaded = FileLocalDraftFallbackStore(dir).load()
+            assertEquals(1, reloaded.size)
+            assertEquals("Offline note", reloaded.first().subject)
+            assertEquals("Saved while offline", reloaded.first().body)
+            assertEquals(listOf("offline@example.com"), reloaded.first().to.map { it.email })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `prepareToClose blocks with PERSISTENCE_FAILED when both server and local fallback fail`() = runTest(testDispatcher) {
+        val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+        val offlineGateway = object : MailCoreGateway by baseGateway {
+            override suspend fun saveDraft(draft: Draft) {
+                throw MailCoreException.Network("Offline")
+            }
+        }
+        val brokenStore = object : LocalDraftFallbackStore {
+            override val drafts = kotlinx.coroutines.flow.MutableStateFlow<List<LocalFallbackDraft>>(emptyList())
+            override suspend fun load(): List<LocalFallbackDraft> = emptyList()
+            override suspend fun upsert(draft: LocalFallbackDraft) {
+                throw java.io.IOException("Disk full")
+            }
+            override suspend fun removeById(id: String) = Unit
+            override suspend fun removeMatching(localDraftId: String?, accountId: String?, draftEmailId: String?) = Unit
+        }
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = offlineGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(backgroundScope),
+            scope = backgroundScope,
+            localDraftFallbackStore = brokenStore,
+        )
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = ComposeViewModel(
+            mailRepository = repo,
+            settingsRepository = settings,
+            savedStateHandle = SavedStateHandle(),
+            autosaveDebounceMs = 5_000L,
+        )
+        advanceUntilIdle()
+
+        vm.updateSubject("Will fail everywhere")
+        vm.updateBody("Cannot persist")
+
+        val closeResult = vm.prepareToClose()
+        assertTrue(closeResult is ComposeCloseResult.Blocked)
+        assertEquals(
+            ComposeCloseBlockReason.PERSISTENCE_FAILED,
+            (closeResult as ComposeCloseResult.Blocked).reason,
+        )
+        assertTrue(vm.uiState.value.draftSaveStatus != DraftSaveStatus.SAVED_LOCALLY)
+    }
+
+    @Test
+    fun `invalid pending recipient blocks close while committing valid ones and allows save without invalid`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = ComposeViewModel(
+            mailRepository = repo,
+            settingsRepository = settings,
+            savedStateHandle = SavedStateHandle(),
+            autosaveDebounceMs = 5_000L,
+        )
+        advanceUntilIdle()
+
+        vm.updateRecipientInput(RecipientField.TO, "alice@ex")
+        vm.updateRecipientInput(RecipientField.CC, "valid@example.com")
+        vm.updateSubject("Partial recipient")
+
+        val firstClose = vm.prepareToClose()
+        assertTrue(firstClose is ComposeCloseResult.Blocked)
+        val blocked = firstClose as ComposeCloseResult.Blocked
+        assertEquals(ComposeCloseBlockReason.INVALID_PENDING_RECIPIENT, blocked.reason)
+        assertEquals(listOf("alice@ex"), blocked.invalidRecipients)
+        // Valid CC was committed, invalid TO was left untouched.
+        assertEquals(listOf("valid@example.com"), vm.uiState.value.cc.map { it.email })
+        assertEquals("alice@ex", vm.uiState.value.toInput)
+        assertTrue(vm.uiState.value.to.isEmpty())
+
+        // User chooses "Save without it" -> drops invalid pending token, saves, and closes.
+        val secondClose = vm.prepareToClose(discardInvalidPendingRecipients = true)
+        assertEquals(ComposeCloseResult.ReadyToClose, secondClose)
+        assertEquals("", vm.uiState.value.toInput)
+        assertEquals(1, gateway.savedDrafts.size)
+        assertEquals(listOf("valid@example.com"), gateway.savedDrafts.first().cc.map { it.email })
+    }
+
+    @Test
+    fun `discarding or sending a draft removes matching local fallback entry`() = runTest(testDispatcher) {
+        var failSaves = true
+        val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+        val flakyGateway = object : MailCoreGateway by baseGateway {
+            override suspend fun saveDraft(draft: Draft) {
+                if (failSaves) throw MailCoreException.Network("Offline")
+                baseGateway.saveDraft(draft)
+            }
+        }
+        val store = InMemoryLocalDraftFallbackStore()
+        val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+        val repo = MailRepository(
+            gateway = flakyGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(backgroundScope),
+            scope = backgroundScope,
+            localDraftFallbackStore = store,
+        )
+        repo.boot()
+        advanceUntilIdle()
+
+        // 1. Discard removes local fallback draft.
+        val vm1 = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle(), autosaveDebounceMs = 200L)
+        advanceUntilIdle()
+        vm1.updateSubject("Discard me")
+        advanceTimeBy(300L)
+        advanceUntilIdle()
+        assertEquals(1, repo.localFallbackDrafts.value.size)
+
+        vm1.discardDraft()
+        advanceUntilIdle()
+        assertTrue(repo.localFallbackDrafts.value.isEmpty())
+
+        // 2. Send removes local fallback draft.
+        val vm2 = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle(), autosaveDebounceMs = 200L)
+        advanceUntilIdle()
+        vm2.updateRecipientInput(RecipientField.TO, "dest@example.com")
+        vm2.updateSubject("Send me")
+        advanceTimeBy(300L)
+        advanceUntilIdle()
+        assertEquals(1, repo.localFallbackDrafts.value.size)
+
+        failSaves = false
+        vm2.send()
+        advanceUntilIdle()
+        assertTrue(vm2.uiState.value.sentSuccess)
+        assertTrue(repo.localFallbackDrafts.value.isEmpty())
+    }
+
+    @Test
+    fun `reopening local fallback draft via initialParams and resumeLocalFallbackDraft restores state`() = runTest(testDispatcher) {
+        val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+        val offlineGateway = object : MailCoreGateway by baseGateway {
+            override suspend fun saveDraft(draft: Draft) {
+                throw MailCoreException.Network("Offline")
+            }
+        }
+        val store = InMemoryLocalDraftFallbackStore()
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = offlineGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(backgroundScope),
+            scope = backgroundScope,
+            localDraftFallbackStore = store,
+        )
+        repo.boot()
+        advanceUntilIdle()
+
+        val initialVm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle(), autosaveDebounceMs = 200L)
+        advanceUntilIdle()
+        initialVm.updateRecipientInput(RecipientField.TO, "team@example.com")
+        initialVm.updateSubject("Recoverable Draft")
+        initialVm.updateBody("Important body text")
+        advanceTimeBy(300L)
+        advanceUntilIdle()
+
+        val savedLocal = repo.localFallbackDrafts.value.single()
+
+        // 1. Reopen directly via ComposeInitialParams.localDraftId (e.g. from Drafts mailbox).
+        val reopenedVm = ComposeViewModel(
+            mailRepository = repo,
+            settingsRepository = settings,
+            initialParams = ComposeInitialParams(
+                mode = ComposeMode.EDIT_DRAFT,
+                accountId = savedLocal.accountId,
+                localDraftId = savedLocal.id,
+            ),
+            savedStateHandle = SavedStateHandle(),
+        )
+        advanceUntilIdle()
+        assertEquals(savedLocal.id, reopenedVm.uiState.value.localDraftId)
+        assertEquals("Recoverable Draft", reopenedVm.uiState.value.subject)
+        assertEquals("Important body text", reopenedVm.uiState.value.body)
+        assertEquals(listOf("team@example.com"), reopenedVm.uiState.value.to.map { it.email })
+        assertEquals(DraftSaveStatus.SAVED_LOCALLY, reopenedVm.uiState.value.draftSaveStatus)
+
+        // 2. Resume from a fresh Compose screen via resumeLocalFallbackDraft.
+        val freshVm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
+        advanceUntilIdle()
+        freshVm.resumeLocalFallbackDraft(savedLocal.id)
+        assertEquals(savedLocal.id, freshVm.uiState.value.localDraftId)
+        assertEquals("Recoverable Draft", freshVm.uiState.value.subject)
+        assertEquals("Important body text", freshVm.uiState.value.body)
+        assertEquals(listOf("team@example.com"), freshVm.uiState.value.to.map { it.email })
     }
 }

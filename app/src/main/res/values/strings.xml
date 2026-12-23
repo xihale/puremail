@@ -137,6 +137,16 @@
     <string name="compose_discard_draft_dialog_title">Discard draft?</string>
     <string name="compose_discard_draft_dialog_message">This draft will be permanently deleted.</string>
     <string name="compose_keep_editing">Keep editing</string>
+    <string name="compose_invalid_recipient_close_title">Unfinished recipient address</string>
+    <string name="compose_invalid_recipient_close_message">“%1$s” isn\'t a complete email address. You can fix it, save the draft without it, or discard the draft.</string>
+    <string name="compose_invalid_recipients_close_message">Some typed email addresses aren\'t complete. You can fix them, save the draft without them, or discard the draft.</string>
+    <string name="compose_fix_address">Fix address</string>
+    <string name="compose_save_without_invalid">Save without it</string>
+    <string name="compose_save_failed_close_title">Couldn\'t save draft</string>
+    <string name="compose_save_failed_close_message">PureMail couldn\'t save your draft right now. You can keep editing or discard your changes.</string>
+    <string name="compose_local_draft_recovery_title">Resume saved draft</string>
+    <string name="compose_local_draft_resume">Resume</string>
+    <string name="compose_local_draft_no_subject">(No subject)</string>
     <string name="compose_status_saving">Saving…</string>
     <string name="compose_status_saved">Saved</string>
     <string name="compose_status_saved_locally">Saved locally</string>

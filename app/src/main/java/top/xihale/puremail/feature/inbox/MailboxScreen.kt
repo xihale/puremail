@@ -146,6 +146,7 @@ import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.data.FilterCriteria
+import top.xihale.puremail.data.LocalFallbackDraft
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.feature.filters.FiltersSheet
@@ -208,6 +209,7 @@ fun MailboxScreen(
     onOpenSearch: (mailboxId: String?) -> Unit,
     onOpenCompose: (accountId: String?) -> Unit,
     onEditDraft: ((draftEmailId: String, accountId: String, threadId: String, mailboxId: String) -> Unit)? = null,
+    onEditLocalDraft: ((LocalFallbackDraft) -> Unit)? = null,
     onAddAccount: () -> Unit,
     onReconnectAccount: (accountId: String) -> Unit,
     onOpenSettings: () -> Unit,
@@ -236,6 +238,7 @@ fun MailboxScreen(
     val snoozedCount by viewModel.snoozedCount.collectAsStateWithLifecycle()
     val outboxMessages by mailRepository.outboxMessages.collectAsStateWithLifecycle()
     val failedSendCount by mailRepository.failedSendCount.collectAsStateWithLifecycle()
+    val localFallbackDrafts by viewModel.localFallbackDrafts.collectAsStateWithLifecycle()
 
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -354,6 +357,14 @@ fun MailboxScreen(
         }
     }
     val isDraftsMailbox = currentMailbox?.role == MailboxRole.DRAFTS
+    val visibleLocalDrafts = remember(isDraftsMailbox, currentMailbox?.accountId, localFallbackDrafts) {
+        if (!isDraftsMailbox) {
+            emptyList()
+        } else {
+            val targetAccountId = currentMailbox.accountId
+            localFallbackDrafts.filter { it.accountId == targetAccountId }
+        }
+    }
     val activeAccount = remember(currentMailbox, accounts, settings.defaultAccountId) {
         currentMailbox?.let { accountById[it.accountId] }
             ?: settings.defaultAccountId?.let { accountById[it] }
@@ -873,6 +884,19 @@ fun MailboxScreen(
                                         onSelectionChange = viewModel::setSelection,
                                     ),
                             ) {
+                                if (visibleLocalDrafts.isNotEmpty()) {
+                                    itemsIndexed(
+                                        items = visibleLocalDrafts,
+                                        key = { _, draft -> "local_draft_${draft.id}" },
+                                        contentType = { _, _ -> "local_fallback_draft" },
+                                    ) { _, draft ->
+                                        LocalFallbackDraftRow(
+                                            draft = draft,
+                                            onOpen = { onEditLocalDraft?.invoke(draft) },
+                                            onDiscard = { viewModel.discardLocalFallbackDraft(draft.id) },
+                                        )
+                                    }
+                                }
                                 itemsIndexed(
                                     items = uiState.displayItems,
                                     key = { _, it -> it.listKey },
@@ -1138,9 +1162,9 @@ fun MailboxScreen(
                                 }
                             }
 
-                            if ((uiState.isLoading || uiState.isRefreshing) && uiState.threads.isEmpty()) {
+                            if ((uiState.isLoading || uiState.isRefreshing) && uiState.threads.isEmpty() && visibleLocalDrafts.isEmpty()) {
                                 FullScreenExpressiveLoading(message = stringResource(R.string.inbox_loading_conversations))
-                            } else if (uiState.threads.isEmpty() && resolvedError != null) {
+                            } else if (uiState.threads.isEmpty() && visibleLocalDrafts.isEmpty() && resolvedError != null) {
                                 ErrorState(
                                     icon = Icons.Outlined.CloudOff,
                                     title = stringResource(R.string.inbox_error_title),
@@ -1149,7 +1173,7 @@ fun MailboxScreen(
                                     isRetrying = uiState.isRefreshing,
                                     modifier = Modifier.fillMaxSize(),
                                 )
-                            } else if (uiState.threads.isEmpty()) {
+                            } else if (uiState.threads.isEmpty() && visibleLocalDrafts.isEmpty()) {
                                 val onlyUnreadOrAccount = settings.filterEnabled &&
                                     settings.filterCriteria.unread &&
                                     !settings.filterCriteria.flagged &&
@@ -2376,6 +2400,88 @@ private fun ThreadAttachmentsSheet(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalFallbackDraftRow(
+    draft: LocalFallbackDraft,
+    onOpen: () -> Unit,
+    onDiscard: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val recipientsSummary = remember(draft.to, draft.cc, draft.bcc) {
+        (draft.to + draft.cc + draft.bcc).joinToString(", ") { it.name?.takeIf(String::isNotBlank) ?: it.email }
+    }
+    val previewLine = remember(draft.body, recipientsSummary) {
+        draft.body.trim().lineSequence().firstOrNull()?.take(80)?.takeIf { it.isNotBlank() }
+            ?: recipientsSummary
+    }
+    Surface(
+        onClick = onOpen,
+        shape = StationeryInputShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = thingsPaperBorder(),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = OpenMailboxSpacing.md, vertical = OpenMailboxSpacing.xs),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = OpenMailboxSpacing.md, vertical = OpenMailboxSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                ) {
+                    Text(
+                        text = stringResource(R.string.compose_status_saved_locally),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                    )
+                    if (recipientsSummary.isNotBlank()) {
+                        Text(
+                            text = "· $recipientsSummary",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Text(
+                    text = draft.subject.ifBlank { stringResource(R.string.compose_local_draft_no_subject) },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (previewLine.isNotBlank()) {
+                    Text(
+                        text = previewLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            IconButton(onClick = onDiscard) {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = stringResource(R.string.compose_discard_draft),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
