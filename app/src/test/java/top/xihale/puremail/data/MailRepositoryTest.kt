@@ -1052,4 +1052,62 @@ class MailRepositoryTest {
         assertEquals("Backgrounded send", gateway.sentDrafts.first().subject)
         assertNull(undo.activeEntry.value)
     }
+
+    @Test
+    fun `boot prefetches listInboxItems into inboxPages and MailboxViewModel consumes it without redundant query`() =
+        runTest {
+            val delegate = FakeMailCoreGateway(seedSampleData = true)
+            val listInboxItemsCalls = AtomicInteger(0)
+            val countingGateway = object : MailCoreGateway by delegate {
+                override suspend fun listInboxItems(
+                    scope: ThreadScope,
+                    filter: ThreadFilter,
+                    category: top.xihale.puremail.core.Category?,
+                    cursor: String?,
+                    limit: Int,
+                    config: top.xihale.puremail.core.BurstBundleConfig,
+                ): top.xihale.puremail.core.InboxListPage {
+                    listInboxItemsCalls.incrementAndGet()
+                    return delegate.listInboxItems(scope, filter, category, cursor, limit, config)
+                }
+            }
+            val secrets = InMemorySecretStore(mapOf("acc-1" to "s1", "acc-2" to "s2"))
+            val settings = InMemorySettingsRepository()
+            val undo = UndoManager(backgroundScope)
+            val repo = MailRepository(countingGateway, secrets, settings, undo, backgroundScope)
+
+            repo.boot(prefetchUi = true)
+            runCurrent()
+
+            assertEquals(1, listInboxItemsCalls.get())
+            val cached = repo.getCachedInboxListPage(
+                scope = ThreadScope.Unified,
+                filter = ThreadFilter(),
+                category = top.xihale.puremail.core.Category.PRIMARY,
+            )
+            assertNotNull(cached)
+
+            // MailboxViewModel.init consumes the prefetched inboxPages entry without another listInboxItems call
+            val vm = top.xihale.puremail.feature.inbox.MailboxViewModel(
+                mailRepository = repo,
+                settingsRepository = settings,
+                initialScope = ThreadScope.Unified,
+            )
+            runCurrent()
+
+            assertEquals(1, listInboxItemsCalls.get())
+            assertFalse(vm.uiState.value.isLoading)
+            assertEquals(cached!!.rawThreadCount, vm.uiState.value.rawThreadCount)
+
+            // Unbundling a stream invalidates cached inboxPages in MailRepository
+            settings.unbundleBurst("acc-1", "1", "list:builds.example.org")
+            runCurrent()
+            assertNull(
+                repo.getCachedInboxListPage(
+                    scope = ThreadScope.Unified,
+                    filter = ThreadFilter(),
+                    category = top.xihale.puremail.core.Category.PRIMARY,
+                ),
+            )
+        }
 }

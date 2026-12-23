@@ -294,11 +294,37 @@ fun MailboxScreen(
         }
     }
 
+    var hasUserScrolled by remember(uiState.scope, uiState.selectedCategory) {
+        mutableStateOf(false)
+    }
+
+    LaunchedEffect(
+        listState.isScrollInProgress,
+        listState.firstVisibleItemIndex,
+        listState.firstVisibleItemScrollOffset,
+        listState.canScrollBackward,
+    ) {
+        if (!hasUserScrolled &&
+            (listState.firstVisibleItemIndex > 0 ||
+                listState.firstVisibleItemScrollOffset > 0 ||
+                listState.canScrollBackward)
+        ) {
+            hasUserScrolled = true
+        }
+    }
+
     val shouldLoadMore by remember {
         derivedStateOf {
-            val total = listState.layoutInfo.totalItemsCount
-            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-            total > 0 && lastVisible >= total - 5
+            val layoutInfo = listState.layoutInfo
+            shouldTriggerLoadMore(
+                totalItemsCount = layoutInfo.totalItemsCount,
+                lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index,
+                firstVisibleIndex = listState.firstVisibleItemIndex,
+                firstVisibleScrollOffset = listState.firstVisibleItemScrollOffset,
+                canScrollForward = listState.canScrollForward,
+                canScrollBackward = listState.canScrollBackward,
+                hasUserScrolled = hasUserScrolled,
+            )
         }
     }
 
@@ -1118,7 +1144,13 @@ fun MailboxScreen(
                                             }
                                         }
                                     }
-                                } else if (uiState.hasReachedServerEnd && uiState.threads.isNotEmpty()) {
+                                } else if (
+                                    (uiState.hasReachedServerEnd ||
+                                        (uiState.nextCursor != null &&
+                                            !listState.canScrollForward &&
+                                            !listState.canScrollBackward)) &&
+                                    uiState.threads.isNotEmpty()
+                                ) {
                                     item(key = "load_older_manual", contentType = "load_older_manual") {
                                         Box(
                                             modifier = Modifier
@@ -2398,4 +2430,30 @@ private fun SheetPaperItem(
         modifier = modifier.fillMaxWidth(),
         content = content,
     )
+}
+
+/**
+ * Guards automatic pagination so collapsed initial pages (e.g., 50 raw threads collapsed into
+ * 5 or fewer burst bundles that fit in the viewport) do not trigger immediate over-fetch loops
+ * before the user scrolls or fills the viewport.
+ */
+internal fun shouldTriggerLoadMore(
+    totalItemsCount: Int,
+    lastVisibleIndex: Int?,
+    firstVisibleIndex: Int,
+    firstVisibleScrollOffset: Int,
+    canScrollForward: Boolean,
+    canScrollBackward: Boolean,
+    hasUserScrolled: Boolean,
+    prefetchThreshold: Int = 5,
+): Boolean {
+    if (totalItemsCount <= 0 || lastVisibleIndex == null) return false
+    val fillsViewport = canScrollForward || canScrollBackward
+    val hasScrolled = hasUserScrolled ||
+        firstVisibleIndex > 0 ||
+        firstVisibleScrollOffset > 0 ||
+        canScrollBackward
+    if (!fillsViewport || !hasScrolled) return false
+    val effectiveThreshold = prefetchThreshold.coerceAtMost((totalItemsCount - 1).coerceAtLeast(1))
+    return lastVisibleIndex >= totalItemsCount - effectiveThreshold
 }

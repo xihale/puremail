@@ -164,4 +164,59 @@ class SettingsRepositoryTest {
         repo.setAutoAdvance(AutoAdvanceBehavior.BACK_TO_LIST)
         assertEquals(AutoAdvanceBehavior.BACK_TO_LIST, repo.settings.value.autoAdvance)
     }
+
+    @Test
+    fun `unbundledStreams enforces TTL expiration on read and write and evicts oldest beyond cap`() = runTest {
+        var now = 1_000_000L
+        val repo = InMemorySettingsRepository(clock = { now })
+
+        // Unbundle stream with 10s TTL
+        repo.unbundleBurst(
+            accountId = "acc-1",
+            mailboxId = "mb-1",
+            streamKey = "list:builds.example.org",
+            ttlMs = 10_000L,
+        )
+        assertEquals(
+            listOf("burst:acc-1:mb-1:list:builds.example.org"),
+            repo.activeUnbundledStreamKeys(),
+        )
+
+        // Advance past TTL: read automatically excludes expired entry
+        now += 10_001L
+        assertTrue(repo.activeUnbundledStreamKeys().isEmpty())
+
+        // Write prunes expired entry and adds fresh entries up to cap + 5
+        val totalToInsert = SettingsRepository.MAX_UNBUNDLED_STREAMS + 5
+        for (i in 0 until totalToInsert) {
+            now += 1_000L
+            repo.unbundleBurst(
+                accountId = "acc-1",
+                mailboxId = "mb-1",
+                streamKey = "list:stream-$i.example.org",
+                ttlMs = 600_000L,
+            )
+        }
+        val stored = repo.settings.value.unbundledStreams
+        assertEquals(SettingsRepository.MAX_UNBUNDLED_STREAMS, stored.size)
+        // Oldest 5 entries (0..4) and previously expired builds stream must be evicted
+        assertFalse("burst:acc-1:mb-1:list:builds.example.org" in stored)
+        for (i in 0 until 5) {
+            assertFalse("burst:acc-1:mb-1:list:stream-$i.example.org" in stored)
+        }
+        // Newest entry is retained
+        assertTrue("burst:acc-1:mb-1:list:stream-${totalToInsert - 1}.example.org" in stored)
+    }
+
+    @Test
+    fun `legacy unbundledBundleIds JSON decodes cleanly without crashing`() {
+        val json = kotlinx.serialization.json.Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = false
+        }
+        val legacyJson = """{"themePreference":"DARK","unbundledBundleIds":["burst:acc:1:list:ci:1700000000"]}"""
+        val decoded = json.decodeFromString<UserSettings>(legacyJson)
+        assertEquals(ThemePreference.DARK, decoded.themePreference)
+        assertTrue(decoded.unbundledStreams.isEmpty())
+    }
 }

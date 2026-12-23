@@ -747,8 +747,13 @@ class FakeMailCoreGateway(
         val absorbed = HashSet<Int>()
         for (cluster in clusters) {
             if (cluster.indices.size < minThreads) continue
-            val bundleId = "burst:${cluster.accountId}:${cluster.mailboxId}:${cluster.streamKey}:${cluster.windowStart.toLong()}"
-            if (bundleId in unbundled) continue
+            val unbundleKey = BurstBundleConfig.streamUnbundleKey(
+                accountId = cluster.accountId,
+                mailboxId = cluster.mailboxId,
+                streamKey = cluster.streamKey,
+            )
+            val bundleId = "$unbundleKey:${cluster.windowStart.toLong()}"
+            if (unbundleKey in unbundled || bundleId in unbundled) continue
             val anchor = cluster.indices.first()
             cluster.indices.drop(1).forEach { absorbed.add(it) }
             val memberThreads = cluster.indices.map { rawThreads[it] }

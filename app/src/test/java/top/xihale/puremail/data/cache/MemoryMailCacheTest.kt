@@ -5,7 +5,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.xihale.puremail.core.BurstBundleConfig
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.InboxListPage
 import top.xihale.puremail.core.RenderedBody
 import top.xihale.puremail.core.ThreadFilter
 import top.xihale.puremail.core.ThreadPage
@@ -92,5 +94,47 @@ class MemoryMailCacheTest {
         } finally {
             tempRoot.deleteRecursively()
         }
+    }
+
+    @Test
+    fun inboxPageCacheKeysOnBurstConfigFingerprintAndInvalidatesIndependently() {
+        val cache = MemoryMailCache(maxThreadPages = 8)
+        val defaultConfig = BurstBundleConfig()
+        val unbundledConfig = BurstBundleConfig(
+            unbundledBundleIds = listOf("burst:acc-1:1:list:ci.example.org"),
+        )
+        val reorderedConfig = BurstBundleConfig(
+            unbundledBundleIds = listOf("burst:acc-1:1:list:b", "burst:acc-1:1:list:a"),
+        )
+        val sameOrderInsensitive = BurstBundleConfig(
+            unbundledBundleIds = listOf("burst:acc-1:1:list:a", "burst:acc-1:1:list:b"),
+        )
+        assertEquals(reorderedConfig.cacheFingerprint(), sameOrderInsensitive.cacheFingerprint())
+
+        val keyDefault = ThreadPageCacheKey(
+            scope = ThreadScope.Unified,
+            filter = ThreadFilter(),
+            category = Category.UPDATES,
+            burstConfigFingerprint = defaultConfig.cacheFingerprint(),
+        )
+        val keyUnbundled = ThreadPageCacheKey(
+            scope = ThreadScope.Unified,
+            filter = ThreadFilter(),
+            category = Category.UPDATES,
+            burstConfigFingerprint = unbundledConfig.cacheFingerprint(),
+        )
+        val threadKey = ThreadPageCacheKey(ThreadScope.Unified, ThreadFilter(), Category.UPDATES)
+        val inboxPage = InboxListPage(items = emptyList(), nextCursor = null, rawThreadCount = 0)
+        val threadPage = ThreadPage(threads = emptyList(), nextCursor = null)
+
+        cache.putInboxListPage(keyDefault, inboxPage)
+        cache.putThreadPage(threadKey, threadPage)
+
+        assertNotNull(cache.getInboxListPage(keyDefault))
+        assertNull(cache.getInboxListPage(keyUnbundled))
+
+        cache.invalidateInboxPages()
+        assertNull(cache.getInboxListPage(keyDefault))
+        assertNotNull(cache.getThreadPage(threadKey))
     }
 }

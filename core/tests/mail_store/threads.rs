@@ -1392,6 +1392,233 @@ fn list_threads_uses_dedicated_category_and_unread_indexes() {
     }
 }
 
+fn explain_inbox_items_query_plan(
+    store: &Store,
+    scope: ThreadScope,
+    filter: &ThreadFilter,
+    category: Option<Category>,
+    cursor: Option<&str>,
+    limit: u32,
+) -> Vec<String> {
+    let (sql, values) = list_inbox_items_query(scope, filter, category, cursor, limit);
+    let connection = store.read();
+    let mut stmt = connection
+        .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+        .unwrap();
+    stmt.query_map(params_from_iter(values.iter()), |row| {
+        row.get::<_, String>(3)
+    })
+    .unwrap()
+    .collect::<rusqlite::Result<Vec<_>>>()
+    .unwrap()
+}
+
+#[test]
+fn list_inbox_items_uses_dedicated_category_and_unread_indexes_without_correlated_subqueries() {
+    let (store, _directory, inbox, _) = setup();
+    seed_large_inbox(&store, inbox, 1_000, 50);
+
+    let all = ThreadFilter::default();
+    let unread = unread_only();
+    let cases = [
+        (
+            "unified category",
+            ThreadScope::Unified,
+            &all,
+            Some(Category::Promotions),
+            "mailbox_thread_unified_by_category",
+        ),
+        (
+            "mailbox category",
+            ThreadScope::Mailbox(inbox),
+            &all,
+            Some(Category::Promotions),
+            "mailbox_thread_by_category",
+        ),
+        (
+            "unified unread all categories",
+            ThreadScope::Unified,
+            &unread,
+            None,
+            "mailbox_thread_unified_unread_all",
+        ),
+        (
+            "mailbox unread all categories",
+            ThreadScope::Mailbox(inbox),
+            &unread,
+            None,
+            "mailbox_thread_mailbox_unread_all",
+        ),
+        (
+            "unified unread + category",
+            ThreadScope::Unified,
+            &unread,
+            Some(Category::Promotions),
+            "mailbox_thread_unified_unread",
+        ),
+        (
+            "mailbox unread + category",
+            ThreadScope::Mailbox(inbox),
+            &unread,
+            Some(Category::Promotions),
+            "mailbox_thread_mailbox_unread",
+        ),
+    ];
+
+    for cursor in [None, Some("500000:500")] {
+        for (label, scope, filter, category, expected_index) in cases {
+            let plan = explain_inbox_items_query_plan(&store, scope, filter, category, cursor, 50);
+            let joined = plan.join("\n");
+            assert!(
+                !joined.contains("CORRELATED") && !joined.contains("SCALAR SUBQUERY"),
+                "{label} (cursor={cursor:?}) must not use correlated EXISTS subqueries:\n{joined}"
+            );
+            assert!(
+                !uses_exact_index(&plan, "mailbox_thread_unified"),
+                "{label} (cursor={cursor:?}) fell back to mailbox_thread_unified: {plan:?}"
+            );
+            assert!(
+                !uses_exact_index(&plan, "mailbox_thread_by_date"),
+                "{label} (cursor={cursor:?}) fell back to mailbox_thread_by_date: {plan:?}"
+            );
+            assert!(
+                uses_exact_index(&plan, expected_index),
+                "{label} (cursor={cursor:?}) expected {expected_index}, got: {plan:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn stream_unbundle_key_survives_archiving_oldest_thread_and_inserting_newer_thread() {
+    let (store, _directory, inbox, archive) = setup();
+    let base_ts: i64 = 1_765_880_000_000;
+    let initial: Vec<FetchedMessage> = (0..4)
+        .map(|i| {
+            automated_message(
+                100 + i,
+                &format!("stable-{i}@builds.example.org"),
+                ("Build Pipeline", "notifications@builds.example.org"),
+                &format!("Build #{i}"),
+                base_ts + i64::from(i) * 60_000,
+                Some("Build Pipeline <builds.lists.example.org>"),
+                false,
+            )
+        })
+        .collect();
+    store.insert_messages("alice", inbox, &initial).unwrap();
+
+    let bundled = store
+        .list_inbox_items(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            50,
+            &BurstBundleConfig::default(),
+        )
+        .unwrap();
+    assert_eq!(bundled.items.len(), 1);
+    let (account_id, mailbox_id, stream_key, oldest_email_id) = match &bundled.items[0] {
+        InboxListItem::BurstBundle {
+            account_id,
+            mailbox_id,
+            stream_key,
+            threads,
+            ..
+        } => (
+            account_id.clone(),
+            *mailbox_id,
+            stream_key.clone(),
+            threads.last().unwrap().latest.id,
+        ),
+        other => panic!("expected BurstBundle, got {other:?}"),
+    };
+
+    let stable_key = stream_unbundle_key(&account_id, mailbox_id, &stream_key);
+    let unbundle_config = BurstBundleConfig {
+        unbundled_bundle_ids: vec![stable_key],
+        ..BurstBundleConfig::default()
+    };
+
+    // Stream is expanded initially.
+    let expanded = store
+        .list_inbox_items(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            50,
+            &unbundle_config,
+        )
+        .unwrap();
+    assert_eq!(expanded.items.len(), 4);
+    assert!(
+        expanded
+            .items
+            .iter()
+            .all(|item| matches!(item, InboxListItem::SingleThread { .. }))
+    );
+
+    // Archive the oldest thread (mutating cluster window_start).
+    store
+        .move_emails(&[oldest_email_id], inbox, Some(archive))
+        .unwrap();
+    // Insert a newer thread in the same stream.
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[automated_message(
+                104,
+                "stable-4@builds.example.org",
+                ("Build Pipeline", "notifications@builds.example.org"),
+                "Build #4",
+                base_ts + 5 * 60_000,
+                Some("Build Pipeline <builds.lists.example.org>"),
+                false,
+            )],
+        )
+        .unwrap();
+
+    // Stream must stay unbundled despite window_start shifting and a new thread arriving.
+    let still_expanded = store
+        .list_inbox_items(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            50,
+            &unbundle_config,
+        )
+        .unwrap();
+    assert_eq!(still_expanded.raw_thread_count, 4);
+    assert_eq!(still_expanded.items.len(), 4);
+    assert!(
+        still_expanded
+            .items
+            .iter()
+            .all(|item| matches!(item, InboxListItem::SingleThread { .. }))
+    );
+
+    // Once unbundle entry expires (omitted from config), bundling re-enables automatically.
+    let rebundled = store
+        .list_inbox_items(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            50,
+            &BurstBundleConfig::default(),
+        )
+        .unwrap();
+    assert_eq!(rebundled.items.len(), 1);
+    assert!(matches!(
+        rebundled.items[0],
+        InboxListItem::BurstBundle { total_count: 4, .. }
+    ));
+}
+
 #[test]
 fn list_threads_handles_category_filters_pagination_and_dynamic_params() {
     let (store, _directory, alice_inbox, _) = setup();

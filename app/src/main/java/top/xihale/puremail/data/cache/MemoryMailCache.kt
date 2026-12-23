@@ -11,6 +11,7 @@ data class ThreadPageCacheKey(
     val scope: ThreadScope,
     val filter: ThreadFilter,
     val category: Category?,
+    val burstConfigFingerprint: String = "",
 )
 
 data class MemoryCacheStats(
@@ -72,6 +73,10 @@ class MemoryMailCache(
 
     fun putInboxListPage(key: ThreadPageCacheKey, page: InboxListPage) = synchronized(lock) {
         inboxPages[key] = page
+    }
+
+    fun invalidateInboxPages() = synchronized(lock) {
+        inboxPages.clear()
     }
 
     /**
