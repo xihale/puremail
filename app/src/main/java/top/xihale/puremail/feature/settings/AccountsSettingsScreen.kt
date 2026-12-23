@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -59,6 +61,9 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -67,7 +72,7 @@ import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.feature.accounts.launchCustomTab
-import top.xihale.puremail.theme.ACCOUNT_COLORS
+import top.xihale.puremail.theme.ACCOUNT_COLOR_OPTIONS
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
 import top.xihale.puremail.ui.components.AccountAvatar
@@ -78,6 +83,7 @@ import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
+import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryTextField
 
 /**
@@ -442,36 +448,53 @@ fun AccountDetailSettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.selectableGroup(),
+                        horizontalArrangement = Arrangement.spacedBy(0.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
                     ) {
                         val currentColor = accountColorFromArgb(account.color)
-                        ACCOUNT_COLORS.forEach { color ->
-                            val selected = color.toArgb() == currentColor.toArgb()
+                        ACCOUNT_COLOR_OPTIONS.forEach { option ->
+                            val selected = option.color.toArgb() == currentColor.toArgb()
+                            val colorName = stringResource(option.labelRes)
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
+                                    .size(StationeryMinTouchTarget)
                                     .clip(CircleShape)
-                                    .background(color)
-                                    .then(
-                                        if (selected) {
-                                            Modifier.border(2.5.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                        } else {
-                                            Modifier
+                                    .selectable(
+                                        selected = selected,
+                                        role = Role.RadioButton,
+                                        onClick = {
+                                            viewModel.setAccountColor(
+                                                account.id,
+                                                option.color.toArgb().toLong() and 0xFFFFFFFFL,
+                                            )
                                         },
                                     )
-                                    .clickable {
-                                        viewModel.setAccountColor(account.id, color.toArgb().toLong() and 0xFFFFFFFFL)
-                                    },
+                                    .semantics { contentDescription = colorName },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = stringResource(R.string.account_color_selected_cd),
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp),
-                                    )
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .background(option.color)
+                                        .then(
+                                            if (selected) {
+                                                Modifier.border(2.5.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                            } else {
+                                                Modifier
+                                            },
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (selected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
