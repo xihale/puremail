@@ -989,22 +989,23 @@ async fn e2e_paged_sync_reuses_scan_without_rescanning_mailbox() {
 fn two_thread_runtime_timer_lag_stays_bounded_under_concurrent_sync_mime_and_attachments() {
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    // Build a realistic large multipart HTML + inline TIFF image email that exercises
-    // ammonia HTML sanitization + tiff->png transcoding + base64 embedding in mail_mime::render.
-    let mut tiff_buf = std::io::Cursor::new(Vec::new());
+    // Build a realistic large multipart HTML + inline image email that exercises
+    // ammonia HTML sanitization + base64 MIME decoding in mail_mime::render.
     let width = 512u32;
     let height = 512u32;
     let pixels: Vec<u8> = (0..(width * height) as usize)
         .map(|i| ((i * 31) % 256) as u8)
         .collect();
-    tiff::encoder::TiffEncoder::new(&mut tiff_buf)
-        .unwrap()
-        .write_image::<tiff::encoder::colortype::Gray8>(width, height, &pixels)
-        .unwrap();
+    let tiff_bytes = {
+        let mut out = Vec::with_capacity(8 + pixels.len());
+        out.extend_from_slice(b"II*\0\x08\0\0\0");
+        out.extend_from_slice(&pixels);
+        out
+    };
     let tiff_b64 = {
         const TABLE: &[u8; 64] =
             b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        let bytes = tiff_buf.into_inner();
+        let bytes = tiff_bytes;
         let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
         for chunk in bytes.chunks(3) {
             let b0 = chunk[0] as u32;

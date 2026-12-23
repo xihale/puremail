@@ -337,6 +337,7 @@ fun AttachmentPreviewScreen(
                             val offset = remember(imagePath) { Animatable(Offset.Zero, Offset.VectorConverter) }
                             var containerSize by remember { mutableStateOf(IntSize.Zero) }
                             var showOverlayActions by remember(imagePath) { mutableStateOf(true) }
+                            var imageDecodeFailed by remember(imagePath) { mutableStateOf(false) }
                             val reduceMotion = LocalReduceMotion.current
                             val zoomSpec = PureMailMotion.fastSpatialSpec<Float>()
                             val offsetSpec = PureMailMotion.fastSpatialSpec<Offset>()
@@ -412,6 +413,11 @@ fun AttachmentPreviewScreen(
                                     model = File(imagePath),
                                     contentDescription = filename,
                                     contentScale = ContentScale.Fit,
+                                    onError = {
+                                        imageDecodeFailed = true
+                                        showOverlayActions = true
+                                    },
+                                    onSuccess = { imageDecodeFailed = false },
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .graphicsLayer {
@@ -421,6 +427,17 @@ fun AttachmentPreviewScreen(
                                             translationY = offset.value.y
                                         },
                                 )
+
+                                if (imageDecodeFailed) {
+                                    Text(
+                                        text = stringResource(R.string.attach_pdf_preview_unavailable),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .padding(horizontal = OpenMailboxSpacing.lg),
+                                    )
+                                }
 
                                 AnimatedVisibility(
                                     visible = showOverlayActions,

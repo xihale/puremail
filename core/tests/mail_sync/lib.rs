@@ -1420,43 +1420,24 @@ const TINY_JXL: [u8; 42] = [
 ];
 
 #[test]
-fn writes_a_png_next_to_a_saved_jpeg_xl_attachment() {
+fn leaves_jpeg_xl_attachments_unconverted_for_system_preview() {
     let directory = std::env::temp_dir().join(format!("mail-sync-jxl-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&directory).unwrap();
     let saved = directory.join("photo.jxl");
     std::fs::write(&saved, TINY_JXL).unwrap();
 
-    let readable = readable_image(&saved).unwrap().unwrap();
-
-    assert_eq!(readable, directory.join("photo.png").to_string_lossy());
-    assert!(
-        std::fs::read(&readable)
-            .unwrap()
-            .starts_with(b"\x89PNG\r\n\x1a\n")
-    );
+    assert!(readable_image(&saved).unwrap().is_none());
     assert_eq!(std::fs::read(&saved).unwrap(), TINY_JXL);
 }
 
 #[test]
-fn writes_a_png_next_to_a_saved_tiff_scan() {
+fn leaves_tiff_scans_unconverted_for_system_preview() {
     let directory = std::env::temp_dir().join(format!("mail-sync-tiff-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&directory).unwrap();
     let saved = directory.join("scan.tif");
-    let mut tiff = std::io::Cursor::new(Vec::new());
-    tiff::encoder::TiffEncoder::new(&mut tiff)
-        .unwrap()
-        .write_image::<tiff::encoder::colortype::Gray8>(2, 2, &[0, 80, 160, 255])
-        .unwrap();
-    std::fs::write(&saved, tiff.into_inner()).unwrap();
+    std::fs::write(&saved, b"II*\0\x08\0\0\0").unwrap();
 
-    let readable = readable_image(&saved).unwrap().unwrap();
-
-    assert_eq!(readable, directory.join("scan.png").to_string_lossy());
-    assert!(
-        std::fs::read(&readable)
-            .unwrap()
-            .starts_with(b"\x89PNG\r\n\x1a\n")
-    );
+    assert!(readable_image(&saved).unwrap().is_none());
 }
 
 #[test]

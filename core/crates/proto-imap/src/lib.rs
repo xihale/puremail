@@ -689,6 +689,75 @@ fn keep_one_mailbox_per_role(mailboxes: &mut [RemoteMailbox], declared: &[bool])
     }
 }
 
+/// Decodes an IMAP modified UTF-7 mailbox name (RFC 3501 §5.1.3) without pulling in `regex`.
+fn decode_utf7_imap(input: &str) -> String {
+    if !input.contains('&') {
+        return input.to_owned();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(amp) = rest.find('&') {
+        out.push_str(&rest[..amp]);
+        let after_amp = &rest[amp + 1..];
+        let Some(dash) = after_amp.find('-') else {
+            out.push('&');
+            out.push_str(after_amp);
+            return out;
+        };
+        if dash == 0 {
+            out.push('&');
+        } else {
+            let encoded = &after_amp[..dash];
+            if let Some(decoded) = decode_modified_utf7_block(encoded) {
+                out.push_str(&decoded);
+            } else {
+                out.push('&');
+                out.push_str(encoded);
+                out.push('-');
+            }
+        }
+        rest = &after_amp[dash + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn decode_modified_utf7_block(encoded: &str) -> Option<String> {
+    let mut bits: u32 = 0;
+    let mut bit_count: u8 = 0;
+    let mut bytes = Vec::with_capacity((encoded.len() * 3) / 4);
+    for b in encoded.bytes() {
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b',' => 63,
+            _ => return None,
+        };
+        bits = (bits << 6) | u32::from(val);
+        bit_count += 6;
+        if bit_count >= 8 {
+            bit_count -= 8;
+            bytes.push(((bits >> bit_count) & 0xff) as u8);
+        }
+    }
+    // RFC 3501 §5.1.3 allows up to 4 zero padding bits at the end of a block.
+    if bit_count >= 6 || (bits & ((1u32 << bit_count) - 1)) != 0 || bytes.len() % 2 != 0 {
+        return None;
+    }
+    let units = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|chunk| u16::from_be_bytes(*chunk));
+    Some(
+        char::decode_utf16(units)
+            .map(|res| res.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect(),
+    )
+}
+
 fn role_of(remote_name: &str, attributes: &[NameAttribute]) -> Option<MailboxRole> {
     if let Some(role) = declared_role(attributes) {
         return Some(role);
@@ -697,7 +766,7 @@ fn role_of(remote_name: &str, attributes: &[NameAttribute]) -> Option<MailboxRol
         return Some(MailboxRole::Inbox);
     }
     let leaf = remote_name.rsplit(['/', '.']).next().unwrap_or(remote_name);
-    let decoded = utf7_imap::decode_utf7_imap(leaf.to_owned()).to_lowercase();
+    let decoded = decode_utf7_imap(leaf).to_lowercase();
     match decoded.as_str() {
         "sent"
         | "sent items"
@@ -754,9 +823,7 @@ impl ImapConnection {
                 let delimiter = name.delimiter().unwrap_or("/");
                 let segments: Vec<&str> = remote_name.split(delimiter).collect();
                 RemoteMailbox {
-                    name: utf7_imap::decode_utf7_imap(
-                        segments.last().copied().unwrap_or_default().to_owned(),
-                    ),
+                    name: decode_utf7_imap(segments.last().copied().unwrap_or_default()),
                     depth: segments.len().saturating_sub(1) as u32,
                     role: role_of(&remote_name, name.attributes()),
                     selectable: !name
@@ -3031,5 +3098,21 @@ mod regression_tests {
         let parsed = ParsedSearchQuery::parse("hello\r\nLOGOUT");
         let full = build_imap_search_query(&parsed, ImapSearchMode::Full).unwrap();
         assert!(!full.contains('\r') && !full.contains('\n'));
+    }
+
+    #[test]
+    fn decodes_rfc3501_modified_utf7_mailbox_names() {
+        assert_eq!(decode_utf7_imap("INBOX"), "INBOX");
+        assert_eq!(decode_utf7_imap("R&D"), "R&D");
+        assert_eq!(decode_utf7_imap("R&-D"), "R&D");
+        assert_eq!(decode_utf7_imap("Envoy&AOk-s"), "Envoyés");
+        assert_eq!(
+            decode_utf7_imap("&AMk-l&AOk-ments envoy&AOk-s"),
+            "Éléments envoyés"
+        );
+        assert_eq!(decode_utf7_imap("&UXZO1mWHTvZZOQ-"), "其他文件夹");
+        assert_eq!(decode_utf7_imap("&XfJT0ZABkK5O9g-"), "已发送邮件");
+        assert_eq!(decode_utf7_imap("A&B-C"), "A&B-C");
+        assert_eq!(decode_utf7_imap("foo&bar"), "foo&bar");
     }
 }

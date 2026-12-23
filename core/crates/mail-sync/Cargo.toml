@@ -30,7 +30,6 @@ mail-mime = { workspace = true }
 proto-imap = { workspace = true }
 tokio = { workspace = true }
 uuid = { workspace = true }
-tiff = { workspace = true }
 
 [[example]]
 name = "sync_benchmark"

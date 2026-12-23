@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the Rust mail-ffi shared library for Android (arm64-v8a only) via NDK 27
 # and generates UniFFI 0.31 Kotlin bindings into core-bridge/src/main/java.
-# Usage: tools/build-core-android.sh [--release|--debug] [--test-ca] [--skip-bindgen|--force-bindgen]
+# Usage: tools/build-core-android.sh [--release|--debug] [--test-ca] [--skip-bindgen|--force-bindgen] [--nightly-build-std]
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -10,6 +10,7 @@ cargo_profile_flag="--release"
 extra_features=()
 skip_bindgen=false
 force_bindgen=false
+nightly_build_std=false
 
 for arg in "$@"; do
   case "$arg" in
@@ -33,6 +34,9 @@ for arg in "$@"; do
       ;;
     --force-bindgen)
       force_bindgen=true
+      ;;
+    --nightly-build-std)
+      nightly_build_std=true
       ;;
     *)
       echo "Unknown argument: $arg" >&2
@@ -59,12 +63,24 @@ fi
 
 toolchain="$(sed -n 's/^channel = "\(.*\)"/\1/p' "$root/core/rust-toolchain.toml")"
 targets="$(sed -n 's/^targets = \[\(.*\)\]/\1/p' "$root/core/rust-toolchain.toml" | tr -d '",')"
+if [[ "$nightly_build_std" == true ]]; then
+  if [[ "$profile" != "release" ]]; then
+    echo "ERROR: --nightly-build-std can only be combined with --release" >&2
+    exit 1
+  fi
+  toolchain="nightly"
+fi
 installed_targets="$(rustup target list --installed --toolchain "$toolchain")"
 for t in $targets; do
   if ! grep -qx "$t" <<<"$installed_targets"; then
     rustup target add --toolchain "$toolchain" "$t"
   fi
 done
+if [[ "$nightly_build_std" == true ]]; then
+  if ! rustup component list --installed --toolchain "$toolchain" | grep -qx 'rust-src'; then
+    rustup component add --toolchain "$toolchain" rust-src
+  fi
+fi
 export RUSTUP_TOOLCHAIN="$toolchain"
 
 host_os="$(uname -s | tr '[:upper:]' '[:lower:]')"
@@ -115,6 +131,9 @@ print(" ".join(cfg.get("target", {}).get("aarch64-linux-android", {}).get("rustf
 PY
   )"
   export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="${base_rustflags} ${CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS:-} -C force-unwind-tables=no -C link-arg=-Wl,--pack-dyn-relocs=android"
+  if [[ "$nightly_build_std" == true ]]; then
+    CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="${CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS} -Zunstable-options -Cpanic=immediate-abort"
+  fi
   export CFLAGS_aarch64_linux_android="${CFLAGS_aarch64_linux_android:-} -fno-unwind-tables -fno-asynchronous-unwind-tables"
 fi
 
@@ -153,7 +172,11 @@ cd "$root/core"
 
 echo "==> Building mail-ffi ($profile) for aarch64-linux-android..."
 android_build_json="$tmp_dir/android-build.json"
-cargo build -p mail-ffi --lib --target aarch64-linux-android $cargo_profile_flag "${extra_features[@]}" --message-format=json-render-diagnostics >"$android_build_json"
+cargo_build_std_flags=()
+if [[ "$nightly_build_std" == true ]]; then
+  cargo_build_std_flags=(-Z build-std=std,panic_abort)
+fi
+cargo build "${cargo_build_std_flags[@]}" -p mail-ffi --lib --target aarch64-linux-android $cargo_profile_flag "${extra_features[@]}" --message-format=json-render-diagnostics >"$android_build_json"
 android_so="$(cargo_artifact_path mail_ffi cdylib libmail_ffi.so <"$android_build_json")"
 android_so="${android_so:-target/aarch64-linux-android/$profile/libmail_ffi.so}"
 cp "$android_so" "$jni_dir/arm64-v8a/libmail_ffi.so"
