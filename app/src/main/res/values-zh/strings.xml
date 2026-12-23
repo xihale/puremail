@@ -183,6 +183,8 @@
     <string name="compose_error_send_failed">发送邮件失败。</string>
     <string name="compose_error_save_draft_failed">保存草稿失败。</string>
     <string name="compose_error_auth_required">此账号需要重新验证身份。</string>
+    <string name="compose_error_forward_attachment_failed_one">有 1 个附件无法加载到转发邮件中。</string>
+    <string name="compose_error_forward_attachment_failed_many">有 %1$s 个附件无法加载到转发邮件中。</string>
 
     <!-- Search -->
     <string name="search_back">返回</string>

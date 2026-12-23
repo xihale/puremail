@@ -183,6 +183,8 @@
     <string name="compose_error_send_failed">Failed to send message.</string>
     <string name="compose_error_save_draft_failed">Failed to save draft.</string>
     <string name="compose_error_auth_required">Authentication required for this account.</string>
+    <string name="compose_error_forward_attachment_failed_one">1 attachment could not be loaded for forwarding.</string>
+    <string name="compose_error_forward_attachment_failed_many">%1$s attachments could not be loaded for forwarding.</string>
 
     <!-- Search -->
     <string name="search_back">Back</string>
