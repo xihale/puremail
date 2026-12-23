@@ -914,4 +914,183 @@ class ComposeViewModelTest {
             cacheRoot.deleteRecursively()
         }
     }
+
+    @Test
+    fun `addAttachments rejects single oversized file, deletes temp file, and sets inline error`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
+        advanceUntilIdle()
+
+        // 1. Pre-rejected by picker (e.g. OpenableColumns.SIZE > 25 MiB)
+        vm.addAttachments(
+            newAttachments = emptyList(),
+            oversizedFilenames = listOf("product_demo_4k.mov"),
+        )
+        assertTrue(vm.uiState.value.attachments.isEmpty())
+        assertEquals(0L, vm.uiState.value.totalAttachmentBytes)
+        assertEquals(R.string.compose_error_attachment_too_large, vm.uiState.value.errorResId)
+        assertEquals("product_demo_4k.mov", vm.uiState.value.errorArg)
+
+        // 2. Rejected by ViewModel size check — temp file must be deleted
+        val tempOversized = File.createTempFile("puremail_oversized_", ".bin")
+        try {
+            val oversizedAttachment = OutgoingAttachment(tempOversized.absolutePath, "huge.bin", "application/octet-stream")
+            vm.addAttachments(
+                newAttachments = listOf(oversizedAttachment),
+                knownSizes = mapOf(oversizedAttachment.path to MAX_COMPOSE_ATTACHMENT_BYTES + 1L),
+            )
+            assertTrue(vm.uiState.value.attachments.isEmpty())
+            assertFalse(tempOversized.exists())
+            assertEquals(R.string.compose_error_attachment_too_large, vm.uiState.value.errorResId)
+            assertEquals("huge.bin", vm.uiState.value.errorArg)
+        } finally {
+            tempOversized.delete()
+        }
+    }
+
+    @Test
+    fun `addAttachments enforces cumulative 25 MiB limit for mixed batch and recalculates on removal`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
+        advanceUntilIdle()
+
+        val fileA = File.createTempFile("puremail_a_", ".pdf")
+        val fileB = File.createTempFile("puremail_b_", ".png")
+        val fileC = File.createTempFile("puremail_c_", ".mov")
+        try {
+            val attA = OutgoingAttachment(fileA.absolutePath, "Q4_Pitch_Deck.pdf", "application/pdf")
+            val attB = OutgoingAttachment(fileB.absolutePath, "hero_shot.png", "image/png")
+            val attC = OutgoingAttachment(fileC.absolutePath, "product_demo_4k.mov", "video/quicktime")
+
+            val sizeA = 13_200_000L
+            val sizeB = 6_100_000L
+            val sizeC = 8_000_000L // 13.2M + 6.1M + 8.0M > 25 MiB
+
+            vm.addAttachments(
+                newAttachments = listOf(attA, attB, attC),
+                knownSizes = mapOf(
+                    attA.path to sizeA,
+                    attB.path to sizeB,
+                    attC.path to sizeC,
+                ),
+            )
+
+            val afterAdd = vm.uiState.value
+            assertEquals(listOf(attA, attB), afterAdd.attachments)
+            assertEquals(sizeA, afterAdd.attachmentSizes[attA.path])
+            assertEquals(sizeB, afterAdd.attachmentSizes[attB.path])
+            assertEquals(sizeA + sizeB, afterAdd.totalAttachmentBytes)
+            assertFalse(afterAdd.isAttachmentsOverLimit)
+            assertFalse("Rejected temp file should be deleted", fileC.exists())
+            assertTrue("Accepted temp files should remain", fileA.exists() && fileB.exists())
+            assertEquals(R.string.compose_error_attachment_too_large, afterAdd.errorResId)
+            assertEquals("product_demo_4k.mov", afterAdd.errorArg)
+
+            // Removing an attachment recalculates totalAttachmentBytes and clears the limit error
+            vm.removeAttachment(attA.path)
+            val afterRemove = vm.uiState.value
+            assertEquals(listOf(attB), afterRemove.attachments)
+            assertEquals(sizeB, afterRemove.totalAttachmentBytes)
+            assertNull(afterRemove.attachmentSizes[attA.path])
+            assertNull(afterRemove.errorResId)
+            assertNull(afterRemove.error)
+        } finally {
+            fileA.delete()
+            fileB.delete()
+            fileC.delete()
+        }
+    }
+
+    @Test
+    fun `oversized shared intent displays sizes, warns immediately, and blocks send`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val tempDir = File(System.getProperty("java.io.tmpdir"), "puremail-test-${System.nanoTime()}").apply { mkdirs() }
+        val file1 = File(tempDir, "part1.bin")
+        val file2 = File(tempDir, "part2.bin")
+        try {
+            java.io.RandomAccessFile(file1, "rw").use { it.setLength(14_000_000L) }
+            java.io.RandomAccessFile(file2, "rw").use { it.setLength(14_000_000L) }
+
+            val att1 = OutgoingAttachment(file1.absolutePath, "part1.bin", "application/octet-stream")
+            val att2 = OutgoingAttachment(file2.absolutePath, "part2.bin", "application/octet-stream")
+
+            val vm = ComposeViewModel(
+                mailRepository = repo,
+                settingsRepository = settings,
+                initialParams = ComposeInitialParams(
+                    mode = ComposeMode.NEW,
+                    prefillTo = listOf("alice@example.com"),
+                    prefillSubject = "Large share",
+                    sharedAttachments = listOf(att1, att2),
+                ),
+                savedStateHandle = SavedStateHandle(),
+            )
+            advanceUntilIdle()
+
+            val initialState = vm.uiState.value
+            assertEquals(28_000_000L, initialState.totalAttachmentBytes)
+            assertTrue(initialState.isAttachmentsOverLimit)
+            assertEquals(R.string.error_attachments_too_large, initialState.errorResId)
+
+            // Even after dismissing the banner, send() must immediately reject with the 25 MB limit error
+            vm.clearError()
+            assertNull(vm.uiState.value.errorResId)
+
+            vm.send()
+            advanceUntilIdle()
+
+            assertFalse(vm.uiState.value.sentSuccess)
+            assertEquals(0, gateway.sentDrafts.size)
+            assertEquals(R.string.error_attachments_too_large, vm.uiState.value.errorResId)
+
+            // Removing one file brings total under 25 MiB and allows send
+            vm.removeAttachment(att2.path)
+            assertEquals(14_000_000L, vm.uiState.value.totalAttachmentBytes)
+            assertFalse(vm.uiState.value.isAttachmentsOverLimit)
+            assertNull(vm.uiState.value.errorResId)
+
+            vm.send()
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.sentSuccess)
+            assertEquals(1, gateway.sentDrafts.size)
+        } finally {
+            file1.delete()
+            file2.delete()
+            tempDir.delete()
+        }
+    }
+
+    @Test
+    fun `addAttachments surfaces error for unreadable files`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+        repo.boot()
+        advanceUntilIdle()
+
+        val vm = ComposeViewModel(repo, settings, savedStateHandle = SavedStateHandle())
+        advanceUntilIdle()
+
+        vm.addAttachments(
+            newAttachments = emptyList(),
+            unreadableFilenames = listOf("secret.pdf"),
+        )
+        assertEquals(R.string.compose_error_attachment_unreadable, vm.uiState.value.errorResId)
+        assertEquals("secret.pdf", vm.uiState.value.errorArg)
+    }
 }

@@ -183,6 +183,10 @@
     <string name="compose_error_send_failed">Failed to send message.</string>
     <string name="compose_error_save_draft_failed">Failed to save draft.</string>
     <string name="compose_error_auth_required">Authentication required for this account.</string>
+    <string name="compose_error_attachment_too_large">Skipped %1$s. Attachments cannot exceed 25 MB total.</string>
+    <string name="compose_error_attachments_too_large_multiple">Skipped %1$s files. Attachments cannot exceed 25 MB total.</string>
+    <string name="compose_error_attachment_unreadable">Couldn\'t attach %1$s. The file could not be read.</string>
+    <string name="compose_error_attachments_unreadable_multiple">Couldn\'t attach %1$s files. Some files could not be read.</string>
     <string name="compose_error_forward_attachment_failed_one">1 attachment could not be loaded for forwarding.</string>
     <string name="compose_error_forward_attachment_failed_many">%1$s attachments could not be loaded for forwarding.</string>
 
@@ -990,6 +994,7 @@
     <string name="error_storage">Unable to access local storage. Check available space and try again.</string>
     <string name="error_not_found">The requested item could not be found.</string>
     <string name="error_invalid_input">Invalid input. Please check the details and try again.</string>
+    <string name="error_attachments_too_large">Attachments cannot exceed 25 MB total. Remove a file to continue.</string>
     <string name="error_cancelled">Operation was cancelled.</string>
     <string name="error_account_exists">This account is already added.</string>
     <string name="error_io">Couldn\'t read or write the file. Please try again.</string>
@@ -1078,6 +1083,10 @@
     <plurals name="burst_unread_count_pill">
         <item quantity="one">%1$d unread</item>
         <item quantity="other">%1$d unread</item>
+    </plurals>
+    <plurals name="compose_attachments_summary">
+        <item quantity="one">%1$d attachment · %2$s / 25 MB</item>
+        <item quantity="other">%1$d attachments · %2$s / 25 MB</item>
     </plurals>
     <plurals name="inbox_cd_more_attachments">
         <item quantity="one">View %1$d more attachment</item>
