@@ -4,7 +4,6 @@ import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.InboxListPage
 import top.xihale.puremail.core.RenderedBody
 import top.xihale.puremail.core.ThreadFilter
-import top.xihale.puremail.core.ThreadPage
 import top.xihale.puremail.core.ThreadScope
 
 data class ThreadPageCacheKey(
@@ -32,15 +31,6 @@ class MemoryMailCache(
 ) {
     private val lock = Any()
 
-    private val threadPages = object : LinkedHashMap<ThreadPageCacheKey, ThreadPage>(
-        maxThreadPages + 1,
-        0.75f,
-        true,
-    ) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ThreadPageCacheKey, ThreadPage>?): Boolean =
-            size > maxThreadPages
-    }
-
     private val inboxPages = object : LinkedHashMap<ThreadPageCacheKey, InboxListPage>(
         maxThreadPages + 1,
         0.75f,
@@ -57,14 +47,6 @@ class MemoryMailCache(
 
     private val bodies = LinkedHashMap<String, BodyEntry>(32, 0.75f, true)
     private var currentBodyBytes: Long = 0L
-
-    fun getThreadPage(key: ThreadPageCacheKey): ThreadPage? = synchronized(lock) {
-        threadPages[key]
-    }
-
-    fun putThreadPage(key: ThreadPageCacheKey, page: ThreadPage) = synchronized(lock) {
-        threadPages[key] = page
-    }
 
     fun getInboxListPage(key: ThreadPageCacheKey): InboxListPage? = synchronized(lock) {
         inboxPages[key]
@@ -83,24 +65,11 @@ class MemoryMailCache(
         unifiedMailboxIds: Set<String> = emptySet(),
     ) = synchronized(lock) {
         if (changedMailboxIds.isEmpty()) {
-            threadPages.clear()
             inboxPages.clear()
             return@synchronized
         }
         val affectsUnified = unifiedMailboxIds.isEmpty() ||
             changedMailboxIds.any { it in unifiedMailboxIds }
-        val iterator = threadPages.entries.iterator()
-        while (iterator.hasNext()) {
-            val key = iterator.next().key
-            val shouldEvict = when (val scope = key.scope) {
-                is ThreadScope.Unified -> affectsUnified
-                is ThreadScope.Mailbox -> scope.mailboxId in changedMailboxIds
-                is ThreadScope.Snoozed -> true
-            }
-            if (shouldEvict) {
-                iterator.remove()
-            }
-        }
         val inboxIterator = inboxPages.entries.iterator()
         while (inboxIterator.hasNext()) {
             val key = inboxIterator.next().key
@@ -142,7 +111,6 @@ class MemoryMailCache(
     }
 
     fun clearAll() = synchronized(lock) {
-        threadPages.clear()
         inboxPages.clear()
         bodies.clear()
         currentBodyBytes = 0L
@@ -150,7 +118,7 @@ class MemoryMailCache(
 
     fun stats(): MemoryCacheStats = synchronized(lock) {
         MemoryCacheStats(
-            threadPageCount = threadPages.size,
+            threadPageCount = inboxPages.size,
             bodyCount = bodies.size,
             estimatedBodyBytes = currentBodyBytes,
         )
