@@ -759,4 +759,83 @@ class MailboxViewModelTest {
         assertEquals(R.string.mailbox_error_empty, vm.uiState.value.errorMessageRes)
         assertTrue(vm.uiState.value.threads.isNotEmpty())
     }
+
+    @Test
+    fun snoozingHidesThreadFromInboxEnqueuesUndoAndCanBeReverted() = runTest {
+        val (_, settings, repo) = createEnv(backgroundScope)
+        repo.boot()
+
+        val vm = MailboxViewModel(repo, settings)
+        advanceUntilIdle()
+
+        val initialCount = vm.uiState.value.threads.size
+        val target = vm.uiState.value.threads.first()
+        val wakeAt = (System.currentTimeMillis() + 3_600_000L).toDouble()
+
+        vm.openRemindSheet(target)
+        vm.setReminder(wakeAt, undoMessage = "Snoozed until Today, 18:00")
+        advanceUntilIdle()
+
+        assertEquals(initialCount - 1, vm.uiState.value.threads.size)
+        assertFalse(vm.uiState.value.threads.any { it.threadId == target.threadId })
+        assertEquals(1, vm.snoozedCount.value)
+        assertEquals("Snoozed until Today, 18:00", vm.activeUndo.value?.message)
+
+        vm.undoLastAction()
+        advanceUntilIdle()
+
+        assertEquals(initialCount, vm.uiState.value.threads.size)
+        assertTrue(vm.uiState.value.threads.any { it.threadId == target.threadId })
+        assertEquals(0, vm.snoozedCount.value)
+    }
+
+    @Test
+    fun snoozedScopeListsSoonestWakeFirstAndSupportsOneTapUnsnooze() = runTest {
+        val (_, settings, repo) = createEnv(backgroundScope)
+        repo.boot()
+
+        val vm = MailboxViewModel(repo, settings)
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.threads.size >= 2)
+        val first = vm.uiState.value.threads[0]
+        val second = vm.uiState.value.threads[1]
+        val now = System.currentTimeMillis()
+        val laterWake = (now + 7_200_000L).toDouble()
+        val soonerWake = (now + 1_800_000L).toDouble()
+
+        vm.openRemindSheet(first)
+        vm.setReminder(laterWake)
+        advanceUntilIdle()
+
+        vm.openRemindSheet(second)
+        vm.setReminder(soonerWake)
+        advanceUntilIdle()
+
+        assertEquals(2, vm.snoozedCount.value)
+
+        vm.selectScope(ThreadScope.Snoozed)
+        advanceUntilIdle()
+
+        val snoozed = vm.uiState.value.threads
+        assertEquals(2, snoozed.size)
+        assertEquals(second.threadId, snoozed[0].threadId)
+        assertEquals(first.threadId, snoozed[1].threadId)
+        assertEquals(soonerWake, snoozed[0].remindAt)
+        assertEquals(laterWake, snoozed[1].remindAt)
+
+        vm.unsnoozeThread(snoozed[0], undoMessage = "Moved back to Inbox")
+        advanceUntilIdle()
+
+        assertEquals(1, vm.snoozedCount.value)
+        assertEquals(1, vm.uiState.value.threads.size)
+        assertEquals(first.threadId, vm.uiState.value.threads.first().threadId)
+        assertEquals("Moved back to Inbox", vm.activeUndo.value?.message)
+
+        // Switching back to Unified Inbox shows the unsnoozed thread again
+        vm.selectScope(ThreadScope.Unified)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.threads.any { it.threadId == second.threadId })
+        assertFalse(vm.uiState.value.threads.any { it.threadId == first.threadId })
+    }
 }

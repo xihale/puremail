@@ -960,6 +960,7 @@ private fun FfiThreadRelocation.toDomain(): ThreadRelocation = ThreadRelocation(
 private fun ThreadScope.toFfi(): FfiThreadScope = when (this) {
     ThreadScope.Unified -> FfiThreadScope.Unified
     is ThreadScope.Mailbox -> FfiThreadScope.Mailbox(mailboxId)
+    ThreadScope.Snoozed -> FfiThreadScope.Snoozed
 }
 
 private fun ThreadFilter.toFfi(): FfiThreadFilter = FfiThreadFilter(

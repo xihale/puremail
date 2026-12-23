@@ -55,6 +55,7 @@ import top.xihale.puremail.ui.icons.Reply
 import top.xihale.puremail.ui.icons.ReplyAll
 import androidx.compose.material.icons.filled.Star
 import top.xihale.puremail.ui.icons.Alarm
+import top.xihale.puremail.ui.icons.AlarmOff
 import top.xihale.puremail.ui.icons.Archive
 import top.xihale.puremail.ui.icons.AttachFile
 import top.xihale.puremail.ui.icons.Code
@@ -150,6 +151,7 @@ import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.feature.inbox.MoveToMailboxSheet
 import top.xihale.puremail.feature.inbox.formatFileSize
 import top.xihale.puremail.feature.inbox.formatFullDateTime
+import top.xihale.puremail.feature.inbox.formatSnoozeWakeTime
 import top.xihale.puremail.feature.inbox.formatThreadTimestamp
 import top.xihale.puremail.feature.inbox.primarySenderEmail
 import top.xihale.puremail.feature.inbox.primarySenderLabel
@@ -374,14 +376,31 @@ fun ThreadScreen(
                                     viewModel.openDeliveryCadenceSheet()
                                 },
                             )
+                            val isSnoozed = uiState.reminder.remindAt != null
                             DropdownMenuItem(
-                                text = { Text(stringResource(R.string.thread_menu_remind_me)) },
+                                text = {
+                                    Text(
+                                        stringResource(
+                                            if (isSnoozed) R.string.snoozed_reschedule else R.string.thread_menu_remind_me,
+                                        ),
+                                    )
+                                },
                                 leadingIcon = { Icon(Icons.Outlined.Alarm, contentDescription = null) },
                                 onClick = {
                                     overflowExpanded = false
                                     viewModel.openRemindSheet()
                                 },
                             )
+                            if (isSnoozed) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.snoozed_unsnooze)) },
+                                    leadingIcon = { Icon(Icons.Outlined.AlarmOff, contentDescription = null) },
+                                    onClick = {
+                                        overflowExpanded = false
+                                        viewModel.clearReminder()
+                                    },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.thread_menu_export_source)) },
                                 leadingIcon = { Icon(Icons.Outlined.Code, contentDescription = null) },
@@ -458,6 +477,7 @@ fun ThreadScreen(
                                     timeFormat = settings.timeFormat,
                                     onToggleFlag = viewModel::toggleFlag,
                                     onOpenRemind = viewModel::openRemindSheet,
+                                    onClearRemind = viewModel::clearReminder,
                                 )
                             }
 
@@ -613,6 +633,7 @@ private fun ThreadSubjectHeader(
     timeFormat: TimeFormatPreference,
     onToggleFlag: () -> Unit,
     onOpenRemind: () -> Unit,
+    onClearRemind: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -658,39 +679,64 @@ private fun ThreadSubjectHeader(
         }
 
         if (remindAt != null) {
-            val yesterdayLabel = stringResource(R.string.inbox_yesterday)
-            val formattedRemindAt = remember(remindAt, timeFormat, yesterdayLabel) {
-                formatThreadTimestamp(
-                    remindAt,
+            val todayLabel = stringResource(R.string.snoozed_today)
+            val tomorrowLabel = stringResource(R.string.snoozed_tomorrow)
+            val formattedRemindAt = remember(remindAt, timeFormat, todayLabel, tomorrowLabel) {
+                formatSnoozeWakeTime(
+                    epochMillis = remindAt,
                     timeFormat = timeFormat,
-                    yesterdayLabel = yesterdayLabel,
+                    todayLabel = todayLabel,
+                    tomorrowLabel = tomorrowLabel,
                 )
             }
-            Surface(
-                onClick = onOpenRemind,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.tertiaryContainer,
-                modifier = Modifier.height(28.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                Surface(
+                    onClick = onOpenRemind,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    modifier = Modifier.height(28.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Alarm,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Text(
-                        text = stringResource(R.string.thread_remind_chip, formattedRemindAt),
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontSize = 12.sp,
-                            fontFeatureSettings = "tnum",
-                        ),
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Alarm,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = formattedRemindAt,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontSize = 12.sp,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        )
+                    }
+                }
+                Surface(
+                    onClick = onClearRemind,
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.height(28.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.snoozed_unsnooze),
+                            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
             }
         }

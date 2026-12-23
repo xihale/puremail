@@ -7281,6 +7281,9 @@ sealed class ThreadScope {
         companion object
     }
     
+    object Snoozed : ThreadScope()
+    
+    
 
     
 
@@ -7301,6 +7304,7 @@ public object FfiConverterTypeThreadScope : FfiConverterRustBuffer<ThreadScope>{
             2 -> ThreadScope.Mailbox(
                 FfiConverterString.read(buf),
                 )
+            3 -> ThreadScope.Snoozed
             else -> throw RuntimeException("invalid enum value, something is very wrong!!")
         }
     }
@@ -7319,6 +7323,12 @@ public object FfiConverterTypeThreadScope : FfiConverterRustBuffer<ThreadScope>{
                 + FfiConverterString.allocationSize(value.`mailboxId`)
             )
         }
+        is ThreadScope.Snoozed -> {
+            // Add the size for the Int that specifies the variant plus the size needed for all fields
+            (
+                4UL
+            )
+        }
     }
 
     override fun write(value: ThreadScope, buf: ByteBuffer) {
@@ -7330,6 +7340,10 @@ public object FfiConverterTypeThreadScope : FfiConverterRustBuffer<ThreadScope>{
             is ThreadScope.Mailbox -> {
                 buf.putInt(2)
                 FfiConverterString.write(value.`mailboxId`, buf)
+                Unit
+            }
+            is ThreadScope.Snoozed -> {
+                buf.putInt(3)
                 Unit
             }
         }.let { /* this makes the `when` an expression, which ensures it is exhaustive */ }

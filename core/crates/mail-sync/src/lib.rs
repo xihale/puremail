@@ -1931,6 +1931,7 @@ impl Engine {
     }
 
     pub fn on_foreground(self: &Arc<Self>) {
+        let _ = self.surface_due_reminders();
         self.restart_stalled_workers(self.backgrounded_at.load(Ordering::SeqCst));
         if self.foreground.swap(true, Ordering::SeqCst) {
             return;
