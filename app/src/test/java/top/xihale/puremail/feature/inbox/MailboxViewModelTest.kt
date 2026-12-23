@@ -38,6 +38,12 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import top.xihale.puremail.core.Address
+import top.xihale.puremail.core.BurstBundleConfig
+import top.xihale.puremail.core.EmailSummary
+import top.xihale.puremail.core.InboxListPage
+import top.xihale.puremail.core.ThreadSummary
+import top.xihale.puremail.core.DeliveryMode
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MailboxViewModelTest {
@@ -1102,5 +1108,355 @@ class MailboxViewModelTest {
         assertFalse(vm.uiState.value.isLoading)
         assertEquals(1, inboxItemCalls.get())
         assertEquals(0, nonProbeListThreadsCalls.get())
+    }
+    private data class RecordedInboxCall(
+        val cursor: String?,
+        val limit: Int,
+        val returnedCount: Int,
+    )
+
+    private fun syntheticThread(
+        index: Int,
+        receivedAt: Double,
+        subject: String = "Thread #$index",
+        unread: Boolean = index % 2 == 0,
+    ): ThreadSummary {
+        val threadId = "t-$index"
+        val email = EmailSummary(
+            id = "e-$index",
+            accountId = "acc-1",
+            threadId = threadId,
+            subject = subject,
+            from = listOf(Address("Sender $index", "sender$index@example.com")),
+            to = listOf(Address("Alex", "alex@example.com")),
+            preview = "Preview for $subject",
+            receivedAt = receivedAt,
+            isSeen = !unread,
+        )
+        return ThreadSummary(
+            key = "1:$threadId",
+            threadId = threadId,
+            mailboxId = "1",
+            accountId = "acc-1",
+            latest = email,
+            messageCount = 1,
+            unreadCount = if (unread) 1 else 0,
+            isFlagged = false,
+            hasAttachment = false,
+            lastReceivedAt = receivedAt,
+            category = Category.PRIMARY,
+        )
+    }
+
+    @Test
+    fun scrollingTenPagesUsesCursorPaginationWithFixedPageSizeAndFetches500Threads() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val baseTs = 1_765_900_000_000.0
+        val allThreads = (0 until 550).map { i ->
+            syntheticThread(index = i, receivedAt = baseTs - i * 1_000.0)
+        }
+        val recordedCalls = mutableListOf<RecordedInboxCall>()
+
+        val pagingGateway = object : MailCoreGateway by delegate {
+            override suspend fun listInboxItems(
+                scope: ThreadScope,
+                filter: ThreadFilter,
+                category: Category?,
+                cursor: String?,
+                limit: Int,
+                config: BurstBundleConfig,
+            ): InboxListPage {
+                val startOffset = cursor?.toIntOrNull() ?: 0
+                val slice = allThreads.drop(startOffset).take(limit)
+                val nextCursor = if (startOffset + slice.size < allThreads.size) {
+                    (startOffset + slice.size).toString()
+                } else {
+                    null
+                }
+                recordedCalls += RecordedInboxCall(
+                    cursor = cursor,
+                    limit = limit,
+                    returnedCount = slice.size,
+                )
+                return InboxListPage(
+                    items = slice.map { InboxListItem.SingleThread(it) },
+                    nextCursor = nextCursor,
+                    rawThreadCount = slice.size,
+                )
+            }
+        }
+
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = pagingGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot(prefetchUi = false)
+
+        val vm = MailboxViewModel(repo, settings)
+        advanceUntilIdle()
+
+        // Scroll 9 more pages (10 pages total = 500 threads)
+        repeat(9) {
+            vm.loadMore()
+            advanceUntilIdle()
+        }
+
+        assertEquals(10, recordedCalls.size)
+        assertNull(recordedCalls[0].cursor)
+        assertEquals(50, recordedCalls[0].limit)
+        // Regression guard: every loadMore() call must use a non-null cursor and fixed limit = 50
+        for (pageIndex in 1 until 10) {
+            assertNotNull("Page $pageIndex must pass non-null cursor", recordedCalls[pageIndex].cursor)
+            assertEquals("Page $pageIndex must request DEFAULT_PAGE_SIZE (50)", 50, recordedCalls[pageIndex].limit)
+        }
+        val totalFetched = recordedCalls.sumOf { it.returnedCount }
+        assertEquals(500, totalFetched)
+        assertEquals(500, vm.uiState.value.threads.size)
+        assertEquals(500, vm.uiState.value.rawThreadCount)
+        assertEquals(500, vm.uiState.value.threads.map { it.key }.toSet().size)
+        assertEquals("500", vm.uiState.value.nextCursor)
+    }
+
+    @Test
+    fun debouncedSoftReloadSplicesHeadPageOntoRetainedTailAndDropsDeletedSelections() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val baseTs = 1_765_900_000_000.0
+        val backingThreads = (0 until 300).map { i ->
+            syntheticThread(index = i, receivedAt = baseTs - i * 1_000.0)
+        }.toMutableList()
+        val recordedCalls = mutableListOf<RecordedInboxCall>()
+
+        val pagingGateway = object : MailCoreGateway by delegate {
+            override suspend fun listInboxItems(
+                scope: ThreadScope,
+                filter: ThreadFilter,
+                category: Category?,
+                cursor: String?,
+                limit: Int,
+                config: BurstBundleConfig,
+            ): InboxListPage {
+                val startOffset = cursor?.toIntOrNull() ?: 0
+                val slice = backingThreads.drop(startOffset).take(limit)
+                val nextCursor = if (startOffset + slice.size < backingThreads.size) {
+                    (startOffset + slice.size).toString()
+                } else {
+                    null
+                }
+                recordedCalls += RecordedInboxCall(
+                    cursor = cursor,
+                    limit = limit,
+                    returnedCount = slice.size,
+                )
+                return InboxListPage(
+                    items = slice.map { InboxListItem.SingleThread(it) },
+                    nextCursor = nextCursor,
+                    rawThreadCount = slice.size,
+                )
+            }
+        }
+
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = pagingGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot(prefetchUi = false)
+
+        val vm = MailboxViewModel(repo, settings)
+        advanceUntilIdle()
+
+        // Load 4 more pages so 250 threads are loaded
+        repeat(4) {
+            vm.loadMore()
+            advanceUntilIdle()
+        }
+        assertEquals(250, vm.uiState.value.threads.size)
+
+        val deletedHeadThread = vm.uiState.value.threads[1]
+        val retainedTailThread = vm.uiState.value.threads[150]
+        vm.toggleSelection(deletedHeadThread.key)
+        vm.toggleSelection(retainedTailThread.key)
+        assertEquals(setOf(deletedHeadThread.key, retainedTailThread.key), vm.uiState.value.selectedThreadKeys)
+
+        // Mutate head page: update thread #0 and delete thread #1
+        val updatedHead0 = backingThreads[0].copy(
+            latest = backingThreads[0].latest.copy(subject = "Updated Head Subject"),
+        )
+        backingThreads[0] = updatedHead0
+        backingThreads.removeAt(1)
+
+        val callsBeforeReload = recordedCalls.size
+        delegate.emitEvent(CoreEvent.MailboxesChanged(listOf("1")))
+        runCurrent()
+        advanceUntilIdle()
+
+        assertEquals(callsBeforeReload + 1, recordedCalls.size)
+        val reloadCall = recordedCalls.last()
+        assertNull(reloadCall.cursor)
+        assertEquals(50, reloadCall.limit)
+
+        val afterThreads = vm.uiState.value.threads
+        assertEquals("Updated Head Subject", afterThreads.first().latest.subject)
+        assertFalse(afterThreads.any { it.key == deletedHeadThread.key })
+        assertTrue(afterThreads.any { it.key == retainedTailThread.key })
+        assertEquals(249, afterThreads.size)
+        assertEquals(afterThreads.size, afterThreads.map { it.key }.toSet().size)
+        assertEquals(setOf(retainedTailThread.key), vm.uiState.value.selectedThreadKeys)
+        assertEquals("250", vm.uiState.value.nextCursor)
+    }
+
+    @Test
+    fun loadOlderFromServerAppendsFromTailCursorWithFixedPageSize() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val baseTs = 1_765_900_000_000.0
+        val backingThreads = (0 until 100).map { i ->
+            syntheticThread(index = i, receivedAt = baseTs - i * 1_000.0)
+        }.toMutableList()
+        val recordedCalls = mutableListOf<RecordedInboxCall>()
+
+        val pagingGateway = object : MailCoreGateway by delegate {
+            override suspend fun listInboxItems(
+                scope: ThreadScope,
+                filter: ThreadFilter,
+                category: Category?,
+                cursor: String?,
+                limit: Int,
+                config: BurstBundleConfig,
+            ): InboxListPage {
+                val startOffset = cursor?.toIntOrNull() ?: 0
+                val slice = backingThreads.drop(startOffset).take(limit)
+                val nextCursor = if (startOffset + slice.size < backingThreads.size) {
+                    (startOffset + slice.size).toString()
+                } else {
+                    null
+                }
+                recordedCalls += RecordedInboxCall(
+                    cursor = cursor,
+                    limit = limit,
+                    returnedCount = slice.size,
+                )
+                return InboxListPage(
+                    items = slice.map { InboxListItem.SingleThread(it) },
+                    nextCursor = nextCursor,
+                    rawThreadCount = slice.size,
+                )
+            }
+
+            override suspend fun loadOlder(mailboxId: String) {
+                if (backingThreads.size == 100) {
+                    for (i in 100 until 150) {
+                        backingThreads += syntheticThread(index = i, receivedAt = baseTs - i * 1_000.0)
+                    }
+                }
+                delegate.emitEvent(CoreEvent.SyncState("acc-1", SyncStatus.Syncing))
+                delegate.emitEvent(CoreEvent.SyncState("acc-1", SyncStatus.Idle()))
+            }
+        }
+
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = pagingGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot(prefetchUi = false)
+
+        val vm = MailboxViewModel(repo, settings)
+        advanceUntilIdle()
+        // Load page 2 -> reaches local end (100 threads, nextCursor == null)
+        vm.loadMore()
+        advanceUntilIdle()
+        assertEquals(100, vm.uiState.value.threads.size)
+        assertNull(vm.uiState.value.nextCursor)
+
+        val callsBeforeOlder = recordedCalls.size
+        vm.loadMore()
+        advanceUntilIdle()
+
+        assertEquals(callsBeforeOlder + 1, recordedCalls.size)
+        val appendCall = recordedCalls.last()
+        assertEquals("100", appendCall.cursor)
+        assertEquals(50, appendCall.limit)
+        assertEquals(150, vm.uiState.value.threads.size)
+        assertEquals(150, vm.uiState.value.rawThreadCount)
+    }
+
+    @Test
+    fun softReloadResetsToHeadPageWhenBurstOrFilterSettingsChange() = runTest {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val baseTs = 1_765_900_000_000.0
+        val backingThreads = (0 until 150).map { i ->
+            syntheticThread(index = i, receivedAt = baseTs - i * 1_000.0)
+        }
+
+        val pagingGateway = object : MailCoreGateway by delegate {
+            override suspend fun listInboxItems(
+                scope: ThreadScope,
+                filter: ThreadFilter,
+                category: Category?,
+                cursor: String?,
+                limit: Int,
+                config: BurstBundleConfig,
+            ): InboxListPage {
+                val startOffset = cursor?.toIntOrNull() ?: 0
+                val slice = backingThreads.drop(startOffset).take(limit)
+                val nextCursor = if (startOffset + slice.size < backingThreads.size) {
+                    (startOffset + slice.size).toString()
+                } else {
+                    null
+                }
+                return InboxListPage(
+                    items = slice.map { InboxListItem.SingleThread(it) },
+                    nextCursor = nextCursor,
+                    rawThreadCount = slice.size,
+                )
+            }
+        }
+
+        val settings = InMemorySettingsRepository()
+        val repo = MailRepository(
+            gateway = pagingGateway,
+            secretStore = InMemorySecretStore(),
+            settingsRepository = settings,
+            undoManager = UndoManager(scope = backgroundScope),
+            scope = backgroundScope,
+        )
+        repo.boot(prefetchUi = false)
+
+        val vm = MailboxViewModel(repo, settings)
+        advanceUntilIdle()
+        vm.loadMore()
+        advanceUntilIdle()
+        assertEquals(100, vm.uiState.value.threads.size)
+
+        // Changing unbundledBundleIds must reset to a fresh 50-thread head page
+        vm.unbundleBurst("burst:acc-1:1:list:builds:100")
+        advanceUntilIdle()
+        assertEquals(50, vm.uiState.value.threads.size)
+
+        // Scroll again to 100, then change streamCadences -> resets to 50
+        vm.loadMore()
+        advanceUntilIdle()
+        assertEquals(100, vm.uiState.value.threads.size)
+        vm.setStreamCadence("list:builds", DeliveryMode.INSTANT)
+        advanceUntilIdle()
+        assertEquals(50, vm.uiState.value.threads.size)
+
+        // Scroll again to 100, then change filterCriteria -> resets to 50
+        vm.loadMore()
+        advanceUntilIdle()
+        assertEquals(100, vm.uiState.value.threads.size)
+        vm.applyFilter(FilterCriteria(unread = true))
+        advanceUntilIdle()
+        assertEquals(50, vm.uiState.value.threads.size)
     }
 }

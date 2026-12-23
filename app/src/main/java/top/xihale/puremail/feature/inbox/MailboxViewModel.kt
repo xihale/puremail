@@ -132,6 +132,13 @@ class MailboxViewModel(
         val generation: Long,
     )
 
+    private data class LoadedListSnapshotKey(
+        val scope: ThreadScope,
+        val category: Category?,
+        val filter: ThreadFilter,
+        val burstConfig: BurstBundleConfig,
+    )
+
     private val _uiState = MutableStateFlow(MailboxUiState(scope = initialScope))
     val uiState: StateFlow<MailboxUiState> = _uiState.asStateFlow()
 
@@ -224,6 +231,9 @@ class MailboxViewModel(
     private var unreadCacheGeneration: Long = 0L
     private var cachedUnreadKey: UnreadCategoriesCacheKey? = null
     private var cachedUnreadCategories: Set<Category> = emptySet()
+    private var lastLoadedSnapshotKey: LoadedListSnapshotKey? = null
+    private var lastObservedCursor: String? = null
+    private var hasLoadedAdditionalPages: Boolean = false
 
     init {
         viewModelScope.launch {
@@ -254,7 +264,7 @@ class MailboxViewModel(
                 .distinctUntilChanged()
                 .drop(1)
                 .collect {
-                    loadThreads(showLoading = false)
+                    loadThreads(showLoading = false, resetToHead = true)
                 }
         }
         viewModelScope.launch {
@@ -274,6 +284,14 @@ class MailboxViewModel(
         )
         if (cachedInitial != null) {
             val flattened = flattenDisplayItems(cachedInitial.items)
+            lastLoadedSnapshotKey = LoadedListSnapshotKey(
+                scope = initialScope,
+                category = initialCategory,
+                filter = initialFilter,
+                burstConfig = initialBurstConfig,
+            )
+            lastObservedCursor = cachedInitial.nextCursor
+            hasLoadedAdditionalPages = false
             _uiState.update { current ->
                 current.copy(
                     displayItems = cachedInitial.items,
@@ -357,12 +375,25 @@ class MailboxViewModel(
         prefetchJob?.cancel()
         prefetchJob = null
         val nextCategory = activeCategoryFor(scope, category)
+        val nextFilter = currentThreadFilter()
         val cached = mailRepository.getCachedInboxListPage(
             scope = scope,
-            filter = currentThreadFilter(),
+            filter = nextFilter,
             category = nextCategory,
         )
         val cachedThreads = cached?.let { flattenDisplayItems(it.items) }
+        lastLoadedSnapshotKey = if (cached != null) {
+            LoadedListSnapshotKey(
+                scope = scope,
+                category = nextCategory,
+                filter = nextFilter,
+                burstConfig = currentBurstConfig(),
+            )
+        } else {
+            null
+        }
+        lastObservedCursor = cached?.nextCursor
+        hasLoadedAdditionalPages = false
         _uiState.update {
             it.copy(
                 scope = scope,
@@ -380,7 +411,7 @@ class MailboxViewModel(
                 errorMessageRes = if (clearError) null else it.errorMessageRes,
             )
         }
-        loadThreads(showLoading = cached == null)
+        loadThreads(showLoading = cached == null, resetToHead = true)
     }
 
     fun refresh() {
@@ -449,7 +480,11 @@ class MailboxViewModel(
                     expectedGeneration = expectedGeneration,
                 )
                 if (scopeGeneration == expectedGeneration) {
-                    loadThreadsSuspend(showLoading = false, expectedGeneration = expectedGeneration)
+                    loadThreadsSuspend(
+                        showLoading = false,
+                        expectedGeneration = expectedGeneration,
+                        resetToHead = true,
+                    )
                     val failedStatus = targetAccountIds
                         .mapNotNull { id -> syncStates.value[id] as? SyncStatus.Failed }
                         .firstOrNull()
@@ -520,7 +555,6 @@ class MailboxViewModel(
         val expectedGeneration = scopeGeneration
         val targetScope = current.scope
         val targetCategory = current.selectedCategory
-        val currentRawCount = current.rawThreadCount
         loadMoreJob?.cancel()
         loadMoreJob = viewModelScope.launch {
             _uiState.update { it.copy(pagination = PaginationState.LoadingLocalPage) }
@@ -528,30 +562,21 @@ class MailboxViewModel(
                 val filter = currentThreadFilter()
                 val category = activeCategoryOrNull()
                 val burstConfig = currentBurstConfig()
-                val canGrowUnifiedWindow = currentRawCount < MAX_SOFT_RELOAD_LIMIT
                 val result = runSuspendCatching {
-                    if (canGrowUnifiedWindow) {
-                        mailRepository.listInboxItems(
-                            scope = targetScope,
-                            filter = filter,
-                            category = category,
-                            cursor = null,
-                            limit = (currentRawCount + DEFAULT_PAGE_SIZE).coerceAtMost(MAX_SOFT_RELOAD_LIMIT),
-                            burstConfig = burstConfig,
-                        )
-                    } else {
-                        mailRepository.listInboxItems(
-                            scope = targetScope,
-                            filter = filter,
-                            category = category,
-                            cursor = cursor,
-                            limit = DEFAULT_PAGE_SIZE,
-                            burstConfig = burstConfig,
-                        )
-                    }
+                    mailRepository.listInboxItems(
+                        scope = targetScope,
+                        filter = filter,
+                        category = category,
+                        cursor = cursor,
+                        limit = DEFAULT_PAGE_SIZE,
+                        burstConfig = burstConfig,
+                    )
                 }
                 if (scopeGeneration != expectedGeneration) return@launch
                 result.onSuccess { page ->
+                    if (page.nextCursor != null) {
+                        lastObservedCursor = page.nextCursor
+                    }
                     _uiState.update { state ->
                         if (scopeGeneration != expectedGeneration ||
                             state.scope != targetScope ||
@@ -559,27 +584,33 @@ class MailboxViewModel(
                         ) {
                             return@update state
                         }
-                        if (canGrowUnifiedWindow) {
-                            val flattened = flattenDisplayItems(page.items)
-                            state.copy(
-                                displayItems = page.items,
-                                threads = flattened,
-                                rawThreadCount = page.rawThreadCount,
-                                nextCursor = page.nextCursor,
-                                pagination = PaginationState.Idle,
-                            )
-                        } else {
-                            val existingItemKeys = state.displayItems.mapTo(HashSet()) { it.listKey }
-                            val appendedItems = page.items.filter { it.listKey !in existingItemKeys }
-                            val mergedItems = state.displayItems + appendedItems
-                            state.copy(
-                                displayItems = mergedItems,
-                                threads = flattenDisplayItems(mergedItems),
-                                rawThreadCount = state.rawThreadCount + page.rawThreadCount,
-                                nextCursor = page.nextCursor,
-                                pagination = PaginationState.Idle,
-                            )
+                        val existingItemKeys = state.displayItems.mapTo(HashSet()) { it.listKey }
+                        val existingThreadKeys = state.threads.mapTo(HashSet()) { it.key }
+                        val appendedItems = page.items.filter { item ->
+                            item.listKey !in existingItemKeys &&
+                                item.memberThreads.none { it.key in existingThreadKeys }
                         }
+                        val appendedThreads = flattenDisplayItems(appendedItems)
+                        if (appendedItems.isNotEmpty()) {
+                            hasLoadedAdditionalPages = true
+                        }
+                        val mergedItems = if (appendedItems.isEmpty()) {
+                            state.displayItems
+                        } else {
+                            state.displayItems + appendedItems
+                        }
+                        val mergedThreads = if (appendedThreads.isEmpty()) {
+                            state.threads
+                        } else {
+                            state.threads + appendedThreads
+                        }
+                        state.copy(
+                            displayItems = mergedItems,
+                            threads = mergedThreads,
+                            rawThreadCount = mergedThreads.size,
+                            nextCursor = page.nextCursor,
+                            pagination = PaginationState.Idle,
+                        )
                     }
                 }.onFailure { err ->
                     Log.w(TAG, "Failed to load local page: ${err.message}", err)
@@ -690,12 +721,78 @@ class MailboxViewModel(
                     return@launch
                 }
 
-                loadThreadsSuspend(
-                    showLoading = false,
-                    expectedGeneration = expectedGeneration,
-                    minLimit = beforeCount + DEFAULT_PAGE_SIZE,
-                )
+                val beforeAppendState = _uiState.value
+                val targetCategory = beforeAppendState.selectedCategory
+                val tailCursor = deriveTailCursor(beforeAppendState)
+                val filter = currentThreadFilter()
+                val category = activeCategoryOrNull()
+                val burstConfig = currentBurstConfig()
+                val pageResult = runSuspendCatching {
+                    mailRepository.listInboxItems(
+                        scope = targetScope,
+                        filter = filter,
+                        category = category,
+                        cursor = tailCursor,
+                        limit = DEFAULT_PAGE_SIZE,
+                        burstConfig = burstConfig,
+                    )
+                }
                 if (scopeGeneration != expectedGeneration) return@launch
+                var fetchFailed = false
+                pageResult.onSuccess { page ->
+                    if (page.nextCursor != null) {
+                        lastObservedCursor = page.nextCursor
+                    }
+                    _uiState.update { state ->
+                        if (scopeGeneration != expectedGeneration ||
+                            state.scope != targetScope ||
+                            state.selectedCategory != targetCategory
+                        ) {
+                            return@update state
+                        }
+                        val existingItemKeys = state.displayItems.mapTo(HashSet()) { it.listKey }
+                        val existingThreadKeys = state.threads.mapTo(HashSet()) { it.key }
+                        val appendedItems = page.items.filter { item ->
+                            item.listKey !in existingItemKeys &&
+                                item.memberThreads.none { it.key in existingThreadKeys }
+                        }
+                        val appendedThreads = flattenDisplayItems(appendedItems)
+                        if (appendedItems.isNotEmpty() && state.displayItems.isNotEmpty()) {
+                            hasLoadedAdditionalPages = true
+                        }
+                        val mergedItems = if (appendedItems.isEmpty()) {
+                            state.displayItems
+                        } else {
+                            state.displayItems + appendedItems
+                        }
+                        val mergedThreads = if (appendedThreads.isEmpty()) {
+                            state.threads
+                        } else {
+                            state.threads + appendedThreads
+                        }
+                        state.copy(
+                            displayItems = mergedItems,
+                            threads = mergedThreads,
+                            rawThreadCount = mergedThreads.size,
+                            nextCursor = page.nextCursor,
+                            errorMessage = null,
+                            errorMessageRes = null,
+                        )
+                    }
+                }.onFailure { err ->
+                    fetchFailed = true
+                    Log.w(TAG, "Failed to load newly synced older page: ${err.message}", err)
+                    val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.inbox_error_load_conversations)
+                    _uiState.update { state ->
+                        if (scopeGeneration != expectedGeneration) return@update state
+                        state.copy(
+                            pagination = PaginationState.Idle,
+                            errorMessage = null,
+                            errorMessageRes = mapped.messageRes,
+                        )
+                    }
+                }
+                if (fetchFailed || scopeGeneration != expectedGeneration) return@launch
 
                 val afterState = _uiState.value
                 val grew = afterState.rawThreadCount > beforeCount || afterState.nextCursor != null
@@ -725,7 +822,7 @@ class MailboxViewModel(
         }
     }
 
-    fun loadThreads(showLoading: Boolean = false) {
+    fun loadThreads(showLoading: Boolean = false, resetToHead: Boolean = showLoading) {
         val expectedGeneration = scopeGeneration
         if (_uiState.value.pagination !is PaginationState.LoadingOlderFromServer) {
             loadMoreJob?.cancel()
@@ -733,14 +830,18 @@ class MailboxViewModel(
         }
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
-            loadThreadsSuspend(showLoading, expectedGeneration)
+            loadThreadsSuspend(
+                showLoading = showLoading,
+                expectedGeneration = expectedGeneration,
+                resetToHead = resetToHead,
+            )
         }
     }
 
     private suspend fun loadThreadsSuspend(
         showLoading: Boolean,
         expectedGeneration: Long = scopeGeneration,
-        minLimit: Int = DEFAULT_PAGE_SIZE,
+        resetToHead: Boolean = showLoading,
     ) {
         if (showLoading) {
             _uiState.update { it.copy(isLoading = true, errorMessage = null, errorMessageRes = null) }
@@ -751,11 +852,13 @@ class MailboxViewModel(
         val filter = currentThreadFilter()
         val category = activeCategoryOrNull()
         val burstConfig = currentBurstConfig()
-        val effectiveLimit = if (showLoading) {
-            DEFAULT_PAGE_SIZE
-        } else {
-            maxOf(DEFAULT_PAGE_SIZE, state.rawThreadCount, minLimit).coerceAtMost(MAX_SOFT_RELOAD_LIMIT)
-        }
+        val snapshotKey = LoadedListSnapshotKey(
+            scope = targetScope,
+            category = category,
+            filter = filter,
+            burstConfig = burstConfig,
+        )
+        val shouldReset = resetToHead || lastLoadedSnapshotKey != snapshotKey
         try {
             val result = runSuspendCatching {
                 mailRepository.listInboxItems(
@@ -763,14 +866,16 @@ class MailboxViewModel(
                     filter = filter,
                     category = category,
                     cursor = null,
-                    limit = effectiveLimit,
+                    limit = DEFAULT_PAGE_SIZE,
                     burstConfig = burstConfig,
                 )
             }
             if (scopeGeneration != expectedGeneration) return
             result.onSuccess { page ->
                 if (scopeGeneration != expectedGeneration) return
-                val flattened = flattenDisplayItems(page.items)
+                val headThreads = flattenDisplayItems(page.items)
+                var unreadCheckThreads = headThreads
+                var unreadCheckNextCursor = page.nextCursor
                 _uiState.update { current ->
                     if (scopeGeneration != expectedGeneration ||
                         current.scope != targetScope ||
@@ -778,12 +883,64 @@ class MailboxViewModel(
                     ) {
                         return@update current
                     }
-                    val validKeys = flattened.mapTo(HashSet()) { it.key }
+                    val canSplice = !shouldReset &&
+                        hasLoadedAdditionalPages &&
+                        page.nextCursor != null &&
+                        headThreads.isNotEmpty() &&
+                        current.displayItems.isNotEmpty()
+                    if (!canSplice) {
+                        lastLoadedSnapshotKey = snapshotKey
+                        lastObservedCursor = page.nextCursor
+                        hasLoadedAdditionalPages = false
+                        val validKeys = headThreads.mapTo(HashSet()) { it.key }
+                        return@update current.copy(
+                            displayItems = page.items,
+                            threads = headThreads,
+                            rawThreadCount = page.rawThreadCount,
+                            nextCursor = page.nextCursor,
+                            selectedThreadKeys = current.selectedThreadKeys.intersect(validKeys),
+                            isLoading = false,
+                            errorMessage = null,
+                            errorMessageRes = null,
+                        )
+                    }
+
+                    val headBoundaryKey = headBoundarySortKey(headThreads, targetScope)
+                    val headItemKeys = page.items.mapTo(HashSet()) { it.listKey }
+                    val headThreadKeys = headThreads.mapTo(HashSet()) { it.key }
+                    val retainedTailItems = current.displayItems.filter { item ->
+                        item.listKey !in headItemKeys &&
+                            item.memberThreads.none { it.key in headThreadKeys } &&
+                            isOlderThanOrAtHeadBoundary(item, targetScope, headBoundaryKey)
+                    }
+                    val mergedItems = if (retainedTailItems.isEmpty()) {
+                        page.items
+                    } else {
+                        page.items + retainedTailItems
+                    }
+                    val mergedThreads = if (retainedTailItems.isEmpty()) {
+                        headThreads
+                    } else {
+                        headThreads + flattenDisplayItems(retainedTailItems)
+                    }
+                    val mergedNextCursor = if (retainedTailItems.isEmpty()) {
+                        page.nextCursor
+                    } else {
+                        current.nextCursor
+                    }
+                    lastLoadedSnapshotKey = snapshotKey
+                    if (retainedTailItems.isEmpty()) {
+                        hasLoadedAdditionalPages = false
+                        lastObservedCursor = page.nextCursor
+                    }
+                    unreadCheckThreads = mergedThreads
+                    unreadCheckNextCursor = mergedNextCursor
+                    val validKeys = mergedThreads.mapTo(HashSet()) { it.key }
                     current.copy(
-                        displayItems = page.items,
-                        threads = flattened,
-                        rawThreadCount = page.rawThreadCount,
-                        nextCursor = page.nextCursor,
+                        displayItems = mergedItems,
+                        threads = mergedThreads,
+                        rawThreadCount = mergedThreads.size,
+                        nextCursor = mergedNextCursor,
                         selectedThreadKeys = current.selectedThreadKeys.intersect(validKeys),
                         isLoading = false,
                         errorMessage = null,
@@ -795,8 +952,8 @@ class MailboxViewModel(
                         scope = targetScope,
                         filter = filter,
                         currentCategory = category,
-                        currentThreads = flattened,
-                        currentNextCursor = page.nextCursor,
+                        currentThreads = unreadCheckThreads,
+                        currentNextCursor = unreadCheckNextCursor,
                         expectedGeneration = expectedGeneration,
                     )
                 } else {
@@ -810,7 +967,7 @@ class MailboxViewModel(
                         }
                     }
                 }
-                scheduleBodyPrefetch(flattened, expectedGeneration)
+                scheduleBodyPrefetch(headThreads, expectedGeneration)
             }.onFailure { err ->
                 Log.w(TAG, "Failed to load conversations: ${err.message}", err)
                 val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.inbox_error_load_conversations)
@@ -959,6 +1116,129 @@ class MailboxViewModel(
     private fun currentBurstConfig(): BurstBundleConfig =
         mailRepository.defaultBurstBundleConfig()
 
+    private fun deriveTailCursor(state: MailboxUiState): String? {
+        state.nextCursor?.let { return it }
+        val lastThread = state.threads.lastOrNull() ?: return null
+        if (lastObservedCursor?.toIntOrNull() != null) {
+            return state.rawThreadCount.toString()
+        }
+        return when (state.scope) {
+            is ThreadScope.Snoozed -> {
+                val key = (lastThread.remindAt ?: lastThread.lastReceivedAt).toLong()
+                "$key:0"
+            }
+            is ThreadScope.Unified, is ThreadScope.Mailbox -> {
+                val key = lastThread.lastReceivedAt.toLong()
+                "$key:${Long.MAX_VALUE}"
+            }
+        }
+    }
+
+    private fun headBoundarySortKey(headThreads: List<ThreadSummary>, scope: ThreadScope): Double =
+        when (scope) {
+            is ThreadScope.Snoozed -> headThreads.maxOf { it.remindAt ?: it.lastReceivedAt }
+            is ThreadScope.Unified, is ThreadScope.Mailbox -> headThreads.minOf { it.lastReceivedAt }
+        }
+
+    private fun isOlderThanOrAtHeadBoundary(
+        item: InboxListItem,
+        scope: ThreadScope,
+        headBoundaryKey: Double,
+    ): Boolean {
+        val itemKey = when (item) {
+            is InboxListItem.SingleThread -> when (scope) {
+                is ThreadScope.Snoozed -> item.thread.remindAt ?: item.thread.lastReceivedAt
+                is ThreadScope.Unified, is ThreadScope.Mailbox -> item.thread.lastReceivedAt
+            }
+            is InboxListItem.BurstBundle -> item.windowEnd
+        }
+        return when (scope) {
+            is ThreadScope.Snoozed -> itemKey >= headBoundaryKey
+            is ThreadScope.Unified, is ThreadScope.Mailbox -> itemKey <= headBoundaryKey
+        }
+    }
+
+    private fun removeThreadsLocally(threadKeys: Set<String>) {
+        if (threadKeys.isEmpty()) return
+        _uiState.update { current ->
+            val updatedItems = ArrayList<InboxListItem>(current.displayItems.size)
+            for (item in current.displayItems) {
+                when (item) {
+                    is InboxListItem.SingleThread -> {
+                        if (item.thread.key !in threadKeys) {
+                            updatedItems.add(item)
+                        }
+                    }
+                    is InboxListItem.BurstBundle -> {
+                        val remaining = item.threads.filter { it.key !in threadKeys }
+                        when {
+                            remaining.isEmpty() -> Unit
+                            remaining.size == item.threads.size -> updatedItems.add(item)
+                            remaining.size < BurstBundleConfig.DEFAULT_MIN_THREADS -> {
+                                remaining.forEach { updatedItems.add(InboxListItem.SingleThread(it)) }
+                            }
+                            else -> updatedItems.add(
+                                item.copy(
+                                    threads = remaining,
+                                    totalCount = remaining.size,
+                                    unreadCount = remaining.count { it.unreadCount > 0 },
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+            val updatedThreads = flattenDisplayItems(updatedItems)
+            current.copy(
+                displayItems = updatedItems,
+                threads = updatedThreads,
+                rawThreadCount = updatedThreads.size,
+                selectedThreadKeys = current.selectedThreadKeys - threadKeys,
+            )
+        }
+    }
+
+    private fun updateThreadsLocally(
+        threadKeys: Set<String>,
+        transform: (ThreadSummary) -> ThreadSummary,
+    ) {
+        if (threadKeys.isEmpty()) return
+        _uiState.update { current ->
+            var changed = false
+            val updatedItems = current.displayItems.map { item ->
+                when (item) {
+                    is InboxListItem.SingleThread -> {
+                        if (item.thread.key in threadKeys) {
+                            changed = true
+                            InboxListItem.SingleThread(transform(item.thread))
+                        } else {
+                            item
+                        }
+                    }
+                    is InboxListItem.BurstBundle -> {
+                        if (item.threads.any { it.key in threadKeys }) {
+                            changed = true
+                            val updatedMembers = item.threads.map { member ->
+                                if (member.key in threadKeys) transform(member) else member
+                            }
+                            item.copy(
+                                threads = updatedMembers,
+                                unreadCount = updatedMembers.count { it.unreadCount > 0 },
+                            )
+                        } else {
+                            item
+                        }
+                    }
+                }
+            }
+            if (!changed) return@update current
+            current.copy(
+                displayItems = updatedItems,
+                threads = flattenDisplayItems(updatedItems),
+            )
+        }
+    }
+
     private fun flattenDisplayItems(items: List<InboxListItem>): List<ThreadSummary> {
         if (items.isEmpty()) return emptyList()
         val result = ArrayList<ThreadSummary>(items.size)
@@ -1016,7 +1296,10 @@ class MailboxViewModel(
                     destination = Destination.Archive,
                     undoMessage = undoMessage,
                 )
-            }.onSuccess { requestSoftReload() }
+            }.onSuccess {
+                removeThreadsLocally(bundle.threads.mapTo(HashSet()) { it.key })
+                requestSoftReload()
+            }
                 .onFailure { err -> reportError(err, R.string.thread_error_archive) }
         }
     }
@@ -1033,7 +1316,10 @@ class MailboxViewModel(
                     destination = Destination.Trash,
                     undoMessage = undoMessage,
                 )
-            }.onSuccess { requestSoftReload() }
+            }.onSuccess {
+                removeThreadsLocally(bundle.threads.mapTo(HashSet()) { it.key })
+                requestSoftReload()
+            }
                 .onFailure { err -> reportError(err, R.string.thread_error_delete) }
         }
     }
@@ -1047,7 +1333,12 @@ class MailboxViewModel(
                     add = if (markRead) listOf(Keyword.SEEN) else emptyList(),
                     remove = if (markRead) emptyList() else listOf(Keyword.SEEN),
                 )
-            }.onSuccess { requestSoftReload() }
+            }.onSuccess {
+                updateThreadsLocally(bundle.threads.mapTo(HashSet()) { it.key }) { t ->
+                    t.copy(unreadCount = if (markRead) 0 else maxOf(1, t.unreadCount))
+                }
+                requestSoftReload()
+            }
                 .onFailure { err -> reportError(err, R.string.error_action_failed) }
         }
     }
@@ -1062,7 +1353,12 @@ class MailboxViewModel(
                     add = if (shouldFlag) listOf(Keyword.FLAGGED) else emptyList(),
                     remove = if (shouldFlag) emptyList() else listOf(Keyword.FLAGGED),
                 )
-            }.onSuccess { requestSoftReload() }
+            }.onSuccess {
+                updateThreadsLocally(bundle.threads.mapTo(HashSet()) { it.key }) { t ->
+                    t.copy(isFlagged = shouldFlag)
+                }
+                requestSoftReload()
+            }
                 .onFailure { err -> reportError(err, R.string.thread_error_update_flag) }
         }
     }
@@ -1122,7 +1418,10 @@ class MailboxViewModel(
                     destination = Destination.Archive,
                     undoMessage = undoMessage,
                 )
-            }.onSuccess { requestSoftReload() }
+            }.onSuccess {
+                removeThreadsLocally(setOf(thread.key))
+                requestSoftReload()
+            }
                 .onFailure { err -> reportError(err, R.string.thread_error_archive) }
         }
     }
@@ -1139,7 +1438,10 @@ class MailboxViewModel(
                     destination = Destination.Trash,
                     undoMessage = undoMessage,
                 )
-            }.onSuccess { requestSoftReload() }
+            }.onSuccess {
+                removeThreadsLocally(setOf(thread.key))
+                requestSoftReload()
+            }
                 .onFailure { err -> reportError(err, R.string.thread_error_delete) }
         }
     }
@@ -1159,7 +1461,12 @@ class MailboxViewModel(
                         threadId = thread.threadId,
                     )
                 }
-            }.onSuccess { requestSoftReload() }
+            }.onSuccess {
+                updateThreadsLocally(setOf(thread.key)) { t ->
+                    t.copy(unreadCount = if (markRead) 0 else maxOf(1, t.unreadCount))
+                }
+                requestSoftReload()
+            }
                 .onFailure { err -> reportError(err, R.string.error_action_failed) }
         }
     }
@@ -1180,7 +1487,12 @@ class MailboxViewModel(
                         add = listOf(Keyword.FLAGGED),
                     )
                 }
-            }.onSuccess { requestSoftReload() }
+            }.onSuccess {
+                updateThreadsLocally(setOf(thread.key)) { t ->
+                    t.copy(isFlagged = !thread.isFlagged)
+                }
+                requestSoftReload()
+            }
                 .onFailure { err -> reportError(err, R.string.thread_error_update_flag) }
         }
     }
@@ -1274,7 +1586,10 @@ class MailboxViewModel(
                     destination = Destination.Archive,
                     undoMessage = resolvedUndoMessage,
                 )
-            }.onSuccess { requestSoftReload() }
+            }.onSuccess {
+                removeThreadsLocally(selected.mapTo(HashSet()) { it.key })
+                requestSoftReload()
+            }
                 .onFailure { err -> reportError(err, R.string.thread_error_archive) }
         }
     }
@@ -1294,7 +1609,10 @@ class MailboxViewModel(
                     destination = Destination.Trash,
                     undoMessage = resolvedUndoMessage,
                 )
-            }.onSuccess { requestSoftReload() }
+            }.onSuccess {
+                removeThreadsLocally(selected.mapTo(HashSet()) { it.key })
+                requestSoftReload()
+            }
                 .onFailure { err -> reportError(err, R.string.thread_error_delete) }
         }
     }
@@ -1320,7 +1638,12 @@ class MailboxViewModel(
                     remove = if (markRead) emptyList() else listOf(Keyword.SEEN),
                     undoMessage = resolvedUndoMessage,
                 )
-            }.onSuccess { requestSoftReload() }
+            }.onSuccess {
+                updateThreadsLocally(selected.mapTo(HashSet()) { it.key }) { t ->
+                    t.copy(unreadCount = if (markRead) 0 else maxOf(1, t.unreadCount))
+                }
+                requestSoftReload()
+            }
                 .onFailure { err -> reportError(err, R.string.error_action_failed) }
         }
     }
@@ -1346,7 +1669,12 @@ class MailboxViewModel(
                     remove = if (shouldFlag) emptyList() else listOf(Keyword.FLAGGED),
                     undoMessage = resolvedUndoMessage,
                 )
-            }.onSuccess { requestSoftReload() }
+            }.onSuccess {
+                updateThreadsLocally(selected.mapTo(HashSet()) { it.key }) { t ->
+                    t.copy(isFlagged = shouldFlag)
+                }
+                requestSoftReload()
+            }
                 .onFailure { err -> reportError(err, R.string.thread_error_update_flag) }
         }
     }
@@ -1397,7 +1725,10 @@ class MailboxViewModel(
                         destination = destination,
                     )
                 }
-            }.onSuccess { requestSoftReload() }
+            }.onSuccess {
+                removeThreadsLocally(targets.mapTo(HashSet()) { it.key })
+                requestSoftReload()
+            }
                 .onFailure { err -> reportError(err, R.string.thread_error_move) }
         }
     }
@@ -1472,7 +1803,10 @@ class MailboxViewModel(
                         destination = destination,
                     )
                 }
-            }.onSuccess { requestSoftReload() }
+            }.onSuccess {
+                removeThreadsLocally(targets.mapTo(HashSet()) { it.key })
+                requestSoftReload()
+            }
                 .onFailure { err -> reportError(err, R.string.thread_error_move) }
         }
         return Result.success(created)
@@ -1521,7 +1855,12 @@ class MailboxViewModel(
                         },
                     )
                 }
-            }.onSuccess { requestSoftReload() }
+            }.onSuccess {
+                if (_uiState.value.scope !is ThreadScope.Snoozed) {
+                    removeThreadsLocally(setOf(target.key))
+                }
+                requestSoftReload()
+            }
                 .onFailure { err -> reportError(err, R.string.thread_error_set_reminder) }
         }
     }
@@ -1545,7 +1884,12 @@ class MailboxViewModel(
                         },
                     )
                 }
-            }.onSuccess { requestSoftReload() }
+            }.onSuccess {
+                if (_uiState.value.scope is ThreadScope.Snoozed) {
+                    removeThreadsLocally(setOf(thread.key))
+                }
+                requestSoftReload()
+            }
                 .onFailure { err -> reportError(err, R.string.thread_error_clear_reminder) }
         }
     }
@@ -1629,7 +1973,6 @@ class MailboxViewModel(
         const val TAG = "MailboxViewModel"
         const val RELOAD_DEBOUNCE_MS = 80L
         const val DEFAULT_PAGE_SIZE = 50
-        const val MAX_SOFT_RELOAD_LIMIT = 500
         const val MAX_EMPTY_OLDER_WINDOWS = 2
         const val OLDER_SYNC_START_TIMEOUT_MS = 600L
         const val OLDER_SYNC_FINISH_TIMEOUT_MS = 15_000L
