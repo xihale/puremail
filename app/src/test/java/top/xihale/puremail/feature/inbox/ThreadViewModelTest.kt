@@ -406,4 +406,33 @@ class ThreadViewModelTest {
 
         assertEquals(R.string.error_network, vm.uiState.value.bodyErrors["102"])
     }
+
+    @Test
+    fun exportSourceTargetsExplicitEmailIdAndDefaultsToLatestEmail() = runTest {
+        val (settings, repo) = createRepo(backgroundScope)
+        repo.boot()
+
+        val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+        advanceUntilIdle()
+
+        val exportDir = kotlin.io.path.createTempDirectory("puremail-export-test").toFile()
+        try {
+            vm.events.test {
+                vm.exportSource(exportDir.absolutePath, emailId = "101")
+                assertEquals(
+                    ThreadEvent.ShareSourceFile("${exportDir.absolutePath}/message-101.eml"),
+                    awaitItem(),
+                )
+
+                vm.exportSource(exportDir.absolutePath)
+                assertEquals(
+                    ThreadEvent.ShareSourceFile("${exportDir.absolutePath}/message-102.eml"),
+                    awaitItem(),
+                )
+                cancelAndIgnoreRemainingEvents()
+            }
+        } finally {
+            exportDir.deleteRecursively()
+        }
+    }
 }

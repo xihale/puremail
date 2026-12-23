@@ -26,12 +26,15 @@ import kotlinx.coroutines.sync.withLock
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Address
+import top.xihale.puremail.core.Attachment
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
+import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.feature.inbox.formatFullDateTime
 import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.navigation.RouteLaunchState
 import top.xihale.puremail.util.isValidEmailAddress
@@ -322,6 +325,7 @@ class ComposeViewModel(
             var preferredFrom: Address? = null
             var loadedAttachments: List<OutgoingAttachment> = initialParams.sharedAttachments
             val draftKnownSizes = mutableMapOf<String, Long>()
+            var initialError: ErrorInfo? = null
 
             if (initialParams.mode == ComposeMode.EDIT_DRAFT && draftEmailId != null) {
                 val threadEmails = if (initialParams.threadId != null) {
@@ -351,28 +355,14 @@ class ComposeViewModel(
                     body = draftBody.text.takeIf { it.isNotBlank() }
                         ?: draftBody.html?.let(::stripHtmlToPlainText).orEmpty()
                     if (draftBody.attachments.isNotEmpty()) {
-                        val cacheDir = File(
-                            attachmentCacheDir ?: File(System.getProperty("java.io.tmpdir"), "puremail"),
-                            "draft-attachments/$draftEmailId",
-                        ).apply { mkdirs() }
-                        val extracted = draftBody.attachments.mapNotNull { att ->
-                            runSuspendCatching {
-                                val path = mailRepository.saveAttachment(
-                                    emailId = draftEmailId,
-                                    index = att.index,
-                                    directory = cacheDir.absolutePath,
-                                )
-                                val diskSize = resolveAttachmentSize(path)
-                                draftKnownSizes[path] = if (diskSize > 0L) diskSize else att.size.toLong().coerceAtLeast(0L)
-                                OutgoingAttachment(
-                                    path = path,
-                                    filename = att.filename,
-                                    mimeType = att.mimeType,
-                                )
-                            }.getOrNull()
-                        }
-                        if (extracted.isNotEmpty()) {
-                            loadedAttachments = extracted
+                        val result = extractAttachmentsToCache(
+                            emailId = draftEmailId,
+                            attachments = draftBody.attachments,
+                            cacheSubdir = "draft-attachments",
+                        )
+                        if (result.attachments.isNotEmpty()) {
+                            loadedAttachments = result.attachments
+                            draftKnownSizes.putAll(result.knownSizes)
                         }
                     }
                 }
@@ -422,7 +412,39 @@ class ComposeViewModel(
                                 toList = emptyList()
                                 ccList = emptyList()
                                 subject = prefixSubject(refEmail.subject.orEmpty(), "Fwd:")
-                                quotedText = buildForwardedBlock(refEmail, refBody?.text.orEmpty())
+                                val forwardedBodyText = refBody?.text?.takeIf { it.isNotBlank() }
+                                    ?: refBody?.html?.let(::stripHtmlToPlainText).orEmpty()
+                                quotedText = buildForwardedBlock(
+                                    email = refEmail,
+                                    originalText = forwardedBodyText,
+                                    timeFormat = settings.timeFormat,
+                                )
+                                if (refBody != null && refBody.attachments.isNotEmpty()) {
+                                    val result = extractAttachmentsToCache(
+                                        emailId = refEmailId,
+                                        attachments = refBody.attachments,
+                                        cacheSubdir = "forward-attachments",
+                                    )
+                                    if (result.attachments.isNotEmpty()) {
+                                        loadedAttachments = (loadedAttachments + result.attachments)
+                                            .distinctBy { it.path }
+                                        draftKnownSizes.putAll(result.knownSizes)
+                                    }
+                                    if (result.failedCount > 0) {
+                                        initialError = if (result.failedCount == 1) {
+                                            ErrorInfo(
+                                                message = "1 attachment could not be loaded for forwarding.",
+                                                resId = R.string.compose_error_forward_attachment_failed_one,
+                                            )
+                                        } else {
+                                            ErrorInfo(
+                                                message = "${result.failedCount} attachments could not be loaded for forwarding.",
+                                                resId = R.string.compose_error_forward_attachment_failed_many,
+                                                arg = result.failedCount.toString(),
+                                            )
+                                        }
+                                    }
+                                }
                             }
                             ComposeMode.NEW,
                             ComposeMode.EDIT_DRAFT,
@@ -479,11 +501,11 @@ class ComposeViewModel(
                 inReplyToEmailId = inReplyToId,
                 draftEmailId = draftEmailId,
                 draftSaveStatus = if (isEditDraft && draftEmailId != null) DraftSaveStatus.SAVED else DraftSaveStatus.IDLE,
+                error = initialAttachmentError?.message ?: initialError?.message ?: _uiState.value.error,
+                errorResId = initialAttachmentError?.resId ?: initialError?.resId ?: _uiState.value.errorResId,
+                errorArg = initialAttachmentError?.arg ?: initialError?.arg ?: _uiState.value.errorArg,
                 hasUnsavedChanges = initialParams.restoreExactPrefill,
                 status = ComposeStatus.Editing,
-                error = initialAttachmentError?.message ?: _uiState.value.error,
-                errorResId = initialAttachmentError?.resId ?: _uiState.value.errorResId,
-                errorArg = initialAttachmentError?.arg ?: _uiState.value.errorArg,
             )
             _uiState.value = nextState
             if (isEditDraft && draftEmailId != null) {
@@ -492,6 +514,54 @@ class ComposeViewModel(
             persistState(nextState)
             isInitialized = true
         }
+    }
+
+    private data class ExtractedAttachmentsResult(
+        val attachments: List<OutgoingAttachment>,
+        val failedCount: Int,
+        val knownSizes: Map<String, Long> = emptyMap(),
+    )
+
+    private suspend fun extractAttachmentsToCache(
+        emailId: String,
+        attachments: List<Attachment>,
+        cacheSubdir: String,
+    ): ExtractedAttachmentsResult {
+        if (attachments.isEmpty()) return ExtractedAttachmentsResult(emptyList(), 0)
+        val cacheDir = File(
+            attachmentCacheDir ?: File(System.getProperty("java.io.tmpdir"), "puremail"),
+            "$cacheSubdir/$emailId",
+        ).apply { mkdirs() }
+        val extracted = mutableListOf<OutgoingAttachment>()
+        val knownSizes = mutableMapOf<String, Long>()
+        var failedCount = 0
+        for (att in attachments) {
+            val savedPath = runSuspendCatching {
+                mailRepository.saveAttachment(
+                    emailId = emailId,
+                    index = att.index,
+                    directory = cacheDir.absolutePath,
+                )
+            }.onFailure { error ->
+                Log.w(TAG, "Failed to extract attachment ${att.filename} for email $emailId", error)
+            }.getOrNull()
+            if (savedPath != null) {
+                extracted += OutgoingAttachment(
+                    path = savedPath,
+                    filename = att.filename,
+                    mimeType = att.mimeType,
+                )
+                val diskSize = resolveAttachmentSize(savedPath)
+                knownSizes[savedPath] = if (diskSize > 0L) diskSize else att.size.toLong().coerceAtLeast(0L)
+            } else {
+                failedCount++
+            }
+        }
+        return ExtractedAttachmentsResult(
+            attachments = extracted,
+            failedCount = failedCount,
+            knownSizes = knownSizes,
+        )
     }
 
     private suspend fun findReferenceEmail(
@@ -1513,13 +1583,25 @@ private fun buildQuotedBlock(email: EmailSummary, originalText: String): String 
     return "On earlier message, $sender wrote:\n$quotedLines"
 }
 
-private fun buildForwardedBlock(email: EmailSummary, originalText: String): String {
-    val sender = email.from.firstOrNull()?.email.orEmpty()
+private fun buildForwardedBlock(
+    email: EmailSummary,
+    originalText: String,
+    timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
+): String {
+    val sender = email.from.joinToString(", ", transform = ::formatAddressForStorage)
+    val date = if (email.receivedAt > 0.0 && email.receivedAt.isFinite()) {
+        formatFullDateTime(email.receivedAt, timeFormat = timeFormat)
+    } else {
+        ""
+    }
     val subject = email.subject.orEmpty()
+    val to = email.to.joinToString(", ", transform = ::formatAddressForStorage)
     return buildString {
         append("---------- Forwarded message ---------\n")
         if (sender.isNotBlank()) append("From: $sender\n")
+        if (date.isNotBlank()) append("Date: $date\n")
         if (subject.isNotBlank()) append("Subject: $subject\n")
+        if (to.isNotBlank()) append("To: $to\n")
         append("\n")
         append(originalText)
     }

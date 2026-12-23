@@ -187,6 +187,8 @@
     <string name="compose_error_attachments_too_large_multiple">Skipped %1$s files. Attachments cannot exceed 25 MB total.</string>
     <string name="compose_error_attachment_unreadable">Couldn\'t attach %1$s. The file could not be read.</string>
     <string name="compose_error_attachments_unreadable_multiple">Couldn\'t attach %1$s files. Some files could not be read.</string>
+    <string name="compose_error_forward_attachment_failed_one">1 attachment could not be loaded for forwarding.</string>
+    <string name="compose_error_forward_attachment_failed_many">%1$s attachments could not be loaded for forwarding.</string>
 
     <!-- Search -->
     <string name="search_back">Back</string>
