@@ -59,6 +59,10 @@ enum class BodyPrefetchPolicy {
     OFF,
 }
 
+/**
+ * Legacy per-stream cadence enum retained solely for backward-compatible DataStore
+ * deserialization and one-time migration into SQLite [top.xihale.puremail.core.StreamRule].
+ */
 @Serializable
 enum class StreamDeliveryCadence {
     INSTANT,
@@ -326,7 +330,7 @@ interface SettingsRepository {
         it.copy(undoSendDelaySeconds = seconds.coerceIn(0, 30))
     }
 
-    // Virtual Burst Bundles & Per-Stream Delivery Cadence
+    // Virtual Burst Bundles & Legacy Per-Stream Delivery Cadence (migrated to SQLite StreamRule on boot)
     suspend fun unbundleBurst(
         accountId: String,
         mailboxId: String,
@@ -354,8 +358,8 @@ interface SettingsRepository {
     fun activeUnbundledStreamKeys(): List<String> =
         settings.value.activeUnbundledStreamKeys(nowMs())
 
-    suspend fun setStreamCadence(streamKey: String, cadence: StreamDeliveryCadence) = update { current ->
-        current.copy(streamCadences = current.streamCadences + (streamKey to cadence))
+    suspend fun clearLegacyStreamCadences() = update { current ->
+        if (current.streamCadences.isEmpty()) current else current.copy(streamCadences = emptyMap())
     }
 
     // Security & Privacy

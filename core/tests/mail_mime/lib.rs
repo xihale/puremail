@@ -676,3 +676,118 @@ Content-Type: multipart/mixed; boundary=\"m\"\r\n\r\n\
         expected_txt
     );
 }
+
+#[test]
+fn read_message_with_attachments_parses_once_for_multiple_attachments() {
+    let built = build_message(OutgoingMessage {
+        message_id: "multi@example.com",
+        from: &Address {
+            name: Some("Alice".into()),
+            email: "alice@example.com".into(),
+        },
+        to: &[Address {
+            name: Some("Bob".into()),
+            email: "bob@example.com".into(),
+        }],
+        cc: &[Address {
+            name: None,
+            email: "carol@example.com".into(),
+        }],
+        bcc: &[],
+        subject: "Five attachments",
+        body_text: "Hello with five attachments.",
+        body_html: Some("<p>Hello with five attachments.</p>"),
+        in_reply_to: None,
+        references: &[],
+        attachments: (0..5)
+            .map(|i| AttachmentContent {
+                filename: format!("file-{i}.bin"),
+                mime_type: "application/octet-stream".into(),
+                bytes: vec![i as u8 + 1; 4096],
+            })
+            .collect(),
+        calendar: None,
+        draft: false,
+    })
+    .unwrap();
+
+    crate::charsets::reset_parse_count();
+    let single_pass = read_message_with_attachments(&built.raw).unwrap();
+    assert_eq!(
+        crate::charsets::parse_count(),
+        1,
+        "read_message_with_attachments must parse the RFC822 message exactly once"
+    );
+
+    crate::charsets::reset_parse_count();
+    let expected_message = read_message(&built.raw).unwrap();
+    assert_eq!(
+        crate::charsets::parse_count(),
+        1,
+        "read_message must parse the RFC822 message exactly once"
+    );
+
+    assert_eq!(single_pass.message.subject, expected_message.subject);
+    assert_eq!(single_pass.message.from, expected_message.from);
+    assert_eq!(single_pass.message.to, expected_message.to);
+    assert_eq!(single_pass.message.cc, expected_message.cc);
+    assert_eq!(single_pass.message.body.text, expected_message.body.text);
+    assert_eq!(single_pass.message.body.html, expected_message.body.html);
+    assert_eq!(
+        single_pass.message.body.attachments.len(),
+        expected_message.body.attachments.len()
+    );
+    for (actual, expected) in single_pass
+        .message
+        .body
+        .attachments
+        .iter()
+        .zip(&expected_message.body.attachments)
+    {
+        assert_eq!(actual.index, expected.index);
+        assert_eq!(actual.filename, expected.filename);
+        assert_eq!(actual.mime_type, expected.mime_type);
+        assert_eq!(actual.size, expected.size);
+    }
+    assert_eq!(single_pass.attachments.len(), 5);
+    for (i, att) in single_pass.attachments.iter().enumerate() {
+        let (expected_name, expected_bytes) = attachment(&built.raw, att.index).unwrap();
+        assert_eq!(att.filename, expected_name);
+        assert_eq!(att.bytes, expected_bytes);
+        assert_eq!(att.bytes, vec![i as u8 + 1; 4096]);
+    }
+}
+
+#[test]
+fn parse_summary_slices_at_header_boundary_when_partial_text_is_empty() {
+    let payload = "A".repeat(4 * 1024 * 1024);
+    let crlf_msg = format!(
+        "From: Alice <alice@example.com>\r\n\
+         To: bob@example.com\r\n\
+         Subject: Header Only CRLF\r\n\
+         Message-ID: <crlf@example.com>\r\n\
+         Content-Type: multipart/mixed; boundary=\"b\"\r\n\r\n\
+         --b\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"big.bin\"\r\n\r\n\
+         {payload}\r\n--b--\r\n"
+    );
+    let sliced = crate::header_section(crlf_msg.as_bytes());
+    assert!(sliced.len() < 256, "header_section must not include body");
+    assert!(sliced.ends_with(b"\r\n\r\n"));
+
+    let headers = parse_summary(crlf_msg.as_bytes(), b"");
+    assert_eq!(headers.subject.as_deref(), Some("Header Only CRLF"));
+    assert_eq!(headers.message_id.as_deref(), Some("crlf@example.com"));
+    assert_eq!(headers.from[0].email, "alice@example.com");
+    assert!(!headers.has_attachment);
+
+    let lf_msg = format!(
+        "From: alice@example.com\n\
+         Subject: Header Only LF\n\n\
+         {payload}\n"
+    );
+    let lf_sliced = crate::header_section(lf_msg.as_bytes());
+    assert!(lf_sliced.len() < 128);
+    assert!(lf_sliced.ends_with(b"\n\n"));
+    let lf_headers = parse_summary(lf_msg.as_bytes(), b"");
+    assert_eq!(lf_headers.subject.as_deref(), Some("Header Only LF"));
+}

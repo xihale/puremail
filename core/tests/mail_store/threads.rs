@@ -1166,6 +1166,191 @@ fn burst_bundles_bypass_calendar_and_reminded_threads() {
 }
 
 #[test]
+fn burst_pagination_across_page_boundary_matches_single_window_query() {
+    let (store, _directory, inbox, _) = setup();
+    let base_ts: i64 = 1_765_880_000_000;
+    let mut batch = Vec::new();
+
+    // 48 newer Primary human threads (rows 1..=48 in DESC order)
+    for i in 0..48u32 {
+        batch.push(message(
+            100 + i,
+            &format!("head-{i}@example.com"),
+            &[],
+            base_ts + 2 * 3_600_000 + (i as i64) * 60_000,
+            false,
+        ));
+    }
+
+    // 2+1 automated burst cluster straddling the 50-thread page boundary:
+    // rows 49 and 50 are inside page 1, row 51 is just past the limit=50 boundary.
+    batch.push(automated_message(
+        201,
+        "burst-1@builds.example.org",
+        ("Build Pipeline", "notifications@builds.example.org"),
+        "Deploy check #1",
+        base_ts + 10 * 60_000,
+        Some("Build Pipeline <builds.lists.example.org>"),
+        false,
+    ));
+    batch.push(automated_message(
+        202,
+        "burst-2@builds.example.org",
+        ("Build Pipeline", "notifications@builds.example.org"),
+        "Deploy check #2",
+        base_ts + 8 * 60_000,
+        Some("Build Pipeline <builds.lists.example.org>"),
+        true,
+    ));
+    batch.push(automated_message(
+        203,
+        "burst-3@builds.example.org",
+        ("Build Pipeline", "notifications@builds.example.org"),
+        "Deploy check #3",
+        base_ts + 6 * 60_000,
+        Some("Build Pipeline <builds.lists.example.org>"),
+        false,
+    ));
+
+    // 9 older Primary human threads well past window_ms (rows 52..=60 in DESC order)
+    for i in 0..9u32 {
+        batch.push(message(
+            300 + i,
+            &format!("tail-{i}@example.com"),
+            &[],
+            base_ts - 60 * 60_000 - (i as i64) * 60_000,
+            false,
+        ));
+    }
+
+    store.insert_messages("alice", inbox, &batch).unwrap();
+
+    let config = BurstBundleConfig::default();
+    let single_window = store
+        .list_inbox_items(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            100,
+            &config,
+        )
+        .unwrap();
+
+    let (page1, did_lookahead_1) = store
+        .list_inbox_items_inner(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            None,
+            50,
+            &config,
+        )
+        .unwrap();
+    assert!(did_lookahead_1);
+    assert_eq!(page1.raw_thread_count, 51);
+    assert!(page1.next_cursor.is_some());
+
+    let (page2, did_lookahead_2) = store
+        .list_inbox_items_inner(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            None,
+            page1.next_cursor.as_deref(),
+            50,
+            &config,
+        )
+        .unwrap();
+    assert!(!did_lookahead_2);
+    assert_eq!(page2.raw_thread_count, 9);
+    assert!(page2.next_cursor.is_none());
+
+    let extract_bundles = |items: &[InboxListItem]| -> Vec<(String, String, u32, u32, Vec<i64>)> {
+        items
+            .iter()
+            .filter_map(|item| match item {
+                InboxListItem::BurstBundle {
+                    bundle_id,
+                    stream_key,
+                    unread_count,
+                    total_count,
+                    threads,
+                    ..
+                } => Some((
+                    bundle_id.clone(),
+                    stream_key.clone(),
+                    *unread_count,
+                    *total_count,
+                    threads.iter().map(|t| t.thread_id).collect(),
+                )),
+                InboxListItem::SingleThread { .. } => None,
+            })
+            .collect()
+    };
+
+    let mut paginated_items = page1.items;
+    paginated_items.extend(page2.items);
+
+    assert_eq!(paginated_items.len(), single_window.items.len());
+    assert_eq!(
+        extract_bundles(&paginated_items),
+        extract_bundles(&single_window.items)
+    );
+    assert_eq!(extract_bundles(&paginated_items).len(), 1);
+    assert_eq!(extract_bundles(&paginated_items)[0].3, 3);
+}
+
+#[test]
+fn primary_category_pagination_skips_lookahead_and_returns_exact_limit() {
+    let (store, _directory, inbox, _) = setup();
+    let base_ts: i64 = 1_765_890_000_000;
+    let batch: Vec<FetchedMessage> = (0..100u32)
+        .map(|i| {
+            message(
+                1 + i,
+                &format!("primary-{i}@example.com"),
+                &[],
+                base_ts + (i as i64) * 1_000,
+                false,
+            )
+        })
+        .collect();
+    store.insert_messages("alice", inbox, &batch).unwrap();
+
+    let config = BurstBundleConfig::default();
+    let (page1, did_lookahead_1) = store
+        .list_inbox_items_inner(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            Some(Category::Primary),
+            None,
+            50,
+            &config,
+        )
+        .unwrap();
+    assert!(!did_lookahead_1);
+    assert_eq!(page1.raw_thread_count, 50);
+    assert_eq!(page1.items.len(), 50);
+    assert!(page1.next_cursor.is_some());
+
+    let (page2, did_lookahead_2) = store
+        .list_inbox_items_inner(
+            ThreadScope::Unified,
+            &ThreadFilter::default(),
+            Some(Category::Primary),
+            page1.next_cursor.as_deref(),
+            50,
+            &config,
+        )
+        .unwrap();
+    assert!(!did_lookahead_2);
+    assert_eq!(page2.raw_thread_count, 50);
+    assert_eq!(page2.items.len(), 50);
+    // Exact limit+1 check: no older rows remain after the 100th thread
+    assert!(page2.next_cursor.is_none());
+}
+
+#[test]
 fn burst_bundles_bypass_multi_message_threads_with_older_answered_or_calendar_message() {
     let (store, _directory, inbox, _) = setup();
     let base_ts: i64 = 1_765_880_000_000;
@@ -1315,6 +1500,7 @@ fn burst_bundles_bypass_multi_message_threads_with_older_answered_or_calendar_me
     assert!(!calendar_thread.latest.bypass_signals.has_calendar);
     assert!(calendar_thread.bypass_signals.has_calendar);
 }
+
 #[test]
 fn refresh_threads_query_plan_does_not_scan_unread_index_or_use_correlated_subqueries() {
     let (store, _directory, inbox, _) = setup();
@@ -2085,6 +2271,301 @@ fn list_threads_handles_category_filters_pagination_and_dynamic_params() {
 }
 
 #[test]
+fn list_inbox_items_uses_mailbox_thread_bypass_signals_without_correlated_subqueries() {
+    let (store, _directory, inbox, _) = setup();
+    let (sql, values) = list_inbox_items_query(
+        ThreadScope::Unified,
+        &ThreadFilter::default(),
+        None,
+        None,
+        50,
+    );
+    let plan: Vec<String> = {
+        let connection = store.read();
+        let mut stmt = connection
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap();
+        stmt.query_map(params_from_iter(values.iter()), |row| {
+            row.get::<_, String>(3)
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap()
+    };
+    let joined = plan.join("\n");
+    assert!(
+        !joined.contains("CORRELATED"),
+        "list_inbox_items must not execute correlated subqueries:\n{joined}"
+    );
+    assert!(
+        !joined.contains("email_body"),
+        "list_inbox_items must not query email_body:\n{joined}"
+    );
+    assert!(
+        !sql.contains("EXISTS"),
+        "list_inbox_items SQL must not contain EXISTS subqueries:\n{sql}"
+    );
+
+    let base_ts: i64 = 1_765_880_000_000;
+    let mut root_invite = automated_message(
+        1,
+        "invite-root@ops.example",
+        ("Ops", "notify@ops.example"),
+        "Weekly sync",
+        base_ts,
+        Some("<ops.example>"),
+        false,
+    );
+    root_invite.headers.has_calendar = true;
+    let mut follow_up = automated_message(
+        2,
+        "invite-reply@ops.example",
+        ("Ops", "notify@ops.example"),
+        "Agenda notes",
+        base_ts + 60_000,
+        Some("<ops.example>"),
+        false,
+    );
+    follow_up.headers.references = vec!["invite-root@ops.example".into()];
+    store
+        .insert_messages("alice", inbox, &[root_invite, follow_up])
+        .unwrap();
+
+    let page = store
+        .list_inbox_items(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+            &BurstBundleConfig::default(),
+        )
+        .unwrap();
+    assert_eq!(page.items.len(), 1);
+    let InboxListItem::SingleThread { thread } = &page.items[0] else {
+        panic!("expected single thread");
+    };
+    assert!(
+        !thread.latest.bypass_signals.has_calendar,
+        "latest reply does not carry calendar bit itself"
+    );
+    assert!(
+        thread.bypass_signals.has_calendar,
+        "ThreadSummary.bypass_signals must come from mailbox_thread.bypass_signals"
+    );
+}
+
+#[test]
+fn list_inbox_items_bypasses_burst_bundles_for_non_latest_otp_security_and_bodystructure_calendar()
+{
+    let (store, _directory, inbox, _) = setup();
+    let base_ts: i64 = 1_765_890_000_000;
+    let mut batch = Vec::new();
+
+    // 3 routine automated threads eligible for a burst bundle
+    for i in 0..3u32 {
+        batch.push(automated_message(
+            10 + i,
+            &format!("routine-{i}@ops.example"),
+            ("Ops", "notify@ops.example"),
+            &format!("Pipeline run #{i} completed"),
+            base_ts + i64::from(i) * 60_000,
+            Some("<ops.example>"),
+            false,
+        ));
+    }
+
+    // Multi-message thread 1: non-latest message has OTP, latest reply is routine
+    batch.push(automated_message(
+        20,
+        "otp-root@ops.example",
+        ("Ops", "notify@ops.example"),
+        "Your verification code is 482910",
+        base_ts + 10_000,
+        Some("<ops.example>"),
+        false,
+    ));
+    let mut otp_followup = automated_message(
+        21,
+        "otp-reply@ops.example",
+        ("Ops", "notify@ops.example"),
+        "Pipeline note",
+        base_ts + 200_000,
+        Some("<ops.example>"),
+        false,
+    );
+    otp_followup.headers.references = vec!["otp-root@ops.example".into()];
+    batch.push(otp_followup);
+
+    // Multi-message thread 2: non-latest message has security alert, latest reply is routine
+    batch.push(automated_message(
+        30,
+        "sec-root@ops.example",
+        ("Ops", "notify@ops.example"),
+        "Security alert: suspicious login detected",
+        base_ts + 20_000,
+        Some("<ops.example>"),
+        false,
+    ));
+    let mut sec_followup = automated_message(
+        31,
+        "sec-reply@ops.example",
+        ("Ops", "notify@ops.example"),
+        "Follow-up log",
+        base_ts + 260_000,
+        Some("<ops.example>"),
+        false,
+    );
+    sec_followup.headers.references = vec!["sec-root@ops.example".into()];
+    batch.push(sec_followup);
+
+    // Multi-message thread 3: non-latest message has unopened BODYSTRUCTURE calendar flag, latest reply is routine
+    let mut cal_root = automated_message(
+        40,
+        "cal-root@ops.example",
+        ("Ops", "notify@ops.example"),
+        "Architecture sync",
+        base_ts + 30_000,
+        Some("<ops.example>"),
+        false,
+    );
+    cal_root.headers.has_calendar = true;
+    batch.push(cal_root);
+    let mut cal_followup = automated_message(
+        41,
+        "cal-reply@ops.example",
+        ("Ops", "notify@ops.example"),
+        "Updated room info",
+        base_ts + 320_000,
+        Some("<ops.example>"),
+        false,
+    );
+    cal_followup.headers.references = vec!["cal-root@ops.example".into()];
+    batch.push(cal_followup);
+
+    store.insert_messages("alice", inbox, &batch).unwrap();
+
+    let page = store
+        .list_inbox_items(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            50,
+            &BurstBundleConfig::default(),
+        )
+        .unwrap();
+
+    assert_eq!(page.raw_thread_count, 6);
+    // 1 BurstBundle (the 3 routine threads) + 3 SingleThreads (OTP, security alert, calendar)
+    assert_eq!(page.items.len(), 4);
+
+    let mut bundle_count = 0;
+    let mut single_threads = Vec::new();
+    for item in &page.items {
+        match item {
+            InboxListItem::BurstBundle { total_count, .. } => {
+                bundle_count += 1;
+                assert_eq!(*total_count, 3);
+            }
+            InboxListItem::SingleThread { thread } => {
+                single_threads.push(thread.as_ref());
+            }
+        }
+    }
+    assert_eq!(bundle_count, 1);
+    assert_eq!(single_threads.len(), 3);
+    assert!(single_threads.iter().any(|t| t.bypass_signals.otp_code));
+    assert!(
+        single_threads
+            .iter()
+            .any(|t| t.bypass_signals.security_alert)
+    );
+    assert!(single_threads.iter().any(|t| t.bypass_signals.has_calendar));
+}
+
+#[test]
+fn save_body_with_calendar_sets_email_has_calendar_and_thread_bypass_signals() {
+    let (store, _directory, inbox, _) = setup();
+    let base_ts: i64 = 1_765_900_000_000;
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[automated_message(
+                1,
+                "cal-body@ops.example",
+                ("Ops", "notify@ops.example"),
+                "Quarterly planning",
+                base_ts,
+                Some("<ops.example>"),
+                false,
+            )],
+        )
+        .unwrap();
+
+    let thread = store
+        .list_threads(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+        )
+        .unwrap()
+        .threads
+        .remove(0);
+    assert!(!thread.bypass_signals.has_calendar);
+
+    store
+        .save_body(
+            thread.latest.id,
+            &RenderedBody {
+                html: None,
+                text: "See invite".into(),
+                bcc: Vec::new(),
+                has_remote_content: false,
+                attachments: Vec::new(),
+                unsubscribe: None,
+                calendar: Some("BEGIN:VCALENDAR\nVERSION:2.0\nEND:VCALENDAR".into()),
+            },
+        )
+        .unwrap();
+
+    let (email_has_calendar, email_bypass_bits, thread_bypass_bits): (i64, i64, i64) = {
+        let connection = store.read();
+        connection
+            .query_row(
+                "SELECT e.has_calendar, e.bypass_signals, mt.bypass_signals
+                 FROM email e
+                 JOIN mailbox_thread mt ON mt.thread_id = e.thread_id AND mt.mailbox_id = ?2
+                 WHERE e.id = ?1",
+                params![thread.latest.id, inbox],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap()
+    };
+    assert_eq!(email_has_calendar, 1);
+    assert_ne!(email_bypass_bits & BypassSignals::HAS_CALENDAR_BIT, 0);
+    assert_ne!(thread_bypass_bits & BypassSignals::HAS_CALENDAR_BIT, 0);
+
+    let page = store
+        .list_inbox_items(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            10,
+            &BurstBundleConfig::default(),
+        )
+        .unwrap();
+    let InboxListItem::SingleThread { thread } = &page.items[0] else {
+        panic!("expected single thread");
+    };
+    assert!(thread.bypass_signals.has_calendar);
+}
+
+#[test]
 #[ignore = "benchmark"]
 fn benchmark_list_threads_category_and_unread_queries() {
     let (store, _directory, inbox, _) = setup();
@@ -2151,6 +2632,424 @@ fn benchmark_list_threads_category_and_unread_queries() {
         ThreadScope::Mailbox(inbox),
         &unread,
         Some(Category::Promotions),
+    );
+}
+
+fn explain_unread_categories_plan(
+    store: &Store,
+    scope: ThreadScope,
+    filter: &ThreadFilter,
+) -> Vec<String> {
+    let (sql, values) = unread_categories_query(scope, filter);
+    let connection = store.read();
+    let mut stmt = connection
+        .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+        .unwrap();
+    stmt.query_map(params_from_iter(values.iter()), |row| {
+        row.get::<_, String>(3)
+    })
+    .unwrap()
+    .collect::<rusqlite::Result<Vec<_>>>()
+    .unwrap()
+}
+
+#[test]
+fn unread_categories_uses_partial_unread_indexes_without_email_joins() {
+    let (store, _directory, inbox, _) = setup();
+    seed_large_inbox(&store, inbox, 1_000, 50);
+
+    let default_filter = ThreadFilter::default();
+    let cases = [
+        (
+            "unified default",
+            ThreadScope::Unified,
+            "mailbox_thread_unified_unread",
+        ),
+        (
+            "mailbox default",
+            ThreadScope::Mailbox(inbox),
+            "mailbox_thread_mailbox_unread",
+        ),
+    ];
+
+    for (label, scope, expected_index) in cases {
+        let plan = explain_unread_categories_plan(&store, scope, &default_filter);
+        let matching_probes = plan
+            .iter()
+            .filter(|detail| {
+                detail.contains(&format!("USING INDEX {expected_index} ("))
+                    || detail.contains(&format!("USING INDEX {expected_index} "))
+                    || detail.ends_with(&format!("USING INDEX {expected_index}"))
+            })
+            .count();
+        assert_eq!(
+            matching_probes, 4,
+            "{label} expected all 4 EXISTS probes to use {expected_index}, got: {plan:?}"
+        );
+        for detail in &plan {
+            assert!(
+                !detail.contains(" email ")
+                    && !detail.contains(" email_mailbox ")
+                    && !detail.contains(" email_body "),
+                "{label} unexpectedly joined email tables: {plan:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unread_categories_matches_list_threads_across_scopes_and_filters() {
+    let (store, _directory, alice_inbox, alice_trash) = setup();
+    store.insert_account(&test_support::account("bob")).unwrap();
+    store
+        .replace_mailboxes(
+            "bob",
+            &[RemoteMailbox {
+                remote_name: "INBOX".into(),
+                name: "INBOX".into(),
+                depth: 0,
+                role: Some(MailboxRole::Inbox),
+                selectable: true,
+            }],
+        )
+        .unwrap();
+    let bob_inbox = store
+        .mailbox_by_role("bob", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+
+    let make = |uid: u32,
+                id: &str,
+                received_at: i64,
+                seen: bool,
+                flagged: bool,
+                has_attachment: bool,
+                to_email: &str,
+                cc_email: Option<&str>| {
+        let mut msg = message(uid, id, &[], received_at, seen);
+        msg.flags.flagged = flagged;
+        msg.headers.has_attachment = has_attachment;
+        msg.headers.to = vec![Address {
+            name: None,
+            email: to_email.into(),
+        }];
+        if let Some(cc) = cc_email {
+            msg.headers.cc = vec![Address {
+                name: None,
+                email: cc.into(),
+            }];
+        }
+        msg
+    };
+
+    store
+        .insert_messages(
+            "alice",
+            alice_inbox,
+            &[
+                // Primary: read + flagged, addressed to alice
+                make(
+                    1,
+                    "p1@x",
+                    1_000,
+                    true,
+                    true,
+                    false,
+                    "alice@example.com",
+                    None,
+                ),
+                // Transactions: unread + attachment, cc alice
+                make(
+                    2,
+                    "t1@x",
+                    2_000,
+                    false,
+                    false,
+                    true,
+                    "other@example.com",
+                    Some("alice@example.com"),
+                ),
+                // Updates: read, kept via keep_thread_ids
+                make(
+                    3,
+                    "u1@x",
+                    3_000,
+                    true,
+                    false,
+                    false,
+                    "other@example.com",
+                    None,
+                ),
+                // Promotions: unread, older timestamp
+                make(
+                    4,
+                    "pr1@x",
+                    500,
+                    false,
+                    false,
+                    false,
+                    "alice@example.com",
+                    None,
+                ),
+            ],
+        )
+        .unwrap();
+    store
+        .insert_messages(
+            "alice",
+            alice_trash,
+            &[make(
+                5,
+                "trash1@x",
+                4_000,
+                false,
+                false,
+                false,
+                "alice@example.com",
+                None,
+            )],
+        )
+        .unwrap();
+    store
+        .insert_messages(
+            "bob",
+            bob_inbox,
+            &[
+                // Primary: unread in bob's inbox
+                make(
+                    6,
+                    "b1@x",
+                    5_000,
+                    false,
+                    false,
+                    false,
+                    "bob@example.com",
+                    None,
+                ),
+                // Updates: unread in bob's inbox, no attachment
+                make(
+                    7,
+                    "b2@x",
+                    6_000,
+                    false,
+                    true,
+                    false,
+                    "other@example.com",
+                    None,
+                ),
+            ],
+        )
+        .unwrap();
+
+    store
+        .write(|tx| {
+            let assignments = [
+                ("Subject 1", Category::Primary.code()),
+                ("Subject 2", Category::Transactions.code()),
+                ("Subject 3", Category::Updates.code()),
+                ("Subject 4", Category::Promotions.code()),
+                ("Subject 5", Category::Promotions.code()),
+                ("Subject 6", Category::Primary.code()),
+                ("Subject 7", Category::Updates.code()),
+            ];
+            for (subject, code) in assignments {
+                tx.execute(
+                    "UPDATE mailbox_thread SET category = ?1 WHERE latest_email_id IN (SELECT id FROM email WHERE subject = ?2)",
+                    params![code, subject],
+                )
+                .storage()?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+    let kept_updates_thread_id = store
+        .list_threads(
+            ThreadScope::Mailbox(alice_inbox),
+            &ThreadFilter::default(),
+            Some(Category::Updates),
+            None,
+            10,
+        )
+        .unwrap()
+        .threads[0]
+        .thread_id;
+
+    let scopes = [
+        ThreadScope::Unified,
+        ThreadScope::Mailbox(alice_inbox),
+        ThreadScope::Mailbox(bob_inbox),
+        ThreadScope::Mailbox(alice_trash),
+    ];
+    let filters = [
+        ThreadFilter::default(),
+        ThreadFilter {
+            unread: true,
+            ..ThreadFilter::default()
+        },
+        ThreadFilter {
+            flagged: true,
+            ..ThreadFilter::default()
+        },
+        ThreadFilter {
+            to_me: true,
+            ..ThreadFilter::default()
+        },
+        ThreadFilter {
+            cc_me: true,
+            ..ThreadFilter::default()
+        },
+        ThreadFilter {
+            to_me: true,
+            cc_me: true,
+            ..ThreadFilter::default()
+        },
+        ThreadFilter {
+            with_attachment: true,
+            ..ThreadFilter::default()
+        },
+        ThreadFilter {
+            since: Some(2_000),
+            ..ThreadFilter::default()
+        },
+        ThreadFilter {
+            account_ids: vec!["alice".into()],
+            ..ThreadFilter::default()
+        },
+        ThreadFilter {
+            account_ids: vec!["bob".into()],
+            since: Some(5_500),
+            ..ThreadFilter::default()
+        },
+        ThreadFilter {
+            keep_thread_ids: vec![kept_updates_thread_id],
+            ..ThreadFilter::default()
+        },
+        ThreadFilter {
+            flagged: true,
+            to_me: true,
+            with_attachment: true,
+            since: Some(1_000),
+            account_ids: vec!["alice".into(), "bob".into()],
+            keep_thread_ids: vec![kept_updates_thread_id],
+            ..ThreadFilter::default()
+        },
+    ];
+
+    let all_categories = [
+        Category::Primary,
+        Category::Transactions,
+        Category::Updates,
+        Category::Promotions,
+    ];
+
+    for scope in scopes {
+        for filter in &filters {
+            let mut probe_filter = filter.clone();
+            probe_filter.unread = true;
+            let expected: Vec<Category> = all_categories
+                .into_iter()
+                .filter(|&category| {
+                    !store
+                        .list_threads(scope, &probe_filter, Some(category), None, 1)
+                        .unwrap()
+                        .threads
+                        .is_empty()
+                })
+                .collect();
+            let actual = store.unread_categories(scope, filter).unwrap();
+            assert_eq!(
+                actual, expected,
+                "mismatch for scope={scope:?}, filter={filter:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn benchmark_unread_categories_vs_four_list_threads_probes() {
+    let (store, _directory, inbox, _) = setup();
+    seed_large_inbox(&store, inbox, 4_000, 200);
+
+    let default_filter = ThreadFilter::default();
+    let unread_filter = unread_only();
+    let categories = [
+        Category::Primary,
+        Category::Transactions,
+        Category::Updates,
+        Category::Promotions,
+    ];
+
+    // Warm up prepared statements and SQLite page cache
+    let expected: Vec<Category> = categories
+        .into_iter()
+        .filter(|&category| {
+            !store
+                .list_threads(
+                    ThreadScope::Unified,
+                    &unread_filter,
+                    Some(category),
+                    None,
+                    1,
+                )
+                .unwrap()
+                .threads
+                .is_empty()
+        })
+        .collect();
+    let actual = store
+        .unread_categories(ThreadScope::Unified, &default_filter)
+        .unwrap();
+    assert_eq!(actual, expected);
+
+    let iterations = 50;
+    let baseline_start = std::time::Instant::now();
+    for _ in 0..iterations {
+        let mut found = Vec::new();
+        for category in categories {
+            if !store
+                .list_threads(
+                    ThreadScope::Unified,
+                    &unread_filter,
+                    Some(category),
+                    None,
+                    1,
+                )
+                .unwrap()
+                .threads
+                .is_empty()
+            {
+                found.push(category);
+            }
+        }
+        assert_eq!(found, expected);
+    }
+    let baseline_elapsed = baseline_start.elapsed();
+
+    let optimized_start = std::time::Instant::now();
+    for _ in 0..iterations {
+        let found = store
+            .unread_categories(ThreadScope::Unified, &default_filter)
+            .unwrap();
+        assert_eq!(found, expected);
+    }
+    let optimized_elapsed = optimized_start.elapsed();
+
+    eprintln!(
+        "unread_categories benchmark ({iterations} iterations, 4000 threads): \
+         4x list_threads(limit=1) = {:.2} ms ({:.3} ms/iter), \
+         unread_categories = {:.2} ms ({:.3} ms/iter), \
+         speedup = {:.2}x",
+        baseline_elapsed.as_secs_f64() * 1000.0,
+        baseline_elapsed.as_secs_f64() * 1000.0 / iterations as f64,
+        optimized_elapsed.as_secs_f64() * 1000.0,
+        optimized_elapsed.as_secs_f64() * 1000.0 / iterations as f64,
+        baseline_elapsed.as_secs_f64() / optimized_elapsed.as_secs_f64().max(f64::EPSILON),
+    );
+    assert!(
+        optimized_elapsed < baseline_elapsed,
+        "expected unread_categories ({optimized_elapsed:?}) to be faster than 4x list_threads ({baseline_elapsed:?})"
     );
 }
 

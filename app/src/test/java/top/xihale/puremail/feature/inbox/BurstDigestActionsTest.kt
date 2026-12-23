@@ -1,0 +1,404 @@
+package top.xihale.puremail.feature.inbox
+
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import top.xihale.puremail.R
+import top.xihale.puremail.core.Address
+import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.DeliveryMode
+import top.xihale.puremail.core.Destination
+import top.xihale.puremail.core.EmailMove
+import top.xihale.puremail.core.EmailSummary
+import top.xihale.puremail.core.FakeMailCoreGateway
+import top.xihale.puremail.core.Keyword
+import top.xihale.puremail.core.MailCoreException
+import top.xihale.puremail.core.MailCoreGateway
+import top.xihale.puremail.core.NewMessage
+import top.xihale.puremail.core.Relocation
+import top.xihale.puremail.core.StreamRule
+import top.xihale.puremail.core.StreamScopeKind
+import top.xihale.puremail.core.ThreadKey
+import top.xihale.puremail.core.ThreadRelocation
+import top.xihale.puremail.core.ThreadSummary
+import top.xihale.puremail.data.InMemorySecretStore
+import top.xihale.puremail.data.InMemorySettingsRepository
+import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.data.UndoManager
+import top.xihale.puremail.push.NotificationPolicy
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class BurstDigestActionsTest {
+
+    private val testDispatcher = StandardTestDispatcher()
+
+    private fun sampleThread(
+        id: String,
+        mailboxId: String = "1",
+        accountId: String = "acc-1",
+        unreadCount: Int = 1,
+    ): ThreadSummary = ThreadSummary(
+        key = "$mailboxId:$id",
+        threadId = id,
+        accountId = accountId,
+        mailboxId = mailboxId,
+        latest = EmailSummary(
+            id = "e-$id",
+            accountId = accountId,
+            threadId = id,
+            subject = "Build #$id",
+            from = listOf(Address("CI", "ci@example.org")),
+            receivedAt = 1_700_000_000_000.0,
+            preview = "Build passed",
+        ),
+        messageCount = 1,
+        unreadCount = unreadCount,
+        isFlagged = false,
+        hasAttachment = false,
+        lastReceivedAt = 1_700_000_000_000.0,
+        category = Category.UPDATES,
+    )
+
+    @Test
+    fun `resolveBurstDigestCadence prefers account-scoped stream rule over global rule and defaults to BURST_COALESCED`() {
+        val streamKey = "stream:ci@example.org"
+        val rules = listOf(
+            StreamRule("1", null, StreamScopeKind.STREAM, streamKey, DeliveryMode.SCHEDULED_DIGEST, 1.0),
+            StreamRule("2", "acc-2", StreamScopeKind.STREAM, streamKey, DeliveryMode.INSTANT, 2.0),
+            StreamRule("3", "acc-1", StreamScopeKind.SENDER, streamKey, DeliveryMode.SILENT_IN_INBOX, 3.0),
+        )
+
+        // Matches global rule when no account-scoped STREAM rule exists for acc-1.
+        assertEquals(
+            DeliveryMode.SCHEDULED_DIGEST,
+            resolveBurstDigestCadence("acc-1", "  STREAM:CI@EXAMPLE.ORG ", rules),
+        )
+
+        // Prefers account-scoped STREAM rule over global rule.
+        val withAccountRule = rules + StreamRule(
+            id = "4",
+            accountId = "acc-1",
+            scopeKind = StreamScopeKind.STREAM,
+            scopeValue = streamKey,
+            deliveryMode = DeliveryMode.SILENT_IN_INBOX,
+            updatedAt = 4.0,
+        )
+        assertEquals(
+            DeliveryMode.SILENT_IN_INBOX,
+            resolveBurstDigestCadence("acc-1", streamKey, withAccountRule),
+        )
+
+        // Defaults to BURST_COALESCED when no matching STREAM rule exists.
+        assertEquals(
+            DeliveryMode.BURST_COALESCED,
+            resolveBurstDigestCadence("acc-1", "sender:other@example.org", withAccountRule),
+        )
+    }
+
+    @Test
+    fun `saveCadence persists account-scoped STREAM rule and suppresses immediate alerts for Digest and Silent`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val settings = InMemorySettingsRepository()
+        val undo = UndoManager(backgroundScope)
+        val repo = MailRepository(gateway, InMemorySecretStore(), settings, undo, backgroundScope, testDispatcher)
+        repo.boot()
+
+        val streamKey = "stream:ci@example.org"
+        var confirmCount = 0
+        var backCalled = false
+
+        val outcome = BurstDigestActions.saveCadence(
+            mailRepository = repo,
+            accountId = "acc-1",
+            streamKey = streamKey,
+            deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
+            showBackButton = true,
+            onConfirmHaptic = { confirmCount++ },
+            onBack = { backCalled = true },
+        )
+
+        assertTrue(outcome is BurstDigestActionOutcome.Success)
+        assertEquals(1, confirmCount)
+        assertFalse(backCalled)
+        assertEquals(1, repo.streamRules.value.size)
+        val saved = repo.streamRules.value.single()
+        assertEquals("acc-1", saved.accountId)
+        assertEquals(StreamScopeKind.STREAM, saved.scopeKind)
+        assertEquals(streamKey, saved.scopeValue)
+        assertEquals(DeliveryMode.SCHEDULED_DIGEST, saved.deliveryMode)
+
+        val incoming = NewMessage(
+            mailboxId = "1",
+            category = Category.UPDATES,
+            email = EmailSummary(
+                id = "e-new",
+                accountId = "acc-1",
+                threadId = "t-new",
+                subject = "CI build failed",
+                from = listOf(Address("CI", "ci@example.org")),
+                receivedAt = 1_700_000_000_000.0,
+                preview = "Logs",
+            ),
+        )
+        val resolvedMode = NotificationPolicy.resolveDeliveryMode(incoming, repo.streamRules.value)
+        assertEquals(DeliveryMode.SCHEDULED_DIGEST, resolvedMode)
+        assertFalse(NotificationPolicy.shouldNotifyImmediately(resolvedMode))
+
+        // Updating to SILENT_IN_INBOX also suppresses immediate alerts.
+        BurstDigestActions.saveCadence(
+            mailRepository = repo,
+            accountId = "acc-1",
+            streamKey = streamKey,
+            deliveryMode = DeliveryMode.SILENT_IN_INBOX,
+            showBackButton = true,
+            onConfirmHaptic = { confirmCount++ },
+            onBack = { backCalled = true },
+        )
+        val silentMode = NotificationPolicy.resolveDeliveryMode(incoming, repo.streamRules.value)
+        assertEquals(DeliveryMode.SILENT_IN_INBOX, silentMode)
+        assertFalse(NotificationPolicy.shouldNotifyImmediately(silentMode))
+
+        // Updating to INSTANT with showBackButton = true navigates back.
+        BurstDigestActions.saveCadence(
+            mailRepository = repo,
+            accountId = "acc-1",
+            streamKey = streamKey,
+            deliveryMode = DeliveryMode.INSTANT,
+            showBackButton = true,
+            onConfirmHaptic = { confirmCount++ },
+            onBack = { backCalled = true },
+        )
+        assertTrue(backCalled)
+        assertEquals(3, confirmCount)
+    }
+
+    @Test
+    fun `markAllRead failure suppresses confirmation haptics, preserves thread state, and maps localized error`() = runTest(testDispatcher) {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val failingGateway = object : MailCoreGateway by delegate {
+            override suspend fun setThreadKeywords(
+                mailboxId: String,
+                threadId: String,
+                add: List<Keyword>,
+                remove: List<Keyword>,
+            ) {
+                throw MailCoreException.Network("network: connection reset")
+            }
+
+            override suspend fun setThreadsKeywords(
+                threads: List<ThreadKey>,
+                add: List<Keyword>,
+                remove: List<Keyword>,
+            ): List<String> {
+                throw MailCoreException.Network("network: connection reset")
+            }
+        }
+        val repo = MailRepository(
+            failingGateway,
+            InMemorySecretStore(),
+            InMemorySettingsRepository(),
+            UndoManager(backgroundScope),
+            backgroundScope,
+            testDispatcher,
+        )
+
+        var threads = listOf(sampleThread("t-1", unreadCount = 2), sampleThread("t-2", unreadCount = 1))
+        var confirmCount = 0
+
+        val outcome = BurstDigestActions.markAllRead(
+            mailRepository = repo,
+            memberThreads = threads,
+            onConfirmHaptic = { confirmCount++ },
+            onUpdateThreads = { threads = it },
+        )
+
+        assertEquals(0, confirmCount)
+        assertEquals(listOf(2, 1), threads.map { it.unreadCount })
+        val failure = outcome as BurstDigestActionOutcome.Failure
+        assertEquals(R.string.error_network, failure.error.messageRes)
+    }
+
+    @Test
+    fun `archiveBundle failure suppresses confirmation haptics, preserves threads, and maps localized error`() = runTest(testDispatcher) {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val failingGateway = object : MailCoreGateway by delegate {
+            override suspend fun moveThreads(
+                threads: List<ThreadKey>,
+                destination: Destination,
+                holdMs: Int,
+            ): List<ThreadRelocation> {
+                throw MailCoreException.Server("server: 500 internal error")
+            }
+        }
+        val repo = MailRepository(
+            failingGateway,
+            InMemorySecretStore(),
+            InMemorySettingsRepository(),
+            UndoManager(backgroundScope),
+            backgroundScope,
+            testDispatcher,
+        )
+
+        val initialThreads = listOf(sampleThread("t-1"), sampleThread("t-2"))
+        var currentThreads = initialThreads
+        var confirmCount = 0
+        var backCalled = false
+
+        val outcome = BurstDigestActions.archiveBundle(
+            mailRepository = repo,
+            memberThreads = currentThreads,
+            archiveUndoMessage = "2 archived",
+            showBackButton = true,
+            onConfirmHaptic = { confirmCount++ },
+            onBack = { backCalled = true },
+            onClearThreads = { currentThreads = emptyList() },
+        )
+
+        assertEquals(0, confirmCount)
+        assertFalse(backCalled)
+        assertEquals(initialThreads, currentThreads)
+        val failure = outcome as BurstDigestActionOutcome.Failure
+        assertEquals(R.string.error_server, failure.error.messageRes)
+    }
+
+    @Test
+    fun `undoArchive failure suppresses confirmation haptics and maps localized error`() = runTest(testDispatcher) {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val failingUndoGateway = object : MailCoreGateway by delegate {
+            override suspend fun moveEmailsBatch(moves: List<EmailMove>, holdMs: Int): List<Relocation> {
+                throw MailCoreException.Storage("storage: disk full")
+            }
+        }
+        val undo = UndoManager(backgroundScope)
+        val repo = MailRepository(
+            failingUndoGateway,
+            InMemorySecretStore(),
+            InMemorySettingsRepository(),
+            undo,
+            backgroundScope,
+            testDispatcher,
+        )
+        repo.boot()
+
+        val initialThreads = listOf(
+            sampleThread("t-1", mailboxId = "1", accountId = "1"),
+        )
+        // Enqueue an undo action that calls moveEmailsBatch via gateway and fails.
+        undo.enqueue(message = "1 archived") {
+            failingUndoGateway.moveEmailsBatch(emptyList(), 0)
+        }
+
+        var restoredThreads: List<ThreadSummary> = emptyList()
+        var confirmCount = 0
+
+        val outcome = BurstDigestActions.undoArchive(
+            mailRepository = repo,
+            previousThreads = initialThreads,
+            onConfirmHaptic = { confirmCount++ },
+            onRestoreThreads = { restoredThreads = it },
+        )
+
+        assertEquals(0, confirmCount)
+        assertTrue(restoredThreads.isEmpty())
+        val failure = outcome as BurstDigestActionOutcome.Failure
+        assertEquals(R.string.error_storage, failure.error.messageRes)
+    }
+
+    @Test
+    fun `saveCadence failure suppresses confirmation haptics, does not navigate back, and maps localized error`() = runTest(testDispatcher) {
+        val delegate = FakeMailCoreGateway(seedSampleData = true)
+        val failingGateway = object : MailCoreGateway by delegate {
+            override suspend fun setStreamRule(
+                accountId: String?,
+                scopeKind: StreamScopeKind,
+                scopeValue: String,
+                deliveryMode: DeliveryMode,
+            ): StreamRule {
+                throw MailCoreException.Storage("storage: sqlite busy")
+            }
+        }
+        val repo = MailRepository(
+            failingGateway,
+            InMemorySecretStore(),
+            InMemorySettingsRepository(),
+            UndoManager(backgroundScope),
+            backgroundScope,
+            testDispatcher,
+        )
+
+        var confirmCount = 0
+        var backCalled = false
+
+        val outcome = BurstDigestActions.saveCadence(
+            mailRepository = repo,
+            accountId = "acc-1",
+            streamKey = "sender:ci@example.org",
+            deliveryMode = DeliveryMode.INSTANT,
+            showBackButton = true,
+            onConfirmHaptic = { confirmCount++ },
+            onBack = { backCalled = true },
+        )
+
+        assertEquals(0, confirmCount)
+        assertFalse(backCalled)
+        val failure = outcome as BurstDigestActionOutcome.Failure
+        assertEquals(R.string.error_storage, failure.error.messageRes)
+    }
+
+    @Test
+    fun `markAllRead, archiveBundle, and undoArchive trigger confirmation haptics and update state on success`() = runTest(testDispatcher) {
+        val gateway = FakeMailCoreGateway(seedSampleData = true)
+        val undo = UndoManager(backgroundScope)
+        val repo = MailRepository(
+            gateway,
+            InMemorySecretStore(),
+            InMemorySettingsRepository(),
+            undo,
+            backgroundScope,
+            testDispatcher,
+        )
+        repo.boot()
+
+        val initialThreads = repo.listThreads(top.xihale.puremail.core.ThreadScope.Mailbox("1")).threads.take(2)
+        assertTrue(initialThreads.isNotEmpty())
+
+        var currentThreads = initialThreads
+        var confirmCount = 0
+        val markOutcome = BurstDigestActions.markAllRead(
+            mailRepository = repo,
+            memberThreads = currentThreads,
+            onConfirmHaptic = { confirmCount++ },
+            onUpdateThreads = { currentThreads = it },
+        )
+        assertTrue(markOutcome is BurstDigestActionOutcome.Success)
+        assertEquals(1, confirmCount)
+        assertTrue(currentThreads.all { it.unreadCount == 0 })
+
+        val archiveOutcome = BurstDigestActions.archiveBundle(
+            mailRepository = repo,
+            memberThreads = currentThreads,
+            archiveUndoMessage = "2 archived",
+            showBackButton = false,
+            onConfirmHaptic = { confirmCount++ },
+            onBack = {},
+            onClearThreads = { currentThreads = emptyList() },
+        )
+        assertTrue(archiveOutcome is BurstDigestActionOutcome.Success)
+        assertEquals(2, confirmCount)
+        assertTrue(currentThreads.isEmpty())
+
+        val undoOutcome = BurstDigestActions.undoArchive(
+            mailRepository = repo,
+            previousThreads = initialThreads,
+            onConfirmHaptic = { confirmCount++ },
+            onRestoreThreads = { currentThreads = it },
+        )
+        assertTrue(undoOutcome is BurstDigestActionOutcome.Success)
+        assertEquals(3, confirmCount)
+        assertEquals(initialThreads, currentThreads)
+    }
+}
