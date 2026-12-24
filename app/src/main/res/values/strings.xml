@@ -221,6 +221,10 @@
     <string name="compose_error_attachments_unreadable_multiple">Couldn\'t attach %1$s files. Some files could not be read.</string>
     <string name="compose_error_forward_attachment_failed_one">1 attachment could not be loaded for forwarding.</string>
     <string name="compose_error_forward_attachment_failed_many">%1$s attachments could not be loaded for forwarding.</string>
+    <string name="compose_error_draft_attachment_failed_one">1 attachment could not be loaded for this draft. Autosave is paused to protect the server copy.</string>
+    <string name="compose_error_draft_attachment_failed_many">%1$s attachments could not be loaded for this draft. Autosave is paused to protect the server copy.</string>
+    <string name="compose_action_retry_attachments">Retry</string>
+    <string name="compose_action_continue_without_attachments">Continue without</string>
     <string name="compose_error_missing_attachment_restored">Couldn\'t restore attachment %1$s. Autosave is paused—re-attach the file to continue.</string>
     <string name="compose_error_missing_attachments_restored_multiple">Couldn\'t restore %1$s attachments. Autosave is paused—re-attach the missing files to continue.</string>
 
