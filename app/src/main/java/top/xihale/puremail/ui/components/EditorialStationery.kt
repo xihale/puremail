@@ -38,9 +38,12 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextFieldColors
 import androidx.compose.material3.TextFieldLabelScope
 import androidx.compose.material3.rememberBottomSheetState
@@ -111,6 +114,29 @@ fun thingsPaperBorder(): BorderStroke? =
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
         )
     }
+
+/**
+ * Reusable Things 3 tactile paper-on-tray card primitive enforcing `surfaceContainerLow`,
+ * [thingsPaperBorder], and [thingsPaperShadowElevation] per `DESIGN.md` §4.
+ */
+@Composable
+fun StationeryPaperCard(
+    modifier: Modifier = Modifier,
+    shape: Shape = StationeryInputShape,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    border: BorderStroke? = thingsPaperBorder(),
+    shadowElevation: Dp = thingsPaperShadowElevation(),
+    content: @Composable () -> Unit,
+) {
+    Surface(
+        modifier = modifier,
+        shape = shape,
+        color = containerColor,
+        border = border,
+        shadowElevation = shadowElevation,
+        content = content,
+    )
+}
 
 @Composable
 fun thingsTodayYellowColor(): Color =
@@ -322,8 +348,56 @@ fun StationeryPrimaryButton(
 }
 
 /**
- * Tactile paper modal dialog enforcing `MaterialTheme.shapes.extraLarge` (`28.dp`) and
- * [thingsDialogContainerColor] per `DESIGN.md` §4.
+ * Pill-shaped confirm button for [StationeryDialog] enforcing `CircleShape` per `DESIGN.md` §4.
+ */
+@Composable
+fun StationeryDialogConfirmButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    isDestructive: Boolean = false,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        colors =
+            if (isDestructive) {
+                ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.error,
+                    contentColor = MaterialTheme.colorScheme.onError,
+                )
+            } else {
+                ButtonDefaults.buttonColors()
+            },
+        modifier = modifier,
+        content = content,
+    )
+}
+
+/**
+ * Pill-shaped dismiss button for [StationeryDialog] enforcing `CircleShape` per `DESIGN.md` §4.
+ */
+@Composable
+fun StationeryDialogDismissButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit,
+) {
+    TextButton(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        modifier = modifier,
+        content = content,
+    )
+}
+
+/**
+ * Tactile paper modal dialog enforcing `MaterialTheme.shapes.extraLarge` (`28.dp`),
+ * [thingsDialogContainerColor], and `headlineSmall` title styling per `DESIGN.md` §4.
  */
 @Composable
 fun StationeryDialog(
@@ -344,8 +418,74 @@ fun StationeryDialog(
         modifier = modifier,
         dismissButton = dismissButton,
         icon = icon,
-        title = title,
+        title =
+            title?.let { titleContent ->
+                {
+                    ProvideTextStyle(value = MaterialTheme.typography.headlineSmall) {
+                        titleContent()
+                    }
+                }
+            },
         text = text,
+        shape = shape,
+        containerColor = containerColor,
+        properties = properties,
+    )
+}
+
+/**
+ * Tactile paper modal dialog with standard `headlineSmall` title styling and pill-shaped
+ * confirm and optional dismiss action slots per `DESIGN.md` §4.
+ */
+@Composable
+fun StationeryDialog(
+    onDismissRequest: () -> Unit,
+    title: String,
+    onConfirm: () -> Unit,
+    confirmContent: @Composable RowScope.() -> Unit,
+    modifier: Modifier = Modifier,
+    confirmEnabled: Boolean = true,
+    isDestructiveConfirm: Boolean = false,
+    onDismiss: (() -> Unit)? = null,
+    dismissEnabled: Boolean = true,
+    dismissContent: (@Composable RowScope.() -> Unit)? = null,
+    icon: (@Composable () -> Unit)? = null,
+    text: (@Composable () -> Unit)? = null,
+    shape: Shape = MaterialTheme.shapes.extraLarge,
+    containerColor: Color = thingsDialogContainerColor(),
+    properties: DialogProperties = DialogProperties(),
+) {
+    StationeryDialog(
+        onDismissRequest = onDismissRequest,
+        modifier = modifier,
+        icon = icon,
+        title = {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall,
+            )
+        },
+        text = text,
+        confirmButton = {
+            StationeryDialogConfirmButton(
+                onClick = onConfirm,
+                enabled = confirmEnabled,
+                isDestructive = isDestructiveConfirm,
+                content = confirmContent,
+            )
+        },
+        dismissButton =
+            if (onDismiss != null && dismissContent != null) {
+                {
+                    StationeryDialogDismissButton(
+                        onClick = onDismiss,
+                        enabled = dismissEnabled,
+                        content = dismissContent,
+                    )
+                }
+            } else {
+                null
+            },
         shape = shape,
         containerColor = containerColor,
         properties = properties,

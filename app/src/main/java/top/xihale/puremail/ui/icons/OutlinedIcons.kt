@@ -1655,3 +1655,140 @@ val Icons.Outlined.Weekend: ImageVector
         return _outlined_Weekend!!
     }
 private var _outlined_Weekend: ImageVector? = null
+
+val Icons.Outlined.Contacts: ImageVector
+    get() {
+        if (_outlined_Contacts != null) return _outlined_Contacts!!
+        _outlined_Contacts =
+            materialIcon(name = "Outlined.Contacts") {
+                materialPath {
+                    moveTo(20.0f, 4.0f)
+                    horizontalLineTo(4.0f)
+                    curveToRelative(-1.1f, 0.0f, -2.0f, 0.9f, -2.0f, 2.0f)
+                    verticalLineToRelative(12.0f)
+                    curveToRelative(0.0f, 1.1f, 0.9f, 2.0f, 2.0f, 2.0f)
+                    horizontalLineToRelative(16.0f)
+                    curveToRelative(1.1f, 0.0f, 2.0f, -0.9f, 2.0f, -2.0f)
+                    verticalLineTo(6.0f)
+                    curveToRelative(0.0f, -1.1f, -0.9f, -2.0f, -2.0f, -2.0f)
+                    close()
+                    moveTo(20.0f, 18.0f)
+                    horizontalLineTo(4.0f)
+                    verticalLineTo(6.0f)
+                    horizontalLineToRelative(16.0f)
+                    verticalLineToRelative(12.0f)
+                    close()
+                    moveTo(4.0f, 0.0f)
+                    horizontalLineToRelative(16.0f)
+                    verticalLineToRelative(2.0f)
+                    horizontalLineTo(4.0f)
+                    close()
+                    moveTo(4.0f, 22.0f)
+                    horizontalLineToRelative(16.0f)
+                    verticalLineToRelative(2.0f)
+                    horizontalLineTo(4.0f)
+                    close()
+                    moveTo(12.0f, 12.0f)
+                    curveToRelative(1.38f, 0.0f, 2.5f, -1.12f, 2.5f, -2.5f)
+                    reflectiveCurveTo(13.38f, 7.0f, 12.0f, 7.0f)
+                    reflectiveCurveTo(9.5f, 8.12f, 9.5f, 9.5f)
+                    reflectiveCurveTo(10.62f, 12.0f, 12.0f, 12.0f)
+                    close()
+                    moveTo(12.0f, 13.0f)
+                    curveToRelative(-1.67f, 0.0f, -5.0f, 0.84f, -5.0f, 2.5f)
+                    verticalLineTo(17.0f)
+                    horizontalLineToRelative(10.0f)
+                    verticalLineToRelative(-1.5f)
+                    curveToRelative(0.0f, -1.66f, -3.33f, -2.5f, -5.0f, -2.5f)
+                    close()
+                }
+            }
+        return _outlined_Contacts!!
+    }
+private var _outlined_Contacts: ImageVector? = null
+
+val Icons.Outlined.PersonAdd: ImageVector
+    get() {
+        if (_outlined_PersonAdd != null) return _outlined_PersonAdd!!
+        _outlined_PersonAdd =
+            materialIcon(name = "Outlined.PersonAdd") {
+                materialPath {
+                    moveTo(15.0f, 12.0f)
+                    curveToRelative(2.21f, 0.0f, 4.0f, -1.79f, 4.0f, -4.0f)
+                    reflectiveCurveToRelative(-1.79f, -4.0f, -4.0f, -4.0f)
+                    reflectiveCurveToRelative(-4.0f, 1.79f, -4.0f, 4.0f)
+                    reflectiveCurveToRelative(1.79f, 4.0f, 4.0f, 4.0f)
+                    close()
+                    moveTo(15.0f, 6.0f)
+                    curveToRelative(1.1f, 0.0f, 2.0f, 0.9f, 2.0f, 2.0f)
+                    reflectiveCurveToRelative(-0.9f, 2.0f, -2.0f, 2.0f)
+                    reflectiveCurveToRelative(-2.0f, -0.9f, -2.0f, -2.0f)
+                    reflectiveCurveToRelative(0.9f, -2.0f, 2.0f, -2.0f)
+                    close()
+                    moveTo(15.0f, 14.0f)
+                    curveToRelative(-2.67f, 0.0f, -8.0f, 1.34f, -8.0f, 4.0f)
+                    verticalLineToRelative(2.0f)
+                    horizontalLineToRelative(16.0f)
+                    verticalLineToRelative(-2.0f)
+                    curveToRelative(0.0f, -2.66f, -5.33f, -4.0f, -8.0f, -4.0f)
+                    close()
+                    moveTo(9.0f, 18.0f)
+                    curveToRelative(0.22f, -0.72f, 3.31f, -2.0f, 6.0f, -2.0f)
+                    curveToRelative(2.7f, 0.0f, 5.8f, 1.29f, 6.0f, 2.0f)
+                    horizontalLineTo(9.0f)
+                    close()
+                    moveTo(6.0f, 15.0f)
+                    verticalLineToRelative(-3.0f)
+                    horizontalLineToRelative(3.0f)
+                    verticalLineToRelative(-2.0f)
+                    horizontalLineTo(6.0f)
+                    verticalLineTo(7.0f)
+                    horizontalLineTo(4.0f)
+                    verticalLineToRelative(3.0f)
+                    horizontalLineTo(1.0f)
+                    verticalLineToRelative(2.0f)
+                    horizontalLineToRelative(3.0f)
+                    verticalLineToRelative(3.0f)
+                    close()
+                }
+            }
+        return _outlined_PersonAdd!!
+    }
+private var _outlined_PersonAdd: ImageVector? = null
+
+val Icons.Outlined.ZoomOut: ImageVector
+    get() {
+        if (_outlined_ZoomOut != null) return _outlined_ZoomOut!!
+        _outlined_ZoomOut =
+            materialIcon(name = "Outlined.ZoomOut") {
+                materialPath {
+                    moveTo(15.5f, 14.0f)
+                    horizontalLineToRelative(-0.79f)
+                    lineToRelative(-0.28f, -0.27f)
+                    curveTo(15.41f, 12.59f, 16.0f, 11.11f, 16.0f, 9.5f)
+                    curveTo(16.0f, 5.91f, 13.09f, 3.0f, 9.5f, 3.0f)
+                    reflectiveCurveTo(3.0f, 5.91f, 3.0f, 9.5f)
+                    reflectiveCurveTo(5.91f, 16.0f, 9.5f, 16.0f)
+                    curveToRelative(1.61f, 0.0f, 3.09f, -0.59f, 4.23f, -1.57f)
+                    lineToRelative(0.27f, 0.28f)
+                    verticalLineToRelative(0.79f)
+                    lineToRelative(5.0f, 4.99f)
+                    lineTo(20.49f, 19.0f)
+                    lineToRelative(-4.99f, -5.0f)
+                    close()
+                    moveTo(9.5f, 14.0f)
+                    curveTo(7.01f, 14.0f, 5.0f, 11.99f, 5.0f, 9.5f)
+                    reflectiveCurveTo(7.01f, 5.0f, 9.5f, 5.0f)
+                    reflectiveCurveTo(14.0f, 7.01f, 14.0f, 9.5f)
+                    reflectiveCurveTo(11.99f, 14.0f, 9.5f, 14.0f)
+                    close()
+                    moveTo(7.0f, 9.0f)
+                    horizontalLineToRelative(5.0f)
+                    verticalLineToRelative(1.0f)
+                    horizontalLineTo(7.0f)
+                    close()
+                }
+            }
+        return _outlined_ZoomOut!!
+    }
+private var _outlined_ZoomOut: ImageVector? = null

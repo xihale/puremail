@@ -489,7 +489,7 @@ fn bypass_signals_bits_round_trip_and_any() {
 }
 
 #[test]
-fn detect_bypass_signals_separates_otp_and_security_alerts_and_ignores_quotes() {
+fn detect_bypass_signals_separates_otp_and_security_alerts_including_replies_forwards_and_tags() {
     let otp = detect_bypass_signals(Some("482910 is your verification code"));
     assert!(otp.otp_code);
     assert!(!otp.security_alert);
@@ -509,16 +509,27 @@ fn detect_bypass_signals_separates_otp_and_security_alerts_and_ignores_quotes() 
     let routine = detect_bypass_signals(Some("Your weekly digest is here"));
     assert!(!routine.any());
 
-    for quoted in [
+    for otp_subject in [
         "Re: 482910 is your verification code",
-        "Fwd: Security alert: new login from another device",
         "Fw: Verify your email",
-        "RE: Unusual activity detected",
+        "[org/auth] 482910 is your verification code",
     ] {
-        let signals = detect_bypass_signals(Some(quoted));
+        let signals = detect_bypass_signals(Some(otp_subject));
         assert!(
-            !signals.otp_code && !signals.security_alert,
-            "expected quoted subject to be ignored: {quoted}"
+            signals.otp_code,
+            "expected otp_code bit to be set for: {otp_subject}"
+        );
+    }
+
+    for alert_subject in [
+        "Fwd: Security alert: new login from another device",
+        "RE: Unusual activity detected",
+        "[acme/infra] Security alert: unauthorized access",
+    ] {
+        let signals = detect_bypass_signals(Some(alert_subject));
+        assert!(
+            signals.security_alert,
+            "expected security_alert bit to be set for: {alert_subject}"
         );
     }
 }

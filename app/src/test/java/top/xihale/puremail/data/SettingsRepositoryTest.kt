@@ -18,6 +18,7 @@ class SettingsRepositoryTest {
 
             assertEquals(ThemePreference.SYSTEM, repo.settings.value.themePreference)
             assertFalse(repo.settings.value.dynamicColor)
+            assertEquals(NotificationTriageAction.ARCHIVE, repo.settings.value.notificationPrimaryAction)
 
             repo.setThemePreference(ThemePreference.DARK)
             repo.setDynamicColor(true)
@@ -27,6 +28,7 @@ class SettingsRepositoryTest {
             repo.setSwipeRight(SwipeAction.FLAG)
             repo.setAccountSilenced("acc-1", true)
             repo.setNotificationCategories(setOf(Category.PRIMARY))
+            repo.setNotificationPrimaryAction(NotificationTriageAction.DELETE)
 
             val current = repo.settings.value
             assertEquals(ThemePreference.DARK, current.themePreference)
@@ -37,6 +39,7 @@ class SettingsRepositoryTest {
             assertEquals(SwipeAction.FLAG, current.swipeRight)
             assertTrue("acc-1" in current.silencedAccountIds)
             assertEquals(setOf(Category.PRIMARY), current.notificationCategories)
+            assertEquals(NotificationTriageAction.DELETE, current.notificationPrimaryAction)
         }
 
     @Test
@@ -300,6 +303,25 @@ class SettingsRepositoryTest {
         assertTrue(decoded.unbundledStreams.isEmpty())
         assertTrue(decoded.allowedRemoteImageSenders.isEmpty())
     }
+
+    @Test
+    fun `device contacts suggestions and banner dismissal persist and re-enabling clears dismissal`() =
+        runTest {
+            val repo = InMemorySettingsRepository()
+            assertTrue(repo.settings.value.deviceContactsSuggestionsEnabled)
+            assertFalse(repo.settings.value.contactsPermissionBannerDismissed)
+
+            repo.setContactsPermissionBannerDismissed(true)
+            assertTrue(repo.settings.value.contactsPermissionBannerDismissed)
+
+            repo.setDeviceContactsSuggestionsEnabled(false)
+            assertFalse(repo.settings.value.deviceContactsSuggestionsEnabled)
+            assertTrue(repo.settings.value.contactsPermissionBannerDismissed)
+
+            repo.setDeviceContactsSuggestionsEnabled(true)
+            assertTrue(repo.settings.value.deviceContactsSuggestionsEnabled)
+            assertFalse(repo.settings.value.contactsPermissionBannerDismissed)
+        }
 
     @Test
     fun `allowedRemoteImageSenders normalizes, deduplicates, removes, clears, and round-trips JSON`() =

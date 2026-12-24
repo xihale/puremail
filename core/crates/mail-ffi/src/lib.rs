@@ -417,11 +417,26 @@ pub struct ThreadPage {
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
+pub struct InstantStreamRule {
+    pub account_id: Option<String>,
+    pub stream_key: String,
+}
+
+impl From<InstantStreamRule> for mail_model::InstantStreamRule {
+    fn from(rule: InstantStreamRule) -> Self {
+        Self {
+            account_id: rule.account_id,
+            stream_key: rule.stream_key,
+        }
+    }
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
 pub struct BurstBundleConfig {
     pub window_ms: f64,
     pub min_threads: u32,
     pub unbundled_bundle_ids: Vec<String>,
-    pub instant_stream_keys: Vec<String>,
+    pub instant_stream_rules: Vec<InstantStreamRule>,
 }
 
 impl From<BurstBundleConfig> for mail_model::BurstBundleConfig {
@@ -430,7 +445,11 @@ impl From<BurstBundleConfig> for mail_model::BurstBundleConfig {
             window_ms: config.window_ms as i64,
             min_threads: config.min_threads,
             unbundled_bundle_ids: config.unbundled_bundle_ids,
-            instant_stream_keys: config.instant_stream_keys,
+            instant_stream_rules: config
+                .instant_stream_rules
+                .into_iter()
+                .map(mail_model::InstantStreamRule::from)
+                .collect(),
         }
     }
 }

@@ -987,7 +987,7 @@ pub(crate) fn is_automated_sender(sender: Option<&str>, signals: SendingSignals)
 
 pub fn detect_bypass_signals(subject: Option<&str>) -> BypassSignals {
     let text = fold(subject.unwrap_or_default());
-    if quotes_content(&text) {
+    if text.is_empty() {
         return BypassSignals::default();
     }
     let subject = words(&text);

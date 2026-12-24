@@ -257,12 +257,25 @@ data class ThreadPage(
     val nextCursor: String? = null,
 )
 
+data class InstantStreamRule(
+    val accountId: String? = null,
+    val streamKey: String,
+)
+
 data class BurstBundleConfig(
     val windowMs: Double = DEFAULT_WINDOW_MS,
     val minThreads: Int = DEFAULT_MIN_THREADS,
     val unbundledBundleIds: List<String> = emptyList(),
-    val instantStreamKeys: List<String> = emptyList(),
+    val instantStreamRules: List<InstantStreamRule> = emptyList(),
 ) {
+    fun isStreamInstant(
+        accountId: String,
+        streamKey: String,
+    ): Boolean =
+        instantStreamRules.any { rule ->
+            rule.streamKey == streamKey && (rule.accountId == null || rule.accountId == accountId)
+        }
+
     /**
      * Order-independent canonical fingerprint used to key L1 inbox page caches so unbundling
      * a stream or changing stream cadence never serves a stale [InboxListPage].
@@ -277,8 +290,13 @@ data class BurstBundleConfig(
                 unbundledBundleIds.sorted().joinTo(this, separator = "\u001F")
             }
             append('|')
-            if (instantStreamKeys.isNotEmpty()) {
-                instantStreamKeys.sorted().joinTo(this, separator = "\u001F")
+            if (instantStreamRules.isNotEmpty()) {
+                instantStreamRules
+                    .map { rule ->
+                        val scope = rule.accountId?.let { "a:$it" } ?: "*"
+                        "$scope\u001E${rule.streamKey}"
+                    }.sorted()
+                    .joinTo(this, separator = "\u001F")
             }
         }
 

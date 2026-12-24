@@ -34,6 +34,7 @@ import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.InboxListPage
+import top.xihale.puremail.core.InstantStreamRule
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.Mailbox
@@ -679,8 +680,39 @@ class MailRepositoryTest {
 
             val config = repo.defaultBurstBundleConfig()
             assertEquals(listOf(unbundleRecord.key), config.unbundledBundleIds)
-            assertEquals(listOf("stream:ci-alerts"), config.instantStreamKeys)
+            assertEquals(
+                listOf(
+                    InstantStreamRule(accountId = null, streamKey = "stream:ci-alerts"),
+                    InstantStreamRule(accountId = "acc-1", streamKey = "stream:ci-alerts"),
+                ),
+                config.instantStreamRules,
+            )
+
+            val scopedConfig = repo.defaultBurstBundleConfig(accountId = "acc-1")
+            assertEquals(
+                listOf(InstantStreamRule(accountId = "acc-1", streamKey = "stream:ci-alerts")),
+                scopedConfig.instantStreamRules,
+            )
         }
+
+    @Test
+    fun `instantStreamKeysFrom resolves account over global precedence across mixed-case stream keys`() {
+        val rules =
+            listOf(
+                StreamRule("1", null, StreamScopeKind.STREAM, "  Stream:Muted  ", DeliveryMode.INSTANT, 1.0),
+                StreamRule("2", "acc-1", StreamScopeKind.STREAM, "stream:muted", DeliveryMode.SILENT_IN_INBOX, 2.0),
+                StreamRule("3", null, StreamScopeKind.STREAM, "Stream:Promoted", DeliveryMode.SCHEDULED_DIGEST, 3.0),
+                StreamRule("4", " acc-1 ", StreamScopeKind.STREAM, "  STREAM:PROMOTED ", DeliveryMode.INSTANT, 4.0),
+                StreamRule("5", null, StreamScopeKind.STREAM, "Stream:GlobalInstant", DeliveryMode.INSTANT, 5.0),
+                StreamRule("6", "acc-2", StreamScopeKind.STREAM, "stream:other-account", DeliveryMode.INSTANT, 6.0),
+                StreamRule("7", "acc-1", StreamScopeKind.SENDER, "alerts@example.com", DeliveryMode.INSTANT, 7.0),
+            )
+
+        assertEquals(
+            listOf("stream:promoted", "stream:globalinstant"),
+            MailRepository.instantStreamKeysFrom(rules, accountId = "acc-1"),
+        )
+    }
 
     @Test
     fun `SyncState updates syncStates while slow listMailboxes is suspended`() =
@@ -1691,7 +1723,8 @@ class MailRepositoryTest {
             val expectedConfig =
                 BurstBundleConfig(
                     unbundledBundleIds = listOf(unbundleRecord.key),
-                    instantStreamKeys = listOf("stream-instant"),
+                    instantStreamRules =
+                        listOf(InstantStreamRule(accountId = null, streamKey = "stream-instant")),
                 )
             assertEquals(1, listInboxItemsCalls.get())
             assertEquals(0, listThreadsCalls.get())

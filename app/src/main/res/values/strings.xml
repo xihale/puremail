@@ -46,6 +46,7 @@
     <!-- Notification Actions & Content -->
     <string name="action_mark_read">Mark read</string>
     <string name="action_archive">Archive</string>
+    <string name="action_delete">Delete</string>
     <string name="action_reply">Reply</string>
     <string name="inline_reply_hint">Write a reply…</string>
     <string name="no_subject">(No subject)</string>
@@ -93,7 +94,19 @@
     <string name="settings_push_relay_save_and_sync_button">Save &amp; Sync</string>
     <string name="settings_push_relay_saved">Push relay settings saved.</string>
     <string name="settings_push_relay_result_ok_title">Done</string>
+    <string name="settings_push_relay_result_warning_title">Synced with Push Warning</string>
     <string name="settings_push_relay_result_error_title">Action Failed</string>
+    <string name="settings_push_relay_warning_no_distributor">UnifiedPush registration was skipped because no distributor (such as ntfy) is installed. Push notifications will not arrive until you install a distributor and sync again.</string>
+    <string name="settings_push_relay_warning_distributor_failed">Couldn\'t register with your UnifiedPush distributor. Push notifications will not arrive until registration succeeds — check your distributor app and sync again.</string>
+    <string name="settings_push_relay_warning_device_failed">Couldn\'t register this device\'s UnifiedPush endpoint with your relay (%1$s). Push notifications will not arrive until you sync again.</string>
+    <string name="settings_push_relay_install_guide">Install Guide</string>
+    <string name="settings_push_relay_clear_confirm_title">Clear Cloud Data?</string>
+    <string name="settings_push_relay_clear_confirm_body">All cloud-synced accounts will be removed from your relay server and background IMAP watchers will stop. You can sync them again at any time.</string>
+    <string name="settings_push_relay_clear_confirm_action">Clear Cloud Data</string>
+    <string name="settings_push_relay_discard_title">Discard Unsaved Changes?</string>
+    <string name="settings_push_relay_discard_body">Your edits to Push Relay settings haven\'t been saved yet. If you leave now, those changes will be lost.</string>
+    <string name="settings_push_relay_discard_keep">Keep Editing</string>
+    <string name="settings_push_relay_discard_confirm">Discard Changes</string>
     <string name="settings_push_relay_status_ok">Connected successfully (HTTP %1$d)</string>
     <string name="settings_push_relay_status_invalid_url">URL must start with https://</string>
     <string name="settings_push_relay_status_unauthorized">Unauthorized (HTTP %1$d)</string>
@@ -178,6 +191,13 @@
     <string name="compose_alias_format">Alias · %1$s</string>
     <string name="compose_remove_recipient">Remove %1$s</string>
     <string name="compose_add_recipient">Add recipient</string>
+    <string name="compose_pick_contact">Add from contacts</string>
+    <string name="compose_contacts_banner_message">Include Android phonebook contacts in suggestions</string>
+    <string name="compose_contacts_banner_allow">Allow</string>
+    <string name="compose_contacts_banner_dismiss">Dismiss</string>
+    <string name="compose_suggestion_source_recent">Recent</string>
+    <string name="compose_suggestion_source_contacts">Contacts</string>
+    <string name="compose_error_contact_no_email">Selected contact does not have an email address.</string>
     <string name="compose_remove_attachment">Remove attachment</string>
     <string name="compose_format_bold">Bold</string>
     <string name="compose_format_italic">Italic</string>
@@ -201,6 +221,10 @@
     <string name="compose_error_attachments_unreadable_multiple">Couldn\'t attach %1$s files. Some files could not be read.</string>
     <string name="compose_error_forward_attachment_failed_one">1 attachment could not be loaded for forwarding.</string>
     <string name="compose_error_forward_attachment_failed_many">%1$s attachments could not be loaded for forwarding.</string>
+    <string name="compose_error_draft_attachment_failed_one">1 attachment could not be loaded for this draft. Autosave is paused to protect the server copy.</string>
+    <string name="compose_error_draft_attachment_failed_many">%1$s attachments could not be loaded for this draft. Autosave is paused to protect the server copy.</string>
+    <string name="compose_action_retry_attachments">Retry</string>
+    <string name="compose_action_continue_without_attachments">Continue without</string>
     <string name="compose_error_missing_attachment_restored">Couldn\'t restore attachment %1$s. Autosave is paused—re-attach the file to continue.</string>
     <string name="compose_error_missing_attachments_restored_multiple">Couldn\'t restore %1$s attachments. Autosave is paused—re-attach the missing files to continue.</string>
 
@@ -275,8 +299,11 @@
     <string name="attach_pdf_page_indicator">%1$d / %2$d</string>
     <string name="attach_pdf_page_cd">PDF page %1$d</string>
     <string name="attach_pdf_page_render_failed">Couldn\'t render this page</string>
+    <string name="attach_pdf_reset_zoom">Reset zoom</string>
     <string name="attach_pdf_encrypted_hint">Password-protected. Open in another app.</string>
     <string name="attach_pdf_preview_unavailable">Can\'t preview. Open in another app.</string>
+    <string name="attach_saving_to_downloads">Saving to Downloads…</string>
+    <string name="attach_text_truncated_notice">Showing first 64 KiB of this file.</string>
 
     <!-- Onboarding -->
     <string name="onboarding_brand_name">PureMail</string>
@@ -450,9 +477,11 @@
     <string name="remind_select_time">Select time</string>
     <string name="remind_set">Set reminder</string>
     <string name="remind_later_today">Later today</string>
+    <string name="remind_this_evening">This evening</string>
     <string name="remind_tomorrow">Tomorrow</string>
     <string name="remind_this_weekend">This weekend</string>
     <string name="remind_next_week">Next week</string>
+    <string name="remind_past_time_error">Choose a time in the future</string>
 
     <!-- Thread / CalendarInviteCard / MessageFileScreen / ThreadScreen / ThreadViewModel -->
     <string name="thread_invite_accept">Accept</string>
@@ -464,6 +493,7 @@
     <string name="thread_invite_sending">Sending…</string>
     <string name="thread_invite_missing_organizer">Organizer details are missing, so RSVP cannot be sent.</string>
     <string name="thread_error_read_eml">Failed to read .eml file</string>
+    <string name="thread_error_eml_too_large">Cannot open .eml file. Files cannot exceed 25 MB.</string>
     <string name="thread_message_title">Message</string>
     <string name="thread_cd_back">Back</string>
     <string name="thread_opening_message">Opening message…</string>
@@ -707,6 +737,10 @@
     <string name="settings_reading_undo_send">Undo send</string>
     <string name="settings_reading_undo_send_dialog">Undo send delay</string>
     <string name="settings_undo_send_off">Off</string>
+    <string name="settings_reading_device_contacts_title">Device contacts in compose</string>
+    <string name="settings_reading_device_contacts_subtitle_enabled">Suggest saved Android contacts when addressing emails</string>
+    <string name="settings_reading_device_contacts_subtitle_permission_needed">Allow Android Contacts access to include phonebook suggestions</string>
+    <string name="settings_reading_device_contacts_subtitle_disabled">Only suggest people from your synced email history</string>
     <string name="settings_notifications_quiet_start_dialog">Quiet hours start</string>
     <string name="settings_notifications_quiet_end_dialog">Quiet hours end</string>
     <string name="settings_notifications_section_delivery">Delivery</string>
@@ -727,6 +761,11 @@
     <string name="settings_notifications_group_subtitle">Bundle notifications separately for each email account</string>
     <string name="settings_notifications_quick_actions_title">Quick actions</string>
     <string name="settings_notifications_quick_actions_subtitle">Reply, read, archive</string>
+    <string name="settings_notifications_quick_actions_subtitle_delete">Reply, read, delete</string>
+    <string name="settings_notifications_triage_action_title">Default triage action</string>
+    <string name="settings_notifications_triage_action_dialog">Default triage action</string>
+    <string name="settings_notifications_triage_action_archive_subtitle">Move message to Archive from notifications</string>
+    <string name="settings_notifications_triage_action_delete_subtitle">Move message to Trash from notifications</string>
     <string name="settings_notifications_live_updates_title">Live updates</string>
     <string name="settings_notifications_live_updates_subtitle">Show OTP codes in the status bar chip</string>
     <string name="settings_notifications_live_updates_subtitle_permission">Tap to allow promoted notifications in system settings</string>
@@ -747,7 +786,13 @@
     <string name="settings_notifications_section_categories">Notify for categories</string>
     <string name="settings_notifications_section_per_account">Per-account notifications</string>
     <string name="settings_notifications_account_muted">Muted</string>
-    <string name="settings_notifications_account_active">Notifications active</string>
+    <string name="settings_notifications_account_channels_active">Channel group active</string>
+    <string name="settings_notifications_account_tap_to_customize">Tap to customize 4 channels</string>
+    <string name="settings_notifications_channel_primary_subtitle">Sound &amp; vibration · High priority</string>
+    <string name="settings_notifications_channel_transactions_subtitle">Sound &amp; vibration · Default</string>
+    <string name="settings_notifications_channel_customize_subtitle">Customize sound &amp; vibration</string>
+    <string name="settings_notifications_account_expand_cd">Expand account notification channels</string>
+    <string name="settings_notifications_account_collapse_cd">Collapse account notification channels</string>
 
     <!-- Settings ViewModel Status & Errors -->
     <string name="settings_status_account_name_updated">Account name updated</string>
@@ -785,6 +830,13 @@
     <string name="security_locked_headline">PureMail is locked</string>
     <string name="security_locked_subtitle">Verify to continue</string>
     <string name="security_unlock_button">Unlock</string>
+    <string name="security_screen_lock_required_headline">Screen lock required</string>
+    <string name="security_screen_lock_required_subtitle">Your device has no screen lock set. Add a PIN or biometric lock, or turn off App Lock to open your mail.</string>
+    <string name="security_setup_screen_lock_button">Set up screen lock</string>
+    <string name="security_turn_off_app_lock_button">Turn off App Lock</string>
+    <string name="security_turn_off_app_lock_dialog_title">Turn off App Lock?</string>
+    <string name="security_turn_off_app_lock_dialog_message">PureMail will open directly without asking for a device screen lock until you turn App Lock back on in Security settings.</string>
+    <string name="security_turn_off_app_lock_confirm">Turn off</string>
     <string name="security_biometric_title">Unlock PureMail</string>
     <string name="security_biometric_subtitle">Verify your identity to access your mail</string>
     <string name="security_biometric_not_recognized">Authentication not recognized. Try again.</string>
@@ -829,6 +881,11 @@
     <string name="account_identity_title">Identity &amp; Signature</string>
     <string name="account_identity_subtitle">Edit signature &amp; send-as aliases</string>
     <string name="account_servers_title">Server settings</string>
+    <string name="account_notifications_title">Notifications</string>
+    <string name="account_notifications_subtitle">Customize sound &amp; vibration</string>
+    <string name="account_notifications_subtitle_muted">Muted · Customize sound &amp; vibration</string>
+    <string name="account_notifications_dialog_title">Notification channels</string>
+    <string name="account_notifications_dialog_subtitle">Choose a category to customize sound, vibration, and Do Not Disturb in Android settings.</string>
     <string name="account_default_sending_title">Default sending account</string>
     <string name="account_set_default_title">Set as default account</string>
     <string name="account_default_sending_subtitle">Used when composing new messages</string>
@@ -1043,8 +1100,6 @@
     <string name="storage_toast_action_failed">Cache operation failed</string>
 
     <!-- Delivery Cadence & Stream Rules -->
-    <string name="notif_action_digest_stream">Digest stream</string>
-    <string name="notif_action_mark_stream_read">Mark all read</string>
     <string name="inbox_undo_marked_read">Marked as read</string>
     <string name="inbox_undo_marked_read_count">Marked %1$d as read</string>
     <string name="inbox_undo_marked_unread">Marked as unread</string>
@@ -1094,6 +1149,8 @@
     <string name="burst_action_delivery_cadence">Cadence</string>
     <string name="burst_digest_empty_title">All caught up</string>
     <string name="burst_digest_empty_subtitle">No messages left</string>
+    <string name="burst_digest_loading_subtitle">Loading…</string>
+    <string name="burst_digest_error_title">Could not load digest</string>
     <string name="burst_cadence_updated">Updated</string>
     <string name="burst_cadence_sheet_title">Cadence</string>
     <string name="burst_cadence_sheet_subtitle">%1$s</string>

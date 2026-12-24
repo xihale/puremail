@@ -741,7 +741,11 @@ class FakeMailCoreGateway(
         bundleId: String,
         config: BurstBundleConfig,
     ): InboxListItem.BurstBundle? {
-        if (bundleId in config.unbundledBundleIds || streamKey in config.instantStreamKeys) {
+        val unbundleKey = BurstBundleConfig.streamUnbundleKey(accountId, mailboxId, streamKey)
+        if (bundleId in config.unbundledBundleIds ||
+            unbundleKey in config.unbundledBundleIds ||
+            config.isStreamInstant(accountId, streamKey)
+        ) {
             return null
         }
         val allItems =
@@ -776,7 +780,6 @@ class FakeMailCoreGateway(
         val windowMs = config.windowMs.coerceAtLeast(60_000.0)
         val minThreads = config.minThreads.coerceAtLeast(2)
         val unbundled = config.unbundledBundleIds.toSet()
-        val instantStreams = config.instantStreamKeys.toSet()
 
         data class Cluster(
             val streamKey: String,
@@ -862,7 +865,7 @@ class FakeMailCoreGateway(
                     }
                 }
 
-            if (streamKey in instantStreams) return@forEachIndexed
+            if (config.isStreamInstant(thread.accountId, streamKey)) return@forEachIndexed
 
             val groupKey = Triple(thread.accountId, thread.mailboxId, streamKey)
             val ts = thread.lastReceivedAt
