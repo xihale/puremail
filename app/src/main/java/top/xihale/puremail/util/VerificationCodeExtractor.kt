@@ -12,28 +12,6 @@ object VerificationCodeExtractor {
     private const val MAX_BEFORE_KEYWORD_CHARS = 50
     private const val MAX_NEXT_LINE_CHARS = 36
 
-    private val HTML_HEAD_STYLE_SCRIPT_COMMENT_REGEX by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        Regex(
-            pattern = """<(?:head|style|script)\b[^>]*>[\s\S]*?</(?:head|style|script)>|<!--[\s\S]*?-->""",
-            option = RegexOption.IGNORE_CASE,
-        )
-    }
-
-    private val HTML_BLOCK_TAG_REGEX by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        Regex(
-            pattern = """<br\s*/?>|</(?:p|div|tr|td|th|li|h[1-6]|section|article|header|footer|table|blockquote)>""",
-            option = RegexOption.IGNORE_CASE,
-        )
-    }
-
-    private val HTML_TAG_REGEX by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        Regex("""<[^>]+>""")
-    }
-
-    private val HTML_NUMERIC_ENTITY_REGEX by lazy(LazyThreadSafetyMode.PUBLICATION) {
-        Regex("""&#(?:x([0-9a-fA-F]{1,6})|(\d{1,7}));""")
-    }
-
     // Keywords that strongly indicate an OTP / verification code context.
     // English keywords use word boundaries to prevent substring matches (e.g. "footpath" matching "otp").
     private val KEYWORD_REGEX by lazy(LazyThreadSafetyMode.PUBLICATION) {
@@ -480,45 +458,12 @@ object VerificationCodeExtractor {
         return null
     }
 
-    internal fun stripHtml(rawHtml: String): String {
-        val bounded =
-            if (rawHtml.length > MAX_RAW_HTML_CHARS) {
-                rawHtml.substring(0, MAX_RAW_HTML_CHARS)
-            } else {
-                rawHtml
-            }
-        var cleaned = HTML_HEAD_STYLE_SCRIPT_COMMENT_REGEX.replace(bounded, " ")
-        cleaned = HTML_BLOCK_TAG_REGEX.replace(cleaned, "\n")
-        cleaned = HTML_TAG_REGEX.replace(cleaned, " ")
-        cleaned = decodeHtmlEntities(cleaned)
-        return cleaned
-            .replace('\u00A0', ' ')
-            .replace(Regex("""[ \t\r\u200B\u200C\u200D\uFEFF]+"""), " ")
-            .replace(Regex("""\n[ \t]+"""), "\n")
-            .replace(Regex("""\n{3,}"""), "\n\n")
-            .trim()
-            .take(MAX_SCAN_CHARS)
-    }
-
-    private fun decodeHtmlEntities(input: String): String {
-        if (!input.contains('&')) return input
-        val named =
-            input
-                .replace("&nbsp;", " ", ignoreCase = true)
-                .replace("&amp;", "&", ignoreCase = true)
-                .replace("&lt;", "<", ignoreCase = true)
-                .replace("&gt;", ">", ignoreCase = true)
-                .replace("&quot;", "\"", ignoreCase = true)
-                .replace("&apos;", "'", ignoreCase = true)
-        return HTML_NUMERIC_ENTITY_REGEX.replace(named) { match ->
-            val hex = match.groupValues[1]
-            val dec = match.groupValues[2]
-            val codePoint = if (hex.isNotEmpty()) hex.toIntOrNull(16) else dec.toIntOrNull(10)
-            if (codePoint != null && codePoint in 32..0xFFFF) {
-                codePoint.toChar().toString()
-            } else {
-                " "
-            }
-        }
-    }
+    internal fun stripHtml(rawHtml: String): String =
+        HtmlPlainText.stripToPlainText(
+            rawHtml = rawHtml,
+            maxRawChars = MAX_RAW_HTML_CHARS,
+            maxOutputChars = MAX_SCAN_CHARS,
+            inlineTagReplacement = " ",
+            blockTagMode = HtmlPlainText.BlockTagMode.CLOSING_AND_TABLE,
+        )
 }

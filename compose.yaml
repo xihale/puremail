@@ -65,8 +65,11 @@ services:
       ALLOW_INSECURE_HTTP: "true"
       STATE_FILE: "/data/state.enc"
       # Provide strong secrets via .env or environment (generate with: openssl rand -hex 32):
-      AUTH_TOKENS: "${AUTH_TOKENS:?set AUTH_TOKENS}"
-      STATE_ENCRYPTION_KEY: "${STATE_ENCRYPTION_KEY:?set STATE_ENCRYPTION_KEY}"
+      # Use :- so default-profile commands (e.g. GreenMail / docker compose config -q) do not fail
+      # interpolation when the optional push-relay profile is inactive; puremail-pushd still fails
+      # closed at startup if AUTH_TOKENS is empty.
+      AUTH_TOKENS: "${AUTH_TOKENS:-}"
+      STATE_ENCRYPTION_KEY: "${STATE_ENCRYPTION_KEY:-}"
 
 volumes:
   push-relay-data:

@@ -6,10 +6,13 @@ import android.graphics.Bitmap
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animate
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -17,15 +20,23 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -34,6 +45,8 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +54,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -54,12 +68,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.createBitmap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -70,6 +86,8 @@ import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.thingsPaperBorder
+import top.xihale.puremail.ui.icons.ErrorOutline
+import top.xihale.puremail.ui.icons.ZoomOut
 import top.xihale.puremail.ui.motion.PureMailMotion
 import java.io.File
 import kotlin.math.roundToInt
@@ -77,8 +95,63 @@ import android.graphics.Color as AndroidColor
 
 private const val DEFAULT_PDF_ASPECT_RATIO = 1f / 1.414f
 private const val MAX_PDF_BITMAP_DIMENSION_PX = 2048
+private const val MIN_PDF_RETRY_WIDTH_PX = 360
 private const val MAX_PDF_CACHE_BYTES = 24 * 1024 * 1024
 private const val LOW_RAM_PDF_CACHE_BYTES = 10 * 1024 * 1024
+private const val PDF_MIN_SCALE = 1f
+private const val PDF_MAX_SCALE = 4f
+private const val PDF_ZOOMED_THRESHOLD = 1.02f
+private const val PDF_RESET_SNAP_THRESHOLD = 1.01f
+
+internal data class PdfZoomPanUpdate(
+    val scale: Float,
+    val offset: Offset,
+    val listScrollDeltaPx: Float,
+)
+
+internal fun computePdfZoomPanUpdate(
+    currentScale: Float,
+    currentOffset: Offset,
+    zoomChange: Float,
+    panChange: Offset,
+    containerWidthPx: Int,
+    containerHeightPx: Int,
+): PdfZoomPanUpdate {
+    val newScale = (currentScale * zoomChange).coerceIn(PDF_MIN_SCALE, PDF_MAX_SCALE)
+    if (newScale <= PDF_RESET_SNAP_THRESHOLD) {
+        return PdfZoomPanUpdate(
+            scale = PDF_MIN_SCALE,
+            offset = Offset.Zero,
+            listScrollDeltaPx = 0f,
+        )
+    }
+    val safeWidth = containerWidthPx.coerceAtLeast(0)
+    val safeHeight = containerHeightPx.coerceAtLeast(0)
+    val maxX = (safeWidth * (newScale - 1f)) / 2f
+    val maxY = (safeHeight * (newScale - 1f)) / 2f
+    val nextX = (currentOffset.x + panChange.x).coerceIn(-maxX, maxX)
+    val desiredY = currentOffset.y + panChange.y
+    val clampedY = desiredY.coerceIn(-maxY, maxY)
+    val overflowY = desiredY - clampedY
+    val listScrollDeltaPx = if (overflowY != 0f) -overflowY / newScale else 0f
+    return PdfZoomPanUpdate(
+        scale = newScale,
+        offset = Offset(x = nextX, y = clampedY),
+        listScrollDeltaPx = listScrollDeltaPx,
+    )
+}
+
+internal fun computePdfRenderTargetWidth(
+    baseTargetWidthPx: Int,
+    retryAttempt: Int,
+    lowMemoryMode: Boolean,
+): Int {
+    val safeBase = baseTargetWidthPx.coerceIn(1, MAX_PDF_BITMAP_DIMENSION_PX)
+    if (!lowMemoryMode || retryAttempt <= 0) return safeBase
+    val scaleFactor = if (retryAttempt == 1) 0.6f else 0.4f
+    val minWidth = MIN_PDF_RETRY_WIDTH_PX.coerceAtMost(safeBase)
+    return (safeBase * scaleFactor).roundToInt().coerceIn(minWidth, safeBase)
+}
 
 internal fun isPdfAttachment(
     filename: String,
@@ -128,6 +201,9 @@ private class PdfDocumentSession private constructor(
     @Volatile
     private var closed: Boolean = false
 
+    @Volatile
+    private var lowMemoryMode: Boolean = false
+
     private val bitmapCache =
         object : LruCache<Int, Bitmap>(maxCacheBytes) {
             override fun sizeOf(
@@ -146,6 +222,7 @@ private class PdfDocumentSession private constructor(
     suspend fun renderPage(
         pageIndex: Int,
         targetWidthPx: Int,
+        retryAttempt: Int = 0,
     ): Pair<Bitmap, Float>? {
         if (closed || pageIndex !in 0 until pageCount) return null
         bitmapCache.get(pageIndex)?.let { cached ->
@@ -161,6 +238,12 @@ private class PdfDocumentSession private constructor(
                         return@withLock cached to (cached.width.toFloat() / cached.height.coerceAtLeast(1).toFloat())
                     }
                 }
+                val effectiveTargetWidthPx =
+                    computePdfRenderTargetWidth(
+                        baseTargetWidthPx = targetWidthPx,
+                        retryAttempt = retryAttempt,
+                        lowMemoryMode = lowMemoryMode,
+                    )
                 try {
                     renderer.openPage(pageIndex).use { page ->
                         val aspectRatio = page.width.toFloat() / page.height.coerceAtLeast(1).toFloat()
@@ -168,7 +251,7 @@ private class PdfDocumentSession private constructor(
                             computePdfBitmapSize(
                                 pageWidth = page.width,
                                 pageHeight = page.height,
-                                targetWidthPx = targetWidthPx,
+                                targetWidthPx = effectiveTargetWidthPx,
                             )
                         val bitmap = createBitmap(bitmapW, bitmapH, Bitmap.Config.ARGB_8888)
                         bitmap.eraseColor(AndroidColor.WHITE)
@@ -183,6 +266,7 @@ private class PdfDocumentSession private constructor(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: OutOfMemoryError) {
+                    lowMemoryMode = true
                     bitmapCache.evictAll()
                     null
                 } catch (_: Throwable) {
@@ -291,8 +375,9 @@ internal fun PdfPreviewPane(
 
     val doc = activeSession ?: return
     val listState = rememberLazyListState()
-    val scale = remember(filePath) { Animatable(1f) }
-    val offset = remember(filePath) { Animatable(Offset.Zero, Offset.VectorConverter) }
+    var scale by remember(filePath) { mutableFloatStateOf(PDF_MIN_SCALE) }
+    var offset by remember(filePath) { mutableStateOf(Offset.Zero) }
+    var animationJob by remember(filePath) { mutableStateOf<Job?>(null) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
 
     val targetWidthPx =
@@ -305,8 +390,49 @@ internal fun PdfPreviewPane(
     val currentPageIndex by remember(listState) {
         derivedStateOf { listState.firstVisibleItemIndex.coerceIn(0, (doc.pageCount - 1).coerceAtLeast(0)) }
     }
-    val isZoomed by remember(scale) {
-        derivedStateOf { scale.value > 1.02f }
+    val isZoomed by remember {
+        derivedStateOf { scale > PDF_ZOOMED_THRESHOLD }
+    }
+
+    fun animateViewportTo(
+        targetScale: Float,
+        targetOffset: Offset,
+    ) {
+        animationJob?.cancel()
+        if (reduceMotion) {
+            scale = targetScale
+            offset = targetOffset
+            animationJob = null
+        } else {
+            val startScale = scale
+            val startOffset = offset
+            animationJob =
+                coroutineScope.launch {
+                    launch {
+                        animate(
+                            initialValue = startScale,
+                            targetValue = targetScale,
+                            animationSpec = zoomSpec,
+                        ) { value, _ ->
+                            scale = value
+                        }
+                    }
+                    launch {
+                        animate(
+                            typeConverter = Offset.VectorConverter,
+                            initialValue = startOffset,
+                            targetValue = targetOffset,
+                            animationSpec = offsetSpec,
+                        ) { value, _ ->
+                            offset = value
+                        }
+                    }
+                }
+        }
+    }
+
+    fun resetZoom() {
+        animateViewportTo(targetScale = PDF_MIN_SCALE, targetOffset = Offset.Zero)
     }
 
     Box(
@@ -318,16 +444,8 @@ internal fun PdfPreviewPane(
                 .pointerInput(filePath, reduceMotion) {
                     detectTapGestures(
                         onDoubleTap = { tapOffset ->
-                            if (scale.value > 1.05f) {
-                                coroutineScope.launch {
-                                    if (reduceMotion) {
-                                        scale.snapTo(1f)
-                                        offset.snapTo(Offset.Zero)
-                                    } else {
-                                        launch { scale.animateTo(1f, animationSpec = zoomSpec) }
-                                        launch { offset.animateTo(Offset.Zero, animationSpec = offsetSpec) }
-                                    }
-                                }
+                            if (scale > 1.05f) {
+                                resetZoom()
                             } else {
                                 val targetScale = 2.25f
                                 val centerX = containerSize.width / 2f
@@ -341,15 +459,7 @@ internal fun PdfPreviewPane(
                                         x = rawX.coerceIn(-maxX, maxX),
                                         y = rawY.coerceIn(-maxY, maxY),
                                     )
-                                coroutineScope.launch {
-                                    if (reduceMotion) {
-                                        scale.snapTo(targetScale)
-                                        offset.snapTo(targetOffset)
-                                    } else {
-                                        launch { scale.animateTo(targetScale, animationSpec = zoomSpec) }
-                                        launch { offset.animateTo(targetOffset, animationSpec = offsetSpec) }
-                                    }
-                                }
+                                animateViewportTo(targetScale = targetScale, targetOffset = targetOffset)
                             }
                         },
                     )
@@ -359,30 +469,27 @@ internal fun PdfPreviewPane(
                         do {
                             val event = awaitPointerEvent()
                             val pointerCount = event.changes.count { it.pressed }
-                            val zoomed = scale.value > 1.02f
+                            val zoomed = scale > PDF_ZOOMED_THRESHOLD
                             if (pointerCount >= 2 || zoomed) {
                                 val zoomChange = event.calculateZoom()
                                 val panChange = event.calculatePan()
-                                val newScale = (scale.value * zoomChange).coerceIn(1f, 4f)
-                                val shouldConsume = pointerCount >= 2 || zoomed || newScale > 1.02f
-                                if (shouldConsume) {
-                                    if (newScale <= 1.01f) {
-                                        coroutineScope.launch {
-                                            scale.snapTo(1f)
-                                            offset.snapTo(Offset.Zero)
-                                        }
-                                    } else {
-                                        val maxX = (containerSize.width * (newScale - 1f)) / 2f
-                                        val maxY = (containerSize.height * (newScale - 1f)) / 2f
-                                        val nextOffset =
-                                            Offset(
-                                                x = (offset.value.x + panChange.x).coerceIn(-maxX, maxX),
-                                                y = (offset.value.y + panChange.y).coerceIn(-maxY, maxY),
-                                            )
-                                        coroutineScope.launch {
-                                            scale.snapTo(newScale)
-                                            offset.snapTo(nextOffset)
-                                        }
+                                val hasTransform = zoomChange != 1f || panChange != Offset.Zero
+                                if (hasTransform) {
+                                    animationJob?.cancel()
+                                    animationJob = null
+                                    val update =
+                                        computePdfZoomPanUpdate(
+                                            currentScale = scale,
+                                            currentOffset = offset,
+                                            zoomChange = zoomChange,
+                                            panChange = panChange,
+                                            containerWidthPx = containerSize.width,
+                                            containerHeightPx = containerSize.height,
+                                        )
+                                    scale = update.scale
+                                    offset = update.offset
+                                    if (update.listScrollDeltaPx != 0f) {
+                                        listState.dispatchRawDelta(update.listScrollDeltaPx)
                                     }
                                     event.changes.forEach { change ->
                                         if (change.positionChanged()) {
@@ -408,10 +515,10 @@ internal fun PdfPreviewPane(
                 Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        scaleX = scale.value
-                        scaleY = scale.value
-                        translationX = offset.value.x
-                        translationY = offset.value.y
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offset.x
+                        translationY = offset.y
                     },
         ) {
             items(
@@ -460,6 +567,42 @@ internal fun PdfPreviewPane(
                 )
             }
         }
+
+        AnimatedVisibility(
+            visible = isZoomed,
+            enter = PureMailMotion.fadeEnter(),
+            exit = PureMailMotion.fadeExit(),
+            modifier =
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(OpenMailboxSpacing.md),
+        ) {
+            Surface(
+                onClick = ::resetZoom,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
+                shadowElevation = 4.dp,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ZoomOut,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(R.string.attach_pdf_reset_zoom),
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -475,11 +618,17 @@ private fun PdfPageItem(
         mutableStateOf(session.cachedPage(pageIndex)?.first)
     }
     var failed by remember(session, pageIndex, targetWidthPx) { mutableStateOf(false) }
+    var retryAttempt by remember(session, pageIndex, targetWidthPx) { mutableIntStateOf(0) }
 
-    LaunchedEffect(session, pageIndex, targetWidthPx) {
+    LaunchedEffect(session, pageIndex, targetWidthPx, retryAttempt) {
         if (bitmap?.let { !it.isRecycled } == true) return@LaunchedEffect
         failed = false
-        val result = session.renderPage(pageIndex, targetWidthPx)
+        val result =
+            session.renderPage(
+                pageIndex = pageIndex,
+                targetWidthPx = targetWidthPx,
+                retryAttempt = retryAttempt,
+            )
         if (result != null) {
             val (rendered, ratio) = result
             onAspectResolved(ratio)
@@ -519,14 +668,55 @@ private fun PdfPageItem(
                     modifier =
                         Modifier
                             .fillMaxSize()
-                            .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            .padding(OpenMailboxSpacing.lg),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = stringResource(R.string.attach_pdf_page_render_failed),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                    ) {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                                    .border(
+                                        width = 1.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                                        shape = CircleShape,
+                                    ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                        Text(
+                            text = stringResource(R.string.attach_pdf_page_render_failed),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                        FilledTonalButton(
+                            onClick = {
+                                bitmap = null
+                                failed = false
+                                retryAttempt += 1
+                            },
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.error_action_retry),
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                        }
+                    }
                 }
             }
 

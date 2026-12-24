@@ -13,7 +13,8 @@ import top.xihale.puremail.core.StreamNotificationState
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.UserSettings
-import java.util.Calendar
+import java.time.Instant
+import java.time.ZoneId
 
 /**
  * Unified notification delivery router shared by Instant Push ([PushService]),
@@ -104,10 +105,10 @@ class NotificationRouter internal constructor(
                 for (message in pending) {
                     val nowMs = nowMsProvider()
                     val currentHour =
-                        Calendar
-                            .getInstance()
-                            .apply { timeInMillis = nowMs }
-                            .get(Calendar.HOUR_OF_DAY)
+                        Instant
+                            .ofEpochMilli(nowMs)
+                            .atZone(ZoneId.systemDefault())
+                            .hour
                     val msgAccountId = message.email.accountId
                     val streamKey = NotificationPolicy.canonicalStreamKey(message)
                     val existingState =

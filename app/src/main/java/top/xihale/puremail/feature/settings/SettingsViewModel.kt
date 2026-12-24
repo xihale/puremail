@@ -28,6 +28,7 @@ import top.xihale.puremail.data.AccountIdentity
 import top.xihale.puremail.data.AutoAdvanceBehavior
 import top.xihale.puremail.data.BodyPrefetchPolicy
 import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.data.NotificationTriageAction
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.ThemePreference
@@ -194,6 +195,10 @@ class SettingsViewModel(
         viewModelScope.launch { settingsRepository.setContactPictures(enabled) }
     }
 
+    fun setDeviceContactsSuggestionsEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsRepository.setDeviceContactsSuggestionsEnabled(enabled) }
+    }
+
     fun setCategoriesEnabled(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setCategoriesEnabled(enabled) }
     }
@@ -297,6 +302,10 @@ class SettingsViewModel(
 
     fun setNotificationShowQuickActions(enabled: Boolean) {
         viewModelScope.launch { settingsRepository.setNotificationShowQuickActions(enabled) }
+    }
+
+    fun setNotificationPrimaryAction(action: NotificationTriageAction) {
+        viewModelScope.launch { settingsRepository.setNotificationPrimaryAction(action) }
     }
 
     fun setLiveUpdatesEnabled(enabled: Boolean) {
