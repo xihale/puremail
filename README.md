@@ -5,6 +5,7 @@
 
 **An open-source Android-native email client (`top.xihale.puremail` · `v0.0.1-beta.1`) built with Kotlin, Jetpack Compose, Material 3 Expressive, and a Rust IMAP/SMTP core — with zero middle servers.**
 
+[![Status: WIP](https://img.shields.io/badge/Status-WIP-orange)](#overview)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue)](https://www.gnu.org/licenses/agpl-3.0)
 [![Version](https://img.shields.io/badge/Version-0.0.1--beta.1-109BE6)](#overview)
 [![Kotlin](https://img.shields.io/badge/Kotlin-2.2-7F52FF?logo=kotlin&logoColor=white)](https://kotlinlang.org)
@@ -14,6 +15,9 @@
 [![Platform](https://img.shields.io/badge/Platform-Android%208.0%2B%20(arm64--v8a)-3DDC84?logo=android&logoColor=white)](#build)
 
 </div>
+
+> [!WARNING]
+> **Work in Progress (WIP):** PureMail is currently under active development. Features, APIs, and UI may change frequently, and you may encounter rough edges or incomplete functionality. Use with caution.
 
 ---
 
