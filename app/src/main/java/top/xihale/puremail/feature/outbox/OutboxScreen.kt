@@ -94,7 +94,7 @@ fun OutboxScreen(
     modifier: Modifier = Modifier,
     viewModel: OutboxViewModel =
         viewModel(
-            factory = OutboxViewModel.Factory(mailRepository, settingsRepository),
+            factory = OutboxViewModel.factory(mailRepository, settingsRepository),
         ),
 ) {
     val messages by viewModel.outboxMessages.collectAsStateWithLifecycle()

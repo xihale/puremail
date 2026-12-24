@@ -1537,7 +1537,7 @@ fn cached_body_reads_do_not_wait_on_store_writer_lock() {
         .set_body_last_accessed_at(email_id, stale_ts)
         .unwrap();
 
-    // Baseline measurement: direct synchronous touch_body_access blocks behind Store::writer.
+    // Baseline measurement: direct synchronous touch_body_access_batch blocks behind Store::writer.
     let baseline_hold = Duration::from_millis(120);
     let baseline_barrier = Arc::new(Barrier::new(2));
     let baseline_store = fixture.engine.store.clone();
@@ -1553,13 +1553,13 @@ fn cached_body_reads_do_not_wait_on_store_writer_lock() {
     fixture
         .engine
         .store
-        .touch_body_access(email_id, now_millis())
+        .touch_body_access_batch(&[(email_id, now_millis())])
         .unwrap();
     let baseline_elapsed = baseline_start.elapsed();
     baseline_holder.join().unwrap();
     assert!(
         baseline_elapsed >= Duration::from_millis(90),
-        "expected baseline synchronous touch_body_access to wait for writer lock, took {baseline_elapsed:?}"
+        "expected baseline synchronous touch_body_access_batch to wait for writer lock, took {baseline_elapsed:?}"
     );
 
     // Reset to stale again for the offloaded Engine::body measurement.
@@ -1842,11 +1842,15 @@ fn no_blocking_calls_directly_in_async_methods() {
         let forbidden = [
             "mail_mime::render(",
             "mail_mime::attachment(",
+            "mail_mime::parse_summary(",
             "find_cached_contained_file(",
             "write_contained_file(",
             "reset_mailbox_uidvalidity(",
             "operations::held_uids(",
             "operations::update_payload(",
+            "legacy_subject_from_raw(",
+            "emit_outbox_failed_op(",
+            "map_headers_to_uids(",
         ];
 
         for (idx, raw_line) in source.lines().enumerate() {
@@ -2065,6 +2069,235 @@ fn batch_set_threads_keywords_commits_one_transaction_and_one_event_across_accou
             .unwrap()
             .len(),
         1
+    );
+}
+
+#[test]
+fn batch_set_keywords_commits_one_transaction_and_one_event_across_accounts() {
+    let fixture = Fixture::with_accounts(&["alice", "bob"]);
+    let alice_inbox = fixture
+        .engine
+        .store
+        .mailbox_by_role("alice", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let bob_inbox = fixture
+        .engine
+        .store
+        .mailbox_by_role("bob", MailboxRole::Inbox)
+        .unwrap()
+        .unwrap()
+        .id;
+    let alice_refs = deliver_many(&fixture.engine.store, "alice", alice_inbox, 5);
+    let bob_refs = deliver_many(&fixture.engine.store, "bob", bob_inbox, 5);
+
+    let alice_ids: Vec<i64> = alice_refs
+        .iter()
+        .flat_map(|key| {
+            fixture
+                .engine
+                .store
+                .thread_email_ids(key.mailbox_id, key.thread_id)
+                .unwrap()
+        })
+        .collect();
+    let bob_ids: Vec<i64> = bob_refs
+        .iter()
+        .flat_map(|key| {
+            fixture
+                .engine
+                .store
+                .thread_email_ids(key.mailbox_id, key.thread_id)
+                .unwrap()
+        })
+        .collect();
+
+    // Include duplicate IDs across both accounts to verify order-preserving deduplication.
+    let mut input_ids = Vec::new();
+    input_ids.extend_from_slice(&alice_ids);
+    input_ids.extend_from_slice(&bob_ids);
+    input_ids.push(alice_ids[0]);
+    input_ids.push(bob_ids[0]);
+
+    let events = fixture.capture_events();
+    let tx_before = fixture.engine.store.write_transaction_count();
+    let emit_before = fixture.engine.events.mailboxes_changed_emit_count();
+
+    fixture
+        .engine
+        .set_keywords(&input_ids, &[Keyword::Seen, Keyword::Flagged], &[])
+        .unwrap();
+
+    assert_eq!(
+        fixture.engine.store.write_transaction_count() - tx_before,
+        1
+    );
+    assert_eq!(
+        fixture.engine.events.mailboxes_changed_emit_count() - emit_before,
+        1
+    );
+    wait_for(|| !events.lock().unwrap().is_empty());
+    let captured = events.lock().unwrap().clone();
+    assert_eq!(captured.len(), 1);
+    match &captured[0] {
+        CoreEvent::MailboxesChanged { mailbox_ids } => {
+            let mut expected = vec![alice_inbox, bob_inbox];
+            expected.sort_unstable();
+            assert_eq!(mailbox_ids, &expected);
+        }
+        other => panic!("unexpected event: {other:?}"),
+    }
+
+    assert_eq!(
+        fixture
+            .engine
+            .store
+            .mailbox(alice_inbox)
+            .unwrap()
+            .unread_count,
+        0
+    );
+    assert_eq!(
+        fixture
+            .engine
+            .store
+            .mailbox(bob_inbox)
+            .unwrap()
+            .unread_count,
+        0
+    );
+
+    let alice_ops = fixture
+        .engine
+        .store
+        .waiting_operations("alice", "set_keywords")
+        .unwrap();
+    let bob_ops = fixture
+        .engine
+        .store
+        .waiting_operations("bob", "set_keywords")
+        .unwrap();
+    assert_eq!(alice_ops.len(), 1);
+    assert_eq!(bob_ops.len(), 1);
+
+    let alice_op: operations::Operation = serde_json::from_str(&alice_ops[0].payload).unwrap();
+    assert_eq!(
+        alice_op,
+        operations::Operation::SetKeywords {
+            email_ids: alice_ids.clone(),
+            add: vec![Keyword::Seen, Keyword::Flagged],
+            remove: vec![],
+        }
+    );
+    let bob_op: operations::Operation = serde_json::from_str(&bob_ops[0].payload).unwrap();
+    assert_eq!(
+        bob_op,
+        operations::Operation::SetKeywords {
+            email_ids: bob_ids.clone(),
+            add: vec![Keyword::Seen, Keyword::Flagged],
+            remove: vec![],
+        }
+    );
+
+    // Calling again with no effective local flag changes must not enqueue new operations or emit events.
+    let emit_after_first = fixture.engine.events.mailboxes_changed_emit_count();
+    fixture
+        .engine
+        .set_keywords(&input_ids, &[Keyword::Seen, Keyword::Flagged], &[])
+        .unwrap();
+    assert_eq!(
+        fixture.engine.events.mailboxes_changed_emit_count(),
+        emit_after_first
+    );
+    assert_eq!(
+        fixture
+            .engine
+            .store
+            .waiting_operations("alice", "set_keywords")
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        fixture
+            .engine
+            .store
+            .waiting_operations("bob", "set_keywords")
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn set_keywords_handles_empty_noop_and_missing_email_ids() {
+    let fixture = Fixture::new(STANDARD);
+    let inbox = fixture.id(MailboxRole::Inbox);
+    let (thread_id, valid_ids) = fixture.deliver(inbox, 1);
+    let valid_id = valid_ids[0];
+    let missing_id = valid_id + 99_999;
+
+    // Empty email_ids is a complete no-op.
+    let tx_before = fixture.engine.store.write_transaction_count();
+    let emit_before = fixture.engine.events.mailboxes_changed_emit_count();
+    fixture
+        .engine
+        .set_keywords(&[], &[Keyword::Seen], &[])
+        .unwrap();
+    assert_eq!(fixture.engine.store.write_transaction_count(), tx_before);
+    assert_eq!(
+        fixture.engine.events.mailboxes_changed_emit_count(),
+        emit_before
+    );
+
+    // Empty add & remove with valid IDs does not open a write transaction or emit events.
+    fixture.engine.set_keywords(&[valid_id], &[], &[]).unwrap();
+    assert_eq!(fixture.engine.store.write_transaction_count(), tx_before);
+    assert_eq!(
+        fixture.engine.events.mailboxes_changed_emit_count(),
+        emit_before
+    );
+
+    // Missing ID mixed with valid IDs returns NotFound without mutating valid emails.
+    let err = fixture
+        .engine
+        .set_keywords(&[valid_id, missing_id], &[Keyword::Seen], &[])
+        .unwrap_err();
+    assert!(
+        matches!(err, Error::NotFound),
+        "expected NotFound, got {err:?}"
+    );
+    assert_eq!(fixture.engine.store.write_transaction_count(), tx_before);
+    assert_eq!(
+        fixture.engine.events.mailboxes_changed_emit_count(),
+        emit_before
+    );
+    assert!(
+        !fixture
+            .engine
+            .store
+            .thread_emails(thread_id, Some(inbox))
+            .unwrap()[0]
+            .is_seen
+    );
+    assert!(
+        fixture
+            .engine
+            .store
+            .waiting_operations("alice", "set_keywords")
+            .unwrap()
+            .is_empty()
+    );
+
+    // Missing ID with empty add & remove still returns NotFound.
+    let err = fixture
+        .engine
+        .set_keywords(&[missing_id], &[], &[])
+        .unwrap_err();
+    assert!(
+        matches!(err, Error::NotFound),
+        "expected NotFound, got {err:?}"
     );
 }
 
@@ -2447,12 +2680,12 @@ fn benchmark_sequential_vs_batch_mutations_50_and_500_threads() {
             "[BENCH {count} threads] undo:     batch={batch_undo_ms:.2}ms ({batch_undo_tx} tx, {batch_undo_events} events)"
         );
 
-        assert_eq!(seq_kw_tx, u64::from(count) * 2);
+        assert_eq!(seq_kw_tx, u64::from(count));
         assert_eq!(seq_kw_events, u64::from(count));
         assert_eq!(batch_kw_tx, 1);
         assert_eq!(batch_kw_events, 1);
 
-        assert_eq!(seq_mv_tx, u64::from(count) * 2);
+        assert_eq!(seq_mv_tx, u64::from(count));
         assert_eq!(seq_mv_events, u64::from(count));
         assert_eq!(batch_mv_tx, 1);
         assert_eq!(batch_mv_events, 1);
@@ -3346,4 +3579,144 @@ fn scheduled_send_reschedule_and_cancel_to_draft_respect_in_flight() {
     assert_eq!(waiting_drafts.len(), 1);
 
     std::fs::remove_dir_all(&dst_dir).ok();
+}
+
+#[test]
+fn update_servers_reset_in_flight_offloads_blocking_work_and_preserves_events() {
+    use std::sync::mpsc;
+    use std::time::Instant;
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(16)
+        .enable_all()
+        .build()
+        .unwrap();
+
+    let directory =
+        std::env::temp_dir().join(format!("mail-sync-update-servers-{}", uuid::Uuid::new_v4()));
+    let engine = Engine::open(&directory, runtime.handle().clone()).unwrap();
+    let store = engine.store.clone();
+    let account = crate::test_support::account("alice");
+    store.insert_account(&account).unwrap();
+
+    let (event_tx, event_rx) = mpsc::channel();
+    engine.set_event_sink(Arc::new(move |event| {
+        let _ = event_tx.send(event);
+    }));
+
+    // Seed two in-flight send operations: one with an explicit subject and one legacy send
+    // whose subject must be parsed from operation_blob via legacy_subject_from_raw.
+    let explicit_op_id = operations::enqueue_send(
+        &store,
+        "alice",
+        b"From: alice@example.com\r\nTo: bob@example.com\r\nSubject: Explicit Subject\r\n\r\nhi\r\n",
+        "alice@example.com".into(),
+        vec!["bob@example.com".into()],
+        "Explicit Subject".into(),
+        operations::SendState::Sending,
+        None,
+    )
+    .unwrap();
+    let legacy_payload = serde_json::to_string(&Operation::Send {
+        raw: String::new(),
+        envelope_from: "alice@example.com".into(),
+        recipients: vec!["carol@example.com".into()],
+        subject: None,
+        state: operations::SendState::Sending,
+        scheduled_at: None,
+    })
+    .unwrap();
+    let legacy_op_id = store
+        .enqueue_operation_with_blob(
+            "alice",
+            "send",
+            &legacy_payload,
+            b"From: alice@example.com\r\nTo: carol@example.com\r\nSubject: Legacy Blob Subject\r\n\r\nhi\r\n",
+            &[],
+            0,
+        )
+        .unwrap();
+    assert!(store.begin_operation(explicit_op_id).unwrap().is_some());
+    assert!(store.begin_operation(legacy_op_id).unwrap().is_some());
+
+    // Hold SQLite's writer lock on an external OS thread so any inline blocking call on the
+    // 2 Tokio worker threads would stall the concurrent timer probe.
+    let (lock_acquired_tx, lock_acquired_rx) = mpsc::channel();
+    let (release_lock_tx, release_lock_rx) = mpsc::channel();
+    let lock_store = store.clone();
+    let locker = std::thread::spawn(move || {
+        lock_store
+            .write_tx(|_tx| {
+                let _ = lock_acquired_tx.send(());
+                let _ = release_lock_rx.recv();
+                Ok(())
+            })
+            .unwrap();
+    });
+    lock_acquired_rx.recv().unwrap();
+
+    runtime.block_on(async {
+        let e1 = engine.clone();
+        let e2 = engine.clone();
+        let task1 = tokio::spawn(async move { e1.reset_in_flight_and_emit_failed("alice").await });
+        let task2 = tokio::spawn(async move { e2.reset_in_flight_and_emit_failed("alice").await });
+
+        // Give both spawned tasks a chance to enter reset_in_flight_and_emit_failed.
+        tokio::task::yield_now().await;
+
+        let probe_start = Instant::now();
+        for _ in 0..5 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let probe_elapsed = probe_start.elapsed();
+
+        let _ = release_lock_tx.send(());
+        task1.await.unwrap();
+        task2.await.unwrap();
+
+        assert!(
+            probe_elapsed < Duration::from_millis(150),
+            "2-thread Tokio runtime stalled under SQLite write lock ({probe_elapsed:?})"
+        );
+    });
+    locker.join().unwrap();
+
+    let mut events = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while events.len() < 2 && Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match event_rx.recv_timeout(remaining.min(Duration::from_millis(200))) {
+            Ok(event @ CoreEvent::OutboxChanged { .. }) => events.push(event),
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
+    assert_eq!(
+        events.len(),
+        2,
+        "expected 2 OutboxChanged events: {events:?}"
+    );
+    assert_eq!(
+        events[0],
+        CoreEvent::OutboxChanged {
+            account_id: Some("alice".into()),
+            failed_count: 2,
+            failed_op_id: Some(explicit_op_id),
+            failed_subject: Some("Explicit Subject".into()),
+            failed_recipient: Some("bob@example.com".into()),
+            error_message: Some("send interrupted while in progress".into()),
+        }
+    );
+    assert_eq!(
+        events[1],
+        CoreEvent::OutboxChanged {
+            account_id: Some("alice".into()),
+            failed_count: 2,
+            failed_op_id: Some(legacy_op_id),
+            failed_subject: Some("Legacy Blob Subject".into()),
+            failed_recipient: Some("carol@example.com".into()),
+            error_message: Some("send interrupted while in progress".into()),
+        }
+    );
 }

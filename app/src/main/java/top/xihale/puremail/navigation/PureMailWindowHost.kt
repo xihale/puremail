@@ -38,6 +38,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import top.xihale.puremail.data.AppContainer
 import top.xihale.puremail.data.BootState
 import top.xihale.puremail.data.ThemePreference
@@ -259,7 +260,14 @@ internal fun PureMailWindowHost(
             if (showLockOverlay) {
                 AppLockOverlay(
                     activity = activity,
+                    canAuthenticateCheck = { container.appLockManager.canAuthenticate(activity) },
                     onUnlocked = { container.appLockManager.unlock() },
+                    onDisableAppLock = {
+                        container.applicationScope.launch {
+                            container.settingsRepository.setAppLockEnabled(false)
+                        }
+                        container.appLockManager.unlock()
+                    },
                     modifier = Modifier.zIndex(1f),
                 )
             }
