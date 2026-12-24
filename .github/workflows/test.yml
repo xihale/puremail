@@ -47,6 +47,23 @@ jobs:
       - name: Run tests
         run: cargo test --workspace --locked
 
+      - name: Verify UniFFI Kotlin bindings
+        run: |
+          set -euo pipefail
+          cargo build --locked -p mail-ffi --lib --bin uniffi-bindgen --features bindgen-cli
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+          ./target/debug/uniffi-bindgen generate \
+            --library target/debug/libmail_ffi.so \
+            --language kotlin \
+            --out-dir "$tmp_dir"
+          if ! diff -u ../core-bridge/src/main/java/uniffi/mail_ffi/mail_ffi.kt "$tmp_dir/uniffi/mail_ffi/mail_ffi.kt"; then
+            echo "" >&2
+            echo "ERROR: Committed UniFFI Kotlin bindings are out of date." >&2
+            echo "Regenerate with ./tools/build-core-android.sh --force-bindgen (or host-only uniffi-bindgen) and commit core-bridge/src/main/java/uniffi/mail_ffi/mail_ffi.kt." >&2
+            exit 1
+          fi
+
   android:
     name: Android Unit Tests, Debug Build & Lint
     runs-on: ubuntu-latest

@@ -97,7 +97,7 @@ jobs:
           shared-key: "android-release"
 
       - name: Build Rust Android core
-        run: ./tools/build-core-android.sh --release
+        run: ./tools/build-core-android.sh --release --skip-bindgen
 
       - name: Decode release keystore
         env:
