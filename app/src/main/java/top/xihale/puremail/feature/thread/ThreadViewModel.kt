@@ -38,6 +38,7 @@ import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.ThreadReminder
 import top.xihale.puremail.core.UnsubscribeOutcome
+import top.xihale.puremail.core.resolveEffectiveRule
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.UserSettings
@@ -630,17 +631,12 @@ class ThreadViewModel(
         _uiState.update { it.copy(activeSheet = null) }
         val email = _uiState.value.latestEmail ?: return
         val scopeValue = scopeValueFor(scopeKind)?.takeIf { it.isNotBlank() } ?: return
-        val rules = mailRepository.streamRules.value
         val matchingRule =
-            rules.firstOrNull {
-                it.accountId == email.accountId &&
-                    it.scopeKind == scopeKind &&
-                    it.scopeValue.equals(scopeValue, ignoreCase = true)
-            } ?: rules.firstOrNull {
-                it.accountId == null &&
-                    it.scopeKind == scopeKind &&
-                    it.scopeValue.equals(scopeValue, ignoreCase = true)
-            }
+            mailRepository.streamRules.value.resolveEffectiveRule(
+                accountId = email.accountId,
+                scopeKind = scopeKind,
+                scopeValue = scopeValue,
+            )
         viewModelScope.launch {
             runSuspendCatching {
                 if (matchingRule != null) {

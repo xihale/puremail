@@ -70,6 +70,7 @@ import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.core.ThreadSummary
+import top.xihale.puremail.core.resolveEffectiveRule
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.TimeFormatPreference
@@ -489,21 +490,14 @@ internal fun resolveBurstDigestCadence(
     accountId: String,
     streamKey: String,
     rules: List<StreamRule>,
-): DeliveryMode {
-    val normalizedStream = streamKey.trim().lowercase()
-    if (normalizedStream.isEmpty()) return DeliveryMode.BURST_COALESCED
-    val normalizedAccountId = accountId.trim().takeIf { it.isNotEmpty() }
-    var globalMatch: DeliveryMode? = null
-    for (rule in rules) {
-        if (rule.scopeKind != StreamScopeKind.STREAM) continue
-        if (rule.scopeValue.trim().lowercase() != normalizedStream) continue
-        when {
-            normalizedAccountId != null && rule.accountId == normalizedAccountId -> return rule.deliveryMode
-            rule.accountId == null -> globalMatch = rule.deliveryMode
-        }
-    }
-    return globalMatch ?: DeliveryMode.BURST_COALESCED
-}
+): DeliveryMode =
+    rules
+        .resolveEffectiveRule(
+            accountId = accountId,
+            scopeKind = StreamScopeKind.STREAM,
+            scopeValue = streamKey,
+        )?.deliveryMode
+        ?: DeliveryMode.BURST_COALESCED
 
 internal sealed interface BurstDigestActionOutcome {
     data class Success(

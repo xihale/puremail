@@ -76,6 +76,7 @@ import top.xihale.puremail.core.ThreadReminder
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.core.UnsubscribeOutcome
+import top.xihale.puremail.core.resolveInstantStreamKeys
 import top.xihale.puremail.data.cache.MemoryMailCache
 import top.xihale.puremail.data.cache.ThreadPageCacheKey
 import top.xihale.puremail.data.diagnostics.DiagnosticCategory
@@ -2077,31 +2078,6 @@ class MailRepository(
         internal fun instantStreamKeysFrom(
             rules: List<StreamRule>,
             accountId: String? = null,
-        ): List<String> {
-            val streamRules = rules.filter { it.scopeKind == StreamScopeKind.STREAM }
-            if (accountId != null) {
-                val effective = LinkedHashMap<String, DeliveryMode>()
-                for (rule in streamRules) {
-                    if (rule.accountId == null) {
-                        val key = rule.scopeValue.trim()
-                        if (key.isNotEmpty()) effective[key] = rule.deliveryMode
-                    }
-                }
-                for (rule in streamRules) {
-                    if (rule.accountId == accountId) {
-                        val key = rule.scopeValue.trim()
-                        if (key.isNotEmpty()) effective[key] = rule.deliveryMode
-                    }
-                }
-                return effective.filterValues { it == DeliveryMode.INSTANT }.keys.toList()
-            }
-            return streamRules
-                .asSequence()
-                .filter { it.deliveryMode == DeliveryMode.INSTANT }
-                .map { it.scopeValue.trim() }
-                .filter { it.isNotEmpty() }
-                .distinct()
-                .toList()
-        }
+        ): List<String> = rules.resolveInstantStreamKeys(accountId)
     }
 }
