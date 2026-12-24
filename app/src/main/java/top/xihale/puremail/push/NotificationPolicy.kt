@@ -1,6 +1,5 @@
 package top.xihale.puremail.push
 
-import top.xihale.puremail.core.BurstStreamSummary
 import top.xihale.puremail.core.BypassSignals
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.DeliveryMode
@@ -14,7 +13,7 @@ import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.util.PickupCodeExtractor
 import top.xihale.puremail.util.ScheduleExtractor
 import top.xihale.puremail.util.VerificationCodeExtractor
-import java.util.Calendar
+import java.time.Instant
 import java.util.Locale
 import java.util.TimeZone
 
@@ -77,9 +76,7 @@ sealed class NotificationDecision {
 object NotificationPolicy {
     /** Disjoint notification ID bands by category. */
     val SYSTEM_SERVICE_ID_RANGE: IntRange = 1_000..1_999
-    val GLOBAL_SUMMARY_ID_RANGE: IntRange = 2_000..3_999
     val LIVE_UPDATE_ID_RANGE: IntRange = 4_000..4_999
-    val ACCOUNT_SUMMARY_ID_RANGE: IntRange = 5_000..9_999
     val EMAIL_ID_RANGE: IntRange = 100_000..199_999
     val STREAM_DIGEST_ID_RANGE: IntRange = 200_000..299_999
     val REMINDER_ID_RANGE: IntRange = 300_000..399_999
@@ -92,6 +89,7 @@ object NotificationPolicy {
     const val ACTION_SLOT_COPY_CODE: Int = 4
     const val ACTION_SLOT_STREAM_TO_DIGEST: Int = 5
     const val ACTION_SLOT_STREAM_TO_SILENT: Int = 6
+    const val ACTION_SLOT_DELETE: Int = 7
 
     const val ACCOUNT_GROUP_PREFIX: String = "puremail_acc_"
 
@@ -490,20 +488,25 @@ object NotificationPolicy {
         timeZone: TimeZone = TimeZone.getDefault(),
     ): Long {
         if (!settings.notificationQuietHoursEnabled) return timestampMs
-        val cal = Calendar.getInstance(timeZone).apply { timeInMillis = timestampMs }
-        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        val zdt = Instant.ofEpochMilli(timestampMs).atZone(timeZone.toZoneId())
+        val hour = zdt.hour
         if (!isSilentNow(settings, hour)) return timestampMs
 
         val startHour = settings.quietHoursStartHour.coerceIn(0, 23)
         val endHour = settings.quietHoursEndHour.coerceIn(0, 23)
-        if (startHour > endHour && hour >= startHour) {
-            cal.add(Calendar.DAY_OF_YEAR, 1)
-        }
-        cal.set(Calendar.HOUR_OF_DAY, endHour)
-        cal.set(Calendar.MINUTE, 0)
-        cal.set(Calendar.SECOND, 0)
-        cal.set(Calendar.MILLISECOND, 0)
-        return cal.timeInMillis
+        val targetDate =
+            if (startHour > endHour && hour >= startHour) {
+                zdt.plusDays(1)
+            } else {
+                zdt
+            }
+        return targetDate
+            .withHour(endHour)
+            .withMinute(0)
+            .withSecond(0)
+            .withNano(0)
+            .toInstant()
+            .toEpochMilli()
     }
 
     /**
@@ -515,36 +518,34 @@ object NotificationPolicy {
         nowMs: Long,
         timeZone: TimeZone = TimeZone.getDefault(),
     ): Long {
+        val zoneId = timeZone.toZoneId()
+        val nowZdt = Instant.ofEpochMilli(nowMs).atZone(zoneId)
         val digestHour = settings.notificationDigestHour.coerceIn(0, 23)
         val digestMinute = settings.notificationDigestMinute.coerceIn(0, 59)
-        for (dayOffset in -1..1) {
+        for (dayOffset in -1L..1L) {
             val candidateMs =
-                Calendar
-                    .getInstance(timeZone)
-                    .apply {
-                        timeInMillis = nowMs
-                        add(Calendar.DAY_OF_YEAR, dayOffset)
-                        set(Calendar.HOUR_OF_DAY, digestHour)
-                        set(Calendar.MINUTE, digestMinute)
-                        set(Calendar.SECOND, 0)
-                        set(Calendar.MILLISECOND, 0)
-                    }.timeInMillis
+                nowZdt
+                    .plusDays(dayOffset)
+                    .withHour(digestHour)
+                    .withMinute(digestMinute)
+                    .withSecond(0)
+                    .withNano(0)
+                    .toInstant()
+                    .toEpochMilli()
             val adjustedMs = advancePastQuietHours(candidateMs, settings, timeZone)
             if (adjustedMs > nowMs) {
                 return adjustedMs
             }
         }
         val fallbackMs =
-            Calendar
-                .getInstance(timeZone)
-                .apply {
-                    timeInMillis = nowMs
-                    add(Calendar.DAY_OF_YEAR, 2)
-                    set(Calendar.HOUR_OF_DAY, digestHour)
-                    set(Calendar.MINUTE, digestMinute)
-                    set(Calendar.SECOND, 0)
-                    set(Calendar.MILLISECOND, 0)
-                }.timeInMillis
+            nowZdt
+                .plusDays(2L)
+                .withHour(digestHour)
+                .withMinute(digestMinute)
+                .withSecond(0)
+                .withNano(0)
+                .toInstant()
+                .toEpochMilli()
         return advancePastQuietHours(fallbackMs, settings, timeZone)
     }
 
@@ -650,69 +651,6 @@ object NotificationPolicy {
         return rules.resolveEffectiveRule(accountId, StreamScopeKind.CATEGORY, normalizedCategory)?.deliveryMode
     }
 
-    /**
-     * Resolves the effective [DeliveryMode] in strict precedence order:
-     * 1. `stream` (canonical Rust stream key)
-     * 2. `sender` (exact sender email)
-     * 3. `domain` (sender domain)
-     * 4. `category` (email category)
-     * 5. default [DeliveryMode.INSTANT]
-     */
-    fun resolveDeliveryMode(
-        accountId: String,
-        streamKey: String?,
-        senderEmail: String?,
-        category: Category,
-        rules: List<StreamRule>,
-    ): DeliveryMode =
-        resolveDeliveryModeOverride(
-            accountId = accountId,
-            streamKey = streamKey,
-            senderEmail = senderEmail,
-            category = category,
-            rules = rules,
-        ) ?: DeliveryMode.INSTANT
-
-    fun resolveDeliveryMode(
-        message: NewMessage,
-        rules: List<StreamRule>,
-    ): DeliveryMode =
-        resolveDeliveryMode(
-            accountId = message.email.accountId,
-            streamKey = canonicalStreamKey(message),
-            senderEmail = senderEmailFor(message.email),
-            category = message.category,
-            rules = rules,
-        )
-
-    fun shouldNotifyImmediately(mode: DeliveryMode): Boolean =
-        when (mode) {
-            DeliveryMode.INSTANT,
-            DeliveryMode.BURST_COALESCED,
-            -> true
-
-            DeliveryMode.SCHEDULED_DIGEST,
-            DeliveryMode.SILENT_IN_INBOX,
-            -> false
-        }
-
-    fun shouldNotifyMessage(
-        message: NewMessage,
-        settings: UserSettings,
-        rules: List<StreamRule> = emptyList(),
-    ): Boolean {
-        if (!shouldNotifyAccount(message.email.accountId, message.category, settings)) return false
-        val resolvedMode = resolveDeliveryMode(message, rules)
-        val effectiveMode =
-            if (resolvedMode == DeliveryMode.SCHEDULED_DIGEST && !settings.notificationDigestEnabled) {
-                val isAutomatedStream = message.signals.hasAnyAutomatedSignal() || !message.listId.isNullOrBlank()
-                if (isAutomatedStream) DeliveryMode.BURST_COALESCED else DeliveryMode.INSTANT
-            } else {
-                resolvedMode
-            }
-        return shouldNotifyImmediately(effectiveMode)
-    }
-
     fun redactedTitle(appName: String = "PureMail"): String = appName
 
     fun redactedText(count: Int = 1): String =
@@ -729,16 +667,6 @@ object NotificationPolicy {
     fun isMailNotificationGroup(groupKey: String?): Boolean =
         groupKey != null &&
             (groupKey.startsWith(NotificationHelper.GROUP_NEW_MAIL) || groupKey.startsWith(ACCOUNT_GROUP_PREFIX))
-
-    fun summaryNotificationIdForAccount(
-        accountId: String,
-        groupByAccount: Boolean,
-    ): Int =
-        if (groupByAccount) {
-            allocateInBand(accountId, ACCOUNT_SUMMARY_ID_RANGE)
-        } else {
-            NotificationHelper.SUMMARY_NOTIFICATION_ID
-        }
 
     fun notificationIdForEmail(emailId: String): Int = allocateInBand(emailId, EMAIL_ID_RANGE)
 
@@ -763,22 +691,5 @@ object NotificationPolicy {
         val normalizedHour = hour.coerceIn(0, 23)
         val normalizedMinute = minute.coerceIn(0, 59)
         return "%02d:%02d".format(normalizedHour, normalizedMinute)
-    }
-
-    fun streamKeyFor(message: NewMessage): String? = canonicalStreamKey(message)
-
-    fun listIdFor(message: NewMessage): String? = message.listId ?: message.email.listId
-
-    fun matchingActiveBurst(
-        message: NewMessage,
-        activeBursts: List<BurstStreamSummary>,
-    ): BurstStreamSummary? {
-        if (message.category == Category.PRIMARY) return null
-        val key = streamKeyFor(message) ?: return null
-        return activeBursts.firstOrNull { burst ->
-            burst.accountId == message.email.accountId &&
-                burst.mailboxId == message.mailboxId &&
-                burst.streamKey == key
-        }
     }
 }

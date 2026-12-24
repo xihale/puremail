@@ -50,10 +50,12 @@ import top.xihale.puremail.feature.inbox.formatFileSize
 import top.xihale.puremail.feature.inbox.formatFullDateTime
 import top.xihale.puremail.feature.inbox.primarySenderEmail
 import top.xihale.puremail.feature.inbox.primarySenderLabel
+import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.EmptyState
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
+import top.xihale.puremail.ui.components.StationeryPaperCard
 import top.xihale.puremail.ui.icons.AttachFile
 import top.xihale.puremail.ui.icons.Description
 import top.xihale.puremail.ui.icons.HideImage
@@ -198,9 +200,8 @@ fun MessageFileScreen(
                             }
 
                             item(key = "card", contentType = "card") {
-                                Surface(
+                                StationeryPaperCard(
                                     shape = MaterialTheme.shapes.large,
-                                    color = MaterialTheme.colorScheme.surfaceContainerLow,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Column(
@@ -223,9 +224,13 @@ fun MessageFileScreen(
                                                     color = MaterialTheme.colorScheme.onSurface,
                                                 )
                                                 saved.date?.let { epoch ->
+                                                    val is24HourSystem = LocalIs24HourClock.current
                                                     val formattedDate =
-                                                        remember(epoch) {
-                                                            formatFullDateTime(epoch.toDouble())
+                                                        remember(epoch, is24HourSystem) {
+                                                            formatFullDateTime(
+                                                                epochMillis = epoch.toDouble(),
+                                                                is24HourSystem = is24HourSystem,
+                                                            )
                                                         }
                                                     Text(
                                                         text = formattedDate,
@@ -276,6 +281,7 @@ fun MessageFileScreen(
                                             html = saved.body.html,
                                             plainText = saved.body.text,
                                             allowRemoteImages = allowRemoteImages,
+                                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                                         )
 
                                         if (saved.body.attachments.isNotEmpty()) {

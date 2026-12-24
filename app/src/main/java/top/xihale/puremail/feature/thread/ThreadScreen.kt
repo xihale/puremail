@@ -134,6 +134,7 @@ import top.xihale.puremail.feature.inbox.formatThreadTimestamp
 import top.xihale.puremail.feature.inbox.primarySenderEmail
 import top.xihale.puremail.feature.inbox.primarySenderLabel
 import top.xihale.puremail.feature.remind.RemindSheet
+import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.AdaptiveCenteredBox
@@ -625,6 +626,8 @@ fun ThreadScreen(
         ThreadSheet.REMIND -> {
             RemindSheet(
                 hasExistingReminder = uiState.reminder.remindAt != null || uiState.reminder.reminded,
+                timeFormat = settings.timeFormat,
+                is24HourSystem = LocalIs24HourClock.current,
                 onSelectRemindAt = viewModel::setReminder,
                 onClearReminder = viewModel::clearReminder,
                 onDismiss = viewModel::dismissSheet,
@@ -741,11 +744,13 @@ private fun ThreadSubjectHeader(
         if (remindAt != null) {
             val todayLabel = stringResource(R.string.snoozed_today)
             val tomorrowLabel = stringResource(R.string.snoozed_tomorrow)
+            val is24HourSystem = LocalIs24HourClock.current
             val formattedRemindAt =
-                remember(remindAt, timeFormat, todayLabel, tomorrowLabel) {
+                remember(remindAt, timeFormat, is24HourSystem, todayLabel, tomorrowLabel) {
                     formatSnoozeWakeTime(
                         epochMillis = remindAt,
                         timeFormat = timeFormat,
+                        is24HourSystem = is24HourSystem,
                         todayLabel = todayLabel,
                         tomorrowLabel = tomorrowLabel,
                     )
@@ -849,17 +854,23 @@ private fun MessageCard(
             primarySenderLabel(email.from, unknownLabel = unknownSender)
         }
     val senderEmail = remember(email.from) { primarySenderEmail(email.from) }
+    val is24HourSystem = LocalIs24HourClock.current
     val shortTimestamp =
-        remember(email.receivedAt, timeFormat, yesterdayLabel) {
+        remember(email.receivedAt, timeFormat, is24HourSystem, yesterdayLabel) {
             formatThreadTimestamp(
                 email.receivedAt,
                 timeFormat = timeFormat,
+                is24HourSystem = is24HourSystem,
                 yesterdayLabel = yesterdayLabel,
             )
         }
     val fullTimestamp =
-        remember(email.receivedAt, timeFormat) {
-            formatFullDateTime(email.receivedAt, timeFormat = timeFormat)
+        remember(email.receivedAt, timeFormat, is24HourSystem) {
+            formatFullDateTime(
+                email.receivedAt,
+                timeFormat = timeFormat,
+                is24HourSystem = is24HourSystem,
+            )
         }
     var showRecipients by remember { mutableStateOf(false) }
     var showPlainTextFallback by remember(email.id) { mutableStateOf(false) }

@@ -132,6 +132,9 @@ class MailRepository(
     private val onStreamNotificationsHandled: ((Collection<Int>) -> Unit)? = null,
     private val onSendFailureAlert: ((SendFailureAlert) -> Unit)? = null,
     private val onSendFailuresCleared: (() -> Unit)? = null,
+    private val onAccountsSynced: ((List<Account>) -> Unit)? = null,
+    private val onAccountUpserted: ((Account) -> Unit)? = null,
+    private val onAccountRemoved: ((String) -> Unit)? = null,
     private val diagnosticLogStore: DiagnosticLogStore? = null,
     private val localDraftFallbackStore: LocalDraftFallbackStore = InMemoryLocalDraftFallbackStore(),
 ) {
@@ -399,6 +402,7 @@ class MailRepository(
             val loadedAccounts = gateway.listAccounts()
             val ordered = applyAccountOrder(loadedAccounts, settingsRepository.settings.value.accountOrder)
             _accounts.value = ordered
+            runCatching { onAccountsSynced?.invoke(ordered) }
 
             if (unlockSecrets) {
                 unlockAllAccounts(ordered)
@@ -697,6 +701,8 @@ class MailRepository(
             _authRequiredAccountIds.update { it - account.id }
             if (refreshAfter) {
                 refreshAccountsAndMailboxes()
+            } else {
+                runCatching { onAccountUpserted?.invoke(account) }
             }
             if (syncPushRelay) {
                 scheduleAutoSyncNewAccountsToPushRelay(listOf(account))
@@ -817,6 +823,13 @@ class MailRepository(
         gateway.renameAccount(accountId, displayName)
         if (refreshAfter) {
             refreshAccountsAndMailboxes()
+        } else {
+            _accounts.value
+                .firstOrNull { it.id == accountId }
+                ?.copy(displayName = displayName)
+                ?.let { updated ->
+                    runCatching { onAccountUpserted?.invoke(updated) }
+                }
         }
     }
 
@@ -836,6 +849,7 @@ class MailRepository(
             gateway.removeAccount(accountId)
             secretStore.deleteAccountSecrets(accountId)
             accountAvatarRepository?.removeAccount(accountId)
+            runCatching { onAccountRemoved?.invoke(accountId) }
             memoryCache.clearAll()
             _authRequiredAccountIds.update { it - accountId }
             _syncStates.update { it - accountId }

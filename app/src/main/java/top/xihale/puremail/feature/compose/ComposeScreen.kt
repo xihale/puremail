@@ -1,12 +1,20 @@
 package top.xihale.puremail.feature.compose
 
+import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.net.Uri
+import android.provider.ContactsContract
 import android.provider.OpenableColumns
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -49,6 +57,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -71,6 +80,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -86,6 +96,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.SAVED_STATE_REGISTRY_OWNER_KEY
 import androidx.lifecycle.VIEW_MODEL_STORE_OWNER_KEY
@@ -99,15 +110,19 @@ import androidx.savedstate.compose.LocalSavedStateRegistryOwner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import top.xihale.puremail.PureMailApp
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.OutgoingAttachment
+import top.xihale.puremail.data.AndroidDeviceContactsRepository
+import top.xihale.puremail.data.DeviceContactsRepository
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.feature.inbox.attachmentIconFor
 import top.xihale.puremail.feature.inbox.formatAttachmentChipDisplay
 import top.xihale.puremail.feature.inbox.formatFileSize
+import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.AdaptiveCenteredBox
@@ -127,6 +142,7 @@ import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.icons.AttachFile
+import top.xihale.puremail.ui.icons.Contacts
 import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.ErrorOutline
 import top.xihale.puremail.ui.icons.ExpandLess
@@ -135,6 +151,7 @@ import top.xihale.puremail.ui.icons.FormatBold
 import top.xihale.puremail.ui.icons.FormatItalic
 import top.xihale.puremail.ui.icons.FormatListBulleted
 import top.xihale.puremail.ui.icons.Link
+import top.xihale.puremail.ui.icons.PersonAdd
 import top.xihale.puremail.ui.icons.Undo
 import top.xihale.puremail.ui.motion.PureMailMotion
 import java.io.File
@@ -158,6 +175,39 @@ private val ADDRESS_LABEL_MIN_WIDTH = 56.dp
 private val VERIFIED_TEAL = Color(0xFF0F766E)
 
 /**
+ * Zero-permission contact picker contract targeting email entries directly so the system
+ * Contacts Picker grants temporary read access to the chosen email URI without requiring
+ * `READ_CONTACTS`.
+ */
+private class PickEmailContactContract : ActivityResultContract<Void?, Uri?>() {
+    override fun createIntent(
+        context: Context,
+        input: Void?,
+    ): Intent = Intent(Intent.ACTION_PICK).setType(ContactsContract.CommonDataKinds.Email.CONTENT_TYPE)
+
+    override fun parseResult(
+        resultCode: Int,
+        intent: Intent?,
+    ): Uri? = if (resultCode == Activity.RESULT_OK) intent?.data else null
+}
+
+@Composable
+private fun rememberDeviceContactsRepository(): DeviceContactsRepository {
+    val context = LocalContext.current
+    return remember(context) {
+        (context.applicationContext as? PureMailApp)?.container?.deviceContactsRepository
+            ?: AndroidDeviceContactsRepository(context)
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? =
+    when (this) {
+        is Activity -> this
+        is ContextWrapper -> baseContext.findActivity()
+        else -> null
+    }
+
+/**
  * Open, full-bleed unboxed Compose writing canvas:
  * - Calm chrome-free top header (`Close` + title + `Save Draft` + Inbox Blue `Send` pill)
  * - Unboxed edge-to-edge Addressing block (`From` with bespoke provider emblem + aligned `To`/`Cc`/`Bcc`)
@@ -177,6 +227,7 @@ fun ComposeScreen(
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
     initialParams: ComposeInitialParams = ComposeInitialParams(),
+    deviceContactsRepository: DeviceContactsRepository = rememberDeviceContactsRepository(),
     viewModel: ComposeViewModel =
         viewModel(
             factory =
@@ -185,6 +236,8 @@ fun ComposeScreen(
                     settingsRepository = settingsRepository,
                     initialParams = initialParams,
                     attachmentCacheDir = ComposeAttachmentStaging.rootDir(LocalContext.current),
+                    deviceContactsRepository = deviceContactsRepository,
+                    is24HourSystem = LocalIs24HourClock.current,
                 ),
             extras = composeViewModelExtras(),
         ),
@@ -205,6 +258,53 @@ fun ComposeScreen(
     var linkDraftUrl by remember { mutableStateOf("https://") }
     var showFromMenu by remember { mutableStateOf(false) }
     var showQuoted by remember { mutableStateOf(false) }
+    var pendingContactPickField by remember { mutableStateOf(RecipientField.TO) }
+    var hasRequestedContactsPermission by remember { mutableStateOf(false) }
+
+    val contactsPermissionLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission(),
+        ) { granted ->
+            hasRequestedContactsPermission = true
+            viewModel.onContactsPermissionResult(granted)
+        }
+
+    val contactPickerLauncher =
+        rememberLauncherForActivityResult(
+            contract = PickEmailContactContract(),
+        ) { uri: Uri? ->
+            if (uri == null) return@rememberLauncherForActivityResult
+            val targetField = pendingContactPickField
+            scope.launch {
+                val picked = deviceContactsRepository.resolvePickedContact(uri)
+                viewModel.addPickedContact(targetField, picked)
+            }
+        }
+
+    val launchContactPicker: (RecipientField) -> Unit = { field ->
+        pendingContactPickField = field
+        runCatching { contactPickerLauncher.launch(null) }
+    }
+
+    val requestContactsPermission: () -> Unit = {
+        val activity = context.findActivity()
+        val permanentlyDenied =
+            hasRequestedContactsPermission &&
+                activity != null &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(
+                    activity,
+                    Manifest.permission.READ_CONTACTS,
+                )
+        if (permanentlyDenied) {
+            val intent =
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", context.packageName, null)
+                }
+            runCatching { context.startActivity(intent) }
+        } else {
+            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+        }
+    }
 
     val documentPickerLauncher =
         rememberLauncherForActivityResult(
@@ -227,6 +327,10 @@ fun ComposeScreen(
                 )
             }
         }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        viewModel.refreshContactsPermission()
+    }
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         viewModel.onScreenStop()
@@ -887,7 +991,7 @@ fun ComposeScreen(
                         }
                     }
 
-                    // To row + Cc/Bcc expand toggle
+                    // To row + contact picker + Cc/Bcc expand toggle
                     RecipientChipRow(
                         label = stringResource(R.string.compose_field_to),
                         recipients = state.to,
@@ -895,6 +999,10 @@ fun ComposeScreen(
                         onInputChange = { viewModel.updateRecipientInput(RecipientField.TO, it) },
                         onCommit = { viewModel.commitRecipientInput(RecipientField.TO) },
                         onRemove = { viewModel.removeRecipient(RecipientField.TO, it) },
+                        onFocusChanged = { focused ->
+                            viewModel.onRecipientFieldFocusChanged(RecipientField.TO, focused)
+                        },
+                        onPickContact = { launchContactPicker(RecipientField.TO) },
                         trailingAction = {
                             Surface(
                                 onClick = { viewModel.setShowCcBcc(!state.showCcBcc) },
@@ -948,6 +1056,10 @@ fun ComposeScreen(
                                 onInputChange = { viewModel.updateRecipientInput(RecipientField.CC, it) },
                                 onCommit = { viewModel.commitRecipientInput(RecipientField.CC) },
                                 onRemove = { viewModel.removeRecipient(RecipientField.CC, it) },
+                                onFocusChanged = { focused ->
+                                    viewModel.onRecipientFieldFocusChanged(RecipientField.CC, focused)
+                                },
+                                onPickContact = { launchContactPicker(RecipientField.CC) },
                             )
                             RecipientChipRow(
                                 label = stringResource(R.string.compose_field_bcc),
@@ -956,52 +1068,59 @@ fun ComposeScreen(
                                 onInputChange = { viewModel.updateRecipientInput(RecipientField.BCC, it) },
                                 onCommit = { viewModel.commitRecipientInput(RecipientField.BCC) },
                                 onRemove = { viewModel.removeRecipient(RecipientField.BCC, it) },
+                                onFocusChanged = { focused ->
+                                    viewModel.onRecipientFieldFocusChanged(RecipientField.BCC, focused)
+                                },
+                                onPickContact = { launchContactPicker(RecipientField.BCC) },
                             )
                         }
                     }
                 }
 
-                // Autocomplete address suggestions
+                // Compact one-tap device contacts permission banner
+                AnimatedVisibility(
+                    visible = state.showContactsPermissionBanner,
+                    enter = PureMailMotion.fadeEnter(),
+                    exit = PureMailMotion.fadeExit(),
+                ) {
+                    ContactsPermissionBanner(
+                        onAllow = requestContactsPermission,
+                        onDismiss = viewModel::dismissContactsPermissionBanner,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+
+                // Autocomplete address suggestions (merged Recent + Android Contacts)
                 AnimatedVisibility(
                     visible = state.suggestions.isNotEmpty(),
                     enter = PureMailMotion.fadeEnter(),
                     exit = PureMailMotion.fadeExit(),
                 ) {
                     Surface(
-                        shape = StationeryInputShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = thingsPaperBorder(),
-                        shadowElevation = thingsPaperShadowElevation(),
+                        shape = StationeryIconBadgeShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        border =
+                            BorderStroke(
+                                width = 1.dp,
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                            ),
+                        shadowElevation = 2.dp,
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .padding(top = 6.dp),
+                                .padding(top = 8.dp),
                     ) {
-                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                            state.suggestions.forEach { address ->
-                                Row(
-                                    modifier =
-                                        Modifier
-                                            .fillMaxWidth()
-                                            .clickable { viewModel.selectSuggestion(address) }
-                                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        if (!address.name.isNullOrBlank()) {
-                                            Text(
-                                                text = address.name.orEmpty(),
-                                                style = MaterialTheme.typography.titleSmall,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                            )
-                                        }
-                                        Text(
-                                            text = address.email,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
+                        Column {
+                            state.suggestions.forEachIndexed { index, suggestion ->
+                                if (index > 0) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f),
+                                    )
                                 }
+                                RecipientSuggestionRow(
+                                    suggestion = suggestion,
+                                    onClick = { viewModel.selectSuggestion(suggestion.address) },
+                                )
                             }
                         }
                     }
@@ -1312,6 +1431,8 @@ private fun RecipientChipRow(
     onInputChange: (String) -> Unit,
     onCommit: () -> Unit,
     onRemove: (String) -> Unit,
+    onFocusChanged: (Boolean) -> Unit = {},
+    onPickContact: (() -> Unit)? = null,
     trailingAction: (@Composable () -> Unit)? = null,
 ) {
     val focusRequester = remember { FocusRequester() }
@@ -1411,13 +1532,204 @@ private fun RecipientChipRow(
                     modifier =
                         Modifier
                             .then(if (recipients.isEmpty()) Modifier.fillMaxWidth() else Modifier)
-                            .focusRequester(focusRequester),
+                            .focusRequester(focusRequester)
+                            .onFocusChanged { focusState -> onFocusChanged(focusState.isFocused) },
+                )
+            }
+        }
+        if (onPickContact != null) {
+            Spacer(modifier = Modifier.width(4.dp))
+            Surface(
+                onClick = onPickContact,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.PersonAdd,
+                    contentDescription = stringResource(R.string.compose_pick_contact),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier =
+                        Modifier
+                            .padding(6.dp)
+                            .size(18.dp),
                 )
             }
         }
         if (trailingAction != null) {
             Spacer(modifier = Modifier.width(6.dp))
             trailingAction()
+        }
+    }
+}
+
+@Composable
+private fun ContactsPermissionBanner(
+    onAllow: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = StationeryIconBadgeShape,
+        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.72f),
+        border =
+            BorderStroke(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+            ),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Contacts,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(
+                text = stringResource(R.string.compose_contacts_banner_message),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                TextButton(
+                    onClick = onAllow,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.defaultMinSize(minWidth = 1.dp, minHeight = 32.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.compose_contacts_banner_allow),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(32.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.compose_contacts_banner_dismiss),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecipientSuggestionRow(
+    suggestion: RecipientSuggestion,
+    onClick: () -> Unit,
+) {
+    val address = suggestion.address
+    val displayName = address.name?.takeIf { it.isNotBlank() }
+    val initials =
+        remember(displayName, address.email) {
+            suggestionInitials(displayName, address.email)
+        }
+    val avatarContainerColor =
+        when (suggestion.source) {
+            RecipientSuggestionSource.RECENT -> MaterialTheme.colorScheme.primaryContainer
+            RecipientSuggestionSource.CONTACTS -> MaterialTheme.colorScheme.secondaryContainer
+        }
+    val avatarContentColor =
+        when (suggestion.source) {
+            RecipientSuggestionSource.RECENT -> MaterialTheme.colorScheme.onPrimaryContainer
+            RecipientSuggestionSource.CONTACTS -> MaterialTheme.colorScheme.onSecondaryContainer
+        }
+    val sourceLabel =
+        when (suggestion.source) {
+            RecipientSuggestionSource.RECENT -> stringResource(R.string.compose_suggestion_source_recent)
+            RecipientSuggestionSource.CONTACTS -> stringResource(R.string.compose_suggestion_source_contacts)
+        }
+
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onClick)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(avatarContainerColor),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = initials,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = avatarContentColor,
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            if (displayName != null) {
+                Text(
+                    text = displayName,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = address.email,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Text(
+            text = sourceLabel,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.secondary,
+        )
+    }
+}
+
+private fun suggestionInitials(
+    name: String?,
+    email: String,
+): String {
+    val parts =
+        name
+            ?.trim()
+            ?.split(Regex("\\s+"))
+            ?.filter { it.isNotEmpty() }
+            .orEmpty()
+    return when {
+        parts.size >= 2 -> {
+            "${parts.first().first().uppercaseChar()}${parts.last().first().uppercaseChar()}"
+        }
+
+        parts.size == 1 -> {
+            parts.first().take(2).uppercase()
+        }
+
+        else -> {
+            email
+                .substringBefore('@')
+                .take(2)
+                .uppercase()
+                .ifEmpty { "?" }
         }
     }
 }
