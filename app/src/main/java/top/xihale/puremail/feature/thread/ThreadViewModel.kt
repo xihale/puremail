@@ -80,6 +80,12 @@ sealed interface ThreadEvent {
     data class ShareSourceFile(
         val path: String,
     ) : ThreadEvent
+
+    data class PrintDocument(
+        val jobTitle: String,
+        val messages: List<PrintableMessage>,
+        val allowRemoteImages: Boolean,
+    ) : ThreadEvent
 }
 
 enum class ThreadSheet {
@@ -758,6 +764,96 @@ class ThreadViewModel(
                 _events.tryEmit(ThreadEvent.ShareSourceFile(path))
             }.onFailure { err ->
                 emitError(err, R.string.thread_error_export_source)
+            }
+        }
+    }
+
+    fun printMessage(emailId: String) {
+        val target = _uiState.value.emails.firstOrNull { it.id == emailId } ?: return
+        val jobTitle = target.subject?.takeIf { it.isNotBlank() } ?: _uiState.value.subject
+        printEmails(targetEmails = listOf(target), jobTitle = jobTitle)
+    }
+
+    fun printThread() {
+        val state = _uiState.value
+        if (state.emails.isEmpty()) return
+        printEmails(targetEmails = state.emails, jobTitle = state.subject)
+    }
+
+    private fun printEmails(
+        targetEmails: List<EmailSummary>,
+        jobTitle: String,
+    ) {
+        viewModelScope.launch {
+            runSuspendCatching {
+                val resolvedBodies = _uiState.value.bodies.toMutableMap()
+                val fetchedBodies = mutableMapOf<String, RenderedBody>()
+                val fetchedMeta = mutableMapOf<String, PreparedBodyMeta>()
+                val fallbackSubject = _uiState.value.latestEmail?.subject
+
+                for (email in targetEmails) {
+                    if (email.id !in resolvedBodies) {
+                        val subject = email.subject?.takeIf { it.isNotBlank() } ?: fallbackSubject
+                        val (body, meta) =
+                            withTimeout(BODY_LOAD_TIMEOUT_MS) {
+                                withContext(ioDispatcher) {
+                                    fetchPreparedBody(email.id, subject)
+                                }
+                            }
+                        resolvedBodies[email.id] = body
+                        fetchedBodies[email.id] = body
+                        fetchedMeta[email.id] = meta
+                    }
+                }
+
+                if (fetchedBodies.isNotEmpty()) {
+                    _uiState.update { state ->
+                        state.copy(
+                            bodies = state.bodies + fetchedBodies,
+                            bodyMeta = state.bodyMeta + fetchedMeta,
+                            bodyErrors = state.bodyErrors - fetchedBodies.keys,
+                        )
+                    }
+                }
+
+                val currentSettings = settings.value
+                val allowedEmailIds = _uiState.value.remoteImagesAllowedIds
+                val allowRemoteImages =
+                    currentSettings.loadRemoteImages ||
+                        targetEmails.all { email ->
+                            email.id in allowedEmailIds ||
+                                SettingsRepository
+                                    .normalizeAllowedRemoteImageSender(
+                                        email.from
+                                            .firstOrNull()
+                                            ?.email
+                                            .orEmpty(),
+                                    )?.let { it in currentSettings.allowedRemoteImageSenders } == true
+                        }
+
+                val printableMessages =
+                    targetEmails.map { email ->
+                        val body = resolvedBodies.getValue(email.id)
+                        PrintableMessage(
+                            subject = email.subject?.takeIf { it.isNotBlank() } ?: jobTitle,
+                            from = email.from,
+                            to = email.to,
+                            cc = email.cc,
+                            receivedAt = email.receivedAt,
+                            htmlBody = body.html,
+                            textBody = body.text,
+                        )
+                    }
+
+                ThreadEvent.PrintDocument(
+                    jobTitle = jobTitle,
+                    messages = printableMessages,
+                    allowRemoteImages = allowRemoteImages,
+                )
+            }.onSuccess { printEvent ->
+                _events.tryEmit(printEvent)
+            }.onFailure { err ->
+                emitError(err, R.string.thread_error_print)
             }
         }
     }

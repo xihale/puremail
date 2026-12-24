@@ -1056,6 +1056,64 @@ val Icons.Outlined.PersonOutline: ImageVector
     }
 private var _outlined_PersonOutline: ImageVector? = null
 
+val Icons.Outlined.Print: ImageVector
+    get() {
+        if (_outlined_Print != null) return _outlined_Print!!
+        _outlined_Print =
+            materialIcon(name = "Outlined.Print") {
+                materialPath {
+                    moveTo(19.0f, 8.0f)
+                    horizontalLineToRelative(-1.0f)
+                    lineTo(18.0f, 3.0f)
+                    lineTo(6.0f, 3.0f)
+                    verticalLineToRelative(5.0f)
+                    lineTo(5.0f, 8.0f)
+                    curveToRelative(-1.66f, 0.0f, -3.0f, 1.34f, -3.0f, 3.0f)
+                    verticalLineToRelative(6.0f)
+                    horizontalLineToRelative(4.0f)
+                    verticalLineToRelative(4.0f)
+                    horizontalLineToRelative(12.0f)
+                    verticalLineToRelative(-4.0f)
+                    horizontalLineToRelative(4.0f)
+                    verticalLineToRelative(-6.0f)
+                    curveToRelative(0.0f, -1.66f, -1.34f, -3.0f, -3.0f, -3.0f)
+                    close()
+                    moveTo(8.0f, 5.0f)
+                    horizontalLineToRelative(8.0f)
+                    verticalLineToRelative(3.0f)
+                    lineTo(8.0f, 8.0f)
+                    lineTo(8.0f, 5.0f)
+                    close()
+                    moveTo(16.0f, 19.0f)
+                    lineTo(8.0f, 19.0f)
+                    verticalLineToRelative(-4.0f)
+                    horizontalLineToRelative(8.0f)
+                    verticalLineToRelative(4.0f)
+                    close()
+                    moveTo(18.0f, 15.0f)
+                    verticalLineToRelative(-2.0f)
+                    lineTo(6.0f, 13.0f)
+                    verticalLineToRelative(2.0f)
+                    lineTo(4.0f, 15.0f)
+                    verticalLineToRelative(-4.0f)
+                    curveToRelative(0.0f, -0.55f, 0.45f, -1.0f, 1.0f, -1.0f)
+                    horizontalLineToRelative(14.0f)
+                    curveToRelative(0.55f, 0.0f, 1.0f, 0.45f, 1.0f, 1.0f)
+                    verticalLineToRelative(4.0f)
+                    horizontalLineToRelative(-2.0f)
+                    close()
+                }
+                materialPath {
+                    moveTo(18.0f, 11.5f)
+                    moveToRelative(-1.0f, 0.0f)
+                    arcToRelative(1.0f, 1.0f, 0.0f, true, true, 2.0f, 0.0f)
+                    arcToRelative(1.0f, 1.0f, 0.0f, true, true, -2.0f, 0.0f)
+                }
+            }
+        return _outlined_Print!!
+    }
+private var _outlined_Print: ImageVector? = null
+
 val Icons.Outlined.ReportGmailerrorred: ImageVector
     get() {
         if (_outlined_ReportGmailerrorred != null) return _outlined_ReportGmailerrorred!!

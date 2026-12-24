@@ -513,6 +513,8 @@
     <string name="thread_menu_move_to_folder">移至文件夹</string>
     <string name="thread_menu_change_category">更改分类</string>
     <string name="thread_menu_remind_me">稍后提醒</string>
+    <string name="thread_menu_print_all">打印全部</string>
+    <string name="thread_menu_print">打印</string>
     <string name="thread_menu_export_source">导出邮件源码 (.eml)</string>
     <string name="thread_loading_conversation">正在加载会话…</string>
     <string name="thread_loading_body">正在加载正文…</string>
@@ -572,6 +574,7 @@
     <string name="thread_reminder_cleared">已清除提醒</string>
     <string name="thread_error_clear_reminder">清除提醒失败</string>
     <string name="thread_error_export_source">导出邮件源码失败</string>
+    <string name="thread_error_print">准备打印文档失败</string>
 
     <!-- ==================== Settings, Accounts, Backup & Security ==================== -->
 <!-- 设置中心与通用 -->
