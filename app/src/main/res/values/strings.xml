@@ -767,7 +767,13 @@
     <string name="settings_notifications_section_categories">Notify for categories</string>
     <string name="settings_notifications_section_per_account">Per-account notifications</string>
     <string name="settings_notifications_account_muted">Muted</string>
-    <string name="settings_notifications_account_active">Notifications active</string>
+    <string name="settings_notifications_account_channels_active">Channel group active</string>
+    <string name="settings_notifications_account_tap_to_customize">Tap to customize 4 channels</string>
+    <string name="settings_notifications_channel_primary_subtitle">Sound &amp; vibration · High priority</string>
+    <string name="settings_notifications_channel_transactions_subtitle">Sound &amp; vibration · Default</string>
+    <string name="settings_notifications_channel_customize_subtitle">Customize sound &amp; vibration</string>
+    <string name="settings_notifications_account_expand_cd">Expand account notification channels</string>
+    <string name="settings_notifications_account_collapse_cd">Collapse account notification channels</string>
 
     <!-- Settings ViewModel Status & Errors -->
     <string name="settings_status_account_name_updated">Account name updated</string>
@@ -856,6 +862,11 @@
     <string name="account_identity_title">Identity &amp; Signature</string>
     <string name="account_identity_subtitle">Edit signature &amp; send-as aliases</string>
     <string name="account_servers_title">Server settings</string>
+    <string name="account_notifications_title">Notifications</string>
+    <string name="account_notifications_subtitle">Customize sound &amp; vibration</string>
+    <string name="account_notifications_subtitle_muted">Muted · Customize sound &amp; vibration</string>
+    <string name="account_notifications_dialog_title">Notification channels</string>
+    <string name="account_notifications_dialog_subtitle">Choose a category to customize sound, vibration, and Do Not Disturb in Android settings.</string>
     <string name="account_default_sending_title">Default sending account</string>
     <string name="account_set_default_title">Set as default account</string>
     <string name="account_default_sending_subtitle">Used when composing new messages</string>

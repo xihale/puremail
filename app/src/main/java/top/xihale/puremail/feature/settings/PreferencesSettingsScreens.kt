@@ -1,10 +1,12 @@
 package top.xihale.puremail.feature.settings
 
-import android.content.Intent
+import android.content.Context
 import android.os.Build
-import android.provider.Settings
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -16,17 +18,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,13 +47,16 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
@@ -59,6 +68,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import top.xihale.puremail.R
+import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.StreamRule
@@ -71,14 +81,17 @@ import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.ThemePreference
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.feature.inbox.resolveUse24HourClock
+import top.xihale.puremail.push.NotificationHelper
 import top.xihale.puremail.push.NotificationPolicy
 import top.xihale.puremail.push.canPostPromotedNotifications
 import top.xihale.puremail.push.isIgnoringBatteryOptimizations
 import top.xihale.puremail.push.isPromotedNotificationsSupported
 import top.xihale.puremail.push.openAppNotificationPromotionSettings
+import top.xihale.puremail.push.openNotificationChannelSettings
 import top.xihale.puremail.push.requestIgnoreBatteryOptimizations
 import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
+import top.xihale.puremail.theme.accountColorFromArgb
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
@@ -104,6 +117,8 @@ import top.xihale.puremail.ui.icons.CloudSync
 import top.xihale.puremail.ui.icons.Contrast
 import top.xihale.puremail.ui.icons.DarkMode
 import top.xihale.puremail.ui.icons.DeleteOutline
+import top.xihale.puremail.ui.icons.ExpandLess
+import top.xihale.puremail.ui.icons.ExpandMore
 import top.xihale.puremail.ui.icons.Forum
 import top.xihale.puremail.ui.icons.Image
 import top.xihale.puremail.ui.icons.Inbox
@@ -808,6 +823,14 @@ fun NotificationsSettingsScreen(
     var pickingBurstWindow by remember { mutableStateOf(false) }
     var pickingTriageAction by remember { mutableStateOf(false) }
     var editingStreamRule by remember { mutableStateOf<StreamRule?>(null) }
+    var expandedAccountId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(state.accounts) {
+        val currentExpanded = expandedAccountId
+        if (currentExpanded == null || (currentExpanded.isNotEmpty() && state.accounts.none { it.id == currentExpanded })) {
+            expandedAccountId = state.accounts.firstOrNull()?.id
+        }
+    }
     val batteryIgnored by rememberOnResumeState(context) {
         isIgnoringBatteryOptimizations(context)
     }
@@ -1220,21 +1243,14 @@ fun NotificationsSettingsScreen(
                 val category = Category.entries[index]
                 val enabled = category in settings.notificationCategories
                 val isSilent = category in settings.silentNotificationCategories
-                val channelId =
-                    top.xihale.puremail.push.NotificationHelper
-                        .channelIdForCategory(category)
+                val channelId = NotificationHelper.channelIdForCategory(category)
                 Row(
                     modifier =
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = 56.dp)
                             .clickable(enabled = settings.notificationsEnabled) {
-                                val intent =
-                                    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
-                                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                        putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
-                                    }
-                                runCatching { context.startActivity(intent) }
+                                openNotificationChannelSettings(context, channelId)
                             }.padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
@@ -1294,23 +1310,34 @@ fun NotificationsSettingsScreen(
 
             if (state.accounts.isNotEmpty()) {
                 SectionHeader(stringResource(R.string.settings_notifications_section_per_account))
-                SectionCard(itemCount = state.accounts.size) { index ->
-                    val account = state.accounts[index]
-                    val isSilenced = account.id in settings.silencedAccountIds
-                    SectionSwitchItem(
-                        title = account.displayName.ifBlank { account.email },
-                        subtitle =
-                            if (isSilenced) {
-                                stringResource(R.string.settings_notifications_account_muted)
-                            } else {
-                                stringResource(R.string.settings_notifications_account_active)
+                Column(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = OpenMailboxSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                ) {
+                    state.accounts.forEach { account ->
+                        val isSilenced = account.id in settings.silencedAccountIds
+                        val isExpanded = expandedAccountId == account.id
+                        PerAccountNotificationCard(
+                            account = account,
+                            isSilenced = isSilenced,
+                            isExpanded = isExpanded,
+                            notificationsEnabled = settings.notificationsEnabled,
+                            enabledCategories = settings.notificationCategories,
+                            silentCategories = settings.silentNotificationCategories,
+                            onToggleExpand = {
+                                expandedAccountId = if (isExpanded) "" else account.id
                             },
-                        checked = !isSilenced,
-                        onCheckedChange = { enabled ->
-                            viewModel.setAccountSilenced(account.id, silenced = !enabled)
-                        },
-                        enabled = settings.notificationsEnabled,
-                    )
+                            onToggleMuted = { enabled ->
+                                viewModel.setAccountSilenced(account.id, silenced = !enabled)
+                            },
+                            onOpenCategoryChannel = { category ->
+                                openAccountNotificationChannel(context, account, category)
+                            },
+                        )
+                    }
                 }
             }
 
@@ -1387,6 +1414,213 @@ fun NotificationsSettingsScreen(
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xxl))
         }
     }
+}
+
+@Composable
+private fun PerAccountNotificationCard(
+    account: Account,
+    isSilenced: Boolean,
+    isExpanded: Boolean,
+    notificationsEnabled: Boolean,
+    enabledCategories: Set<Category>,
+    silentCategories: Set<Category>,
+    onToggleExpand: () -> Unit,
+    onToggleMuted: (enabled: Boolean) -> Unit,
+    onOpenCategoryChannel: (Category) -> Unit,
+) {
+    val accountTitle = account.displayName.ifBlank { account.email }
+    val statusSuffix =
+        when {
+            isSilenced -> stringResource(R.string.settings_notifications_account_muted)
+            isExpanded -> stringResource(R.string.settings_notifications_account_channels_active)
+            else -> stringResource(R.string.settings_notifications_account_tap_to_customize)
+        }
+    val headerSubtitle =
+        if (account.email.isNotBlank() && account.email != accountTitle) {
+            "${account.email} · $statusSuffix"
+        } else {
+            statusSuffix
+        }
+
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = thingsPaperBorder(),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 64.dp)
+                        .clickable(enabled = notificationsEnabled, onClick = onToggleExpand)
+                        .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .size(12.dp)
+                            .clip(CircleShape)
+                            .background(accountColorFromArgb(account.color)),
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = accountTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color =
+                            if (notificationsEnabled) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = headerSubtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Icon(
+                    imageVector = if (isExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription =
+                        if (isExpanded) {
+                            stringResource(R.string.settings_notifications_account_collapse_cd)
+                        } else {
+                            stringResource(R.string.settings_notifications_account_expand_cd)
+                        },
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+                Switch(
+                    checked = !isSilenced,
+                    onCheckedChange = onToggleMuted,
+                    enabled = notificationsEnabled,
+                )
+            }
+
+            AnimatedVisibility(visible = isExpanded && notificationsEnabled) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = OpenMailboxSpacing.lg),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                    )
+                    Category.entries.forEachIndexed { idx, category ->
+                        val categoryEnabled = category in enabledCategories
+                        val categorySilent = category in silentCategories
+                        val icon =
+                            when {
+                                isSilenced || !categoryEnabled -> Icons.Rounded.NotificationsOff
+                                categorySilent -> Icons.Rounded.Tune
+                                category == Category.PRIMARY -> Icons.Rounded.NotificationsActive
+                                else -> Icons.Rounded.Notifications
+                            }
+                        val iconTint =
+                            if (!isSilenced && categoryEnabled && !categorySilent) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        val rowSubtitle =
+                            when {
+                                isSilenced -> {
+                                    stringResource(R.string.settings_notifications_account_muted)
+                                }
+
+                                !categoryEnabled -> {
+                                    stringResource(R.string.settings_notifications_category_off)
+                                }
+
+                                categorySilent -> {
+                                    stringResource(R.string.settings_notifications_category_silent)
+                                }
+
+                                category == Category.PRIMARY -> {
+                                    stringResource(R.string.settings_notifications_channel_primary_subtitle)
+                                }
+
+                                category == Category.TRANSACTIONS -> {
+                                    stringResource(R.string.settings_notifications_channel_transactions_subtitle)
+                                }
+
+                                else -> {
+                                    stringResource(R.string.settings_notifications_channel_customize_subtitle)
+                                }
+                            }
+                        if (idx > 0) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = OpenMailboxSpacing.lg),
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                            )
+                        }
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 52.dp)
+                                    .clickable { onOpenCategoryChannel(category) }
+                                    .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.sm),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = iconTint,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = category.displayLabel(),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = rowSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun openAccountNotificationChannel(
+    context: Context,
+    account: Account,
+    category: Category,
+) {
+    NotificationHelper(context).ensureAccountChannels(account)
+    openNotificationChannelSettings(
+        context = context,
+        channelId = NotificationHelper.channelIdForAccountCategory(account.id, category),
+    )
 }
 
 @Composable

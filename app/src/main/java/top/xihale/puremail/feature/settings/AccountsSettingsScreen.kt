@@ -24,10 +24,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,6 +43,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -64,7 +68,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import top.xihale.puremail.R
+import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Authentication
+import top.xihale.puremail.core.Category
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.feature.accounts.launchCustomTab
@@ -81,10 +87,15 @@ import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
 import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryTextField
+import top.xihale.puremail.ui.components.displayLabel
+import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import top.xihale.puremail.ui.icons.Badge
 import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.Dns
 import top.xihale.puremail.ui.icons.ErrorOutline
+import top.xihale.puremail.ui.icons.NotificationsActive
+import top.xihale.puremail.ui.icons.NotificationsOff
+import top.xihale.puremail.ui.icons.Tune
 
 /**
  * Accounts list settings screen showing all connected accounts, default badge,
@@ -259,6 +270,7 @@ fun AccountDetailSettingsScreen(
         mutableStateOf(account?.displayName.orEmpty())
     }
     var showRemoveDialog by remember { mutableStateOf(false) }
+    var showNotificationChannelsDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.pendingReauthRequest) {
         val req = state.pendingReauthRequest ?: return@LaunchedEffect
@@ -285,6 +297,20 @@ fun AccountDetailSettingsScreen(
                 viewModel.removeAccount(account.id, onRemoved = onNavigateBack)
             },
             onDismiss = { showRemoveDialog = false },
+        )
+    }
+
+    if (showNotificationChannelsDialog && account != null) {
+        AccountNotificationChannelsDialog(
+            account = account,
+            isSilenced = account.id in state.settings.silencedAccountIds,
+            enabledCategories = state.settings.notificationCategories,
+            silentCategories = state.settings.silentNotificationCategories,
+            onSelectCategory = { category ->
+                showNotificationChannelsDialog = false
+                openAccountNotificationChannel(context, account, category)
+            },
+            onDismiss = { showNotificationChannelsDialog = false },
         )
     }
 
@@ -517,8 +543,9 @@ fun AccountDetailSettingsScreen(
             }
 
             SectionHeader(stringResource(R.string.account_section_configuration))
+            val isAccountSilenced = account.id in state.settings.silencedAccountIds
             SectionCard(
-                itemCount = 3,
+                itemCount = 4,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
@@ -541,6 +568,20 @@ fun AccountDetailSettingsScreen(
                             subtitle = "${account.imap.host} · ${account.smtp.host}",
                             icon = Icons.Rounded.Dns,
                             onClick = { onOpenServers(account.id) },
+                        )
+                    }
+
+                    2 -> {
+                        SectionItem(
+                            title = stringResource(R.string.account_notifications_title),
+                            subtitle =
+                                if (isAccountSilenced) {
+                                    stringResource(R.string.account_notifications_subtitle_muted)
+                                } else {
+                                    stringResource(R.string.account_notifications_subtitle)
+                                },
+                            icon = Icons.Rounded.Notifications,
+                            onClick = { showNotificationChannelsDialog = true },
                         )
                     }
 
@@ -602,4 +643,130 @@ fun AccountDetailSettingsScreen(
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.xxl))
         }
     }
+}
+
+@Composable
+private fun AccountNotificationChannelsDialog(
+    account: Account,
+    isSilenced: Boolean,
+    enabledCategories: Set<Category>,
+    silentCategories: Set<Category>,
+    onSelectCategory: (Category) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val accountLabel = account.displayName.ifBlank { account.email }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = thingsDialogContainerColor(),
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.account_notifications_dialog_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+                Text(
+                    text = accountLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs)) {
+                Text(
+                    text = stringResource(R.string.account_notifications_dialog_subtitle),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = OpenMailboxSpacing.xs),
+                )
+                Category.entries.forEach { category ->
+                    val categoryEnabled = category in enabledCategories
+                    val categorySilent = category in silentCategories
+                    val icon =
+                        when {
+                            isSilenced || !categoryEnabled -> Icons.Rounded.NotificationsOff
+                            categorySilent -> Icons.Rounded.Tune
+                            category == Category.PRIMARY -> Icons.Rounded.NotificationsActive
+                            else -> Icons.Rounded.Notifications
+                        }
+                    val iconTint =
+                        if (!isSilenced && categoryEnabled && !categorySilent) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    val subtitle =
+                        when {
+                            isSilenced -> {
+                                stringResource(R.string.settings_notifications_account_muted)
+                            }
+
+                            !categoryEnabled -> {
+                                stringResource(R.string.settings_notifications_category_off)
+                            }
+
+                            categorySilent -> {
+                                stringResource(R.string.settings_notifications_category_silent)
+                            }
+
+                            category == Category.PRIMARY -> {
+                                stringResource(R.string.settings_notifications_channel_primary_subtitle)
+                            }
+
+                            category == Category.TRANSACTIONS -> {
+                                stringResource(R.string.settings_notifications_channel_transactions_subtitle)
+                            }
+
+                            else -> {
+                                stringResource(R.string.settings_notifications_channel_customize_subtitle)
+                            }
+                        }
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(MaterialTheme.shapes.medium)
+                                .clickable { onSelectCategory(category) }
+                                .padding(horizontal = OpenMailboxSpacing.sm, vertical = OpenMailboxSpacing.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = iconTint,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = category.displayLabel(),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss, shape = CircleShape) {
+                Text(stringResource(R.string.settings_close))
+            }
+        },
+    )
 }
