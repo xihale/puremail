@@ -52,6 +52,8 @@ enum class ThreadTriageAction {
     DELETE,
     MARK_UNREAD,
     MOVE,
+    REPORT_SPAM,
+    NOT_SPAM,
 }
 
 sealed interface ThreadEvent {
@@ -84,7 +86,14 @@ enum class ThreadSheet {
     MOVE,
     CATEGORY,
     DELIVERY_CADENCE,
+    BLOCK_SENDER,
 }
+
+@Immutable
+data class BlockSenderTarget(
+    val accountId: String?,
+    val senderEmail: String,
+)
 
 @Immutable
 data class PreparedBodyMeta(
@@ -112,6 +121,8 @@ data class ThreadUiState(
     val errorMessage: String? = null,
     @StringRes val errorMessageRes: Int? = null,
     val activeSheet: ThreadSheet? = null,
+    val blockSenderTarget: BlockSenderTarget? = null,
+    val pendingNotSpamUnblockTarget: BlockSenderTarget? = null,
 ) {
     val latestEmail: EmailSummary? get() = emails.lastOrNull()
     val subject: String get() = latestEmail?.subject?.takeIf { it.isNotBlank() } ?: "(No subject)"
@@ -426,6 +437,188 @@ class ThreadViewModel(
                 _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.DELETE))
             }.onFailure { err ->
                 emitError(err, R.string.thread_error_delete)
+            }
+        }
+    }
+
+    fun isOwnAccountEmail(email: String): Boolean = mailRepository.isOwnAccountEmail(email)
+
+    fun isSenderBlocked(
+        accountId: String?,
+        senderEmail: String,
+    ): Boolean {
+        val normalized = senderEmail.trim().lowercase()
+        if (normalized.isEmpty()) return false
+        return streamRules.value.any { rule ->
+            rule.scopeKind == StreamScopeKind.SENDER &&
+                rule.deliveryMode == DeliveryMode.BLOCK &&
+                rule.scopeValue.trim().lowercase() == normalized &&
+                (accountId == null || rule.accountId == null || rule.accountId == accountId)
+        }
+    }
+
+    fun reportSpam(undoMessage: String = "Reported as spam") {
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.moveThreadWithUndo(
+                    mailboxId = mailboxId,
+                    threadId = threadId,
+                    destination = Destination.Junk,
+                    undoMessage = undoMessage,
+                )
+            }.onSuccess {
+                _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.REPORT_SPAM))
+            }.onFailure { err ->
+                emitError(err, R.string.thread_error_report_spam)
+            }
+        }
+    }
+
+    fun reportMessageSpam(
+        emailId: String,
+        undoMessage: String = "Reported as spam",
+    ) {
+        if (_uiState.value.emails.size <= 1) {
+            reportSpam(undoMessage)
+            return
+        }
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.moveEmailsWithUndo(
+                    emailIds = listOf(emailId),
+                    fromMailboxId = mailboxId,
+                    destination = Destination.Junk,
+                    undoMessage = undoMessage,
+                )
+            }.onSuccess {
+                val remaining = _uiState.value.emails.filterNot { it.id == emailId }
+                if (remaining.isEmpty()) {
+                    _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.REPORT_SPAM))
+                } else {
+                    _uiState.update { state ->
+                        state.copy(
+                            emails = remaining,
+                            expandedEmailIds = state.expandedEmailIds - emailId,
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                emitError(err, R.string.thread_error_report_spam)
+            }
+        }
+    }
+
+    fun requestNotSpam(undoMessage: String = "Moved to Inbox") {
+        val blockedTarget =
+            _uiState.value.emails
+                .asReversed()
+                .firstNotNullOfOrNull { email ->
+                    val senderEmail =
+                        email.from
+                            .firstOrNull()
+                            ?.email
+                            ?.trim()
+                            .orEmpty()
+                    if (senderEmail.isNotEmpty() && isSenderBlocked(email.accountId, senderEmail)) {
+                        BlockSenderTarget(
+                            accountId = email.accountId,
+                            senderEmail = senderEmail.lowercase(),
+                        )
+                    } else {
+                        null
+                    }
+                }
+        if (blockedTarget != null) {
+            _uiState.update {
+                it.copy(pendingNotSpamUnblockTarget = blockedTarget)
+            }
+        } else {
+            confirmNotSpam(undoMessage = undoMessage, alsoUnblock = false)
+        }
+    }
+
+    fun dismissNotSpamUnblockDialog() {
+        _uiState.update { it.copy(pendingNotSpamUnblockTarget = null) }
+    }
+
+    fun confirmNotSpam(
+        undoMessage: String = "Moved to Inbox",
+        alsoUnblock: Boolean = false,
+    ) {
+        val target = _uiState.value.pendingNotSpamUnblockTarget
+        _uiState.update { it.copy(pendingNotSpamUnblockTarget = null) }
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.markNotSpamWithUndo(
+                    mailboxId = mailboxId,
+                    threadId = threadId,
+                    undoMessage = undoMessage,
+                    unblockAccountId = if (alsoUnblock) target?.accountId else null,
+                    unblockSenderEmail = if (alsoUnblock) target?.senderEmail else null,
+                )
+            }.onSuccess {
+                _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.NOT_SPAM))
+            }.onFailure { err ->
+                emitError(err, R.string.thread_error_not_spam)
+            }
+        }
+    }
+
+    fun openBlockSenderSheet(
+        accountId: String?,
+        senderEmail: String,
+    ) {
+        val normalized = senderEmail.trim().lowercase()
+        if (normalized.isEmpty() || isOwnAccountEmail(normalized)) return
+        _uiState.update {
+            it.copy(
+                blockSenderTarget = BlockSenderTarget(accountId = accountId, senderEmail = normalized),
+                activeSheet = ThreadSheet.BLOCK_SENDER,
+            )
+        }
+    }
+
+    fun confirmBlockSender(
+        reportAsSpam: Boolean,
+        undoMessage: String,
+    ) {
+        val target = _uiState.value.blockSenderTarget ?: return
+        _uiState.update { it.copy(activeSheet = null, blockSenderTarget = null) }
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.blockSenderWithUndo(
+                    accountId = target.accountId,
+                    senderEmail = target.senderEmail,
+                    undoMessage = undoMessage,
+                    moveThreadMailboxId = if (reportAsSpam) mailboxId else null,
+                    moveThreadId = if (reportAsSpam) threadId else null,
+                )
+            }.onSuccess {
+                if (reportAsSpam) {
+                    _events.tryEmit(ThreadEvent.ActionCompleted(ThreadTriageAction.REPORT_SPAM))
+                }
+            }.onFailure { err ->
+                emitError(err, R.string.thread_error_block_sender)
+            }
+        }
+    }
+
+    fun unblockSender(
+        accountId: String?,
+        senderEmail: String,
+        undoMessage: String,
+    ) {
+        val normalized = senderEmail.trim().lowercase()
+        if (normalized.isEmpty()) return
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.unblockSenderWithUndo(
+                    accountId = accountId,
+                    senderEmail = normalized,
+                    undoMessage = undoMessage,
+                )
+            }.onFailure { err ->
+                emitError(err, R.string.thread_error_unblock_sender)
             }
         }
     }

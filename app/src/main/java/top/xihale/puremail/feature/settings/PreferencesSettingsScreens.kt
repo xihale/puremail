@@ -517,6 +517,7 @@ private fun SwipeAction.displayLabel(): String =
     when (this) {
         SwipeAction.ARCHIVE -> stringResource(R.string.settings_swipe_archive)
         SwipeAction.DELETE -> stringResource(R.string.settings_swipe_delete)
+        SwipeAction.REPORT_SPAM -> stringResource(R.string.settings_swipe_report_spam)
         SwipeAction.MARK_READ -> stringResource(R.string.settings_swipe_mark_read)
         SwipeAction.FLAG -> stringResource(R.string.settings_swipe_flag)
         SwipeAction.REMIND -> stringResource(R.string.settings_swipe_remind)
@@ -1130,7 +1131,8 @@ fun NotificationsSettingsScreen(
             }
 
             SectionHeader(stringResource(R.string.settings_notifications_section_cadence_rules))
-            if (state.streamRules.isEmpty()) {
+            val cadenceRules = remember(state.streamRules) { state.streamRules.filter { it.deliveryMode != DeliveryMode.BLOCK } }
+            if (cadenceRules.isEmpty()) {
                 SectionCard(
                     itemCount = 1,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -1144,10 +1146,10 @@ fun NotificationsSettingsScreen(
             } else {
                 val accountsById = remember(state.accounts) { state.accounts.associateBy { it.id } }
                 SectionCard(
-                    itemCount = state.streamRules.size,
+                    itemCount = cadenceRules.size,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) { index ->
-                    val rule = state.streamRules[index]
+                    val rule = cadenceRules[index]
                     val accountLabel =
                         rule.accountId?.let { id ->
                             accountsById[id]?.let { it.displayName.ifBlank { it.email } }
@@ -1220,6 +1222,7 @@ private fun DeliveryMode.displayLabel(): String =
         DeliveryMode.BURST_COALESCED -> stringResource(R.string.cadence_mode_burst_title)
         DeliveryMode.SCHEDULED_DIGEST -> stringResource(R.string.cadence_mode_digest_title)
         DeliveryMode.SILENT_IN_INBOX -> stringResource(R.string.cadence_mode_silent_title)
+        DeliveryMode.BLOCK -> stringResource(R.string.cadence_mode_block_title)
     }
 
 @Composable
@@ -1249,7 +1252,7 @@ private fun DeliveryModePickerDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                DeliveryMode.entries.forEach { mode ->
+                DeliveryMode.entries.filter { it != DeliveryMode.BLOCK }.forEach { mode ->
                     Row(
                         modifier =
                             Modifier

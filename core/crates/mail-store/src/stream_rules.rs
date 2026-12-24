@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use mail_model::{
     DeliveryMode, Error, Result, StreamRule, StreamScopeKind, normalize_stream_scope_value,
 };
@@ -118,6 +120,144 @@ impl Store {
                 .storage()?;
             Ok(deleted > 0)
         })
+    }
+
+    pub fn list_blocked_senders(&self, account_id: Option<&str>) -> Result<Vec<StreamRule>> {
+        let connection = self.read();
+        let mut out = Vec::new();
+        match account_id {
+            Some(account_id) => {
+                let mut statement = connection
+                    .prepare_cached(
+                        "SELECT id, account_id, scope_kind, scope_value, delivery_mode, updated_at
+                         FROM stream_rule
+                         WHERE scope_kind = 'sender'
+                           AND delivery_mode = 'Block'
+                           AND (account_id = ?1 OR account_id IS NULL)
+                         ORDER BY updated_at DESC, id DESC",
+                    )
+                    .storage()?;
+                let rows = statement
+                    .query_map([account_id], stream_rule_from_row)
+                    .storage()?;
+                for row in rows {
+                    out.push(row.storage()?);
+                }
+            }
+            None => {
+                let mut statement = connection
+                    .prepare_cached(
+                        "SELECT id, account_id, scope_kind, scope_value, delivery_mode, updated_at
+                         FROM stream_rule
+                         WHERE scope_kind = 'sender'
+                           AND delivery_mode = 'Block'
+                         ORDER BY updated_at DESC, id DESC",
+                    )
+                    .storage()?;
+                let rows = statement.query_map([], stream_rule_from_row).storage()?;
+                for row in rows {
+                    out.push(row.storage()?);
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn block_sender(
+        &self,
+        account_id: Option<&str>,
+        sender_email: &str,
+        updated_at: i64,
+    ) -> Result<StreamRule> {
+        let normalized = normalize_stream_scope_value(sender_email);
+        if normalized.is_empty() {
+            return Err(Error::InvalidInput("sender_email must not be empty".into()));
+        }
+        if self.is_own_account_email(&normalized)? {
+            return Err(Error::InvalidInput(
+                "cannot block your own account email address".into(),
+            ));
+        }
+        self.set_stream_rule(
+            account_id,
+            StreamScopeKind::Sender,
+            &normalized,
+            DeliveryMode::Block,
+            updated_at,
+        )
+    }
+
+    pub fn unblock_sender(&self, account_id: Option<&str>, sender_email: &str) -> Result<bool> {
+        let normalized = normalize_stream_scope_value(sender_email);
+        if normalized.is_empty() {
+            return Ok(false);
+        }
+        let account_id = account_id.map(str::trim).filter(|value| !value.is_empty());
+        self.write(|transaction| {
+            let deleted = match account_id {
+                Some(account_id) => transaction
+                    .execute(
+                        "DELETE FROM stream_rule
+                         WHERE (account_id = ?1 OR account_id IS NULL)
+                           AND scope_kind = 'sender'
+                           AND scope_value = ?2
+                           AND delivery_mode = 'Block'",
+                        params![account_id, normalized],
+                    )
+                    .storage()?,
+                None => transaction
+                    .execute(
+                        "DELETE FROM stream_rule
+                         WHERE scope_kind = 'sender'
+                           AND scope_value = ?1
+                           AND delivery_mode = 'Block'",
+                        params![normalized],
+                    )
+                    .storage()?,
+            };
+            Ok(deleted > 0)
+        })
+    }
+
+    pub fn is_own_account_email(&self, email: &str) -> Result<bool> {
+        let normalized = normalize_stream_scope_value(email);
+        if normalized.is_empty() {
+            return Ok(false);
+        }
+        let connection = self.read();
+        let exists: bool = connection
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM account WHERE LOWER(TRIM(email)) = ?1)")
+            .storage()?
+            .query_row([normalized], |row| row.get(0))
+            .storage()?;
+        Ok(exists)
+    }
+
+    /// Returns the set of normalized blocked sender addresses applicable to `account_id`,
+    /// excluding any of the user's own configured account email addresses.
+    pub fn blocked_sender_set(&self, account_id: &str) -> Result<HashSet<String>> {
+        let connection = self.read();
+        let mut statement = connection
+            .prepare_cached(
+                "SELECT sr.scope_value
+                 FROM stream_rule sr
+                 WHERE sr.scope_kind = 'sender'
+                   AND sr.delivery_mode = 'Block'
+                   AND (sr.account_id = ?1 OR sr.account_id IS NULL)
+                   AND NOT EXISTS (
+                       SELECT 1 FROM account own
+                       WHERE LOWER(TRIM(own.email)) = sr.scope_value
+                   )",
+            )
+            .storage()?;
+        let rows = statement
+            .query_map([account_id], |row| row.get::<_, String>(0))
+            .storage()?;
+        let mut out = HashSet::new();
+        for row in rows {
+            out.insert(normalize_stream_scope_value(&row.storage()?));
+        }
+        Ok(out)
     }
 }
 
@@ -394,5 +534,69 @@ mod tests {
             ),
             DeliveryMode::SilentInInbox
         );
+    }
+
+    #[test]
+    fn block_sender_persists_normalizes_and_rejects_own_accounts() {
+        let (_dir, store) = temp_store();
+        let acc1 = seed_account(&store, "acc-1", "Alice@Example.Org");
+        let acc2 = seed_account(&store, "acc-2", "bob@example.org");
+
+        // Blocking own account address (any casing/whitespace) is rejected.
+        assert!(
+            store
+                .block_sender(Some(&acc1), "  alice@example.org ", 100)
+                .is_err()
+        );
+        assert!(
+            store
+                .block_sender(Some(&acc1), "BOB@EXAMPLE.ORG", 100)
+                .is_err()
+        );
+
+        let blocked = store
+            .block_sender(Some(&acc1), "  Deals@Promo-Alerts.COM ", 100)
+            .expect("block sender");
+        assert_eq!(blocked.scope_kind, StreamScopeKind::Sender);
+        assert_eq!(blocked.scope_value, "deals@promo-alerts.com");
+        assert_eq!(blocked.delivery_mode, DeliveryMode::Block);
+
+        // Non-block stream rules do not appear in list_blocked_senders.
+        store
+            .set_stream_rule(
+                Some(&acc1),
+                StreamScopeKind::Sender,
+                "news@example.com",
+                DeliveryMode::ScheduledDigest,
+                110,
+            )
+            .unwrap();
+
+        let acc1_blocked = store.list_blocked_senders(Some(&acc1)).unwrap();
+        assert_eq!(acc1_blocked.len(), 1);
+        assert_eq!(acc1_blocked[0].scope_value, "deals@promo-alerts.com");
+
+        // Cross-account isolation.
+        assert!(store.list_blocked_senders(Some(&acc2)).unwrap().is_empty());
+        assert!(
+            store
+                .blocked_sender_set(&acc1)
+                .unwrap()
+                .contains("deals@promo-alerts.com")
+        );
+        assert!(store.blocked_sender_set(&acc2).unwrap().is_empty());
+
+        // Unblock removes the rule immediately.
+        assert!(
+            store
+                .unblock_sender(Some(&acc1), "DEALS@PROMO-ALERTS.COM")
+                .unwrap()
+        );
+        assert!(
+            !store
+                .unblock_sender(Some(&acc1), "deals@promo-alerts.com")
+                .unwrap()
+        );
+        assert!(store.list_blocked_senders(Some(&acc1)).unwrap().is_empty());
     }
 }

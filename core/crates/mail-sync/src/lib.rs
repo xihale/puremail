@@ -1397,6 +1397,19 @@ impl Engine {
         self.store.delete_stream_rule(rule_id)
     }
 
+    pub fn list_blocked_senders(&self, account_id: Option<&str>) -> Result<Vec<StreamRule>> {
+        self.store.list_blocked_senders(account_id)
+    }
+
+    pub fn block_sender(&self, account_id: Option<&str>, sender_email: &str) -> Result<StreamRule> {
+        self.store
+            .block_sender(account_id, sender_email, now_millis())
+    }
+
+    pub fn unblock_sender(&self, account_id: Option<&str>, sender_email: &str) -> Result<bool> {
+        self.store.unblock_sender(account_id, sender_email)
+    }
+
     pub fn set_thread_keywords(
         &self,
         mailbox_id: i64,

@@ -131,7 +131,7 @@ fun BurstBundleRow(
                     SwipeToDismissBoxValue.Settled -> SwipeAction.NONE
                 }
             if (action != SwipeAction.NONE) {
-                if (action == SwipeAction.DELETE) {
+                if (action == SwipeAction.DELETE || action == SwipeAction.REPORT_SPAM) {
                     currentHaptics.reject()
                 } else {
                     currentHaptics.confirm()

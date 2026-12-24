@@ -247,6 +247,18 @@ interface MailCoreGateway {
 
     suspend fun deleteStreamRule(ruleId: String): Boolean
 
+    suspend fun listBlockedSenders(accountId: String? = null): List<StreamRule>
+
+    suspend fun blockSender(
+        accountId: String? = null,
+        senderEmail: String,
+    ): StreamRule
+
+    suspend fun unblockSender(
+        accountId: String? = null,
+        senderEmail: String,
+    ): Boolean
+
     suspend fun setKeywords(
         emailIds: List<String>,
         add: List<Keyword> = emptyList(),

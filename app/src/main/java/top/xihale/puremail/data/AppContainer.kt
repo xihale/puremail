@@ -518,6 +518,18 @@ internal class LazyMailCoreGateway(
 
     override suspend fun deleteStreamRule(ruleId: String): Boolean = awaitGateway().deleteStreamRule(ruleId)
 
+    override suspend fun listBlockedSenders(accountId: String?): List<StreamRule> = awaitGateway().listBlockedSenders(accountId)
+
+    override suspend fun blockSender(
+        accountId: String?,
+        senderEmail: String,
+    ): StreamRule = awaitGateway().blockSender(accountId, senderEmail)
+
+    override suspend fun unblockSender(
+        accountId: String?,
+        senderEmail: String,
+    ): Boolean = awaitGateway().unblockSender(accountId, senderEmail)
+
     override suspend fun setKeywords(
         emailIds: List<String>,
         add: List<Keyword>,

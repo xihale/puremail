@@ -1523,6 +1523,48 @@ class FakeMailCoreGateway(
 
     override suspend fun deleteStreamRule(ruleId: String): Boolean = streamRules.removeAll { it.id == ruleId }
 
+    override suspend fun listBlockedSenders(accountId: String?): List<StreamRule> =
+        streamRules
+            .filter { rule ->
+                rule.scopeKind == StreamScopeKind.SENDER &&
+                    rule.deliveryMode == DeliveryMode.BLOCK &&
+                    (accountId == null || rule.accountId == null || rule.accountId == accountId)
+            }.sortedWith(compareByDescending<StreamRule> { it.updatedAt }.thenByDescending { it.id })
+
+    override suspend fun blockSender(
+        accountId: String?,
+        senderEmail: String,
+    ): StreamRule {
+        val normalized = senderEmail.trim().lowercase()
+        if (normalized.isEmpty()) {
+            throw MailCoreException.InvalidInput("senderEmail must not be empty")
+        }
+        if (accounts.any { it.email.trim().lowercase() == normalized }) {
+            throw MailCoreException.InvalidInput("cannot block your own account email address")
+        }
+        return setStreamRule(
+            accountId = accountId,
+            scopeKind = StreamScopeKind.SENDER,
+            scopeValue = normalized,
+            deliveryMode = DeliveryMode.BLOCK,
+        )
+    }
+
+    override suspend fun unblockSender(
+        accountId: String?,
+        senderEmail: String,
+    ): Boolean {
+        val normalized = senderEmail.trim().lowercase()
+        if (normalized.isEmpty()) return false
+        val normalizedAccountId = accountId?.trim()?.takeIf { it.isNotEmpty() }
+        return streamRules.removeAll { rule ->
+            rule.scopeKind == StreamScopeKind.SENDER &&
+                rule.deliveryMode == DeliveryMode.BLOCK &&
+                rule.scopeValue == normalized &&
+                (normalizedAccountId == null || rule.accountId == null || rule.accountId == normalizedAccountId)
+        }
+    }
+
     override suspend fun setThreadsKeywords(
         threads: List<ThreadKey>,
         add: List<Keyword>,

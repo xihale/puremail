@@ -172,6 +172,23 @@ object NotificationPolicy {
 
         val quietNow = isSilentNow(settings, currentHour)
 
+        // 1b. Blocked sender guard: never alert or bypass for blocked senders, even via urgent escape hatch.
+        val senderEmail = senderEmailFor(message.email)
+        val matchedRuleMode =
+            resolveDeliveryModeOverride(
+                accountId = message.email.accountId,
+                streamKey = canonicalKey,
+                senderEmail = senderEmail,
+                category = message.category,
+                rules = streamRules,
+            )
+        if (matchedRuleMode == DeliveryMode.BLOCK) {
+            return NotificationDecision.SuppressSilent(
+                streamKey = streamKey,
+                reason = "sender_blocked",
+            )
+        }
+
         // 2. Urgent safety escape hatch: bypass burst coalescing, digest queuing, and stream mute.
         val urgentDecision =
             evaluateUrgentEscapeHatch(
@@ -192,18 +209,17 @@ object NotificationPolicy {
         // overrides take precedence over generic HUMAN_PRIMARY.
         val isAutomatedStream = message.signals.hasAnyAutomatedSignal() || !message.listId.isNullOrBlank()
         val isHumanPrimary = message.category == Category.PRIMARY && !isAutomatedStream
-        val matchedRuleMode =
-            resolveDeliveryModeOverride(
-                accountId = message.email.accountId,
-                streamKey = canonicalKey,
-                senderEmail = senderEmailFor(message.email),
-                category = message.category,
-                rules = streamRules,
-            )
         val effectiveMode =
             matchedRuleMode
                 ?: if (isAutomatedStream) DeliveryMode.BURST_COALESCED else DeliveryMode.INSTANT
         when (effectiveMode) {
+            DeliveryMode.BLOCK -> {
+                return NotificationDecision.SuppressSilent(
+                    streamKey = streamKey,
+                    reason = "sender_blocked",
+                )
+            }
+
             DeliveryMode.SILENT_IN_INBOX -> {
                 return NotificationDecision.SuppressSilent(
                     streamKey = streamKey,
@@ -662,6 +678,7 @@ object NotificationPolicy {
 
             DeliveryMode.SCHEDULED_DIGEST,
             DeliveryMode.SILENT_IN_INBOX,
+            DeliveryMode.BLOCK,
             -> false
         }
 

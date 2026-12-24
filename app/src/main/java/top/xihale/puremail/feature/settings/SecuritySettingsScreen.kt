@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -50,6 +51,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
 import top.xihale.puremail.PureMailApp
 import top.xihale.puremail.R
+import top.xihale.puremail.core.DeliveryMode
+import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.security.AppLockManager
@@ -62,6 +65,7 @@ import top.xihale.puremail.ui.components.SectionSwitchItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
 import top.xihale.puremail.ui.components.rememberOnResumeState
 import top.xihale.puremail.ui.components.thingsDialogContainerColor
+import top.xihale.puremail.ui.icons.Block
 import top.xihale.puremail.ui.icons.Fingerprint
 import top.xihale.puremail.ui.icons.Timer
 import top.xihale.puremail.ui.icons.VisibilityOff
@@ -79,6 +83,7 @@ fun SecuritySettingsScreen(
     settingsRepository: SettingsRepository,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenBlockedSenders: () -> Unit = {},
     viewModel: SettingsViewModel =
         viewModel(
             factory = SettingsViewModel.factory(mailRepository, settingsRepository),
@@ -244,6 +249,30 @@ fun SecuritySettingsScreen(
                     icon = Icons.Rounded.VisibilityOff,
                     checked = settings.hideAppInRecents,
                     onCheckedChange = viewModel::setHideAppInRecents,
+                )
+            }
+
+            val blockedCount =
+                remember(state.streamRules) {
+                    state.streamRules.count {
+                        it.scopeKind == StreamScopeKind.SENDER && it.deliveryMode == DeliveryMode.BLOCK
+                    }
+                }
+            SectionHeader(stringResource(R.string.security_section_spam_blocking))
+            SectionCard(
+                itemCount = 1,
+                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ) {
+                SectionItem(
+                    title = stringResource(R.string.security_blocked_senders_title),
+                    subtitle =
+                        if (blockedCount == 0) {
+                            stringResource(R.string.security_blocked_senders_empty_subtitle)
+                        } else {
+                            pluralStringResource(R.plurals.security_blocked_senders_count_subtitle, blockedCount, blockedCount)
+                        },
+                    icon = Icons.Rounded.Block,
+                    onClick = onOpenBlockedSenders,
                 )
             }
 

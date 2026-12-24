@@ -1013,6 +1013,8 @@ fun MailboxScreen(
                                     val isSelectionMode = uiState.isSelectionMode
                                     val archiveUndoMsg = stringResource(R.string.inbox_undo_archived)
                                     val deleteUndoMsg = stringResource(R.string.inbox_undo_moved_to_trash)
+                                    val reportSpamUndoMsg = stringResource(R.string.inbox_undo_reported_spam)
+                                    val notSpamUndoMsg = stringResource(R.string.inbox_undo_marked_not_spam)
                                     val unsnoozeUndoMsg = stringResource(R.string.snoozed_undo_unsnoozed)
                                     val rowPlacementSpec = PureMailMotion.defaultSpatialSpec<IntOffset>()
 
@@ -1130,13 +1132,15 @@ fun MailboxScreen(
                                                             { viewModel.toggleFlag(thread) }
                                                         }
                                                     val onRowSwipeAction =
-                                                        remember(thread, archiveUndoMsg, deleteUndoMsg) {
+                                                        remember(thread, archiveUndoMsg, deleteUndoMsg, reportSpamUndoMsg, notSpamUndoMsg) {
                                                             { action: top.xihale.puremail.data.SwipeAction ->
                                                                 viewModel.performSwipeAction(
                                                                     thread = thread,
                                                                     action = action,
                                                                     archiveUndoMessage = archiveUndoMsg,
                                                                     deleteUndoMessage = deleteUndoMsg,
+                                                                    reportSpamUndoMessage = reportSpamUndoMsg,
+                                                                    notSpamUndoMessage = notSpamUndoMsg,
                                                                 )
                                                             }
                                                         }
@@ -1275,6 +1279,18 @@ fun MailboxScreen(
                                                                     deleteUndoMessage =
                                                                         resources.getQuantityString(
                                                                             R.plurals.inbox_undo_moved_to_trash_count,
+                                                                            item.threadCount,
+                                                                            item.threadCount,
+                                                                        ),
+                                                                    reportSpamUndoMessage =
+                                                                        resources.getQuantityString(
+                                                                            R.plurals.inbox_undo_reported_spam_count,
+                                                                            item.threadCount,
+                                                                            item.threadCount,
+                                                                        ),
+                                                                    notSpamUndoMessage =
+                                                                        resources.getQuantityString(
+                                                                            R.plurals.inbox_undo_marked_not_spam_count,
                                                                             item.threadCount,
                                                                             item.threadCount,
                                                                         ),
@@ -1506,6 +1522,11 @@ fun MailboxScreen(
                                         .take(2)
                                         .count() > 1
                                 }
+                            val isViewingJunkMailbox =
+                                remember(uiState.scope, mailboxes) {
+                                    val scope = uiState.scope as? ThreadScope.Mailbox ?: return@remember false
+                                    mailboxes.firstOrNull { it.id == scope.mailboxId }?.role == MailboxRole.JUNK
+                                }
                             HorizontalFloatingToolbar(
                                 expanded = true,
                                 colors =
@@ -1541,6 +1562,40 @@ fun MailboxScreen(
                                     },
                                 ) {
                                     Icon(Icons.Outlined.DeleteOutline, contentDescription = stringResource(R.string.inbox_action_delete))
+                                }
+                                if (isViewingJunkMailbox) {
+                                    IconButton(
+                                        onClick = {
+                                            haptics.confirm()
+                                            viewModel.batchMarkNotSpam { count ->
+                                                if (count == 1) {
+                                                    resources.getString(R.string.inbox_undo_marked_not_spam)
+                                                } else {
+                                                    resources.getQuantityString(R.plurals.inbox_undo_marked_not_spam_count, count, count)
+                                                }
+                                            }
+                                        },
+                                    ) {
+                                        Icon(Icons.Outlined.Inbox, contentDescription = stringResource(R.string.spam_action_not_spam))
+                                    }
+                                } else {
+                                    IconButton(
+                                        onClick = {
+                                            haptics.reject()
+                                            viewModel.batchReportSpam { count ->
+                                                if (count == 1) {
+                                                    resources.getString(R.string.inbox_undo_reported_spam)
+                                                } else {
+                                                    resources.getQuantityString(R.plurals.inbox_undo_reported_spam_count, count, count)
+                                                }
+                                            }
+                                        },
+                                    ) {
+                                        Icon(
+                                            Icons.Outlined.ReportGmailerrorred,
+                                            contentDescription = stringResource(R.string.spam_action_report),
+                                        )
+                                    }
                                 }
                                 IconButton(
                                     onClick = {

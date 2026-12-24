@@ -235,6 +235,7 @@ struct FakeMailbox {
     uid_next: u32,
     highest_modseq: Option<u64>,
     messages: BTreeMap<u32, FakeMsg>,
+    custom_headers: HashMap<u32, Vec<u8>>,
     modseqs: BTreeMap<u32, u64>,
     override_unseen: Option<u32>,
 }
@@ -385,11 +386,13 @@ impl MailboxSyncClient for FakeImap {
                 flags: m.flags,
                 internal_date: Some(m.received_at),
                 size: 128,
-                header: format!(
-                    "Message-ID: <{}>\r\nSubject: Test {}\r\n\r\n",
-                    m.message_id, m.uid
-                )
-                .into_bytes(),
+                header: mb.custom_headers.get(&m.uid).cloned().unwrap_or_else(|| {
+                    format!(
+                        "Message-ID: <{}>\r\nSubject: Test {}\r\n\r\n",
+                        m.message_id, m.uid
+                    )
+                    .into_bytes()
+                }),
                 text: Vec::new(),
                 preview: Some("preview".into()),
                 has_attachment: Some(false),
@@ -3625,4 +3628,139 @@ async fn bench_remote_search_30_mailboxes_filtering_and_global_budget() {
     assert!(optimized_fetched < baseline_fetched);
     assert!(optimized_search_calls < baseline_search_calls);
     assert_eq!(optimized_search_calls, 3);
+}
+
+#[tokio::test]
+async fn sync_auto_routes_blocked_senders_to_junk_and_suppresses_notifications() {
+    let store = Arc::new(crate::test_support::store());
+    store
+        .insert_account(&crate::test_support::account("alice"))
+        .unwrap();
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                RemoteMailbox {
+                    remote_name: "INBOX".into(),
+                    name: "INBOX".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Inbox),
+                    selectable: true,
+                },
+                RemoteMailbox {
+                    remote_name: "Junk".into(),
+                    name: "Junk".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Junk),
+                    selectable: true,
+                },
+            ],
+        )
+        .unwrap();
+    let mailboxes = store.list_mailboxes(Some("alice")).unwrap();
+    let inbox = mailboxes
+        .iter()
+        .find(|m| m.role == Some(MailboxRole::Inbox))
+        .unwrap()
+        .clone();
+    let junk = mailboxes
+        .iter()
+        .find(|m| m.role == Some(MailboxRole::Junk))
+        .unwrap()
+        .clone();
+
+    // Advance notification watermark so newly synced messages are eligible for new-mail alerts.
+    store.take_new_mail("alice").unwrap();
+
+    // Block a sender (mixed case) — future mail should route to Junk automatically.
+    store
+        .block_sender(Some("alice"), "Deals@Promo-Alerts.COM", now_millis())
+        .unwrap();
+
+    let mut fake_inbox = FakeMailbox {
+        uid_validity: 42,
+        uid_next: 3,
+        ..Default::default()
+    };
+    let now = now_millis();
+    fake_inbox.messages.insert(
+        1,
+        FakeMsg {
+            uid: 1,
+            message_id: "spam-1@promo-alerts.com",
+            received_at: now,
+            flags: Default::default(),
+        },
+    );
+    fake_inbox.custom_headers.insert(
+        1,
+        b"From: Promo Alerts <DEALS@PROMO-ALERTS.COM>\r\nSubject: Claim prize\r\nMessage-ID: <spam-1@promo-alerts.com>\r\n\r\n"
+            .to_vec(),
+    );
+    fake_inbox.messages.insert(
+        2,
+        FakeMsg {
+            uid: 2,
+            message_id: "legit-2@example.com",
+            received_at: now,
+            flags: Default::default(),
+        },
+    );
+    fake_inbox.custom_headers.insert(
+        2,
+        b"From: Bob <bob@example.com>\r\nSubject: Lunch tomorrow\r\nMessage-ID: <legit-2@example.com>\r\n\r\n"
+            .to_vec(),
+    );
+
+    let mut imap = FakeImap::new();
+    imap.mailboxes.insert("INBOX".into(), fake_inbox);
+
+    let events = Events::default();
+    fetch_summary_batches_with(&mut imap, &store, &events, "alice", &inbox, &[1, 2])
+        .await
+        .unwrap();
+
+    // Legit message stays in Inbox; blocked sender message moved to Junk.
+    let inbox_threads = store
+        .list_threads(
+            mail_model::ThreadScope::Mailbox(inbox.id),
+            &mail_model::ThreadFilter::default(),
+            None,
+            None,
+            50,
+        )
+        .unwrap()
+        .threads;
+    assert_eq!(inbox_threads.len(), 1);
+    assert_eq!(
+        inbox_threads[0].latest.subject.as_deref(),
+        Some("Lunch tomorrow")
+    );
+
+    let junk_threads = store
+        .list_threads(
+            mail_model::ThreadScope::Mailbox(junk.id),
+            &mail_model::ThreadFilter::default(),
+            None,
+            None,
+            50,
+        )
+        .unwrap()
+        .threads;
+    assert_eq!(junk_threads.len(), 1);
+    assert_eq!(
+        junk_threads[0].latest.subject.as_deref(),
+        Some("Claim prize")
+    );
+
+    // Pending relocation operation is queued for IMAP server move to Junk.
+    assert!(store.has_pending_operations("alice").unwrap());
+
+    // Notifications only include the non-blocked sender.
+    let new_messages = store.take_new_mail("alice").unwrap();
+    assert_eq!(new_messages.len(), 1);
+    assert_eq!(
+        new_messages[0].email.subject.as_deref(),
+        Some("Lunch tomorrow")
+    );
 }

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use mail_model::{
     Account, Attachment, Authentication, CoreEvent, Credential, Error, FetchedMessage, Mailbox,
     MailboxRole, ParsedSearchQuery, RemoteMailbox, RenderedBody, Result, SyncErrorKind, SyncStatus,
-    now_millis,
+    normalize_stream_scope_value, now_millis,
 };
 use mail_store::{MailboxSyncState, Store};
 use proto_imap::{
@@ -621,6 +621,7 @@ impl Worker {
                 self.reclassify_older_messages(mailbox).await?;
             }
         }
+        self.drain_operations().await?;
         Ok(())
     }
 
@@ -2352,7 +2353,8 @@ async fn fetch_summary_batches_with<C: MailboxSyncClient>(
         let store_for_batch = store.clone();
         let account_id_owned = account_id.to_owned();
         let mailbox_id = mailbox.id;
-        let inserted_any = run_bg_blocking_opt(semaphore.clone(), move || {
+        let mailbox_role = mailbox.role;
+        let (inserted_any, routed_junk_id) = run_bg_blocking_opt(semaphore.clone(), move || {
             let mut deleted_uids = Vec::new();
             let messages: Vec<FetchedMessage> = summaries
                 .into_iter()
@@ -2373,15 +2375,78 @@ async fn fetch_summary_batches_with<C: MailboxSyncClient>(
                 mailbox_id,
                 &messages,
             )?;
-            Ok(messages.len() > rejected_duplicates.len())
+            let routed_junk_id = if mailbox_role == Some(MailboxRole::Inbox) {
+                auto_route_blocked_senders(
+                    &store_for_batch,
+                    &account_id_owned,
+                    mailbox_id,
+                    &messages,
+                    &rejected_duplicates,
+                )?
+            } else {
+                None
+            };
+            Ok((messages.len() > rejected_duplicates.len(), routed_junk_id))
         })
         .await?;
-        if inserted_any {
+        if let Some(junk_id) = routed_junk_id {
+            events.mailboxes_changed([mailbox.id, junk_id]);
+        } else if inserted_any {
             events.mailboxes_changed([mailbox.id]);
         }
         client.yield_urgent().await;
     }
     Ok(())
+}
+
+fn auto_route_blocked_senders(
+    store: &Store,
+    account_id: &str,
+    inbox_mailbox_id: i64,
+    messages: &[FetchedMessage],
+    rejected_duplicates: &[u32],
+) -> Result<Option<i64>> {
+    if messages.is_empty() {
+        return Ok(None);
+    }
+    let blocked = store.blocked_sender_set(account_id)?;
+    if blocked.is_empty() {
+        return Ok(None);
+    }
+    let rejected: HashSet<u32> = rejected_duplicates.iter().copied().collect();
+    let blocked_uids: Vec<u32> = messages
+        .iter()
+        .filter(|message| !rejected.contains(&message.uid))
+        .filter(|message| {
+            let sender = message
+                .headers
+                .effective_sender()
+                .or_else(|| message.headers.from.first().map(|addr| addr.email.as_str()));
+            sender
+                .map(normalize_stream_scope_value)
+                .is_some_and(|email| blocked.contains(&email))
+        })
+        .map(|message| message.uid)
+        .collect();
+    if blocked_uids.is_empty() {
+        return Ok(None);
+    }
+    let Some(junk) = store.mailbox_by_role(account_id, MailboxRole::Junk)? else {
+        return Ok(None);
+    };
+    if junk.id == inbox_mailbox_id {
+        return Ok(None);
+    }
+    let email_ids = store.email_ids_for_uids(inbox_mailbox_id, &blocked_uids)?;
+    if email_ids.is_empty() {
+        return Ok(None);
+    }
+    let sources = store.move_emails(&email_ids, inbox_mailbox_id, Some(junk.id))?;
+    if sources.is_empty() {
+        return Ok(None);
+    }
+    operations::enqueue_relocation(store, account_id, sources, Some(junk.id), now_millis())?;
+    Ok(Some(junk.id))
 }
 
 fn select_remote_search_mailboxes(

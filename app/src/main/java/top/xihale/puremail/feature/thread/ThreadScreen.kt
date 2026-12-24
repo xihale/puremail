@@ -50,6 +50,7 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -57,6 +58,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingToolbarDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.HorizontalFloatingToolbar
@@ -77,6 +79,8 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SplitButtonDefaults
 import androidx.compose.material3.SplitButtonLayout
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -116,6 +120,7 @@ import top.xihale.puremail.core.Attachment
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.EmailSummary
+import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.core.RenderedBody
 import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
@@ -159,6 +164,7 @@ import top.xihale.puremail.ui.icons.AlarmOff
 import top.xihale.puremail.ui.icons.Archive
 import top.xihale.puremail.ui.icons.Article
 import top.xihale.puremail.ui.icons.AttachFile
+import top.xihale.puremail.ui.icons.Block
 import top.xihale.puremail.ui.icons.Code
 import top.xihale.puremail.ui.icons.ContentCopy
 import top.xihale.puremail.ui.icons.DeleteOutline
@@ -167,11 +173,13 @@ import top.xihale.puremail.ui.icons.DriveFileMove
 import top.xihale.puremail.ui.icons.ExpandMore
 import top.xihale.puremail.ui.icons.Forward
 import top.xihale.puremail.ui.icons.HideImage
+import top.xihale.puremail.ui.icons.Inbox
 import top.xihale.puremail.ui.icons.Label
 import top.xihale.puremail.ui.icons.Language
 import top.xihale.puremail.ui.icons.MarkEmailUnread
 import top.xihale.puremail.ui.icons.Reply
 import top.xihale.puremail.ui.icons.ReplyAll
+import top.xihale.puremail.ui.icons.ReportGmailerrorred
 import top.xihale.puremail.ui.icons.StarOutline
 import top.xihale.puremail.ui.icons.Tune
 import top.xihale.puremail.ui.icons.Unsubscribe
@@ -227,6 +235,10 @@ fun ThreadScreen(
     val resources = LocalResources.current
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
+    val isInJunkMailbox =
+        remember(mailboxes, mailboxId) {
+            mailboxes.firstOrNull { it.id == mailboxId }?.role == MailboxRole.JUNK
+        }
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     var overflowExpanded by remember { mutableStateOf(false) }
 
@@ -368,6 +380,38 @@ fun ThreadScreen(
                             onDismissRequest = { overflowExpanded = false },
                         ) {
                             DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        stringResource(
+                                            if (isInJunkMailbox) R.string.spam_action_not_spam else R.string.spam_action_report,
+                                        ),
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector =
+                                            if (isInJunkMailbox) {
+                                                Icons.Outlined.Inbox
+                                            } else {
+                                                Icons.Outlined.ReportGmailerrorred
+                                            },
+                                        contentDescription = null,
+                                    )
+                                },
+                                onClick = {
+                                    overflowExpanded = false
+                                    if (isInJunkMailbox) {
+                                        viewModel.requestNotSpam(
+                                            resources.getString(R.string.inbox_undo_marked_not_spam),
+                                        )
+                                    } else {
+                                        viewModel.reportSpam(
+                                            resources.getString(R.string.inbox_undo_reported_spam),
+                                        )
+                                    }
+                                },
+                            )
+                            DropdownMenuItem(
                                 text = { Text(stringResource(R.string.thread_menu_move_to_folder)) },
                                 leadingIcon = { Icon(Icons.AutoMirrored.Outlined.DriveFileMove, contentDescription = null) },
                                 onClick = {
@@ -504,6 +548,18 @@ fun ThreadScreen(
                                 )
                             }
 
+                            if (isInJunkMailbox) {
+                                item(key = "spam_banner", contentType = "spam_banner") {
+                                    SpamWarningBanner(
+                                        onNotSpam = {
+                                            viewModel.requestNotSpam(
+                                                resources.getString(R.string.inbox_undo_marked_not_spam),
+                                            )
+                                        },
+                                    )
+                                }
+                            }
+
                             items(
                                 items = uiState.emails,
                                 key = { it.id },
@@ -517,6 +573,16 @@ fun ThreadScreen(
                                 val allowRemoteImages =
                                     settings.loadRemoteImages ||
                                         email.id in uiState.remoteImagesAllowedIds
+                                val msgSenderEmail =
+                                    remember(email.from) { primarySenderEmail(email.from) }
+                                val isMsgSenderBlocked =
+                                    remember(streamRules, email.accountId, msgSenderEmail) {
+                                        viewModel.isSenderBlocked(email.accountId, msgSenderEmail)
+                                    }
+                                val canBlockMsgSender =
+                                    remember(msgSenderEmail) {
+                                        msgSenderEmail.isNotBlank() && !viewModel.isOwnAccountEmail(msgSenderEmail)
+                                    }
 
                                 MessageCard(
                                     email = email,
@@ -530,6 +596,9 @@ fun ThreadScreen(
                                     allowRemoteImages = allowRemoteImages,
                                     isUnsubscribing = uiState.unsubscribingEmailId == email.id,
                                     isUnsubscribed = email.id in uiState.unsubscribedEmailIds,
+                                    isInJunkMailbox = isInJunkMailbox,
+                                    isSenderBlocked = isMsgSenderBlocked,
+                                    canBlockSender = canBlockMsgSender,
                                     inviteAnswer = settings.inviteAnswers[email.id],
                                     sendingInviteAnswer = uiState.sendingInviteAnswers[email.id],
                                     showContactPicture = settings.contactPictures,
@@ -541,6 +610,31 @@ fun ThreadScreen(
                                     onOpenDeliveryCadence = viewModel::openDeliveryCadenceSheet,
                                     onAllowRemoteImages = { viewModel.allowRemoteImages(email.id) },
                                     onUnsubscribe = { viewModel.unsubscribe(email.id) },
+                                    onReportSpam = {
+                                        viewModel.reportMessageSpam(
+                                            emailId = email.id,
+                                            undoMessage = resources.getString(R.string.inbox_undo_reported_spam),
+                                        )
+                                    },
+                                    onMarkNotSpam = {
+                                        viewModel.requestNotSpam(
+                                            resources.getString(R.string.inbox_undo_marked_not_spam),
+                                        )
+                                    },
+                                    onBlockSender = {
+                                        viewModel.openBlockSenderSheet(email.accountId, msgSenderEmail)
+                                    },
+                                    onUnblockSender = {
+                                        viewModel.unblockSender(
+                                            accountId = email.accountId,
+                                            senderEmail = msgSenderEmail,
+                                            undoMessage =
+                                                resources.getString(
+                                                    R.string.spam_undo_unblocked_sender,
+                                                    msgSenderEmail,
+                                                ),
+                                        )
+                                    },
                                     onAnswerInvite = { answer -> viewModel.answerCalendarInvite(email.id, answer) },
                                     onAddToCalendar = { event ->
                                         try {
@@ -665,9 +759,77 @@ fun ThreadScreen(
             )
         }
 
+        ThreadSheet.BLOCK_SENDER -> {
+            val target = uiState.blockSenderTarget
+            if (target != null) {
+                BlockSenderSheet(
+                    senderEmail = target.senderEmail,
+                    isAlreadyInJunk = isInJunkMailbox,
+                    onConfirm = { reportAsSpam ->
+                        viewModel.confirmBlockSender(
+                            reportAsSpam = reportAsSpam,
+                            undoMessage =
+                                resources.getString(
+                                    R.string.spam_undo_blocked_sender,
+                                    target.senderEmail,
+                                ),
+                        )
+                    },
+                    onDismiss = viewModel::dismissSheet,
+                )
+            }
+        }
+
         null -> {
             Unit
         }
+    }
+
+    val pendingUnblock = uiState.pendingNotSpamUnblockTarget
+    if (pendingUnblock != null) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissNotSpamUnblockDialog,
+            shape = MaterialTheme.shapes.extraLarge,
+            title = {
+                Text(
+                    text = stringResource(R.string.spam_not_spam_unblock_title, pendingUnblock.senderEmail),
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.spam_not_spam_unblock_body),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.confirmNotSpam(
+                            undoMessage = resources.getString(R.string.inbox_undo_marked_not_spam),
+                            alsoUnblock = true,
+                        )
+                    },
+                    shape = CircleShape,
+                ) {
+                    Text(stringResource(R.string.spam_not_spam_move_and_unblock))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.confirmNotSpam(
+                            undoMessage = resources.getString(R.string.inbox_undo_marked_not_spam),
+                            alsoUnblock = false,
+                        )
+                    },
+                    shape = CircleShape,
+                ) {
+                    Text(stringResource(R.string.spam_not_spam_move_only))
+                }
+            },
+        )
     }
 }
 
@@ -808,6 +970,9 @@ private fun MessageCard(
     allowRemoteImages: Boolean,
     isUnsubscribing: Boolean,
     isUnsubscribed: Boolean,
+    isInJunkMailbox: Boolean = false,
+    isSenderBlocked: Boolean = false,
+    canBlockSender: Boolean = false,
     inviteAnswer: String?,
     sendingInviteAnswer: String? = null,
     showContactPicture: Boolean,
@@ -819,6 +984,10 @@ private fun MessageCard(
     onOpenDeliveryCadence: () -> Unit,
     onAllowRemoteImages: () -> Unit,
     onUnsubscribe: () -> Unit,
+    onReportSpam: () -> Unit = {},
+    onMarkNotSpam: () -> Unit = {},
+    onBlockSender: () -> Unit = {},
+    onUnblockSender: () -> Unit = {},
     onAnswerInvite: (String) -> Unit,
     onAddToCalendar: (ParsedCalendarEvent) -> Unit = {},
     onOpenAttachment: (Attachment) -> Unit,
@@ -1158,6 +1327,59 @@ private fun MessageCard(
                                                 onForward()
                                             },
                                         )
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    stringResource(
+                                                        if (isInJunkMailbox) {
+                                                            R.string.spam_action_not_spam
+                                                        } else {
+                                                            R.string.spam_action_report
+                                                        },
+                                                    ),
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector =
+                                                        if (isInJunkMailbox) {
+                                                            Icons.Outlined.Inbox
+                                                        } else {
+                                                            Icons.Outlined.ReportGmailerrorred
+                                                        },
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                messageMenuExpanded = false
+                                                if (isInJunkMailbox) onMarkNotSpam() else onReportSpam()
+                                            },
+                                        )
+                                        if (canBlockSender) {
+                                            DropdownMenuItem(
+                                                text = {
+                                                    Text(
+                                                        stringResource(
+                                                            if (isSenderBlocked) {
+                                                                R.string.spam_action_unblock_sender
+                                                            } else {
+                                                                R.string.spam_action_block_sender
+                                                            },
+                                                        ),
+                                                    )
+                                                },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.Block,
+                                                        contentDescription = null,
+                                                    )
+                                                },
+                                                onClick = {
+                                                    messageMenuExpanded = false
+                                                    if (isSenderBlocked) onUnblockSender() else onBlockSender()
+                                                },
+                                            )
+                                        }
                                         DropdownMenuItem(
                                             text = { Text(stringResource(R.string.thread_menu_export_source)) },
                                             leadingIcon = {
@@ -2122,7 +2344,9 @@ private fun DeliveryCadenceSheet(
         }
 
     var selectedMode by remember(selectedScope, matchingRule) {
-        mutableStateOf(matchingRule?.deliveryMode ?: DeliveryMode.INSTANT)
+        mutableStateOf(
+            matchingRule?.deliveryMode?.takeUnless { it == DeliveryMode.BLOCK } ?: DeliveryMode.INSTANT,
+        )
     }
 
     val modeOptions =
@@ -2297,6 +2521,205 @@ private fun DeliveryCadenceSheet(
                     Text(
                         text = stringResource(R.string.cadence_action_reset),
                         style = MaterialTheme.typography.labelLarge,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpamWarningBanner(
+    onNotSpam: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = StationeryInputShape,
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+                modifier = Modifier.size(36.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Outlined.ReportGmailerrorred,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+
+            Text(
+                text = stringResource(R.string.spam_banner_message),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.weight(1f),
+            )
+
+            FilledTonalButton(
+                onClick = onNotSpam,
+                shape = CircleShape,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                colors =
+                    ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        contentColor = MaterialTheme.colorScheme.onSurface,
+                    ),
+            ) {
+                Text(
+                    text = stringResource(R.string.spam_action_not_spam),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BlockSenderSheet(
+    senderEmail: String,
+    isAlreadyInJunk: Boolean,
+    onConfirm: (alsoReportSpam: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var alsoReportSpam by remember(senderEmail, isAlreadyInJunk) {
+        mutableStateOf(!isAlreadyInJunk)
+    }
+
+    StationeryModalBottomSheet(onDismiss = onDismiss) { dismiss ->
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = OpenMailboxSpacing.xl)
+                    .padding(bottom = OpenMailboxSpacing.xl),
+            verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.lg),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Block,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.block_sender_sheet_title, senderEmail),
+                    style =
+                        MaterialTheme.typography.headlineSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            lineHeight = 28.sp,
+                        ),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            Text(
+                text = stringResource(R.string.block_sender_sheet_body),
+                style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (!isAlreadyInJunk) {
+                Row(
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(StationeryInputShape)
+                            .clickable { alsoReportSpam = !alsoReportSpam }
+                            .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.block_sender_sheet_report_spam_toggle),
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = alsoReportSpam,
+                        onCheckedChange = { alsoReportSpam = it },
+                        thumbContent =
+                            if (alsoReportSpam) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(SwitchDefaults.IconSize),
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                FilledTonalButton(
+                    onClick = { dismiss {} },
+                    shape = CircleShape,
+                    colors =
+                        ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.block_sender_sheet_cancel),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    )
+                }
+                Button(
+                    onClick = { dismiss { onConfirm(alsoReportSpam && !isAlreadyInJunk) } },
+                    shape = CircleShape,
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError,
+                        ),
+                    modifier =
+                        Modifier
+                            .weight(1f)
+                            .height(48.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.block_sender_sheet_confirm),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     )
                 }
             }

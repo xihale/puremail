@@ -60,6 +60,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0036_pending_op_blob.sql"),
     include_str!("migrations/0037_stream_burst_state.sql"),
     include_str!("migrations/0038_unify_stream_rules.sql"),
+    include_str!("migrations/0039_stream_rule_block_mode.sql"),
 ];
 
 pub struct Store {
