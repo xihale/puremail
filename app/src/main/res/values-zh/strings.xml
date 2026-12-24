@@ -46,6 +46,7 @@
     <!-- Notification Actions & Content -->
     <string name="action_mark_read">标为已读</string>
     <string name="action_archive">归档</string>
+    <string name="action_delete">删除</string>
     <string name="action_reply">回复</string>
     <string name="inline_reply_hint">输入回复内容…</string>
     <string name="no_subject">（无主题）</string>
@@ -93,7 +94,19 @@
     <string name="settings_push_relay_save_and_sync_button">保存并同步</string>
     <string name="settings_push_relay_saved">推送中转设置已保存。</string>
     <string name="settings_push_relay_result_ok_title">已完成</string>
+    <string name="settings_push_relay_result_warning_title">已同步，但推送未就绪</string>
     <string name="settings_push_relay_result_error_title">操作失败</string>
+    <string name="settings_push_relay_warning_no_distributor">未检测到 UnifiedPush 分发器（如 ntfy），已跳过推送注册。安装分发器并重新同步后才能收到推送通知。</string>
+    <string name="settings_push_relay_warning_distributor_failed">无法向 UnifiedPush 分发器发起注册。请检查分发器应用并重新同步，否则将无法收到推送通知。</string>
+    <string name="settings_push_relay_warning_device_failed">无法向中转服务器注册本设备的 UnifiedPush 端点（%1$s）。请重新同步以恢复推送通知。</string>
+    <string name="settings_push_relay_install_guide">安装指南</string>
+    <string name="settings_push_relay_clear_confirm_title">清除云端数据？</string>
+    <string name="settings_push_relay_clear_confirm_body">这将从中转服务器移除所有已同步的邮箱账号，并停止所有后台 IMAP 监听。你之后可以随时重新同步。</string>
+    <string name="settings_push_relay_clear_confirm_action">清除云端数据</string>
+    <string name="settings_push_relay_discard_title">放弃未保存的更改？</string>
+    <string name="settings_push_relay_discard_body">你对推送中转设置的修改尚未保存。现在离开将丢失这些更改。</string>
+    <string name="settings_push_relay_discard_keep">继续编辑</string>
+    <string name="settings_push_relay_discard_confirm">放弃更改</string>
     <string name="settings_push_relay_status_ok">连接成功（HTTP %1$d）</string>
     <string name="settings_push_relay_status_invalid_url">地址需为 https://</string>
     <string name="settings_push_relay_status_unauthorized">认证失败（HTTP %1$d）</string>
@@ -282,8 +295,11 @@
     <string name="attach_pdf_page_indicator">%1$d / %2$d</string>
     <string name="attach_pdf_page_cd">PDF 第 %1$d 页</string>
     <string name="attach_pdf_page_render_failed">无法渲染此页</string>
+    <string name="attach_pdf_reset_zoom">重置缩放</string>
     <string name="attach_pdf_encrypted_hint">受密码保护，请用其他应用打开。</string>
     <string name="attach_pdf_preview_unavailable">无法预览，请用其他应用打开。</string>
+    <string name="attach_saving_to_downloads">正在保存到下载…</string>
+    <string name="attach_text_truncated_notice">仅显示此文件的前 64 KiB。</string>
 
     <!-- Onboarding -->
     <string name="onboarding_brand_name">PureMail</string>
@@ -457,9 +473,11 @@
     <string name="remind_select_time">选择时间</string>
     <string name="remind_set">设置提醒</string>
     <string name="remind_later_today">今天稍后</string>
+    <string name="remind_this_evening">今晚</string>
     <string name="remind_tomorrow">明天</string>
     <string name="remind_this_weekend">本周末</string>
     <string name="remind_next_week">下周</string>
+    <string name="remind_past_time_error">请选择未来的时间</string>
 
     <!-- Thread / CalendarInviteCard / MessageFileScreen / ThreadScreen / ThreadViewModel -->
     <string name="thread_invite_accept">接受</string>
@@ -735,6 +753,11 @@
     <string name="settings_notifications_group_subtitle">为每个邮箱账号单独聚合通知</string>
     <string name="settings_notifications_quick_actions_title">快捷操作</string>
     <string name="settings_notifications_quick_actions_subtitle">回复、已读、归档</string>
+    <string name="settings_notifications_quick_actions_subtitle_delete">回复、已读、删除</string>
+    <string name="settings_notifications_triage_action_title">默认快捷处理</string>
+    <string name="settings_notifications_triage_action_dialog">默认快捷处理</string>
+    <string name="settings_notifications_triage_action_archive_subtitle">在通知中将邮件移至归档</string>
+    <string name="settings_notifications_triage_action_delete_subtitle">在通知中将邮件移至废纸篓</string>
     <string name="settings_notifications_live_updates_title">实况通知（超级岛）</string>
     <string name="settings_notifications_live_updates_subtitle">在状态栏胶囊显示验证码</string>
     <string name="settings_notifications_live_updates_subtitle_permission">开启系统“实时通知/推广通知”权限后生效</string>
@@ -755,7 +778,13 @@
     <string name="settings_notifications_section_categories">接收通知的分类</string>
     <string name="settings_notifications_section_per_account">各账号通知</string>
     <string name="settings_notifications_account_muted">已静音</string>
-    <string name="settings_notifications_account_active">通知已开启</string>
+    <string name="settings_notifications_account_channels_active">通知渠道分组已启用</string>
+    <string name="settings_notifications_account_tap_to_customize">点击自定义 4 个分类渠道</string>
+    <string name="settings_notifications_channel_primary_subtitle">铃声与振动 · 高优先级</string>
+    <string name="settings_notifications_channel_transactions_subtitle">铃声与振动 · 默认</string>
+    <string name="settings_notifications_channel_customize_subtitle">自定义铃声与振动</string>
+    <string name="settings_notifications_account_expand_cd">展开账号通知渠道</string>
+    <string name="settings_notifications_account_collapse_cd">收起账号通知渠道</string>
 
     <!-- 设置状态与错误提示 -->
     <string name="settings_status_account_name_updated">账号名称已更新</string>
@@ -793,6 +822,13 @@
     <string name="security_locked_headline">PureMail 已锁定</string>
     <string name="security_locked_subtitle">验证身份以继续</string>
     <string name="security_unlock_button">解锁</string>
+    <string name="security_screen_lock_required_headline">需要系统锁屏</string>
+    <string name="security_screen_lock_required_subtitle">此设备尚未设置系统锁屏。请先添加 PIN 码或生物识别锁屏，或关闭应用锁以打开邮件。</string>
+    <string name="security_setup_screen_lock_button">设置系统锁屏</string>
+    <string name="security_turn_off_app_lock_button">关闭应用锁</string>
+    <string name="security_turn_off_app_lock_dialog_title">关闭应用锁？</string>
+    <string name="security_turn_off_app_lock_dialog_message">关闭后，PureMail 将直接打开而不再要求验证系统锁屏，直到你在“安全与隐私”设置中重新开启。</string>
+    <string name="security_turn_off_app_lock_confirm">关闭</string>
     <string name="security_biometric_title">解锁 PureMail</string>
     <string name="security_biometric_subtitle">请验证身份以访问您的邮件</string>
     <string name="security_biometric_not_recognized">身份验证未识别，请重试。</string>
@@ -837,6 +873,11 @@
     <string name="account_identity_title">身份与签名</string>
     <string name="account_identity_subtitle">编辑邮件签名与发件人别名</string>
     <string name="account_servers_title">服务器设置</string>
+    <string name="account_notifications_title">通知</string>
+    <string name="account_notifications_subtitle">自定义铃声与振动</string>
+    <string name="account_notifications_subtitle_muted">已静音 · 自定义铃声与振动</string>
+    <string name="account_notifications_dialog_title">通知渠道</string>
+    <string name="account_notifications_dialog_subtitle">选择分类以在 Android 系统设置中自定义铃声、振动与勿扰模式。</string>
     <string name="account_default_sending_title">默认发件账号</string>
     <string name="account_set_default_title">设为默认账号</string>
     <string name="account_default_sending_subtitle">撰写新邮件时默认使用此账号</string>
@@ -1051,8 +1092,6 @@
     <string name="storage_toast_action_failed">缓存操作失败</string>
 
     <!-- 送达频率与消息流规则 -->
-    <string name="notif_action_digest_stream">归入摘要</string>
-    <string name="notif_action_mark_stream_read">全部标为已读</string>
     <string name="inbox_undo_marked_read">已标为已读</string>
     <string name="inbox_undo_marked_read_count">已将 %1$d 封标为已读</string>
     <string name="inbox_undo_marked_unread">已标为未读</string>

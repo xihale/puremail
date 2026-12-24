@@ -18,6 +18,7 @@ class SettingsRepositoryTest {
 
             assertEquals(ThemePreference.SYSTEM, repo.settings.value.themePreference)
             assertFalse(repo.settings.value.dynamicColor)
+            assertEquals(NotificationTriageAction.ARCHIVE, repo.settings.value.notificationPrimaryAction)
 
             repo.setThemePreference(ThemePreference.DARK)
             repo.setDynamicColor(true)
@@ -27,6 +28,7 @@ class SettingsRepositoryTest {
             repo.setSwipeRight(SwipeAction.FLAG)
             repo.setAccountSilenced("acc-1", true)
             repo.setNotificationCategories(setOf(Category.PRIMARY))
+            repo.setNotificationPrimaryAction(NotificationTriageAction.DELETE)
 
             val current = repo.settings.value
             assertEquals(ThemePreference.DARK, current.themePreference)
@@ -37,6 +39,7 @@ class SettingsRepositoryTest {
             assertEquals(SwipeAction.FLAG, current.swipeRight)
             assertTrue("acc-1" in current.silencedAccountIds)
             assertEquals(setOf(Category.PRIMARY), current.notificationCategories)
+            assertEquals(NotificationTriageAction.DELETE, current.notificationPrimaryAction)
         }
 
     @Test

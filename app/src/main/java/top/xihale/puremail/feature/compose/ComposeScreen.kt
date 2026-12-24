@@ -122,6 +122,7 @@ import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.feature.inbox.attachmentIconFor
 import top.xihale.puremail.feature.inbox.formatAttachmentChipDisplay
 import top.xihale.puremail.feature.inbox.formatFileSize
+import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.AdaptiveCenteredBox
@@ -236,6 +237,7 @@ fun ComposeScreen(
                     initialParams = initialParams,
                     attachmentCacheDir = ComposeAttachmentStaging.rootDir(LocalContext.current),
                     deviceContactsRepository = deviceContactsRepository,
+                    is24HourSystem = LocalIs24HourClock.current,
                 ),
             extras = composeViewModelExtras(),
         ),

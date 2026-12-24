@@ -1349,10 +1349,10 @@ dependencies = [
  "chrono",
  "futures",
  "mail-model",
+ "proto-transport",
  "serde_json",
  "tokio",
  "tokio-rustls",
- "webpki-roots",
 ]
 
 [[package]]
@@ -1360,6 +1360,17 @@ name = "proto-smtp"
 version = "0.0.1-beta.1"
 dependencies = [
  "lettre",
+ "mail-model",
+ "proto-transport",
+ "rustls",
+ "tokio",
+ "tokio-rustls",
+]
+
+[[package]]
+name = "proto-transport"
+version = "0.0.1-beta.1"
+dependencies = [
  "mail-model",
  "rustls",
  "tokio",

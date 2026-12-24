@@ -539,7 +539,7 @@ impl Worker {
             Ok(()) => {
                 self.failed = false;
                 self.synced_at = Some(now_millis());
-                self.emit_pending_saved_drafts();
+                self.emit_pending_saved_drafts().await;
                 self.set_status(SyncStatus::Idle {
                     last_synced_at: self.synced_at,
                 });
@@ -1014,39 +1014,53 @@ impl Worker {
         })
         .await?;
         for pending in due {
+            let is_send = pending.kind == "send";
             let store = self.store.clone();
             let pending_id = pending.id;
-            let Some(payload) =
-                run_bg_blocking(&self.bg_blocking, move || store.begin_operation(pending_id))
-                    .await?
+            let Some((payload, failed_count)) = run_bg_blocking(&self.bg_blocking, move || {
+                let Some(payload) = store.begin_operation(pending_id)? else {
+                    return Ok(None);
+                };
+                let failed_count = if is_send {
+                    store.failed_send_count(None).unwrap_or(0)
+                } else {
+                    0
+                };
+                Ok(Some((payload, failed_count)))
+            })
+            .await?
             else {
                 continue;
             };
-            let is_send = pending.kind == "send";
             let Ok(mut operation) = serde_json::from_str::<Operation>(&payload) else {
                 let store = self.store.clone();
-                run_bg_blocking(&self.bg_blocking, move || {
-                    store.fail_operation(pending_id, "unreadable operation")
+                let failed_count = run_bg_blocking(&self.bg_blocking, move || {
+                    store.fail_operation(pending_id, "unreadable operation")?;
+                    Ok(if is_send {
+                        store.failed_send_count(None).unwrap_or(1)
+                    } else {
+                        0
+                    })
                 })
                 .await?;
                 if is_send {
                     crate::emit_outbox_failed_raw(
-                        &self.store,
                         &self.events,
                         pending.id,
                         self.account.id.clone(),
                         None,
                         &[],
                         "unreadable operation".into(),
+                        failed_count,
                     );
                 }
                 continue;
             };
             if is_send {
                 crate::emit_outbox_changed(
-                    &self.store,
                     &self.events,
                     Some(self.account.id.clone()),
+                    failed_count,
                 );
             }
             let reused = self.connection.is_some();
@@ -1067,15 +1081,20 @@ impl Worker {
                         }
                     }
                     let store = self.store.clone();
-                    run_bg_blocking(&self.bg_blocking, move || {
-                        store.complete_operation(pending_id)
+                    let failed_count = run_bg_blocking(&self.bg_blocking, move || {
+                        store.complete_operation(pending_id)?;
+                        Ok(if is_send {
+                            store.failed_send_count(None).unwrap_or(0)
+                        } else {
+                            0
+                        })
                     })
                     .await?;
                     if is_send {
                         crate::emit_outbox_changed(
-                            &self.store,
                             &self.events,
                             Some(self.account.id.clone()),
+                            failed_count,
                         );
                     }
                     completed = true;
@@ -1085,15 +1104,20 @@ impl Worker {
                     let retry_at = now_millis() + operations::backoff_ms(attempts);
                     let detail = error.to_string();
                     let store = self.store.clone();
-                    run_bg_blocking(&self.bg_blocking, move || {
-                        store.postpone_operation(pending_id, attempts, retry_at, &detail)
+                    let failed_count = run_bg_blocking(&self.bg_blocking, move || {
+                        store.postpone_operation(pending_id, attempts, retry_at, &detail)?;
+                        Ok(if is_send {
+                            store.failed_send_count(None).unwrap_or(0)
+                        } else {
+                            0
+                        })
                     })
                     .await?;
                     if is_send {
                         crate::emit_outbox_changed(
-                            &self.store,
                             &self.events,
                             Some(self.account.id.clone()),
+                            failed_count,
                         );
                     }
                     return Err(error);
@@ -1110,48 +1134,65 @@ impl Worker {
                     {
                         let error_text = error.to_string();
                         let detail_for_store = error_text.clone();
-                        run_bg_blocking(&self.bg_blocking, move || {
-                            store.fail_operation(pending_id, &detail_for_store)
-                        })
-                        .await?;
+                        let send_info = match operation {
+                            Operation::Send {
+                                raw,
+                                subject,
+                                recipients,
+                                ..
+                            } => Some((raw, subject, recipients)),
+                            _ => None,
+                        };
+                        let (send_meta, failed_count) =
+                            run_bg_blocking(&self.bg_blocking, move || {
+                                store.fail_operation(pending_id, &detail_for_store)?;
+                                match send_info {
+                                    Some((raw, subject, recipients)) => {
+                                        let failed_subject = match subject {
+                                            Some(subject) => Some(subject),
+                                            None => crate::legacy_subject_from_raw(
+                                                &store, pending_id, &raw,
+                                            ),
+                                        };
+                                        let failed_count =
+                                            store.failed_send_count(None).unwrap_or(1);
+                                        Ok((Some((failed_subject, recipients)), failed_count))
+                                    }
+                                    None => Ok((None, 0)),
+                                }
+                            })
+                            .await?;
                         self.events.emit(CoreEvent::OpFailed {
                             account_id: self.account.id.clone(),
                             message: error_text.clone(),
                         });
-                        if let Operation::Send {
-                            ref raw,
-                            ref subject,
-                            ref recipients,
-                            ..
-                        } = operation
-                        {
-                            let failed_subject = match subject {
-                                Some(subject) => Some(subject.clone()),
-                                None => {
-                                    crate::legacy_subject_from_raw(&self.store, pending.id, raw)
-                                }
-                            };
+                        if let Some((failed_subject, recipients)) = send_meta {
                             crate::emit_outbox_failed_raw(
-                                &self.store,
                                 &self.events,
                                 pending.id,
                                 self.account.id.clone(),
                                 failed_subject,
-                                recipients,
+                                &recipients,
                                 error_text,
+                                failed_count,
                             );
                         }
                     } else {
                         let retry_at = now_millis() + operations::backoff_ms(attempts);
-                        run_bg_blocking(&self.bg_blocking, move || {
-                            store.postpone_operation(pending_id, attempts, retry_at, &detail)
+                        let failed_count = run_bg_blocking(&self.bg_blocking, move || {
+                            store.postpone_operation(pending_id, attempts, retry_at, &detail)?;
+                            Ok(if is_send {
+                                store.failed_send_count(None).unwrap_or(0)
+                            } else {
+                                0
+                            })
                         })
                         .await?;
                         if is_send {
                             crate::emit_outbox_changed(
-                                &self.store,
                                 &self.events,
                                 Some(self.account.id.clone()),
+                                failed_count,
                             );
                         }
                     }
@@ -1495,30 +1536,36 @@ impl Worker {
         }
     }
 
-    fn emit_pending_saved_drafts(&mut self) {
+    async fn emit_pending_saved_drafts(&mut self) {
         if self.pending_draft_message_ids.is_empty() {
             return;
         }
-        let Ok(Some(drafts)) = self
-            .store
-            .mailbox_by_role(&self.account.id, MailboxRole::Drafts)
+        let pending = std::mem::take(&mut self.pending_draft_message_ids);
+        let store = self.store.clone();
+        let account_id = self.account.id.clone();
+        let Ok((resolved, remaining)) = run_bg_blocking(&self.bg_blocking, move || {
+            let Ok(Some(drafts)) = store.mailbox_by_role(&account_id, MailboxRole::Drafts) else {
+                return Ok((Vec::new(), pending));
+            };
+            let mut resolved = Vec::new();
+            let mut remaining = Vec::new();
+            for message_id in pending {
+                match store.email_id_by_message_id(&account_id, drafts.id, &message_id) {
+                    Ok(Some(email_id)) => resolved.push(email_id),
+                    _ => remaining.push(message_id),
+                }
+            }
+            Ok((resolved, remaining))
+        })
+        .await
         else {
             return;
         };
-        let mut remaining = Vec::new();
-        for message_id in self.pending_draft_message_ids.drain(..) {
-            match self
-                .store
-                .email_id_by_message_id(&self.account.id, drafts.id, &message_id)
-            {
-                Ok(Some(email_id)) => {
-                    self.events.emit(CoreEvent::DraftSaved {
-                        account_id: self.account.id.clone(),
-                        email_id,
-                    });
-                }
-                _ => remaining.push(message_id),
-            }
+        for email_id in resolved {
+            self.events.emit(CoreEvent::DraftSaved {
+                account_id: self.account.id.clone(),
+                email_id,
+            });
         }
         self.pending_draft_message_ids = remaining;
     }
@@ -2055,6 +2102,7 @@ impl MessageLocateClient for Worker {
         if message_ids.is_empty() {
             return Ok(HashMap::new());
         }
+        let bg_blocking = self.bg_blocking.clone();
         self.with_imap(Some(remote_name), async |connection| {
             let matched_uids = connection.search_message_ids(message_ids).await?;
             if matched_uids.is_empty() {
@@ -2067,7 +2115,7 @@ impl MessageLocateClient for Worker {
                 )]));
             }
             let headers = connection.fetch_message_id_headers(&matched_uids).await?;
-            Ok(map_headers_to_uids(headers))
+            run_bg_blocking(&bg_blocking, move || Ok(map_headers_to_uids(headers))).await
         })
         .await
     }
