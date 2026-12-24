@@ -747,4 +747,25 @@ class ThreadViewModelTest {
             assertEquals(Category.TRANSACTIONS, vm.uiState.value.threadCategory)
             assertEquals("transactions", vm.scopeValueFor(StreamScopeKind.CATEGORY))
         }
+
+    @Test
+    fun createMailboxAndMoveThreadEmitsActionCompletedMove() =
+        runTest {
+            val (settings, repo) = createRepo(backgroundScope)
+            repo.boot()
+
+            val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+            advanceUntilIdle()
+
+            vm.events.test {
+                val result =
+                    vm.createMailboxAndMoveThread(
+                        accountId = "acc-1",
+                        name = "Receipts",
+                    )
+                assertTrue(result.isSuccess)
+                assertEquals(ThreadEvent.ActionCompleted(ThreadTriageAction.MOVE), awaitItem())
+                cancelAndIgnoreRemainingEvents()
+            }
+        }
 }
