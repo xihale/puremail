@@ -1092,7 +1092,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "ureq",
  "url",
  "uuid",
 ]
@@ -1350,7 +1349,6 @@ dependencies = [
  "chrono",
  "futures",
  "mail-model",
- "rustls",
  "serde_json",
  "tokio",
  "tokio-rustls",

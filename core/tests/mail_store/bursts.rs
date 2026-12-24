@@ -617,3 +617,389 @@ fn list_active_bursts_excludes_persisted_bypass_signals_and_preview_alerts() {
     assert_eq!(bursts[0].stream_key, "list:ci.lists.example.org");
     assert_eq!(bursts[0].thread_count, 3);
 }
+
+#[test]
+fn excludes_candidate_threads_when_older_message_in_thread_is_bypassed() {
+    let (store, _dir) = test_support::store();
+    let inbox = setup_account(&store, "alice");
+    let now = 1_700_000_000_000_i64;
+    let minute = 60_000_i64;
+    let hour = 60 * minute;
+
+    store
+        .set_sender_category("primary-older@example.org", Category::Primary)
+        .unwrap();
+
+    // Older messages (outside the 20m burst window) that establish bypass conditions on their threads.
+    let older_primary = automated_message(
+        1,
+        now - 2 * hour,
+        "primary-older@example.org",
+        "Thread A initial",
+        Some("multi.example.org"),
+        BULK,
+    );
+
+    let mut older_answered = automated_message(
+        2,
+        now - 2 * hour,
+        "noreply@example.org",
+        "Thread B initial",
+        Some("multi.example.org"),
+        BULK,
+    );
+    older_answered.flags.answered = true;
+
+    let mut older_flagged = automated_message(
+        3,
+        now - 2 * hour,
+        "noreply@example.org",
+        "Thread C initial",
+        Some("multi.example.org"),
+        BULK,
+    );
+    older_flagged.flags.flagged = true;
+
+    let older_cal_attachment = automated_message(
+        4,
+        now - 2 * hour,
+        "noreply@example.org",
+        "Thread D initial",
+        Some("multi.example.org"),
+        BULK,
+    );
+
+    let older_otp = automated_message(
+        5,
+        now - 2 * hour,
+        "noreply@example.org",
+        "Your verification code is 739104",
+        Some("multi.example.org"),
+        BULK,
+    );
+
+    let older_cal_body = automated_message(
+        6,
+        now - 2 * hour,
+        "noreply@example.org",
+        "Thread F initial",
+        Some("multi.example.org"),
+        BULK,
+    );
+
+    store
+        .insert_messages(
+            "alice",
+            inbox,
+            &[
+                older_primary,
+                older_answered,
+                older_flagged,
+                older_cal_attachment,
+                older_otp,
+                older_cal_body,
+            ],
+        )
+        .unwrap();
+
+    // Attach a cached text/calendar attachment (without body.calendar) to uid 4.
+    let uid4_email_id: i64 = store
+        .read()
+        .query_row(
+            "SELECT email_id FROM email_mailbox WHERE mailbox_id = ?1 AND uid = 4",
+            [inbox],
+            |row| row.get(0),
+        )
+        .unwrap();
+    store
+        .save_body(
+            uid4_email_id,
+            &RenderedBody {
+                html: None,
+                text: "See attached invite".into(),
+                bcc: vec![],
+                has_remote_content: false,
+                attachments: vec![Attachment {
+                    index: 0,
+                    filename: "event.ics".into(),
+                    mime_type: "TEXT/CALENDAR; charset=utf-8".into(),
+                    size: 128,
+                }],
+                unsubscribe: None,
+                calendar: None,
+            },
+        )
+        .unwrap();
+
+    // Attach a cached body.calendar to uid 6.
+    let uid6_email_id: i64 = store
+        .read()
+        .query_row(
+            "SELECT email_id FROM email_mailbox WHERE mailbox_id = ?1 AND uid = 6",
+            [inbox],
+            |row| row.get(0),
+        )
+        .unwrap();
+    store
+        .save_body(
+            uid6_email_id,
+            &RenderedBody {
+                html: None,
+                text: "Calendar event".into(),
+                bcc: vec![],
+                has_remote_content: false,
+                attachments: vec![],
+                unsubscribe: None,
+                calendar: Some("BEGIN:VCALENDAR\r\nEND:VCALENDAR".into()),
+            },
+        )
+        .unwrap();
+
+    // Follow-up messages inside the 20m burst window that look like normal automated messages,
+    // each replying to one of the 6 older bypassed threads.
+    let reply_to = |uid: u32, mins_ago: i64, parent_uid: u32, subject: &str| {
+        let mut msg = automated_message(
+            uid,
+            now - mins_ago * minute,
+            "noreply@example.org",
+            subject,
+            Some("multi.example.org"),
+            BULK,
+        );
+        msg.headers.references = vec![format!("msg-{parent_uid}@example.test")];
+        msg
+    };
+
+    let followups = vec![
+        reply_to(11, 1, 1, "Follow-up A"),
+        reply_to(12, 2, 2, "Follow-up B"),
+        reply_to(13, 3, 3, "Follow-up C"),
+        reply_to(14, 4, 4, "Follow-up D"),
+        reply_to(15, 5, 5, "Follow-up E"),
+        reply_to(16, 6, 6, "Follow-up F"),
+        // Plus 2 clean eligible threads (still below threshold of 3).
+        automated_message(
+            21,
+            now - 7 * minute,
+            "noreply@example.org",
+            "Clean update #1",
+            Some("multi.example.org"),
+            BULK,
+        ),
+        automated_message(
+            22,
+            now - 8 * minute,
+            "noreply@example.org",
+            "Clean update #2",
+            Some("multi.example.org"),
+            BULK,
+        ),
+    ];
+    store.insert_messages("alice", inbox, &followups).unwrap();
+
+    // All 6 multi-message threads must be excluded, leaving only 2 clean threads -> no burst.
+    let bursts = store
+        .list_active_bursts("alice", inbox, Some(20), Some(3), Some(now))
+        .unwrap();
+    assert!(bursts.is_empty(), "expected no bursts, got {bursts:?}");
+
+    // Adding a 3rd clean thread triggers a burst with exactly the 3 clean threads.
+    let clean_3 = automated_message(
+        23,
+        now - 9 * minute,
+        "noreply@example.org",
+        "Clean update #3",
+        Some("multi.example.org"),
+        BULK,
+    );
+    store.insert_messages("alice", inbox, &[clean_3]).unwrap();
+
+    let bursts = store
+        .list_active_bursts("alice", inbox, Some(20), Some(3), Some(now))
+        .unwrap();
+    assert_eq!(bursts.len(), 1);
+    assert_eq!(bursts[0].stream_key, "list:multi.example.org");
+    assert_eq!(bursts[0].thread_count, 3);
+    assert_eq!(bursts[0].message_count, 3);
+}
+
+fn seed_large_mailbox_with_burst_candidates(
+    store: &Store,
+    account_id: &str,
+    mailbox_id: i64,
+    historical_rows: usize,
+    candidate_rows: usize,
+    now: i64,
+) {
+    let day = 86_400_000_i64;
+    let minute = 60_000_i64;
+
+    store
+        .write(|tx| {
+            let mut insert_thread = tx
+                .prepare_cached("INSERT INTO thread (account_id, root) VALUES (?1, ?2)")
+                .unwrap();
+            let mut insert_email = tx
+                .prepare_cached(
+                    "INSERT INTO email (
+                        account_id, thread_id, message_id, subject,
+                        from_json, to_json, cc_json, reply_to_json,
+                        received_at, category, stream_key, list_id,
+                        has_calendar, bypass_signals, signals
+                     ) VALUES (
+                        ?1, ?2, ?3, ?4,
+                        '[{\"name\":null,\"email\":\"hist@example.org\"}]', '[]', '[]', '[]',
+                        ?5, 1, 'list:hist.example.org', 'hist.example.org',
+                        0, 0, 1
+                     )",
+                )
+                .unwrap();
+            let mut insert_em = tx
+                .prepare_cached(
+                    "INSERT INTO email_mailbox (mailbox_id, email_id, uid, is_seen, is_flagged, is_answered, is_draft)
+                     VALUES (?1, ?2, ?3, 1, 0, 0, 0)",
+                )
+                .unwrap();
+            let mut insert_mt = tx
+                .prepare_cached(
+                    "INSERT INTO mailbox_thread (
+                        mailbox_id, thread_id, account_id, unified, latest_email_id,
+                        last_received_at, message_count, unread_count, is_flagged,
+                        has_attachment, category, bypass_signals
+                     ) VALUES (?1, ?2, ?3, 1, ?4, ?5, 1, 0, 0, 0, 1, 0)",
+                )
+                .unwrap();
+
+            for i in 0..historical_rows {
+                let uid = (i + 1) as i64;
+                let received_at = now - day - (i as i64) * 1000;
+                let root = format!("hist-{uid}@example.test");
+                insert_thread.execute(params![account_id, &root]).unwrap();
+                let thread_id = tx.last_insert_rowid();
+                let subject = format!("Historical digest #{uid}");
+                insert_email
+                    .execute(params![account_id, thread_id, &root, &subject, received_at])
+                    .unwrap();
+                let email_id = tx.last_insert_rowid();
+                insert_em
+                    .execute(params![mailbox_id, email_id, uid])
+                    .unwrap();
+                insert_mt
+                    .execute(params![
+                        mailbox_id,
+                        thread_id,
+                        account_id,
+                        email_id,
+                        received_at
+                    ])
+                    .unwrap();
+            }
+            Ok(())
+        })
+        .unwrap();
+
+    let base_uid = (historical_rows + 1) as u32;
+    let candidates: Vec<FetchedMessage> = (0..candidate_rows)
+        .map(|i| {
+            let stream_idx = i % 4;
+            let list_id = format!("burst-{stream_idx}.example.org");
+            automated_message(
+                base_uid + i as u32,
+                now - ((i as i64) % 15 + 1) * minute,
+                "ci@bot.example",
+                &format!("[ci] Build #{i} completed"),
+                Some(&list_id),
+                BULK,
+            )
+        })
+        .collect();
+    store
+        .insert_messages(account_id, mailbox_id, &candidates)
+        .unwrap();
+}
+
+#[test]
+fn list_active_bursts_stays_fast_on_large_mailbox() {
+    let (store, _dir) = test_support::store();
+    let inbox = setup_account(&store, "alice");
+    let now = 1_700_000_000_000_i64;
+
+    seed_large_mailbox_with_burst_candidates(&store, "alice", inbox, 20_000, 40, now);
+
+    // Warm statement cache, then time 5 runs and report median.
+    let warmup = store
+        .list_active_bursts("alice", inbox, Some(20), Some(3), Some(now))
+        .unwrap();
+    assert_eq!(warmup.len(), 4);
+    for burst in &warmup {
+        assert_eq!(burst.thread_count, 10);
+        assert_eq!(burst.message_count, 10);
+    }
+
+    let mut durations = Vec::with_capacity(5);
+    for _ in 0..5 {
+        let started = std::time::Instant::now();
+        let bursts = store
+            .list_active_bursts("alice", inbox, Some(20), Some(3), Some(now))
+            .unwrap();
+        durations.push(started.elapsed());
+        assert_eq!(bursts.len(), 4);
+    }
+    durations.sort();
+    let median = durations[durations.len() / 2];
+    eprintln!(
+        "list_active_bursts(20_040 rows, 40 candidates) median: {:?}",
+        median
+    );
+    assert!(
+        median.as_millis() < 200,
+        "expected median < 200ms on 20,040-row mailbox, got {median:?} (samples: {durations:?})"
+    );
+}
+
+#[test]
+fn burst_queries_avoid_correlated_subqueries_and_mailbox_scans() {
+    let (store, _dir) = test_support::store();
+    let inbox = setup_account(&store, "alice");
+    let now = 1_700_000_000_000_i64;
+    let window_start = now - 20 * 60_000;
+
+    let connection = store.read();
+
+    let explain = |sql: &str, params: &[&dyn rusqlite::ToSql]| -> Vec<String> {
+        let mut stmt = connection
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap();
+        stmt.query_map(params, |row| row.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    };
+
+    let candidate_plan = explain(
+        BURST_CANDIDATES_SQL,
+        &[&"alice", &inbox, &window_start, &now],
+    );
+    let batch_sql = burst_thread_check_sql(3);
+    let batch_plan = explain(&batch_sql, &[&inbox, &1_i64, &2_i64, &3_i64]);
+
+    for (name, plan) in [
+        ("BURST_CANDIDATES_SQL", &candidate_plan),
+        ("burst_thread_check_sql", &batch_plan),
+    ] {
+        eprintln!("{name} EXPLAIN QUERY PLAN:");
+        for detail in plan {
+            eprintln!("  {detail}");
+            assert!(
+                !detail.contains("CORRELATED SCALAR SUBQUERY"),
+                "{name} must not use a correlated scalar subquery: {plan:?}"
+            );
+            assert!(
+                !(detail.contains("SEARCH")
+                    && (detail.contains("email_mailbox") || detail.contains(" em "))
+                    && detail.contains("(mailbox_id=?)")),
+                "{name} must not scan email_mailbox by mailbox_id alone: {plan:?}"
+            );
+        }
+    }
+}

@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
@@ -85,6 +86,7 @@ import top.xihale.puremail.push.PushRelayClient
 import top.xihale.puremail.push.PushRelayResult
 import top.xihale.puremail.ui.components.StreamScopeFormatter
 import top.xihale.puremail.util.runSuspendCatching
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.ContinuationInterceptor
 
 /**
@@ -951,7 +953,69 @@ class MailRepository(
         mailboxId: String,
         streamKey: String,
         bundleId: String,
+        memberThreadIds: List<String> = emptyList(),
+        fallbackStreamLabel: String = "",
+        fallbackWindowStart: Double = 0.0,
+        fallbackWindowEnd: Double = 0.0,
     ): Flow<InboxListItem.BurstBundle?> {
+        val targetThreadIds =
+            memberThreadIds
+                .asSequence()
+                .map(String::trim)
+                .filter(String::isNotEmpty)
+                .toSet()
+        if (bundleId.startsWith(NOTIFICATION_DIGEST_BUNDLE_PREFIX) || targetThreadIds.isNotEmpty()) {
+            if (targetThreadIds.isEmpty()) return flowOf(null)
+            val trackedMailboxIds = ConcurrentHashMap.newKeySet<String>()
+            if (mailboxId.isNotBlank()) {
+                trackedMailboxIds.add(mailboxId)
+            }
+            return mailboxChanges
+                .filter { changed ->
+                    changed.isEmpty() ||
+                        mailboxId.isBlank() ||
+                        mailboxId in changed ||
+                        changed.any { it in trackedMailboxIds }
+                }.map { Unit }
+                .onStart { emit(Unit) }
+                .mapLatest {
+                    val threads =
+                        hydrateDigestMemberThreads(
+                            accountId = accountId,
+                            mailboxId = mailboxId,
+                            memberThreadIds = targetThreadIds,
+                        )
+                    if (threads.isEmpty()) {
+                        null
+                    } else {
+                        trackedMailboxIds.addAll(threads.map { it.mailboxId })
+                        val liveWindowStart = threads.minOfOrNull { it.lastReceivedAt }?.takeIf { it > 0.0 }
+                        val liveWindowEnd = threads.maxOfOrNull { it.lastReceivedAt }?.takeIf { it > 0.0 }
+                        val rollup =
+                            threads
+                                .mapNotNull {
+                                    it.latest.subject
+                                        ?.trim()
+                                        ?.takeIf(String::isNotEmpty)
+                                }.take(2)
+                                .joinToString(" · ")
+                        InboxListItem.BurstBundle(
+                            bundleId = bundleId,
+                            streamKey = streamKey,
+                            streamLabel = fallbackStreamLabel.ifBlank { streamKey },
+                            accountId = accountId.ifBlank { threads.first().accountId },
+                            mailboxId = mailboxId.ifBlank { threads.first().mailboxId },
+                            windowStart = liveWindowStart ?: fallbackWindowStart,
+                            windowEnd = liveWindowEnd ?: fallbackWindowEnd,
+                            unreadCount = threads.count { it.unreadCount > 0 },
+                            totalCount = threads.size,
+                            summaryRollup = rollup,
+                            threads = threads,
+                        )
+                    }
+                }.flowOn(ioDispatcher)
+        }
+
         val mailboxTriggers =
             mailboxChanges
                 .filter { changed -> changed.isEmpty() || mailboxId in changed }
@@ -974,6 +1038,76 @@ class MailRepository(
                 }.getOrNull()
             }.flowOn(ioDispatcher)
     }
+
+    internal suspend fun hydrateDigestMemberThreads(
+        accountId: String,
+        mailboxId: String,
+        memberThreadIds: Set<String>,
+    ): List<ThreadSummary> =
+        withContext(ioDispatcher) {
+            if (memberThreadIds.isEmpty()) return@withContext emptyList()
+            val limit = maxOf(100, memberThreadIds.size * 4)
+            val byThreadId = LinkedHashMap<String, ThreadSummary>()
+
+            if (mailboxId.isNotBlank()) {
+                val page =
+                    runSuspendCatching {
+                        listThreads(
+                            scope = ThreadScope.Mailbox(mailboxId),
+                            limit = limit,
+                        )
+                    }.getOrNull()
+                page?.threads?.forEach { thread ->
+                    if (thread.threadId in memberThreadIds && (accountId.isBlank() || thread.accountId == accountId)) {
+                        byThreadId.putIfAbsent(thread.threadId, thread)
+                    }
+                }
+            }
+
+            if (byThreadId.size < memberThreadIds.size) {
+                val unifiedPage =
+                    runSuspendCatching {
+                        listThreads(
+                            scope = ThreadScope.Unified,
+                            limit = limit,
+                        )
+                    }.getOrNull()
+                unifiedPage?.threads?.forEach { thread ->
+                    if (thread.threadId in memberThreadIds && (accountId.isBlank() || thread.accountId == accountId)) {
+                        byThreadId.putIfAbsent(thread.threadId, thread)
+                    }
+                }
+            }
+
+            if (byThreadId.size < memberThreadIds.size && accountId.isNotBlank()) {
+                val extraMailboxes =
+                    _mailboxes.value
+                        .asSequence()
+                        .filter {
+                            it.accountId == accountId &&
+                                it.id != mailboxId &&
+                                (it.role == null || it.role == MailboxRole.INBOX)
+                        }.map { it.id }
+                        .toList()
+                for (otherMailboxId in extraMailboxes) {
+                    if (byThreadId.size >= memberThreadIds.size) break
+                    val page =
+                        runSuspendCatching {
+                            listThreads(
+                                scope = ThreadScope.Mailbox(otherMailboxId),
+                                limit = limit,
+                            )
+                        }.getOrNull() ?: continue
+                    page.threads.forEach { thread ->
+                        if (thread.threadId in memberThreadIds && thread.accountId == accountId) {
+                            byThreadId.putIfAbsent(thread.threadId, thread)
+                        }
+                    }
+                }
+            }
+
+            byThreadId.values.sortedByDescending { it.lastReceivedAt }
+        }
 
     suspend fun threadEmails(
         threadId: String,
@@ -1201,6 +1335,18 @@ class MailRepository(
     suspend fun emptyMailbox(mailboxId: String) =
         withContext(ioDispatcher) {
             gateway.emptyMailbox(mailboxId)
+        }
+
+    suspend fun moveEmails(
+        emailIds: List<String>,
+        fromMailboxId: String,
+        destination: Destination,
+        holdMs: Int = 0,
+    ): Relocation =
+        withContext(ioDispatcher) {
+            val relocation = gateway.moveEmails(emailIds, fromMailboxId, destination, holdMs)
+            notifyEmailsHandled(relocation.emailIds)
+            relocation
         }
 
     suspend fun moveEmailsWithUndo(
@@ -1874,6 +2020,7 @@ class MailRepository(
 
     companion object {
         const val DEFAULT_SENDING_UNDO_MESSAGE = "Sending..."
+        const val NOTIFICATION_DIGEST_BUNDLE_PREFIX = "notif_digest:"
         private const val TAG = "MailRepository"
         private const val INITIAL_PREFETCH_LIMIT = 50
         private const val MAX_PREFETCH_BATCH = 8

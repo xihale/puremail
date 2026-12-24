@@ -248,15 +248,16 @@ private fun BurstBundleCardContent(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = OpenMailboxSpacing.md, vertical = 3.dp)
-                .semantics { contentDescription = accessibilityDesc },
+                .padding(horizontal = OpenMailboxSpacing.md, vertical = 3.dp),
     ) {
         Row(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 68.dp)
-                    .combinedClickable(
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = accessibilityDesc
+                    }.combinedClickable(
                         onClick = onClick,
                         onLongClick = if (isSelectionMode) null else onLongClick,
                     ).padding(

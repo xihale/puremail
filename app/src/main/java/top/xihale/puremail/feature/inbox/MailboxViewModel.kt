@@ -6,6 +6,8 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -296,13 +298,6 @@ class MailboxViewModel(
                 .drop(1)
                 .collect {
                     loadThreads(showLoading = false, resetToHead = true)
-                }
-        }
-        viewModelScope.launch {
-            mailRepository.streamRules
-                .drop(1)
-                .collect {
-                    loadThreads(showLoading = false)
                 }
         }
         val initialFilter = currentThreadFilter()
@@ -1472,11 +1467,15 @@ class MailboxViewModel(
         }
     }
 
-    fun unbundleBurst(bundle: InboxListItem.BurstBundle) {
+    fun unbundleBurst(
+        bundle: InboxListItem.BurstBundle,
+        undoMessage: String = DEFAULT_UNBUNDLE_UNDO_MESSAGE,
+    ) {
         unbundleBurst(
             accountId = bundle.accountId,
             mailboxId = bundle.mailboxId,
             streamKey = bundle.streamKey,
+            undoMessage = undoMessage,
         )
     }
 
@@ -1484,13 +1483,28 @@ class MailboxViewModel(
         accountId: String,
         mailboxId: String,
         streamKey: String,
+        undoMessage: String = DEFAULT_UNBUNDLE_UNDO_MESSAGE,
     ) {
         viewModelScope.launch {
-            settingsRepository.unbundleBurst(
-                accountId = accountId,
-                mailboxId = mailboxId,
-                streamKey = streamKey,
-            )
+            runSuspendCatching {
+                settingsRepository.unbundleBurst(
+                    accountId = accountId,
+                    mailboxId = mailboxId,
+                    streamKey = streamKey,
+                )
+                mailRepository.undoManager.enqueue(
+                    message = undoMessage,
+                    onUndo = {
+                        settingsRepository.rebundleBurst(
+                            accountId = accountId,
+                            mailboxId = mailboxId,
+                            streamKey = streamKey,
+                        )
+                    },
+                )
+            }.onFailure { err ->
+                reportError(err, R.string.burst_error_unbundle)
+            }
         }
     }
 
@@ -2048,8 +2062,11 @@ class MailboxViewModel(
         viewModelScope.launch {
             runSuspendCatching {
                 withContext(ioDispatcher) { mailRepository.undoManager.undo() }
+            }.onSuccess {
+                requestSoftReload()
+            }.onFailure { err ->
+                reportError(err, R.string.error_unknown)
             }
-            requestSoftReload()
         }
     }
 
@@ -2109,22 +2126,6 @@ class MailboxViewModel(
             }
     }
 
-    class Factory(
-        private val mailRepository: MailRepository,
-        private val settingsRepository: SettingsRepository,
-        private val initialScope: ThreadScope = ThreadScope.Unified,
-        private val cacheManager: CacheManager? = null,
-    ) : ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T =
-            MailboxViewModel(
-                mailRepository = mailRepository,
-                settingsRepository = settingsRepository,
-                initialScope = initialScope,
-                cacheManager = cacheManager,
-            ) as T
-    }
-
     companion object {
         private const val TAG = "MailboxViewModel"
         private const val RELOAD_DEBOUNCE_MS = 80L
@@ -2137,6 +2138,24 @@ class MailboxViewModel(
         const val REFRESH_SYNC_FINISH_TIMEOUT_MS = 30_000L
         const val MIN_REFRESH_INDICATOR_MS = 350L
         const val PREFETCH_TOP_THREADS = 6
+        const val DEFAULT_UNBUNDLE_UNDO_MESSAGE = "Bundle unbundled"
+
+        fun factory(
+            mailRepository: MailRepository,
+            settingsRepository: SettingsRepository,
+            initialScope: ThreadScope = ThreadScope.Unified,
+            cacheManager: CacheManager? = null,
+        ): ViewModelProvider.Factory =
+            viewModelFactory {
+                initializer {
+                    MailboxViewModel(
+                        mailRepository = mailRepository,
+                        settingsRepository = settingsRepository,
+                        initialScope = initialScope,
+                        cacheManager = cacheManager,
+                    )
+                }
+            }
 
         /**
          * Merges an appended cursor page into [existingItems], preserving contiguous burst

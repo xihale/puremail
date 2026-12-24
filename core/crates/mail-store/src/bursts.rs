@@ -5,9 +5,46 @@ use mail_model::{
     MAX_BURST_WINDOW_MINUTES, MIN_BURST_WINDOW_MINUTES, Result, is_burst_bypass_subject_or_preview,
     now_millis,
 };
-use rusqlite::params;
+use rusqlite::{params, params_from_iter};
 
-use crate::{StorageResult, Store};
+use crate::{StorageResult, Store, placeholders};
+
+const SQLITE_IN_CHUNK_SIZE: usize = 500;
+
+const BURST_CANDIDATES_SQL: &str =
+    "SELECT e.stream_key, e.list_id, e.thread_id, e.received_at, e.subject, e.preview
+     FROM email e
+     JOIN email_mailbox em ON em.email_id = e.id
+     JOIN mailbox m ON m.id = em.mailbox_id
+     JOIN mailbox_thread mt ON mt.mailbox_id = em.mailbox_id AND mt.thread_id = e.thread_id
+     WHERE e.account_id = ?1
+       AND m.account_id = ?1
+       AND em.mailbox_id = ?2
+       AND e.stream_key IS NOT NULL
+       AND e.received_at >= ?3
+       AND e.received_at <= ?4
+       AND COALESCE(e.category, 0) != 0
+       AND COALESCE(mt.category, 0) != 0
+       AND mt.is_flagged = 0
+       AND COALESCE(mt.bypass_signals, 0) = 0
+       AND COALESCE(em.is_flagged, e.is_flagged) = 0
+       AND COALESCE(em.is_answered, e.is_answered) = 0
+       AND e.has_calendar = 0
+     ORDER BY e.received_at DESC, e.id DESC";
+
+fn burst_thread_check_sql(thread_count: usize) -> String {
+    let id_list = placeholders(thread_count);
+    format!(
+        "SELECT e.thread_id, e.subject, e.preview,
+                (eb.calendar IS NOT NULL
+                 OR lower(COALESCE(eb.attachments_json, '')) LIKE '%text/calendar%')
+         FROM email e
+         CROSS JOIN email_mailbox em ON em.email_id = e.id
+         LEFT JOIN email_body eb ON eb.email_id = e.id
+         WHERE em.mailbox_id = ?
+           AND e.thread_id IN ({id_list})"
+    )
+}
 
 impl Store {
     /// Detects active temporal bursts within a sliding window for a single `(account_id, mailbox_id)`.
@@ -35,50 +72,9 @@ impl Store {
         let connection = self.read();
 
         // Fetch candidate emails in the sliding window scoped strictly to (account_id, mailbox_id),
-        // excluding any thread that contains a Primary, persisted bypass signal, answered, flagged,
-        // or calendar email.
-        let mut statement = connection
-            .prepare_cached(
-                "SELECT e.stream_key, e.list_id, e.thread_id, e.received_at, e.subject, e.preview
-                 FROM email e
-                 JOIN email_mailbox em ON em.email_id = e.id
-                 JOIN mailbox m ON m.id = em.mailbox_id
-                 JOIN mailbox_thread mt ON mt.mailbox_id = em.mailbox_id AND mt.thread_id = e.thread_id
-                 LEFT JOIN email_body eb ON eb.email_id = e.id
-                 WHERE e.account_id = ?1
-                   AND m.account_id = ?1
-                   AND em.mailbox_id = ?2
-                   AND e.stream_key IS NOT NULL
-                   AND e.received_at >= ?3
-                   AND e.received_at <= ?4
-                   AND COALESCE(e.category, 0) != 0
-                   AND COALESCE(mt.category, 0) != 0
-                   AND COALESCE(mt.bypass_signals, 0) = 0
-                   AND mt.is_flagged = 0
-                   AND COALESCE(em.is_flagged, e.is_flagged) = 0
-                   AND COALESCE(em.is_answered, e.is_answered) = 0
-                   AND e.has_calendar = 0
-                   AND eb.calendar IS NULL
-                   AND lower(COALESCE(eb.attachments_json, '')) NOT LIKE '%text/calendar%'
-                   AND NOT EXISTS (
-                     SELECT 1
-                     FROM email te
-                     JOIN email_mailbox tem ON tem.email_id = te.id
-                     LEFT JOIN email_body teb ON teb.email_id = te.id
-                     WHERE te.thread_id = e.thread_id
-                       AND tem.mailbox_id = em.mailbox_id
-                       AND (
-                         COALESCE(te.category, 0) = 0
-                         OR COALESCE(tem.is_answered, te.is_answered) != 0
-                         OR COALESCE(tem.is_flagged, te.is_flagged) != 0
-                         OR te.has_calendar != 0
-                         OR teb.calendar IS NOT NULL
-                         OR lower(COALESCE(teb.attachments_json, '')) LIKE '%text/calendar%'
-                       )
-                   )
-                 ORDER BY e.received_at DESC, e.id DESC",
-            )
-            .storage()?;
+        // probing aggregated mailbox_thread state to exclude Primary, persisted bypass signals,
+        // answered, flagged, or header/calendar-flagged threads without scanning the mailbox per candidate.
+        let mut statement = connection.prepare_cached(BURST_CANDIDATES_SQL).storage()?;
 
         struct CandidateRow {
             stream_key: String,
@@ -108,8 +104,9 @@ impl Store {
             return Ok(Vec::new());
         }
 
-        // Also check ALL subjects and previews in any candidate thread (in this mailbox) so a
-        // thread containing an OTP or time-sensitive security alert is completely excluded.
+        // Batch-check ALL subjects, previews, and cached calendar bodies/attachments in any
+        // candidate thread (in this mailbox) so a thread containing an OTP, security alert, or
+        // text/calendar invite is completely excluded from burst grouping.
         let candidate_threads: HashSet<i64> = rows.iter().map(|row| row.thread_id).collect();
         let mut bypassed_threads: HashSet<i64> = HashSet::new();
         for row in &rows {
@@ -117,31 +114,33 @@ impl Store {
                 bypassed_threads.insert(row.thread_id);
             }
         }
-        let mut thread_subject_stmt = connection
-            .prepare_cached(
-                "SELECT e.subject, e.preview
-                 FROM email e
-                 JOIN email_mailbox em ON em.email_id = e.id
-                 WHERE e.thread_id = ?1 AND em.mailbox_id = ?2",
-            )
-            .storage()?;
-        for &thread_id in &candidate_threads {
-            if bypassed_threads.contains(&thread_id) {
-                continue;
-            }
-            let messages = thread_subject_stmt
-                .query_map(params![thread_id, mailbox_id], |row| {
-                    Ok((
-                        row.get::<_, Option<String>>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                    ))
-                })
+        let mut threads_to_check: Vec<i64> = candidate_threads
+            .into_iter()
+            .filter(|thread_id| !bypassed_threads.contains(thread_id))
+            .collect();
+        threads_to_check.sort_unstable();
+        for chunk in threads_to_check.chunks(SQLITE_IN_CHUNK_SIZE) {
+            let sql = burst_thread_check_sql(chunk.len());
+            let mut thread_check_stmt = connection.prepare(&sql).storage()?;
+            let checked = thread_check_stmt
+                .query_map(
+                    params_from_iter(std::iter::once(mailbox_id).chain(chunk.iter().copied())),
+                    |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, Option<String>>(1)?,
+                            row.get::<_, Option<String>>(2)?,
+                            row.get::<_, i64>(3)?,
+                        ))
+                    },
+                )
                 .storage()?;
-            for message in messages {
-                let (subject, preview) = message.storage()?;
-                if is_burst_bypass_subject_or_preview(subject.as_deref(), preview.as_deref()) {
+            for entry in checked {
+                let (thread_id, subject, preview, has_calendar_body) = entry.storage()?;
+                if has_calendar_body != 0
+                    || is_burst_bypass_subject_or_preview(subject.as_deref(), preview.as_deref())
+                {
                     bypassed_threads.insert(thread_id);
-                    break;
                 }
             }
         }
