@@ -144,6 +144,7 @@ import top.xihale.puremail.feature.thread.ThreadNavQueue
 import top.xihale.puremail.feature.thread.ThreadQueueItem
 import top.xihale.puremail.feature.thread.ThreadScreen
 import top.xihale.puremail.feature.thread.resolveTwoPaneAutoAdvance
+import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
@@ -1765,13 +1766,17 @@ fun MailboxScreen(
             val target = sheet.thread
             val todayLabel = stringResource(R.string.snoozed_today)
             val tomorrowLabel = stringResource(R.string.snoozed_tomorrow)
+            val is24HourSystem = LocalIs24HourClock.current
             RemindSheet(
                 hasExistingReminder = target.remindAt != null || target.reminded,
+                timeFormat = settings.timeFormat,
+                is24HourSystem = is24HourSystem,
                 onSelectRemindAt = { remindAt ->
                     val formatted =
                         formatSnoozeWakeTime(
                             epochMillis = remindAt,
                             timeFormat = settings.timeFormat,
+                            is24HourSystem = is24HourSystem,
                             todayLabel = todayLabel,
                             tomorrowLabel = tomorrowLabel,
                         )

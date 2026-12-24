@@ -88,6 +88,7 @@ object NotificationPolicy {
     const val ACTION_SLOT_COPY_CODE: Int = 4
     const val ACTION_SLOT_STREAM_TO_DIGEST: Int = 5
     const val ACTION_SLOT_STREAM_TO_SILENT: Int = 6
+    const val ACTION_SLOT_DELETE: Int = 7
 
     const val ACCOUNT_GROUP_PREFIX: String = "puremail_acc_"
 

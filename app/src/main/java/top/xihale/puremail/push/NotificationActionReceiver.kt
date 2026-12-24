@@ -147,6 +147,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
 
         const val ACTION_MARK_READ = "top.xihale.puremail.NOTIFICATION_MARK_READ"
         const val ACTION_ARCHIVE = "top.xihale.puremail.NOTIFICATION_ARCHIVE"
+        const val ACTION_DELETE = "top.xihale.puremail.NOTIFICATION_DELETE"
         const val ACTION_INLINE_REPLY = "top.xihale.puremail.NOTIFICATION_INLINE_REPLY"
         const val ACTION_COPY_OTP = "top.xihale.puremail.NOTIFICATION_COPY_OTP"
         const val ACTION_STREAM_TO_DIGEST = "top.xihale.puremail.NOTIFICATION_STREAM_TO_DIGEST"
@@ -336,6 +337,17 @@ class NotificationActionWorker(
                             emailIds = listOf(emailId),
                             fromMailboxId = mailboxId,
                             destination = Destination.Archive,
+                        )
+                    }
+                }
+
+                NotificationActionReceiver.ACTION_DELETE -> {
+                    if (mailboxId != null) {
+                        container.mailRepository.gateway.moveEmails(
+                            emailIds = listOf(emailId),
+                            fromMailboxId = mailboxId,
+                            destination = Destination.Trash,
+                            holdMs = 0,
                         )
                     }
                 }

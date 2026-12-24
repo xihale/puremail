@@ -448,6 +448,48 @@ class PushReceiversAndSyncTest {
     }
 
     @Test
+    fun notificationActionReceiver_preservesExtrasForActionDelete() {
+        val deleteWork =
+            NotificationActionReceiver.resolveWorkerInputData(
+                action = NotificationActionReceiver.ACTION_DELETE,
+                emailId = "email-42",
+                mailboxId = "mb-inbox",
+                notificationId = 104_200,
+            )
+        assertTrue("Expected ACTION_DELETE to produce worker data", deleteWork != null)
+        assertEquals(
+            NotificationActionReceiver.ACTION_DELETE,
+            deleteWork!!.getString(NotificationActionReceiver.KEY_ACTION),
+        )
+        assertEquals("email-42", deleteWork.getString(NotificationActionReceiver.KEY_EMAIL_ID))
+        assertEquals("mb-inbox", deleteWork.getString(NotificationActionReceiver.KEY_MAILBOX_ID))
+        assertEquals(104_200, deleteWork.getInt(NotificationActionReceiver.KEY_NOTIFICATION_ID, -1))
+
+        val deleteWithoutMailbox =
+            NotificationActionReceiver.resolveWorkerInputData(
+                action = NotificationActionReceiver.ACTION_DELETE,
+                emailId = "email-43",
+                mailboxId = null,
+            )
+        assertTrue("Expected ACTION_DELETE without mailboxId to still cancel notification", deleteWithoutMailbox != null)
+        assertEquals("email-43", deleteWithoutMailbox!!.getString(NotificationActionReceiver.KEY_EMAIL_ID))
+        assertEquals(null, deleteWithoutMailbox.getString(NotificationActionReceiver.KEY_MAILBOX_ID))
+        assertEquals(
+            NotificationHelper.notificationIdForEmail("email-43"),
+            deleteWithoutMailbox.getInt(NotificationActionReceiver.KEY_NOTIFICATION_ID, -1),
+        )
+
+        assertEquals(
+            null,
+            NotificationActionReceiver.resolveWorkerInputData(
+                action = NotificationActionReceiver.ACTION_DELETE,
+                emailId = null,
+                mailboxId = "mb-inbox",
+            ),
+        )
+    }
+
+    @Test
     fun digestWorker_defersDrainWhenPermissionMissingOrQuietHoursActive() {
         val quietSettings =
             UserSettings(

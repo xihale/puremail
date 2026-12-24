@@ -1,6 +1,12 @@
 package top.xihale.puremail.data.diagnostics
 
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -24,6 +30,9 @@ import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.UndoManager
 import java.io.File
 import java.net.URLDecoder
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DiagnosticLogStoreTest {
@@ -220,8 +229,400 @@ class DiagnosticLogStoreTest {
 
         assertEquals(0, store.snapshot.value.entryCount)
         assertEquals(0L, store.snapshot.value.totalBytes)
+        runBlocking { store.awaitPendingIo() }
         assertFalse(exportFile.exists())
         assertTrue(diagnosticsDir.listFiles().orEmpty().isEmpty())
+    }
+
+    @Test
+    fun `construction performs zero synchronous disk reads and hydrates asynchronously`() =
+        runTest {
+            val cacheDir = tempFolder.newFolder("cache-async-init")
+            val diagnosticsDir = File(cacheDir, DiagnosticLogStore.DIR_DIAGNOSTICS).apply { mkdirs() }
+            val logFile = File(diagnosticsDir, DiagnosticLogStore.RING_BUFFER_FILENAME)
+            logFile.writeText(
+                listOf(
+                    "[2026-01-01T00:00:01Z] [INFO] [SYNC] prior event 1",
+                    "[2026-01-01T00:00:02Z] [WARN] [NETWORK] prior event 2",
+                    "[2026-01-01T00:00:03Z] [ERROR] [AUTH] prior event 3",
+                ).joinToString("\n"),
+                Charsets.UTF_8,
+            )
+
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val store =
+                DiagnosticLogStore(
+                    cacheDirectory = cacheDir,
+                    scope = backgroundScope,
+                    ioDispatcher = dispatcher,
+                    flushDelayMs = 50L,
+                )
+
+            // No disk read has run yet on the calling thread.
+            assertEquals(0, store.snapshot.value.entryCount)
+            assertEquals(0L, store.snapshot.value.totalBytes)
+
+            advanceUntilIdle()
+            store.awaitPendingIo()
+
+            assertEquals(3, store.snapshot.value.entryCount)
+            assertEquals(
+                listOf("prior event 1", "prior event 2", "prior event 3"),
+                store.snapshot.value.entries
+                    .map { it.message },
+            )
+        }
+
+    @Test
+    fun `events recorded before hydration completes merge chronologically after hydrated entries`() =
+        runTest {
+            val cacheDir = tempFolder.newFolder("cache-merge")
+            val diagnosticsDir = File(cacheDir, DiagnosticLogStore.DIR_DIAGNOSTICS).apply { mkdirs() }
+            val logFile = File(diagnosticsDir, DiagnosticLogStore.RING_BUFFER_FILENAME)
+            logFile.writeText(
+                listOf(
+                    "[2026-01-01T00:00:01Z] [INFO] [SYNC] hydrated-1",
+                    "[2026-01-01T00:00:02Z] [INFO] [SYNC] hydrated-2",
+                    "[2026-01-01T00:00:03Z] [INFO] [SYNC] hydrated-3",
+                    "[2026-01-01T00:00:04Z] [INFO] [SYNC] hydrated-4",
+                ).joinToString("\n"),
+                Charsets.UTF_8,
+            )
+
+            var now = 1_767_225_605_000L
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val store =
+                DiagnosticLogStore(
+                    cacheDirectory = cacheDir,
+                    maxEntries = 5,
+                    maxBytes = 256L * 1024L,
+                    clock = {
+                        now += 1_000L
+                        now
+                    },
+                    scope = backgroundScope,
+                    ioDispatcher = dispatcher,
+                    flushDelayMs = 50L,
+                )
+
+            // Record before background hydration runs.
+            store.record(DiagnosticCategory.SYNC, DiagnosticLevel.INFO, "live-5")
+            store.record(DiagnosticCategory.SYNC, DiagnosticLevel.INFO, "live-6")
+
+            assertEquals(
+                listOf("live-5", "live-6"),
+                store.snapshot.value.entries
+                    .map { it.message },
+            )
+
+            advanceUntilIdle()
+            store.awaitPendingIo()
+
+            assertEquals(
+                listOf("hydrated-2", "hydrated-3", "hydrated-4", "live-5", "live-6"),
+                store.snapshot.value.entries
+                    .map { it.message },
+            )
+
+            // Verify persisted file reloads cleanly in a new store instance.
+            val reloaded =
+                DiagnosticLogStore(
+                    cacheDirectory = cacheDir,
+                    maxEntries = 5,
+                    maxBytes = 256L * 1024L,
+                    scope = backgroundScope,
+                    ioDispatcher = dispatcher,
+                    flushDelayMs = 50L,
+                )
+            advanceUntilIdle()
+            reloaded.awaitPendingIo()
+
+            assertEquals(
+                listOf("hydrated-2", "hydrated-3", "hydrated-4", "live-5", "live-6"),
+                reloaded.snapshot.value.entries
+                    .map { it.message },
+            )
+        }
+
+    @Test
+    fun `append-only batches coalesce writes and trigger atomic compaction above 2x bounds`() =
+        runTest {
+            val cacheDir = tempFolder.newFolder("cache-compact")
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            var now = 1_700_000_000_000L
+            val store =
+                DiagnosticLogStore(
+                    cacheDirectory = cacheDir,
+                    maxEntries = 10,
+                    maxBytes = 256L * 1024L,
+                    clock = {
+                        now += 1_000L
+                        now
+                    },
+                    scope = backgroundScope,
+                    ioDispatcher = dispatcher,
+                    flushDelayMs = 50L,
+                )
+
+            // Flush three batches of 5 entries (15 total <= 2 * 10): should append without compacting.
+            for (batch in 0 until 3) {
+                for (i in 1..5) {
+                    val idx = batch * 5 + i
+                    store.record(DiagnosticCategory.SYNC, DiagnosticLevel.INFO, "event-$idx")
+                }
+                advanceUntilIdle()
+                store.awaitPendingIo()
+            }
+
+            val logFile =
+                File(
+                    File(cacheDir, DiagnosticLogStore.DIR_DIAGNOSTICS),
+                    DiagnosticLogStore.RING_BUFFER_FILENAME,
+                )
+            val tmpFile =
+                File(
+                    File(cacheDir, DiagnosticLogStore.DIR_DIAGNOSTICS),
+                    "${DiagnosticLogStore.RING_BUFFER_FILENAME}.tmp",
+                )
+            assertTrue(logFile.isFile)
+            assertEquals(15, logFile.readLines(Charsets.UTF_8).count { it.isNotBlank() })
+            assertEquals(10, store.snapshot.value.entryCount)
+
+            // Exceed 2 * maxEntries (20) to trigger atomic compaction.
+            for (idx in 16..21) {
+                store.record(DiagnosticCategory.SYNC, DiagnosticLevel.INFO, "event-$idx")
+            }
+            advanceUntilIdle()
+            store.awaitPendingIo()
+
+            assertFalse("Compaction temp file must not remain on disk", tmpFile.exists())
+            val compactedLines = logFile.readLines(Charsets.UTF_8).filter { it.isNotBlank() }
+            assertEquals(10, compactedLines.size)
+            assertEquals(
+                store.snapshot.value.entries
+                    .map { it.formatLine() },
+                compactedLines,
+            )
+
+            // Verify byte-threshold compaction as well.
+            val byteCacheDir = tempFolder.newFolder("cache-compact-bytes")
+            val byteStore =
+                DiagnosticLogStore(
+                    cacheDirectory = byteCacheDir,
+                    maxEntries = 500,
+                    maxBytes = 256L,
+                    clock = {
+                        now += 1_000L
+                        now
+                    },
+                    scope = backgroundScope,
+                    ioDispatcher = dispatcher,
+                    flushDelayMs = 50L,
+                )
+            var compactionObserved = false
+            var previousSize = 0L
+            for (i in 1..20) {
+                byteStore.record(
+                    DiagnosticCategory.NETWORK,
+                    DiagnosticLevel.ERROR,
+                    "connection timeout on retry #$i with diagnostic detail",
+                )
+                advanceUntilIdle()
+                byteStore.awaitPendingIo()
+                val byteLogFile =
+                    File(
+                        File(byteCacheDir, DiagnosticLogStore.DIR_DIAGNOSTICS),
+                        DiagnosticLogStore.RING_BUFFER_FILENAME,
+                    )
+                val currentSize = byteLogFile.length()
+                assertTrue(currentSize <= 512L)
+                if (currentSize < previousSize) {
+                    compactionObserved = true
+                    assertTrue(currentSize <= 256L)
+                    assertEquals(
+                        byteStore.snapshot.value.entries
+                            .map { it.formatLine() },
+                        byteLogFile.readLines(Charsets.UTF_8).filter { it.isNotBlank() },
+                    )
+                }
+                previousSize = currentSize
+            }
+            assertTrue("Expected byte-threshold compaction to trigger at least once", compactionObserved)
+        }
+
+    @Test
+    fun `500-entry burst persists linearly without quadratic rewrite amplification`() =
+        runTest {
+            val cacheDir = tempFolder.newFolder("cache-burst")
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            var now = 1_700_000_000_000L
+            val store =
+                DiagnosticLogStore(
+                    cacheDirectory = cacheDir,
+                    maxEntries = DiagnosticLogStore.DEFAULT_MAX_ENTRIES,
+                    maxBytes = DiagnosticLogStore.DEFAULT_MAX_BYTES,
+                    clock = {
+                        now += 10L
+                        now
+                    },
+                    scope = backgroundScope,
+                    ioDispatcher = dispatcher,
+                    flushDelayMs = 100L,
+                )
+
+            for (i in 1..500) {
+                store.record(DiagnosticCategory.SYNC, DiagnosticLevel.WARN, "sync retry attempt #$i")
+            }
+
+            // All 500 entries are available in memory immediately before disk flush runs.
+            assertEquals(500, store.snapshot.value.entryCount)
+
+            advanceUntilIdle()
+            store.awaitPendingIo()
+
+            val logFile =
+                File(
+                    File(cacheDir, DiagnosticLogStore.DIR_DIAGNOSTICS),
+                    DiagnosticLogStore.RING_BUFFER_FILENAME,
+                )
+            assertTrue(logFile.isFile)
+            val lines = logFile.readLines(Charsets.UTF_8).filter { it.isNotBlank() }
+            assertEquals(500, lines.size)
+            assertEquals(store.snapshot.value.totalBytes, logFile.length())
+            assertTrue(logFile.length() <= DiagnosticLogStore.DEFAULT_MAX_BYTES)
+        }
+
+    @Test
+    fun `clear during pending hydration and queued appends never resurrects deleted entries`() =
+        runTest {
+            val cacheDir = tempFolder.newFolder("cache-clear-race")
+            val diagnosticsDir = File(cacheDir, DiagnosticLogStore.DIR_DIAGNOSTICS).apply { mkdirs() }
+            val logFile = File(diagnosticsDir, DiagnosticLogStore.RING_BUFFER_FILENAME)
+            logFile.writeText(
+                listOf(
+                    "[2026-01-01T00:00:01Z] [INFO] [SYNC] stale-1",
+                    "[2026-01-01T00:00:02Z] [INFO] [SYNC] stale-2",
+                ).joinToString("\n"),
+                Charsets.UTF_8,
+            )
+
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val store =
+                DiagnosticLogStore(
+                    cacheDirectory = cacheDir,
+                    scope = backgroundScope,
+                    ioDispatcher = dispatcher,
+                    flushDelayMs = 100L,
+                )
+
+            // Queue live entries while hydration is still pending.
+            store.record(DiagnosticCategory.SYNC, DiagnosticLevel.INFO, "queued-before-clear")
+            assertEquals(1, store.snapshot.value.entryCount)
+
+            // Clear while both hydration and batched append are pending.
+            store.clear()
+            assertEquals(0, store.snapshot.value.entryCount)
+            assertEquals(0L, store.snapshot.value.totalBytes)
+
+            advanceUntilIdle()
+            store.awaitPendingIo()
+
+            assertEquals(0, store.snapshot.value.entryCount)
+            assertEquals(0L, store.snapshot.value.totalBytes)
+            assertTrue(diagnosticsDir.listFiles().orEmpty().isEmpty())
+
+            // Subsequent records after clear persist cleanly.
+            store.record(DiagnosticCategory.APP, DiagnosticLevel.INFO, "after-clear")
+            advanceUntilIdle()
+            store.awaitPendingIo()
+
+            assertEquals(
+                listOf("after-clear"),
+                store.snapshot.value.entries
+                    .map { it.message },
+            )
+            assertEquals(1, logFile.readLines(Charsets.UTF_8).count { it.isNotBlank() })
+        }
+
+    @Test
+    fun `writeExportFile awaits in-flight hydration so prior session logs are included`() {
+        val cacheDir = tempFolder.newFolder("cache-export-hydrate")
+        val diagnosticsDir = File(cacheDir, DiagnosticLogStore.DIR_DIAGNOSTICS).apply { mkdirs() }
+        val logFile = File(diagnosticsDir, DiagnosticLogStore.RING_BUFFER_FILENAME)
+        logFile.writeText(
+            "[2026-01-01T00:00:01Z] [ERROR] [SYNC] prior session network timeout\n",
+            Charsets.UTF_8,
+        )
+
+        val gate = CountDownLatch(1)
+        val gatedDispatcher =
+            object : CoroutineDispatcher() {
+                private var gatedFirst = false
+
+                override fun dispatch(
+                    context: CoroutineContext,
+                    block: Runnable,
+                ) {
+                    val shouldGate =
+                        synchronized(this) {
+                            if (!gatedFirst) {
+                                gatedFirst = true
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    Dispatchers.IO.dispatch(context) {
+                        if (shouldGate) {
+                            gate.await(5, TimeUnit.SECONDS)
+                        }
+                        block.run()
+                    }
+                }
+            }
+
+        val store =
+            DiagnosticLogStore(
+                cacheDirectory = cacheDir,
+                ioDispatcher = gatedDispatcher,
+                flushDelayMs = 50L,
+            )
+
+        // Hydration has not completed yet because the gate is closed.
+        assertEquals(0, store.snapshot.value.entryCount)
+
+        // Release the gate from a background thread shortly after export starts awaiting hydration.
+        val releaseThread =
+            Thread {
+                Thread.sleep(30L)
+                gate.countDown()
+            }
+        releaseThread.start()
+
+        val metadata =
+            DiagnosticDeviceMetadata(
+                appVersionName = "0.0.1-beta.1",
+                appVersionCode = 1,
+                androidRelease = "15",
+                androidSdkInt = 35,
+                deviceManufacturer = "Google",
+                deviceModel = "Pixel 9",
+                debugLoggingEnabled = false,
+            )
+        val exportFile =
+            store.writeExportFile(
+                metadata = metadata,
+                accounts = emptyList(),
+                syncStates = emptyMap(),
+                authRequiredAccountIds = emptySet(),
+            )
+        releaseThread.join(5_000L)
+
+        val exportedText = exportFile.readText(Charsets.UTF_8)
+        assertTrue(
+            "Export must include prior-session log after awaiting hydration",
+            exportedText.contains("prior session network timeout"),
+        )
     }
 
     @Test
