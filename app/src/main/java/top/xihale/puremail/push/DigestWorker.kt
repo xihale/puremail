@@ -39,7 +39,7 @@ class DigestWorker(
                 container.settingsRepository.isLoaded.first { it }
             }
             val settings = container.settingsRepository.settings.value
-            if (!settings.notificationsEnabled) {
+            if (!shouldKeepDigestScheduled(settings)) {
                 DigestAlarmReceiver.cancel(applicationContext)
                 cancel(applicationContext)
                 return Result.success()
@@ -53,18 +53,27 @@ class DigestWorker(
                     .hour
             val hasPermission = container.notificationHelper.hasNotificationPermission()
             if (shouldDeferDrain(hasPermission = hasPermission, settings = settings, currentHour = currentHour)) {
+                val quietNow = NotificationPolicy.isSilentNow(settings, currentHour)
                 Log.i(
                     TAG,
-                    "work=$id deferring digest drain (hasPermission=$hasPermission, quietHours=${NotificationPolicy.isSilentNow(
-                        settings,
-                        currentHour,
-                    )})",
+                    "work=$id deferring digest drain (hasPermission=$hasPermission, quietHours=$quietNow)",
                 )
-                val keepScheduled =
-                    settings.notificationDigestEnabled ||
-                        container.mailRepository.hasScheduledDigestActivity()
-                if (keepScheduled) {
-                    DigestAlarmReceiver.scheduleNext(applicationContext, settings, nowMs)
+                if (shouldKeepDigestScheduled(settings)) {
+                    val triggerAtMs =
+                        if (quietNow) {
+                            NotificationPolicy.advancePastQuietHours(nowMs, settings)
+                        } else {
+                            NotificationPolicy.nextDigestTriggerMillis(settings, nowMs)
+                        }
+                    DigestAlarmReceiver.scheduleNext(
+                        context = applicationContext,
+                        settings = settings,
+                        nowMs = nowMs,
+                        triggerAtMs = triggerAtMs,
+                    )
+                } else {
+                    DigestAlarmReceiver.cancel(applicationContext)
+                    cancel(applicationContext)
                 }
                 return Result.success()
             }
@@ -97,10 +106,7 @@ class DigestWorker(
                 }
             }
 
-            val keepScheduled =
-                settings.notificationDigestEnabled ||
-                    container.mailRepository.hasScheduledDigestActivity()
-            if (keepScheduled) {
+            if (shouldKeepDigestScheduled(settings)) {
                 DigestAlarmReceiver.scheduleNext(applicationContext, settings, nowMs)
             } else {
                 DigestAlarmReceiver.cancel(applicationContext)
@@ -119,6 +125,8 @@ class DigestWorker(
         const val ONE_TIME_WORK_NAME = "puremail_digest_drain"
         const val PERIODIC_WORK_NAME = "puremail_digest_periodic_fallback"
         private const val FALLBACK_INTERVAL_HOURS = 6L
+
+        internal fun shouldKeepDigestScheduled(settings: UserSettings): Boolean = settings.notificationsEnabled && settings.notificationDigestEnabled
 
         internal fun shouldDeferDrain(
             hasPermission: Boolean,

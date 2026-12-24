@@ -200,9 +200,15 @@ object NotificationPolicy {
                 category = message.category,
                 rules = streamRules,
             )
-        val effectiveMode =
+        val rawEffectiveMode =
             matchedRuleMode
                 ?: if (isAutomatedStream) DeliveryMode.BURST_COALESCED else DeliveryMode.INSTANT
+        val effectiveMode =
+            if (rawEffectiveMode == DeliveryMode.SCHEDULED_DIGEST && !settings.notificationDigestEnabled) {
+                if (isAutomatedStream) DeliveryMode.BURST_COALESCED else DeliveryMode.INSTANT
+            } else {
+                rawEffectiveMode
+            }
         when (effectiveMode) {
             DeliveryMode.SILENT_IN_INBOX -> {
                 return NotificationDecision.SuppressSilent(
@@ -473,7 +479,40 @@ object NotificationPolicy {
     fun digestNotificationId(accountId: String): Int = notificationIdForStream("digest\u0000$accountId")
 
     /**
-     * Computes the next scheduled digest trigger timestamp strictly after [nowMs].
+     * Advances [timestampMs] to the end of the active quiet-hours window (`quietHoursEndHour:00`)
+     * in [timeZone] when [timestampMs] falls inside quiet hours; otherwise returns [timestampMs]
+     * unchanged.
+     */
+    fun advancePastQuietHours(
+        timestampMs: Long,
+        settings: UserSettings,
+        timeZone: TimeZone = TimeZone.getDefault(),
+    ): Long {
+        if (!settings.notificationQuietHoursEnabled) return timestampMs
+        val zdt = Instant.ofEpochMilli(timestampMs).atZone(timeZone.toZoneId())
+        val hour = zdt.hour
+        if (!isSilentNow(settings, hour)) return timestampMs
+
+        val startHour = settings.quietHoursStartHour.coerceIn(0, 23)
+        val endHour = settings.quietHoursEndHour.coerceIn(0, 23)
+        val targetDate =
+            if (startHour > endHour && hour >= startHour) {
+                zdt.plusDays(1)
+            } else {
+                zdt
+            }
+        return targetDate
+            .withHour(endHour)
+            .withMinute(0)
+            .withSecond(0)
+            .withNano(0)
+            .toInstant()
+            .toEpochMilli()
+    }
+
+    /**
+     * Computes the next scheduled digest trigger timestamp strictly after [nowMs],
+     * shifting any trigger inside active quiet hours to `quietHoursEndHour:00` in [timeZone].
      */
     fun nextDigestTriggerMillis(
         settings: UserSettings,
@@ -482,19 +521,33 @@ object NotificationPolicy {
     ): Long {
         val zoneId = timeZone.toZoneId()
         val nowZdt = Instant.ofEpochMilli(nowMs).atZone(zoneId)
-        val candidate =
+        val digestHour = settings.notificationDigestHour.coerceIn(0, 23)
+        val digestMinute = settings.notificationDigestMinute.coerceIn(0, 59)
+        for (dayOffset in -1L..1L) {
+            val candidateMs =
+                nowZdt
+                    .plusDays(dayOffset)
+                    .withHour(digestHour)
+                    .withMinute(digestMinute)
+                    .withSecond(0)
+                    .withNano(0)
+                    .toInstant()
+                    .toEpochMilli()
+            val adjustedMs = advancePastQuietHours(candidateMs, settings, timeZone)
+            if (adjustedMs > nowMs) {
+                return adjustedMs
+            }
+        }
+        val fallbackMs =
             nowZdt
-                .withHour(settings.notificationDigestHour.coerceIn(0, 23))
-                .withMinute(settings.notificationDigestMinute.coerceIn(0, 59))
+                .plusDays(2L)
+                .withHour(digestHour)
+                .withMinute(digestMinute)
                 .withSecond(0)
                 .withNano(0)
-        val next =
-            if (candidate.toInstant().toEpochMilli() <= nowMs) {
-                candidate.plusDays(1)
-            } else {
-                candidate
-            }
-        return next.toInstant().toEpochMilli()
+                .toInstant()
+                .toEpochMilli()
+        return advancePastQuietHours(fallbackMs, settings, timeZone)
     }
 
     /**
@@ -674,8 +727,15 @@ object NotificationPolicy {
         rules: List<StreamRule> = emptyList(),
     ): Boolean {
         if (!shouldNotifyAccount(message.email.accountId, message.category, settings)) return false
-        val mode = resolveDeliveryMode(message, rules)
-        return shouldNotifyImmediately(mode)
+        val resolvedMode = resolveDeliveryMode(message, rules)
+        val effectiveMode =
+            if (resolvedMode == DeliveryMode.SCHEDULED_DIGEST && !settings.notificationDigestEnabled) {
+                val isAutomatedStream = message.signals.hasAnyAutomatedSignal() || !message.listId.isNullOrBlank()
+                if (isAutomatedStream) DeliveryMode.BURST_COALESCED else DeliveryMode.INSTANT
+            } else {
+                resolvedMode
+            }
+        return shouldNotifyImmediately(effectiveMode)
     }
 
     fun redactedTitle(appName: String = "PureMail"): String = appName

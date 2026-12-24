@@ -701,7 +701,7 @@ class NotificationPolicyTest {
 
     @Test
     fun perStreamDeliveryModeOverrides_instantDigestAndSilent() {
-        val settings = sampleSettings()
+        val settings = sampleSettings(digestEnabled = true)
         val nowMs = 1_700_000_000_000L
         val msg = sampleMessage(listId = "<digest.example.org>")
 
@@ -756,7 +756,7 @@ class NotificationPolicyTest {
 
     @Test
     fun decideNotification_enforcesStreamRuleScopePrecedenceAndAccountSpecificity() {
-        val settings = sampleSettings()
+        val settings = sampleSettings(digestEnabled = true)
         val nowMs = 1_700_000_000_000L
         val msg =
             sampleMessage(
@@ -965,6 +965,130 @@ class NotificationPolicyTest {
     }
 
     @Test
+    fun nextDigestTriggerMillis_shiftsQuietHoursDeferralsToQuietHoursEnd() {
+        val utc = TimeZone.getTimeZone("UTC")
+
+        // 1. Overnight quiet hours (22:00..07:00), digest at 23:30 (before midnight) -> next day 07:00
+        val overnightPreMidnight =
+            sampleSettings(quietHoursEnabled = true, digestEnabled = true).copy(
+                quietHoursStartHour = 22,
+                quietHoursEndHour = 7,
+                notificationDigestHour = 23,
+                notificationDigestMinute = 30,
+            )
+        val afternoon =
+            Calendar.getInstance(utc).apply {
+                set(2026, Calendar.MAY, 10, 14, 0, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+        val calOvernightPre =
+            Calendar.getInstance(utc).apply {
+                timeInMillis = NotificationPolicy.nextDigestTriggerMillis(overnightPreMidnight, afternoon.timeInMillis, utc)
+            }
+        assertEquals(11, calOvernightPre.get(Calendar.DAY_OF_MONTH))
+        assertEquals(7, calOvernightPre.get(Calendar.HOUR_OF_DAY))
+        assertEquals(0, calOvernightPre.get(Calendar.MINUTE))
+
+        // Called right at 23:30 during quiet hours -> still wakes at next day 07:00 (not 24h later)
+        val atDigestInQuiet =
+            Calendar.getInstance(utc).apply {
+                set(2026, Calendar.MAY, 10, 23, 30, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+        val calDeferredPre =
+            Calendar.getInstance(utc).apply {
+                timeInMillis = NotificationPolicy.nextDigestTriggerMillis(overnightPreMidnight, atDigestInQuiet.timeInMillis, utc)
+            }
+        assertEquals(11, calDeferredPre.get(Calendar.DAY_OF_MONTH))
+        assertEquals(7, calDeferredPre.get(Calendar.HOUR_OF_DAY))
+        assertEquals(0, calDeferredPre.get(Calendar.MINUTE))
+
+        // Called after midnight (02:00 on May 11) -> yesterday's 23:30 digest shifted to May 11 07:00
+        val afterMidnight =
+            Calendar.getInstance(utc).apply {
+                set(2026, Calendar.MAY, 11, 2, 0, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+        val calAfterMidnight =
+            Calendar.getInstance(utc).apply {
+                timeInMillis = NotificationPolicy.nextDigestTriggerMillis(overnightPreMidnight, afterMidnight.timeInMillis, utc)
+            }
+        assertEquals(11, calAfterMidnight.get(Calendar.DAY_OF_MONTH))
+        assertEquals(7, calAfterMidnight.get(Calendar.HOUR_OF_DAY))
+        assertEquals(0, calAfterMidnight.get(Calendar.MINUTE))
+
+        // 2. Overnight quiet hours (22:00..07:00), digest at 02:30 (after midnight) -> same day 07:00
+        val overnightPostMidnight =
+            overnightPreMidnight.copy(
+                notificationDigestHour = 2,
+                notificationDigestMinute = 30,
+            )
+        val earlyMorning =
+            Calendar.getInstance(utc).apply {
+                set(2026, Calendar.MAY, 10, 1, 0, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+        val calOvernightPost =
+            Calendar.getInstance(utc).apply {
+                timeInMillis = NotificationPolicy.nextDigestTriggerMillis(overnightPostMidnight, earlyMorning.timeInMillis, utc)
+            }
+        assertEquals(10, calOvernightPost.get(Calendar.DAY_OF_MONTH))
+        assertEquals(7, calOvernightPost.get(Calendar.HOUR_OF_DAY))
+        assertEquals(0, calOvernightPost.get(Calendar.MINUTE))
+
+        // 3. Daytime quiet hours (09:00..17:00), digest at 12:00 -> same day 17:00
+        val daytimeQuiet =
+            sampleSettings(quietHoursEnabled = true, digestEnabled = true).copy(
+                quietHoursStartHour = 9,
+                quietHoursEndHour = 17,
+                notificationDigestHour = 12,
+                notificationDigestMinute = 0,
+            )
+        val morning =
+            Calendar.getInstance(utc).apply {
+                set(2026, Calendar.MAY, 10, 8, 0, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+        val calDaytime =
+            Calendar.getInstance(utc).apply {
+                timeInMillis = NotificationPolicy.nextDigestTriggerMillis(daytimeQuiet, morning.timeInMillis, utc)
+            }
+        assertEquals(10, calDaytime.get(Calendar.DAY_OF_MONTH))
+        assertEquals(17, calDaytime.get(Calendar.HOUR_OF_DAY))
+        assertEquals(0, calDaytime.get(Calendar.MINUTE))
+
+        // 4. Equal quiet-hours bounds (22:00..22:00) -> disabled, digest time must not shift
+        val equalBounds =
+            sampleSettings(quietHoursEnabled = true, digestEnabled = true).copy(
+                quietHoursStartHour = 22,
+                quietHoursEndHour = 22,
+                notificationDigestHour = 22,
+                notificationDigestMinute = 30,
+            )
+        val calEqual =
+            Calendar.getInstance(utc).apply {
+                timeInMillis = NotificationPolicy.nextDigestTriggerMillis(equalBounds, afternoon.timeInMillis, utc)
+            }
+        assertEquals(10, calEqual.get(Calendar.DAY_OF_MONTH))
+        assertEquals(22, calEqual.get(Calendar.HOUR_OF_DAY))
+        assertEquals(30, calEqual.get(Calendar.MINUTE))
+
+        // 5. advancePastQuietHours directly advances a quiet-hours timestamp to endHour:00
+        val quietTimestamp =
+            Calendar.getInstance(utc).apply {
+                set(2026, Calendar.MAY, 10, 23, 15, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+        val calAdvanced =
+            Calendar.getInstance(utc).apply {
+                timeInMillis = NotificationPolicy.advancePastQuietHours(quietTimestamp.timeInMillis, overnightPreMidnight, utc)
+            }
+        assertEquals(11, calAdvanced.get(Calendar.DAY_OF_MONTH))
+        assertEquals(7, calAdvanced.get(Calendar.HOUR_OF_DAY))
+        assertEquals(0, calAdvanced.get(Calendar.MINUTE))
+    }
+
+    @Test
     fun resolveDeliveryMode_followsStrictPrecedenceAndDefaultsToBurstCoalesced() {
         val msg =
             NewMessage(
@@ -1065,11 +1189,13 @@ class NotificationPolicyTest {
 
     @Test
     fun shouldNotifyMessage_suppressesDigestAndSilentModes() {
-        val settings =
+        val digestEnabledSettings =
             UserSettings(
                 notificationsEnabled = true,
                 notificationCategories = setOf(Category.PRIMARY),
+                notificationDigestEnabled = true,
             )
+        val digestDisabledSettings = digestEnabledSettings.copy(notificationDigestEnabled = false)
         val msg =
             NewMessage(
                 mailboxId = "mb-1",
@@ -1093,10 +1219,108 @@ class NotificationPolicyTest {
         val silentRule = StreamRule("r-2", "acc-1", StreamScopeKind.SENDER, "bot@example.com", DeliveryMode.SILENT_IN_INBOX, 1.0)
         val instantRule = StreamRule("r-3", "acc-1", StreamScopeKind.SENDER, "bot@example.com", DeliveryMode.INSTANT, 1.0)
 
-        assertTrue(NotificationPolicy.shouldNotifyMessage(msg, settings, emptyList()))
-        assertTrue(NotificationPolicy.shouldNotifyMessage(msg, settings, listOf(instantRule)))
-        assertFalse(NotificationPolicy.shouldNotifyMessage(msg, settings, listOf(digestRule)))
-        assertFalse(NotificationPolicy.shouldNotifyMessage(msg, settings, listOf(silentRule)))
+        assertTrue(NotificationPolicy.shouldNotifyMessage(msg, digestEnabledSettings, emptyList()))
+        assertTrue(NotificationPolicy.shouldNotifyMessage(msg, digestEnabledSettings, listOf(instantRule)))
+        assertFalse(NotificationPolicy.shouldNotifyMessage(msg, digestEnabledSettings, listOf(digestRule)))
+        assertFalse(NotificationPolicy.shouldNotifyMessage(msg, digestEnabledSettings, listOf(silentRule)))
+
+        // When global digest switch is disabled, SCHEDULED_DIGEST falls back to immediate notification while SILENT stays silent.
+        assertTrue(NotificationPolicy.shouldNotifyMessage(msg, digestDisabledSettings, listOf(digestRule)))
+        assertFalse(NotificationPolicy.shouldNotifyMessage(msg, digestDisabledSettings, listOf(silentRule)))
+    }
+
+    @Test
+    fun decideNotification_whenDigestDisabledFallsBackToBurstForAutomatedAndInstantForHuman() {
+        val disabledSettings = sampleSettings(digestEnabled = false)
+        val nowMs = 1_700_000_000_000L
+
+        val automatedMsg =
+            sampleMessage(
+                fromEmail = "ci@example.org",
+                category = Category.UPDATES,
+                signals = SendingSignals(automated = true),
+                listId = "<ci.example.org>",
+            )
+        val automatedDigestRule =
+            listOf(
+                StreamRule(
+                    id = "r-auto-digest",
+                    accountId = automatedMsg.email.accountId,
+                    scopeKind = StreamScopeKind.STREAM,
+                    scopeValue = "list:ci.example.org",
+                    deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
+                    updatedAt = 1.0,
+                ),
+            )
+        val automatedDecision =
+            NotificationPolicy.decideNotification(
+                message = automatedMsg,
+                settings = disabledSettings,
+                streamState = null,
+                streamRules = automatedDigestRule,
+                nowMs = nowMs,
+                currentHour = 12,
+            )
+        assertTrue(
+            "Expected CoalesceSummary for automated stream when digest is disabled, got $automatedDecision",
+            automatedDecision is NotificationDecision.CoalesceSummary,
+        )
+
+        val humanMsg =
+            sampleMessage(
+                fromEmail = "alice@example.org",
+                category = Category.PRIMARY,
+                signals = SendingSignals(),
+                listId = null,
+            )
+        val humanDigestRule =
+            listOf(
+                StreamRule(
+                    id = "r-human-digest",
+                    accountId = humanMsg.email.accountId,
+                    scopeKind = StreamScopeKind.STREAM,
+                    scopeValue = "sender:alice@example.org",
+                    deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
+                    updatedAt = 1.0,
+                ),
+            )
+        val humanDecision =
+            NotificationPolicy.decideNotification(
+                message = humanMsg,
+                settings = disabledSettings,
+                streamState = null,
+                streamRules = humanDigestRule,
+                nowMs = nowMs,
+                currentHour = 12,
+            )
+        assertTrue(
+            "Expected ImmediateAlert for human mail when digest is disabled, got $humanDecision",
+            humanDecision is NotificationDecision.ImmediateAlert,
+        )
+        assertEquals(UrgentReason.HUMAN_PRIMARY, (humanDecision as NotificationDecision.ImmediateAlert).urgentReason)
+
+        // SILENT_IN_INBOX remains suppressed even when global digest is disabled.
+        val silentRule =
+            listOf(
+                StreamRule(
+                    id = "r-silent",
+                    accountId = automatedMsg.email.accountId,
+                    scopeKind = StreamScopeKind.STREAM,
+                    scopeValue = "list:ci.example.org",
+                    deliveryMode = DeliveryMode.SILENT_IN_INBOX,
+                    updatedAt = 1.0,
+                ),
+            )
+        val silentDecision =
+            NotificationPolicy.decideNotification(
+                message = automatedMsg,
+                settings = disabledSettings,
+                streamState = null,
+                streamRules = silentRule,
+                nowMs = nowMs,
+                currentHour = 12,
+            )
+        assertTrue(silentDecision is NotificationDecision.SuppressSilent)
     }
 
     @Test
