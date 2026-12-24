@@ -3546,6 +3546,186 @@ fn get_burst_bundle_respects_bypass_unbundled_and_instant_cadence() {
 }
 
 #[test]
+fn get_burst_bundle_excludes_non_latest_otp_security_and_human_correspondent_bypass_signals() {
+    let (store, _directory, inbox, _) = setup();
+    let base_ts: i64 = 1_765_895_000_000;
+
+    // Override senders to Updates so thread categories are not Primary,
+    // isolating bypass_signals.{otp_code, security_alert, human_correspondent}.
+    store
+        .set_sender_category("notify@ops.example", Category::Updates)
+        .unwrap();
+    store
+        .set_sender_category("colleague@example.com", Category::Updates)
+        .unwrap();
+
+    let mut batch = Vec::new();
+
+    // 3 routine automated threads eligible for a burst bundle
+    for i in 0..3u32 {
+        batch.push(automated_message(
+            10 + i,
+            &format!("routine-{i}@ops.example"),
+            ("Ops", "notify@ops.example"),
+            &format!("Pipeline run #{i} completed"),
+            base_ts + i64::from(i) * 60_000,
+            Some("<ops.example>"),
+            false,
+        ));
+    }
+
+    // Thread 1: non-latest message has otp_code, latest reply is routine
+    batch.push(automated_message(
+        20,
+        "otp-root@ops.example",
+        ("Ops", "notify@ops.example"),
+        "Your verification code is 482910",
+        base_ts + 10_000,
+        Some("<ops.example>"),
+        false,
+    ));
+    let mut otp_followup = automated_message(
+        21,
+        "otp-reply@ops.example",
+        ("Ops", "notify@ops.example"),
+        "Pipeline note",
+        base_ts + 200_000,
+        Some("<ops.example>"),
+        false,
+    );
+    otp_followup.headers.references = vec!["otp-root@ops.example".into()];
+    batch.push(otp_followup);
+
+    // Thread 2: non-latest message has security_alert, latest reply is routine
+    batch.push(automated_message(
+        30,
+        "sec-root@ops.example",
+        ("Ops", "notify@ops.example"),
+        "Security alert: suspicious login detected",
+        base_ts + 20_000,
+        Some("<ops.example>"),
+        false,
+    ));
+    let mut sec_followup = automated_message(
+        31,
+        "sec-reply@ops.example",
+        ("Ops", "notify@ops.example"),
+        "Follow-up log",
+        base_ts + 260_000,
+        Some("<ops.example>"),
+        false,
+    );
+    sec_followup.headers.references = vec!["sec-root@ops.example".into()];
+    batch.push(sec_followup);
+
+    // Thread 3: non-latest message has human_correspondent (same-domain colleague),
+    // latest reply is a routine automated message in the same stream
+    let mut human_root = message(40, "human-root@ops.example", &[], base_ts + 30_000, false);
+    human_root.headers.from = vec![Address {
+        name: Some("Colleague".into()),
+        email: "colleague@example.com".into(),
+    }];
+    human_root.headers.subject = Some("Quick deploy check".into());
+    batch.push(human_root);
+    let mut human_followup = automated_message(
+        41,
+        "human-reply@ops.example",
+        ("Ops", "notify@ops.example"),
+        "Automated status ping",
+        base_ts + 320_000,
+        Some("<ops.example>"),
+        false,
+    );
+    human_followup.headers.references = vec!["human-root@ops.example".into()];
+    batch.push(human_followup);
+
+    store.insert_messages("alice", inbox, &batch).unwrap();
+
+    let page = store
+        .list_inbox_items(
+            ThreadScope::Mailbox(inbox),
+            &ThreadFilter::default(),
+            None,
+            None,
+            50,
+            &BurstBundleConfig::default(),
+        )
+        .unwrap();
+
+    assert_eq!(page.raw_thread_count, 6);
+    assert_eq!(page.items.len(), 4);
+
+    let mut list_bundle: Option<(String, String, Vec<i64>)> = None;
+    let mut single_threads = Vec::new();
+    for item in &page.items {
+        match item {
+            InboxListItem::BurstBundle {
+                bundle_id,
+                stream_key,
+                threads,
+                ..
+            } => {
+                list_bundle = Some((
+                    bundle_id.clone(),
+                    stream_key.clone(),
+                    threads.iter().map(|t| t.thread_id).collect(),
+                ));
+            }
+            InboxListItem::SingleThread { thread } => {
+                single_threads.push(thread.as_ref());
+            }
+        }
+    }
+
+    let (bundle_id, stream_key, expected_thread_ids) =
+        list_bundle.expect("expected BurstBundle from list_inbox_items");
+    assert_eq!(expected_thread_ids.len(), 3);
+    assert_eq!(single_threads.len(), 3);
+    assert!(
+        single_threads
+            .iter()
+            .all(|t| t.category != Category::Primary)
+    );
+    assert!(single_threads.iter().any(|t| t.bypass_signals.otp_code));
+    assert!(
+        single_threads
+            .iter()
+            .any(|t| t.bypass_signals.security_alert)
+    );
+    assert!(
+        single_threads
+            .iter()
+            .any(|t| t.bypass_signals.human_correspondent)
+    );
+
+    let loaded = store
+        .get_burst_bundle(
+            "alice",
+            inbox,
+            &stream_key,
+            &bundle_id,
+            &BurstBundleConfig::default(),
+        )
+        .unwrap()
+        .expect("expected BurstBundle from get_burst_bundle");
+
+    match loaded {
+        InboxListItem::BurstBundle {
+            bundle_id: loaded_id,
+            total_count,
+            threads,
+            ..
+        } => {
+            assert_eq!(loaded_id, bundle_id);
+            assert_eq!(total_count, 3);
+            let loaded_thread_ids: Vec<i64> = threads.iter().map(|t| t.thread_id).collect();
+            assert_eq!(loaded_thread_ids, expected_thread_ids);
+        }
+        other => panic!("expected BurstBundle, got {other:?}"),
+    }
+}
+
+#[test]
 fn get_burst_bundle_query_plan_uses_stream_index_and_mailbox_thread_pk() {
     let (store, _directory, inbox, _) = setup();
     let base_ts: i64 = 1_765_850_000_000;
