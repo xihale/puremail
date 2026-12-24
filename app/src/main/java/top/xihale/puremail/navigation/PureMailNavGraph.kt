@@ -57,6 +57,8 @@ import top.xihale.puremail.feature.settings.rememberBackupImportController
 import top.xihale.puremail.feature.thread.MessageFileScreen
 import top.xihale.puremail.feature.thread.ThreadNavQueue
 import top.xihale.puremail.feature.thread.ThreadPagerScreen
+import top.xihale.puremail.feature.thread.ThreadPagerViewModel
+import top.xihale.puremail.feature.thread.threadPagerViewModelExtras
 import top.xihale.puremail.theme.LocalReduceMotion
 
 /**
@@ -718,15 +720,22 @@ fun PureMailRouteContent(
             }
 
             is Route.Thread -> {
-                val initialQueue =
-                    remember(route.threadId, route.mailboxId, route.queueId) {
-                        RouteLaunchState.getThreadQueue(route.queueId)
-                            ?: ThreadNavQueue.single(route.threadId, route.mailboxId)
-                    }
+                val pagerViewModel: ThreadPagerViewModel =
+                    viewModel(
+                        key = "thread_pager_${route.queueId ?: "${route.mailboxId}:${route.threadId}"}",
+                        factory =
+                            ThreadPagerViewModel.factory(
+                                initialQueueProvider = {
+                                    RouteLaunchState.getThreadQueue(route.queueId)
+                                        ?: ThreadNavQueue.single(route.threadId, route.mailboxId)
+                                },
+                            ),
+                        extras = threadPagerViewModelExtras(),
+                    )
                 ThreadPagerScreen(
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
-                    initialQueue = initialQueue,
+                    pagerViewModel = pagerViewModel,
                     onBack = onNavigateBack,
                     onReply = { threadId, mailboxId, emailId, replyAll ->
                         RouteLaunchState.pendingComposePrefill = null

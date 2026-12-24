@@ -14,6 +14,7 @@ description = "PureMail Rust mail core (derived from OpenMailbox by Charles Gaut
 mail-model = { path = "crates/mail-model" }
 mail-store = { path = "crates/mail-store" }
 mail-mime = { path = "crates/mail-mime" }
+proto-transport = { path = "crates/proto-transport" }
 proto-imap = { path = "crates/proto-imap" }
 proto-smtp = { path = "crates/proto-smtp" }
 mail-auth = { path = "crates/mail-auth" }

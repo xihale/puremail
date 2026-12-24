@@ -84,8 +84,9 @@ import top.xihale.puremail.ui.icons.VisibilityOff
 import top.xihale.puremail.util.UserFacingErrorMapper
 import top.xihale.puremail.util.asString
 import top.xihale.puremail.util.runSuspendCatching
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
@@ -500,8 +501,10 @@ fun BackupImportDialogs(
     if (activePreview != null && controller.pendingImportUri != null) {
         val dateText =
             remember(activePreview.exportedAtEpochMs) {
-                SimpleDateFormat("MMM d, yyyy · HH:mm", Locale.getDefault())
-                    .format(Date(activePreview.exportedAtEpochMs))
+                Instant
+                    .ofEpochMilli(activePreview.exportedAtEpochMs)
+                    .atZone(ZoneId.systemDefault())
+                    .format(DateTimeFormatter.ofPattern("MMM d, yyyy · HH:mm", Locale.getDefault()))
             }
         val accountsLine =
             pluralStringResource(

@@ -18,6 +18,7 @@ import androidx.glance.ImageProvider
 import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.action.clickable
+import androidx.glance.appwidget.CircularProgressIndicator
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionRunCallback
@@ -251,12 +252,15 @@ private fun CompactInboxWidget(
         modifier =
             modifier
                 .clickable(PureMailWidgetIntents.openAppAction(context))
-                .padding(14.dp),
+                .padding(horizontal = 6.dp, vertical = 6.dp),
         verticalAlignment = Alignment.Top,
         horizontalAlignment = Alignment.Start,
     ) {
         Row(
-            modifier = GlanceModifier.fillMaxWidth(),
+            modifier =
+                GlanceModifier
+                    .fillMaxWidth()
+                    .padding(start = 8.dp, end = 8.dp, top = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Image(
@@ -280,48 +284,53 @@ private fun CompactInboxWidget(
 
         Spacer(modifier = GlanceModifier.defaultWeight())
 
-        if (!snapshot.hasAccounts) {
-            Text(
-                text = context.getString(R.string.widget_no_accounts_title),
-                style =
-                    TextStyle(
-                        color = GlanceTheme.colors.onSurface,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
-                maxLines = 2,
-            )
-        } else {
-            Text(
-                text = snapshot.unreadCount.toString(),
-                style =
-                    TextStyle(
-                        color =
-                            if (snapshot.unreadCount > 0) {
-                                GlanceTheme.colors.primary
-                            } else {
-                                GlanceTheme.colors.onSurfaceVariant
-                            },
-                        fontSize = 28.sp,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                maxLines = 1,
-            )
-            Text(
-                text =
-                    if (snapshot.unreadCount > 0) {
-                        context.resources.getQuantityString(R.plurals.widget_unread_count_badge, snapshot.unreadCount, snapshot.unreadCount)
-                    } else {
-                        context.getString(R.string.widget_unread_zero)
-                    },
-                style =
-                    TextStyle(
-                        color = GlanceTheme.colors.onSurfaceVariant,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
-                maxLines = 1,
-            )
+        Column(
+            modifier = GlanceModifier.padding(horizontal = 8.dp),
+            horizontalAlignment = Alignment.Start,
+        ) {
+            if (!snapshot.hasAccounts) {
+                Text(
+                    text = context.getString(R.string.widget_no_accounts_title),
+                    style =
+                        TextStyle(
+                            color = GlanceTheme.colors.onSurface,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                    maxLines = 2,
+                )
+            } else {
+                Text(
+                    text = snapshot.unreadCount.toString(),
+                    style =
+                        TextStyle(
+                            color =
+                                if (snapshot.unreadCount > 0) {
+                                    GlanceTheme.colors.primary
+                                } else {
+                                    GlanceTheme.colors.onSurfaceVariant
+                                },
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                    maxLines = 1,
+                )
+                Text(
+                    text =
+                        if (snapshot.unreadCount > 0) {
+                            context.resources.getQuantityString(R.plurals.widget_unread_count_badge, snapshot.unreadCount, snapshot.unreadCount)
+                        } else {
+                            context.getString(R.string.widget_unread_zero)
+                        },
+                    style =
+                        TextStyle(
+                            color = GlanceTheme.colors.onSurfaceVariant,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                    maxLines = 1,
+                )
+            }
         }
 
         Spacer(modifier = GlanceModifier.defaultWeight())
@@ -336,9 +345,9 @@ private fun CompactInboxWidget(
                 contentDescription = context.getString(R.string.widget_action_refresh),
                 backgroundColor = GlanceTheme.colors.secondaryContainer,
                 iconTint = GlanceTheme.colors.onSecondaryContainer,
-                onClick = actionRunCallback<RefreshInboxWidgetAction>(),
+                onClick = if (snapshot.isSyncing) null else actionRunCallback<RefreshInboxWidgetAction>(),
+                isLoading = snapshot.isSyncing,
             )
-            Spacer(modifier = GlanceModifier.width(8.dp))
             WidgetIconActionButton(
                 iconRes = R.drawable.ic_widget_compose,
                 contentDescription = context.getString(R.string.widget_action_compose),
@@ -358,7 +367,7 @@ private fun ExpandedInboxWidget(
     modifier: GlanceModifier,
 ) {
     Column(
-        modifier = modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+        modifier = modifier.padding(start = 14.dp, end = 7.dp, top = 6.dp, bottom = 12.dp),
     ) {
         // Header row: PureMail mark + Inbox title + unread pill + Refresh + Compose (+)
         Row(
@@ -374,7 +383,7 @@ private fun ExpandedInboxWidget(
                 colorFilter = ColorFilter.tint(GlanceTheme.colors.primary),
                 modifier = GlanceModifier.size(18.dp),
             )
-            Spacer(modifier = GlanceModifier.width(8.dp))
+            Spacer(modifier = GlanceModifier.width(6.dp))
             Text(
                 text = context.getString(R.string.widget_inbox_title),
                 style =
@@ -386,7 +395,7 @@ private fun ExpandedInboxWidget(
                 maxLines = 1,
             )
             if (snapshot.hasAccounts && snapshot.unreadCount > 0) {
-                Spacer(modifier = GlanceModifier.width(8.dp))
+                Spacer(modifier = GlanceModifier.width(6.dp))
                 Box(
                     modifier =
                         GlanceModifier
@@ -413,9 +422,9 @@ private fun ExpandedInboxWidget(
                 contentDescription = context.getString(R.string.widget_action_refresh),
                 backgroundColor = GlanceTheme.colors.secondaryContainer,
                 iconTint = GlanceTheme.colors.onSecondaryContainer,
-                onClick = actionRunCallback<RefreshInboxWidgetAction>(),
+                onClick = if (snapshot.isSyncing) null else actionRunCallback<RefreshInboxWidgetAction>(),
+                isLoading = snapshot.isSyncing,
             )
-            Spacer(modifier = GlanceModifier.width(8.dp))
             WidgetIconActionButton(
                 iconRes = R.drawable.ic_widget_compose,
                 contentDescription = context.getString(R.string.widget_action_compose),
@@ -425,7 +434,7 @@ private fun ExpandedInboxWidget(
             )
         }
 
-        Spacer(modifier = GlanceModifier.height(10.dp))
+        Spacer(modifier = GlanceModifier.height(4.dp))
 
         when {
             !snapshot.hasAccounts -> {
@@ -436,6 +445,7 @@ private fun ExpandedInboxWidget(
                         GlanceModifier
                             .fillMaxWidth()
                             .defaultWeight()
+                            .padding(end = 7.dp)
                             .clickable(PureMailWidgetIntents.openAppAction(context)),
                 )
             }
@@ -448,6 +458,7 @@ private fun ExpandedInboxWidget(
                         GlanceModifier
                             .fillMaxWidth()
                             .defaultWeight()
+                            .padding(end = 7.dp)
                             .clickable(PureMailWidgetIntents.openAppAction(context)),
                 )
             }
@@ -458,7 +469,8 @@ private fun ExpandedInboxWidget(
                     modifier =
                         GlanceModifier
                             .fillMaxWidth()
-                            .defaultWeight(),
+                            .defaultWeight()
+                            .padding(end = 7.dp),
                 ) {
                     visibleThreads.forEachIndexed { index, thread ->
                         WidgetThreadRow(
@@ -603,22 +615,40 @@ private fun WidgetIconActionButton(
     contentDescription: String,
     backgroundColor: androidx.glance.unit.ColorProvider,
     iconTint: androidx.glance.unit.ColorProvider,
-    onClick: androidx.glance.action.Action,
+    onClick: androidx.glance.action.Action?,
+    isLoading: Boolean = false,
 ) {
+    val touchTargetModifier =
+        if (onClick != null) {
+            GlanceModifier.size(48.dp).clickable(onClick)
+        } else {
+            GlanceModifier.size(48.dp)
+        }
     Box(
-        modifier =
-            GlanceModifier
-                .size(34.dp)
-                .cornerRadius(17.dp)
-                .background(backgroundColor)
-                .clickable(onClick),
+        modifier = touchTargetModifier,
         contentAlignment = Alignment.Center,
     ) {
-        Image(
-            provider = ImageProvider(iconRes),
-            contentDescription = contentDescription,
-            colorFilter = ColorFilter.tint(iconTint),
-            modifier = GlanceModifier.size(18.dp),
-        )
+        Box(
+            modifier =
+                GlanceModifier
+                    .size(34.dp)
+                    .cornerRadius(17.dp)
+                    .background(backgroundColor),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (isLoading) {
+                CircularProgressIndicator(
+                    modifier = GlanceModifier.size(18.dp),
+                    color = iconTint,
+                )
+            } else {
+                Image(
+                    provider = ImageProvider(iconRes),
+                    contentDescription = contentDescription,
+                    colorFilter = ColorFilter.tint(iconTint),
+                    modifier = GlanceModifier.size(18.dp),
+                )
+            }
+        }
     }
 }
