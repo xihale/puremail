@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,7 +32,6 @@ import androidx.compose.material3.DrawerState
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -67,7 +67,9 @@ import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.PureMailLogo
+import top.xihale.puremail.ui.components.StationeryIconButton
 import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.icons.AllInbox
 import top.xihale.puremail.ui.icons.Archive
 import top.xihale.puremail.ui.icons.CloudOff
@@ -286,14 +288,7 @@ fun MailboxesDrawerContent(
                                 }
 
                                 if (systemMailboxes.isNotEmpty() && (customMailboxes.isNotEmpty() || onCreateMailbox != null)) {
-                                    HorizontalDivider(
-                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                                        modifier =
-                                            Modifier.padding(
-                                                horizontal = OpenMailboxSpacing.lg,
-                                                vertical = OpenMailboxSpacing.xs,
-                                            ),
-                                    )
+                                    Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
                                 }
 
                                 customMailboxes.forEach { mailbox ->
@@ -323,26 +318,22 @@ fun MailboxesDrawerContent(
                                             if (canManageCustom) {
                                                 {
                                                     Box {
-                                                        IconButton(
+                                                        StationeryIconButton(
                                                             onClick = { menuExpanded = true },
-                                                            modifier = Modifier.size(32.dp),
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = Icons.Outlined.MoreVert,
-                                                                contentDescription =
-                                                                    stringResource(
-                                                                        R.string.folder_cd_options,
-                                                                        mailbox.name,
-                                                                    ),
-                                                                tint =
-                                                                    if (isSelected) {
-                                                                        MaterialTheme.colorScheme.onPrimaryContainer
-                                                                    } else {
-                                                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                                                    },
-                                                                modifier = Modifier.size(18.dp),
-                                                            )
-                                                        }
+                                                            imageVector = Icons.Outlined.MoreVert,
+                                                            contentDescription =
+                                                                stringResource(
+                                                                    R.string.folder_cd_options,
+                                                                    mailbox.name,
+                                                                ),
+                                                            iconSize = 18.dp,
+                                                            tint =
+                                                                if (isSelected) {
+                                                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                                                } else {
+                                                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                                                },
+                                                        )
                                                         DropdownMenu(
                                                             expanded = menuExpanded,
                                                             onDismissRequest = { menuExpanded = false },
@@ -775,7 +766,7 @@ private fun DrawerRowItem(
         modifier
             .fillMaxWidth()
             .padding(horizontal = OpenMailboxSpacing.md)
-            .height(44.dp)
+            .heightIn(min = StationeryMinTouchTarget)
             .clip(CircleShape)
             .drawBehind {
                 val p = selectionProgress.value.coerceIn(0f, 1f)

@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -214,6 +215,7 @@ internal fun PredictiveBackNavContainer(
 
     val currentEntry = controller.current
     val previousEntry = controller.previous
+    val currentReduceMotion by rememberUpdatedState(reduceMotion)
 
     PredictiveBackHandler(enabled = controller.canPop && !isPredictiveCommitting) { progress ->
         val edge =
@@ -234,14 +236,18 @@ internal fun PredictiveBackNavContainer(
                 }
                 lastEdge
             } catch (_: CancellationException) {
-                backProgress.animateTo(
-                    targetValue = 0f,
-                    animationSpec =
-                        spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMedium,
-                        ),
-                )
+                if (currentReduceMotion) {
+                    backProgress.snapTo(0f)
+                } else {
+                    backProgress.animateTo(
+                        targetValue = 0f,
+                        animationSpec =
+                            spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMedium,
+                            ),
+                    )
+                }
                 isPredictiveDragging = false
                 startTouchY = 0f
                 currentTouchY = 0f
@@ -252,7 +258,7 @@ internal fun PredictiveBackNavContainer(
         swipeEdge = edge
         isPredictiveDragging = false
         isPredictiveCommitting = true
-        if (reduceMotion) {
+        if (currentReduceMotion) {
             commitProgress.animateTo(
                 targetValue = 1f,
                 animationSpec = tween(PureMailMotion.ReducedMotionFadeDurationMs),
@@ -325,8 +331,14 @@ internal fun PredictiveBackNavContainer(
                                     val p = backProgress.value
                                     val c = commitProgress.value
                                     if (isUnder) {
-                                        val revealAlpha = (1f - p) * (1f - c)
-                                        translationX = -direction * parallaxMaxPx * revealAlpha.coerceIn(0f, 1f)
+                                        translationX =
+                                            computePredictiveBackUnderTranslationX(
+                                                backProgress = p,
+                                                commitProgress = c,
+                                                direction = direction,
+                                                parallaxMaxPx = parallaxMaxPx,
+                                                reduceMotion = reduceMotion,
+                                            )
                                         scaleX = 1f
                                         scaleY = 1f
                                         translationY = 0f
@@ -392,8 +404,11 @@ internal fun PredictiveBackNavContainer(
                                         alpha =
                                             when {
                                                 predictiveActive -> {
-                                                    val revealAlpha = (1f - backProgress.value) * (1f - commitProgress.value)
-                                                    0.24f * revealAlpha.coerceIn(0f, 1f)
+                                                    computePredictiveBackUnderScrimAlpha(
+                                                        backProgress = backProgress.value,
+                                                        commitProgress = commitProgress.value,
+                                                        reduceMotion = reduceMotion,
+                                                    )
                                                 }
 
                                                 activeTransition != null && !reduceMotion -> {
@@ -430,4 +445,26 @@ private fun EntrySlot(
             }
         }
     }
+}
+
+internal fun computePredictiveBackUnderTranslationX(
+    backProgress: Float,
+    commitProgress: Float,
+    direction: Float,
+    parallaxMaxPx: Float,
+    reduceMotion: Boolean,
+): Float {
+    if (reduceMotion) return 0f
+    val revealAlpha = ((1f - backProgress) * (1f - commitProgress)).coerceIn(0f, 1f)
+    return -direction * parallaxMaxPx * revealAlpha
+}
+
+internal fun computePredictiveBackUnderScrimAlpha(
+    backProgress: Float,
+    commitProgress: Float,
+    reduceMotion: Boolean,
+): Float {
+    if (reduceMotion) return 0f
+    val revealAlpha = ((1f - backProgress) * (1f - commitProgress)).coerceIn(0f, 1f)
+    return 0.24f * revealAlpha
 }

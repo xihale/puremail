@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -27,6 +29,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -49,6 +52,8 @@ import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
+import top.xihale.puremail.ui.components.StationeryMinTouchTarget
+import top.xihale.puremail.ui.components.StationeryPaperCard
 import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
 import top.xihale.puremail.ui.icons.Alarm
 import top.xihale.puremail.ui.icons.FilterList
@@ -224,7 +229,7 @@ internal fun SnoozedThreadCard(
         when {
             isSelected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
             isActiveDetail -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-            else -> MaterialTheme.colorScheme.surfaceContainerLowest
+            else -> MaterialTheme.colorScheme.surfaceContainerLow
         }
     val containerColor =
         if (isSelectionMode) {
@@ -243,18 +248,30 @@ internal fun SnoozedThreadCard(
         swipeRightAction = swipeRightAction,
         haptics = haptics,
         onSwipeAction = onSwipeAction,
-        backgroundContent = {},
+        backgroundContent = { dismissState ->
+            val direction = dismissState.dismissDirection
+            if (direction != SwipeToDismissBoxValue.Settled) {
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .clip(RoundedCornerShape(12.dp)),
+                ) {
+                    SwipeBackground(
+                        dismissState = dismissState,
+                        direction = direction,
+                        startToEndAction = swipeRightAction,
+                        endToStartAction = swipeLeftAction,
+                        isUnread = thread.unreadCount > 0,
+                    )
+                }
+            }
+        },
         modifier = modifier.padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.xs),
     ) {
-        Surface(
-            color = containerColor,
+        StationeryPaperCard(
+            containerColor = containerColor,
             shape = RoundedCornerShape(12.dp),
-            border =
-                BorderStroke(
-                    width = 1.dp,
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
-                ),
-            shadowElevation = 1.dp,
             modifier =
                 Modifier
                     .fillMaxWidth()
@@ -310,10 +327,13 @@ internal fun SnoozedThreadCard(
                             },
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.secondaryContainer,
-                            modifier = Modifier.semantics { contentDescription = rescheduleCd },
+                            modifier =
+                                Modifier
+                                    .heightIn(min = StationeryMinTouchTarget)
+                                    .semantics { contentDescription = rescheduleCd },
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                             ) {
@@ -371,8 +391,8 @@ internal fun SnoozedThreadCard(
                         },
                         shape = CircleShape,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                        modifier = Modifier.height(34.dp),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                        modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
                     ) {
                         Text(
                             text = stringResource(R.string.snoozed_unsnooze),
