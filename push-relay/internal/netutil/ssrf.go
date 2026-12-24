@@ -48,8 +48,7 @@ func SanitizeError(err error) error {
 	if err == nil {
 		return nil
 	}
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
 		inner := SanitizeError(urlErr.Err)
 		if urlErr.Op != "" {
 			return fmt.Errorf("%s: %w", urlErr.Op, inner)

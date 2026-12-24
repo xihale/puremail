@@ -267,8 +267,8 @@ func (r *redactingDebugWriter) Write(p []byte) (int, error) {
 func (r *redactingDebugWriter) scrubLine(line string) string {
 	ending := "\n"
 	trimmed := strings.TrimSuffix(line, "\n")
-	if strings.HasSuffix(trimmed, "\r") {
-		trimmed = strings.TrimSuffix(trimmed, "\r")
+	if before, ok := strings.CutSuffix(trimmed, "\r"); ok {
+		trimmed = before
 		ending = "\r\n"
 	}
 
