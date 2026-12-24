@@ -62,6 +62,12 @@ enum class BodyPrefetchPolicy {
     OFF,
 }
 
+@Serializable
+enum class NotificationTriageAction {
+    ARCHIVE,
+    DELETE,
+}
+
 /**
  * Legacy per-stream cadence enum retained solely for backward-compatible DataStore
  * deserialization and one-time migration into SQLite [top.xihale.puremail.core.StreamRule].
@@ -129,6 +135,8 @@ data class UserSettings(
     val loadRemoteImages: Boolean = false,
     val allowedRemoteImageSenders: Set<String> = emptySet(),
     val contactPictures: Boolean = true,
+    val deviceContactsSuggestionsEnabled: Boolean = true,
+    val contactsPermissionBannerDismissed: Boolean = false,
     val sentFromFooter: Boolean = false,
     val defaultAccountId: String? = null,
     val signatures: Map<String, String> = emptyMap(),
@@ -163,6 +171,7 @@ data class UserSettings(
     val quietHoursEndHour: Int = 7,
     val notificationGroupByAccount: Boolean = true,
     val notificationShowQuickActions: Boolean = true,
+    val notificationPrimaryAction: NotificationTriageAction = NotificationTriageAction.ARCHIVE,
     val liveUpdatesEnabled: Boolean = true,
     val notificationBurstWindowMinutes: Int = 15,
     val notificationDigestEnabled: Boolean = false,
@@ -255,6 +264,16 @@ interface SettingsRepository {
         }
 
     suspend fun setContactPictures(enabled: Boolean) = update { it.copy(contactPictures = enabled) }
+
+    suspend fun setDeviceContactsSuggestionsEnabled(enabled: Boolean) =
+        update {
+            it.copy(
+                deviceContactsSuggestionsEnabled = enabled,
+                contactsPermissionBannerDismissed = if (enabled) false else it.contactsPermissionBannerDismissed,
+            )
+        }
+
+    suspend fun setContactsPermissionBannerDismissed(dismissed: Boolean) = update { it.copy(contactsPermissionBannerDismissed = dismissed) }
 
     suspend fun setSentFromFooter(enabled: Boolean) = update { it.copy(sentFromFooter = enabled) }
 
@@ -488,6 +507,8 @@ interface SettingsRepository {
     suspend fun setNotificationGroupByAccount(enabled: Boolean) = update { it.copy(notificationGroupByAccount = enabled) }
 
     suspend fun setNotificationShowQuickActions(enabled: Boolean) = update { it.copy(notificationShowQuickActions = enabled) }
+
+    suspend fun setNotificationPrimaryAction(action: NotificationTriageAction) = update { it.copy(notificationPrimaryAction = action) }
 
     suspend fun setLiveUpdatesEnabled(enabled: Boolean) = update { it.copy(liveUpdatesEnabled = enabled) }
 

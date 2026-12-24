@@ -58,6 +58,8 @@ import top.xihale.puremail.feature.settings.rememberBackupImportController
 import top.xihale.puremail.feature.thread.MessageFileScreen
 import top.xihale.puremail.feature.thread.ThreadNavQueue
 import top.xihale.puremail.feature.thread.ThreadPagerScreen
+import top.xihale.puremail.feature.thread.ThreadPagerViewModel
+import top.xihale.puremail.feature.thread.threadPagerViewModelExtras
 import top.xihale.puremail.theme.LocalReduceMotion
 
 /**
@@ -358,15 +360,10 @@ fun PureMailNavHost(
         val action = pendingAction ?: return@LaunchedEffect
         when (action) {
             is AppLaunchAction.OAuthCallback -> {
-                val reauthAccountId = RouteLaunchState.pendingReauthAccountId
-                if (reauthAccountId != null) {
-                    RouteLaunchState.pendingReauthAccountId = null
-                    RouteLaunchState.pendingReauthCallback.value = reauthAccountId to action.url
-                    navigateTo(Route.SettingsAccountDetail(accountId = reauthAccountId))
-                } else {
-                    RouteLaunchState.pendingOAuthCallback.value = action.url
-                    navigateTo(Route.AddAccountCredentials())
-                }
+                handleOAuthCallbackAction(
+                    callbackUrl = action.url,
+                    controller = controller,
+                )
             }
 
             is AppLaunchAction.OpenCompose -> {
@@ -557,9 +554,18 @@ fun PureMailRouteContent(
                     mailRepository = mailRepository,
                     initialProvider = initialProvider,
                     oauthCallbackUrl = oauthCallbackUrl,
-                    onOAuthCallbackConsumed = { RouteLaunchState.pendingOAuthCallback.value = null },
-                    onNavigateBack = onNavigateBack,
-                    onAccountAdded = { onResetToRoot() },
+                    onOAuthCallbackConsumed = {
+                        RouteLaunchState.pendingOAuthCallback.value = null
+                        RouteLaunchState.pendingOAuthProviderName = null
+                    },
+                    onNavigateBack = {
+                        RouteLaunchState.pendingOAuthProviderName = null
+                        onNavigateBack()
+                    },
+                    onAccountAdded = {
+                        RouteLaunchState.pendingOAuthProviderName = null
+                        onResetToRoot()
+                    },
                 )
             }
 
@@ -718,15 +724,22 @@ fun PureMailRouteContent(
             }
 
             is Route.Thread -> {
-                val initialQueue =
-                    remember(route.threadId, route.mailboxId, route.queueId) {
-                        RouteLaunchState.getThreadQueue(route.queueId)
-                            ?: ThreadNavQueue.single(route.threadId, route.mailboxId)
-                    }
+                val pagerViewModel: ThreadPagerViewModel =
+                    viewModel(
+                        key = "thread_pager_${route.queueId ?: "${route.mailboxId}:${route.threadId}"}",
+                        factory =
+                            ThreadPagerViewModel.factory(
+                                initialQueueProvider = {
+                                    RouteLaunchState.getThreadQueue(route.queueId)
+                                        ?: ThreadNavQueue.single(route.threadId, route.mailboxId)
+                                },
+                            ),
+                        extras = threadPagerViewModelExtras(),
+                    )
                 ThreadPagerScreen(
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
-                    initialQueue = initialQueue,
+                    pagerViewModel = pagerViewModel,
                     onBack = onNavigateBack,
                     onReply = { threadId, mailboxId, emailId, replyAll ->
                         RouteLaunchState.pendingComposePrefill = null
@@ -915,7 +928,10 @@ fun PureMailRouteContent(
                     onOpenIdentity = { id -> onNavigate(Route.SettingsIdentity(id)) },
                     onOpenServers = { id -> onNavigate(Route.SettingsServers(id)) },
                     reauthCallbackUrl = matchingReauthUrl,
-                    onReauthStarted = { id -> RouteLaunchState.pendingReauthAccountId = id },
+                    onReauthStarted = { id ->
+                        RouteLaunchState.pendingOAuthProviderName = null
+                        RouteLaunchState.pendingReauthAccountId = id
+                    },
                     onReauthCallbackConsumed = { RouteLaunchState.pendingReauthCallback.value = null },
                     viewModel = settingsViewModel,
                 )
@@ -1073,6 +1089,29 @@ private fun rememberActivitySettingsViewModel(
             factory = SettingsViewModel.factory(mailRepository, settingsRepository),
         )
     }
+
+internal fun handleOAuthCallbackAction(
+    callbackUrl: String,
+    controller: PureMailBackStackController,
+) {
+    val reauthAccountId = RouteLaunchState.pendingReauthAccountId
+    if (reauthAccountId != null) {
+        RouteLaunchState.pendingReauthAccountId = null
+        RouteLaunchState.pendingOAuthProviderName = null
+        RouteLaunchState.pendingReauthCallback.value = reauthAccountId to callbackUrl
+        controller.push(Route.SettingsAccountDetail(accountId = reauthAccountId))
+        return
+    }
+
+    RouteLaunchState.pendingOAuthCallback.value = callbackUrl
+    if (!controller.popTo { it is Route.AddAccountCredentials }) {
+        val providerName =
+            RouteLaunchState.pendingOAuthProviderName
+                ?.takeIf { it.isNotBlank() }
+                ?: EmailProvider.GOOGLE.name
+        controller.push(Route.AddAccountCredentials(providerName = providerName))
+    }
+}
 
 internal fun buildDigestBundleId(
     accountId: String,

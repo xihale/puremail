@@ -46,6 +46,7 @@
     <!-- Notification Actions & Content -->
     <string name="action_mark_read">Mark read</string>
     <string name="action_archive">Archive</string>
+    <string name="action_delete">Delete</string>
     <string name="action_reply">Reply</string>
     <string name="inline_reply_hint">Write a reply…</string>
     <string name="no_subject">(No subject)</string>
@@ -190,6 +191,13 @@
     <string name="compose_alias_format">Alias · %1$s</string>
     <string name="compose_remove_recipient">Remove %1$s</string>
     <string name="compose_add_recipient">Add recipient</string>
+    <string name="compose_pick_contact">Add from contacts</string>
+    <string name="compose_contacts_banner_message">Include Android phonebook contacts in suggestions</string>
+    <string name="compose_contacts_banner_allow">Allow</string>
+    <string name="compose_contacts_banner_dismiss">Dismiss</string>
+    <string name="compose_suggestion_source_recent">Recent</string>
+    <string name="compose_suggestion_source_contacts">Contacts</string>
+    <string name="compose_error_contact_no_email">Selected contact does not have an email address.</string>
     <string name="compose_remove_attachment">Remove attachment</string>
     <string name="compose_format_bold">Bold</string>
     <string name="compose_format_italic">Italic</string>
@@ -721,6 +729,10 @@
     <string name="settings_reading_undo_send">Undo send</string>
     <string name="settings_reading_undo_send_dialog">Undo send delay</string>
     <string name="settings_undo_send_off">Off</string>
+    <string name="settings_reading_device_contacts_title">Device contacts in compose</string>
+    <string name="settings_reading_device_contacts_subtitle_enabled">Suggest saved Android contacts when addressing emails</string>
+    <string name="settings_reading_device_contacts_subtitle_permission_needed">Allow Android Contacts access to include phonebook suggestions</string>
+    <string name="settings_reading_device_contacts_subtitle_disabled">Only suggest people from your synced email history</string>
     <string name="settings_notifications_quiet_start_dialog">Quiet hours start</string>
     <string name="settings_notifications_quiet_end_dialog">Quiet hours end</string>
     <string name="settings_notifications_section_delivery">Delivery</string>
@@ -741,6 +753,11 @@
     <string name="settings_notifications_group_subtitle">Bundle notifications separately for each email account</string>
     <string name="settings_notifications_quick_actions_title">Quick actions</string>
     <string name="settings_notifications_quick_actions_subtitle">Reply, read, archive</string>
+    <string name="settings_notifications_quick_actions_subtitle_delete">Reply, read, delete</string>
+    <string name="settings_notifications_triage_action_title">Default triage action</string>
+    <string name="settings_notifications_triage_action_dialog">Default triage action</string>
+    <string name="settings_notifications_triage_action_archive_subtitle">Move message to Archive from notifications</string>
+    <string name="settings_notifications_triage_action_delete_subtitle">Move message to Trash from notifications</string>
     <string name="settings_notifications_live_updates_title">Live updates</string>
     <string name="settings_notifications_live_updates_subtitle">Show OTP codes in the status bar chip</string>
     <string name="settings_notifications_live_updates_subtitle_permission">Tap to allow promoted notifications in system settings</string>
@@ -761,7 +778,13 @@
     <string name="settings_notifications_section_categories">Notify for categories</string>
     <string name="settings_notifications_section_per_account">Per-account notifications</string>
     <string name="settings_notifications_account_muted">Muted</string>
-    <string name="settings_notifications_account_active">Notifications active</string>
+    <string name="settings_notifications_account_channels_active">Channel group active</string>
+    <string name="settings_notifications_account_tap_to_customize">Tap to customize 4 channels</string>
+    <string name="settings_notifications_channel_primary_subtitle">Sound &amp; vibration · High priority</string>
+    <string name="settings_notifications_channel_transactions_subtitle">Sound &amp; vibration · Default</string>
+    <string name="settings_notifications_channel_customize_subtitle">Customize sound &amp; vibration</string>
+    <string name="settings_notifications_account_expand_cd">Expand account notification channels</string>
+    <string name="settings_notifications_account_collapse_cd">Collapse account notification channels</string>
 
     <!-- Settings ViewModel Status & Errors -->
     <string name="settings_status_account_name_updated">Account name updated</string>
@@ -850,6 +873,11 @@
     <string name="account_identity_title">Identity &amp; Signature</string>
     <string name="account_identity_subtitle">Edit signature &amp; send-as aliases</string>
     <string name="account_servers_title">Server settings</string>
+    <string name="account_notifications_title">Notifications</string>
+    <string name="account_notifications_subtitle">Customize sound &amp; vibration</string>
+    <string name="account_notifications_subtitle_muted">Muted · Customize sound &amp; vibration</string>
+    <string name="account_notifications_dialog_title">Notification channels</string>
+    <string name="account_notifications_dialog_subtitle">Choose a category to customize sound, vibration, and Do Not Disturb in Android settings.</string>
     <string name="account_default_sending_title">Default sending account</string>
     <string name="account_set_default_title">Set as default account</string>
     <string name="account_default_sending_subtitle">Used when composing new messages</string>
@@ -1064,8 +1092,6 @@
     <string name="storage_toast_action_failed">Cache operation failed</string>
 
     <!-- Delivery Cadence & Stream Rules -->
-    <string name="notif_action_digest_stream">Digest stream</string>
-    <string name="notif_action_mark_stream_read">Mark all read</string>
     <string name="inbox_undo_marked_read">Marked as read</string>
     <string name="inbox_undo_marked_read_count">Marked %1$d as read</string>
     <string name="inbox_undo_marked_unread">Marked as unread</string>
@@ -1115,6 +1141,8 @@
     <string name="burst_action_delivery_cadence">Cadence</string>
     <string name="burst_digest_empty_title">All caught up</string>
     <string name="burst_digest_empty_subtitle">No messages left</string>
+    <string name="burst_digest_loading_subtitle">Loading…</string>
+    <string name="burst_digest_error_title">Could not load digest</string>
     <string name="burst_cadence_updated">Updated</string>
     <string name="burst_cadence_sheet_title">Cadence</string>
     <string name="burst_cadence_sheet_subtitle">%1$s</string>

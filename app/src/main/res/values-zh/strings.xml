@@ -46,6 +46,7 @@
     <!-- Notification Actions & Content -->
     <string name="action_mark_read">标为已读</string>
     <string name="action_archive">归档</string>
+    <string name="action_delete">删除</string>
     <string name="action_reply">回复</string>
     <string name="inline_reply_hint">输入回复内容…</string>
     <string name="no_subject">（无主题）</string>
@@ -190,6 +191,13 @@
     <string name="compose_alias_format">别名 · %1$s</string>
     <string name="compose_remove_recipient">移除 %1$s</string>
     <string name="compose_add_recipient">添加收件人</string>
+    <string name="compose_pick_contact">从通讯录选择</string>
+    <string name="compose_contacts_banner_message">在收件人联想中包含手机通讯录联系人</string>
+    <string name="compose_contacts_banner_allow">允许</string>
+    <string name="compose_contacts_banner_dismiss">忽略</string>
+    <string name="compose_suggestion_source_recent">最近</string>
+    <string name="compose_suggestion_source_contacts">通讯录</string>
+    <string name="compose_error_contact_no_email">所选联系人没有可用的邮箱地址。</string>
     <string name="compose_remove_attachment">移除附件</string>
     <string name="compose_format_bold">粗体</string>
     <string name="compose_format_italic">斜体</string>
@@ -721,6 +729,10 @@
     <string name="settings_reading_undo_send">撤销发送</string>
     <string name="settings_reading_undo_send_dialog">撤销发送延迟</string>
     <string name="settings_undo_send_off">关闭</string>
+    <string name="settings_reading_device_contacts_title">撰写时联想通讯录联系人</string>
+    <string name="settings_reading_device_contacts_subtitle_enabled">填写收件人时联想已保存的设备通讯录联系人</string>
+    <string name="settings_reading_device_contacts_subtitle_permission_needed">需要授予通讯录读取权限以启用通讯录联想</string>
+    <string name="settings_reading_device_contacts_subtitle_disabled">仅联想已同步邮件中的历史联系人</string>
     <string name="settings_notifications_quiet_start_dialog">免打扰开始时间</string>
     <string name="settings_notifications_quiet_end_dialog">免打扰结束时间</string>
     <string name="settings_notifications_section_delivery">推送与接收</string>
@@ -741,6 +753,11 @@
     <string name="settings_notifications_group_subtitle">为每个邮箱账号单独聚合通知</string>
     <string name="settings_notifications_quick_actions_title">快捷操作</string>
     <string name="settings_notifications_quick_actions_subtitle">回复、已读、归档</string>
+    <string name="settings_notifications_quick_actions_subtitle_delete">回复、已读、删除</string>
+    <string name="settings_notifications_triage_action_title">默认快捷处理</string>
+    <string name="settings_notifications_triage_action_dialog">默认快捷处理</string>
+    <string name="settings_notifications_triage_action_archive_subtitle">在通知中将邮件移至归档</string>
+    <string name="settings_notifications_triage_action_delete_subtitle">在通知中将邮件移至废纸篓</string>
     <string name="settings_notifications_live_updates_title">实况通知（超级岛）</string>
     <string name="settings_notifications_live_updates_subtitle">在状态栏胶囊显示验证码</string>
     <string name="settings_notifications_live_updates_subtitle_permission">开启系统“实时通知/推广通知”权限后生效</string>
@@ -761,7 +778,13 @@
     <string name="settings_notifications_section_categories">接收通知的分类</string>
     <string name="settings_notifications_section_per_account">各账号通知</string>
     <string name="settings_notifications_account_muted">已静音</string>
-    <string name="settings_notifications_account_active">通知已开启</string>
+    <string name="settings_notifications_account_channels_active">通知渠道分组已启用</string>
+    <string name="settings_notifications_account_tap_to_customize">点击自定义 4 个分类渠道</string>
+    <string name="settings_notifications_channel_primary_subtitle">铃声与振动 · 高优先级</string>
+    <string name="settings_notifications_channel_transactions_subtitle">铃声与振动 · 默认</string>
+    <string name="settings_notifications_channel_customize_subtitle">自定义铃声与振动</string>
+    <string name="settings_notifications_account_expand_cd">展开账号通知渠道</string>
+    <string name="settings_notifications_account_collapse_cd">收起账号通知渠道</string>
 
     <!-- 设置状态与错误提示 -->
     <string name="settings_status_account_name_updated">账号名称已更新</string>
@@ -850,6 +873,11 @@
     <string name="account_identity_title">身份与签名</string>
     <string name="account_identity_subtitle">编辑邮件签名与发件人别名</string>
     <string name="account_servers_title">服务器设置</string>
+    <string name="account_notifications_title">通知</string>
+    <string name="account_notifications_subtitle">自定义铃声与振动</string>
+    <string name="account_notifications_subtitle_muted">已静音 · 自定义铃声与振动</string>
+    <string name="account_notifications_dialog_title">通知渠道</string>
+    <string name="account_notifications_dialog_subtitle">选择分类以在 Android 系统设置中自定义铃声、振动与勿扰模式。</string>
     <string name="account_default_sending_title">默认发件账号</string>
     <string name="account_set_default_title">设为默认账号</string>
     <string name="account_default_sending_subtitle">撰写新邮件时默认使用此账号</string>
@@ -1064,8 +1092,6 @@
     <string name="storage_toast_action_failed">缓存操作失败</string>
 
     <!-- 送达频率与消息流规则 -->
-    <string name="notif_action_digest_stream">归入摘要</string>
-    <string name="notif_action_mark_stream_read">全部标为已读</string>
     <string name="inbox_undo_marked_read">已标为已读</string>
     <string name="inbox_undo_marked_read_count">已将 %1$d 封标为已读</string>
     <string name="inbox_undo_marked_unread">已标为未读</string>
@@ -1115,6 +1141,8 @@
     <string name="burst_action_delivery_cadence">送达频率</string>
     <string name="burst_digest_empty_title">已全部处理</string>
     <string name="burst_digest_empty_subtitle">暂无剩余邮件</string>
+    <string name="burst_digest_loading_subtitle">正在加载…</string>
+    <string name="burst_digest_error_title">无法加载摘要</string>
     <string name="burst_cadence_updated">已更新</string>
     <string name="burst_cadence_sheet_title">送达频率</string>
     <string name="burst_cadence_sheet_subtitle">%1$s</string>

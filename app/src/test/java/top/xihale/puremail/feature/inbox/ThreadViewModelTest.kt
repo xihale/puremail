@@ -16,6 +16,7 @@ import org.junit.Test
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.DeliveryMode
 import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailSummary
@@ -746,6 +747,89 @@ class ThreadViewModelTest {
 
             assertEquals(Category.TRANSACTIONS, vm.uiState.value.threadCategory)
             assertEquals("transactions", vm.scopeValueFor(StreamScopeKind.CATEGORY))
+        }
+
+    @Test
+    fun resetDeliveryCadenceDeletesAccountScopedRuleBeforeGlobalRule() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            gateway.seedEmail(
+                email =
+                    EmailSummary(
+                        id = "902",
+                        accountId = "acc-1",
+                        threadId = "300",
+                        subject = "CI build alert",
+                        from = listOf(Address("CI", "alerts@ci.example")),
+                        receivedAt = 1_765_850_200_000.0,
+                        streamKey = "sender:alerts@ci.example|updates|auto",
+                    ),
+                mailboxId = "1",
+                category = Category.UPDATES,
+            )
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot()
+
+            val vm = ThreadViewModel(repo, settings, threadId = "300", mailboxId = "1")
+            advanceUntilIdle()
+
+            val latestEmail = vm.uiState.value.latestEmail!!
+            val streamScope = vm.scopeValueFor(StreamScopeKind.STREAM)!!
+
+            val globalRule =
+                repo.setStreamRule(
+                    accountId = null,
+                    scopeKind = StreamScopeKind.STREAM,
+                    scopeValue = "  ${streamScope.uppercase()}  ",
+                    deliveryMode = DeliveryMode.SCHEDULED_DIGEST,
+                )
+            val accountRule =
+                repo.setStreamRule(
+                    accountId = latestEmail.accountId,
+                    scopeKind = StreamScopeKind.STREAM,
+                    scopeValue = streamScope,
+                    deliveryMode = DeliveryMode.SILENT_IN_INBOX,
+                )
+
+            // First reset deletes the account-scoped rule while preserving the global rule.
+            vm.resetDeliveryCadence(StreamScopeKind.STREAM)
+            advanceUntilIdle()
+            assertEquals(listOf(globalRule.id), repo.streamRules.value.map { it.id })
+
+            // Second reset falls back to deleting the global rule.
+            vm.resetDeliveryCadence(StreamScopeKind.STREAM)
+            advanceUntilIdle()
+            assertTrue(repo.streamRules.value.isEmpty())
+            assertFalse(repo.streamRules.value.any { it.id == accountRule.id || it.id == globalRule.id })
+        }
+
+    @Test
+    fun createMailboxAndMoveThreadEmitsActionCompletedMove() =
+        runTest {
+            val (settings, repo) = createRepo(backgroundScope)
+            repo.boot()
+
+            val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+            advanceUntilIdle()
+
+            vm.events.test {
+                val result =
+                    vm.createMailboxAndMoveThread(
+                        accountId = "acc-1",
+                        name = "Receipts",
+                    )
+                assertTrue(result.isSuccess)
+                assertEquals(ThreadEvent.ActionCompleted(ThreadTriageAction.MOVE), awaitItem())
+                cancelAndIgnoreRemainingEvents()
+            }
         }
 
     @Test

@@ -1,6 +1,8 @@
 package top.xihale.puremail.util
 
-import java.util.Calendar
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
 import java.util.TimeZone
 
 /**
@@ -100,29 +102,30 @@ object ScheduleExtractor {
         nowMillis: Long,
         timeZone: TimeZone,
     ): Long? {
-        val nowCal = Calendar.getInstance(timeZone).apply { timeInMillis = nowMillis }
+        val zoneId = timeZone.toZoneId()
+        val nowZdt = Instant.ofEpochMilli(nowMillis).atZone(zoneId)
 
         FULL_DATE_TIME_REGEX.find(text)?.let { m ->
             val year = m.groupValues[1].toIntOrNull() ?: return@let
-            val month = (m.groupValues[2].toIntOrNull() ?: return@let) - 1
+            val month = m.groupValues[2].toIntOrNull() ?: return@let
             val day = m.groupValues[3].toIntOrNull() ?: return@let
             val hour = m.groupValues[4].toIntOrNull() ?: return@let
             val minute = m.groupValues[5].toIntOrNull() ?: return@let
-            return buildCandidateMillis(year, month, day, hour, minute, timeZone, nowMillis)
+            return buildCandidateMillis(year, month, day, hour, minute, zoneId, nowMillis)
         }
 
         MONTH_DAY_TIME_REGEX.find(text)?.let { m ->
-            val month = (m.groupValues[1].toIntOrNull() ?: return@let) - 1
+            val month = m.groupValues[1].toIntOrNull() ?: return@let
             val day = m.groupValues[2].toIntOrNull() ?: return@let
             val hour = m.groupValues[3].toIntOrNull() ?: return@let
             val minute = m.groupValues[4].toIntOrNull() ?: return@let
             return buildCandidateMillis(
-                year = nowCal.get(Calendar.YEAR),
+                year = nowZdt.year,
                 month = month,
                 day = day,
                 hour = hour,
                 minute = minute,
-                timeZone = timeZone,
+                zoneId = zoneId,
                 nowMillis = nowMillis,
             )
         }
@@ -133,12 +136,12 @@ object ScheduleExtractor {
             if (hour !in 0..23 || minute !in 0..59) return@let
             val today =
                 buildCandidateMillis(
-                    year = nowCal.get(Calendar.YEAR),
-                    month = nowCal.get(Calendar.MONTH),
-                    day = nowCal.get(Calendar.DAY_OF_MONTH),
+                    year = nowZdt.year,
+                    month = nowZdt.monthValue,
+                    day = nowZdt.dayOfMonth,
                     hour = hour,
                     minute = minute,
-                    timeZone = timeZone,
+                    zoneId = zoneId,
                     nowMillis = nowMillis,
                 )
             if (today != null) return today
@@ -153,17 +156,18 @@ object ScheduleExtractor {
         day: Int,
         hour: Int,
         minute: Int,
-        timeZone: TimeZone,
+        zoneId: ZoneId,
         nowMillis: Long,
     ): Long? {
-        if (month !in 0..11 || day !in 1..31 || hour !in 0..23 || minute !in 0..59) return null
-        val cal =
-            Calendar.getInstance(timeZone).apply {
-                isLenient = false
-                clear()
-                set(year, month, day, hour, minute, 0)
-            }
-        val ts = runCatching { cal.timeInMillis }.getOrNull() ?: return null
+        if (month !in 1..12 || day !in 1..31 || hour !in 0..23 || minute !in 0..59) return null
+        val ts =
+            runCatching {
+                LocalDateTime
+                    .of(year, month, day, hour, minute)
+                    .atZone(zoneId)
+                    .toInstant()
+                    .toEpochMilli()
+            }.getOrNull() ?: return null
         val delta = ts - nowMillis
         return ts.takeIf { delta in MIN_LOOKAHEAD_MS..MAX_LOOKAHEAD_MS }
     }
