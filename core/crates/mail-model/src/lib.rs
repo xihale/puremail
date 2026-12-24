@@ -798,6 +798,7 @@ pub enum DeliveryMode {
     BurstCoalesced,
     ScheduledDigest,
     SilentInInbox,
+    Block,
 }
 
 impl DeliveryMode {
@@ -807,6 +808,7 @@ impl DeliveryMode {
             DeliveryMode::BurstCoalesced => "BurstCoalesced",
             DeliveryMode::ScheduledDigest => "ScheduledDigest",
             DeliveryMode::SilentInInbox => "SilentInInbox",
+            DeliveryMode::Block => "Block",
         }
     }
 
@@ -816,6 +818,7 @@ impl DeliveryMode {
             "BurstCoalesced" | "burst_coalesced" => Some(DeliveryMode::BurstCoalesced),
             "ScheduledDigest" | "scheduled_digest" => Some(DeliveryMode::ScheduledDigest),
             "SilentInInbox" | "silent_in_inbox" => Some(DeliveryMode::SilentInInbox),
+            "Block" | "block" => Some(DeliveryMode::Block),
             _ => None,
         }
     }

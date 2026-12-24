@@ -1400,4 +1400,49 @@
     <string name="folder_error_auth">账号登录已过期，请重新连接账号后再试。</string>
     <string name="folder_error_system_protected">系统文件夹不可重命名或删除。</string>
     <string name="folder_error_generic">无法在服务器上更新文件夹，请重试。</string>
+
+    <!-- Report Spam, Not Spam & Block Sender -->
+    <string name="spam_action_report">举报垃圾邮件</string>
+    <string name="spam_action_not_spam">非垃圾邮件</string>
+    <string name="spam_action_block_sender">屏蔽发件人</string>
+    <string name="spam_action_unblock_sender">取消屏蔽发件人</string>
+    <string name="spam_banner_message">此会话位于垃圾邮件文件夹中。</string>
+    <string name="spam_not_spam_unblock_title">同时取消屏蔽 %1$s？</string>
+    <string name="spam_not_spam_unblock_body">该发件人当前已被屏蔽。将此会话移回收件箱时，你也可以移除屏蔽规则以便后续邮件正常进入收件箱。</string>
+    <string name="spam_not_spam_move_only">仅移回收件箱</string>
+    <string name="spam_not_spam_move_and_unblock">移回并取消屏蔽</string>
+    <string name="block_sender_sheet_title">屏蔽 %1$s？</string>
+    <string name="block_sender_sheet_body">来自此发件人的后续邮件将自动移至垃圾邮件文件夹。你随时可以在设置中取消屏蔽。</string>
+    <string name="block_sender_sheet_report_spam_toggle">同时将此会话举报为垃圾邮件</string>
+    <string name="block_sender_sheet_cancel">取消</string>
+    <string name="block_sender_sheet_confirm">屏蔽发件人</string>
+    <string name="inbox_undo_reported_spam">已举报为垃圾邮件</string>
+    <plurals name="inbox_undo_reported_spam_count">
+        <item quantity="other">已将 %1$d 封邮件举报为垃圾邮件</item>
+    </plurals>
+    <string name="inbox_undo_marked_not_spam">已移回收件箱</string>
+    <plurals name="inbox_undo_marked_not_spam_count">
+        <item quantity="other">已将 %1$d 封邮件移回收件箱</item>
+    </plurals>
+    <string name="spam_undo_blocked_sender">已屏蔽 %1$s</string>
+    <string name="spam_undo_unblocked_sender">已取消屏蔽 %1$s</string>
+    <string name="thread_error_report_spam">无法举报为垃圾邮件</string>
+    <string name="thread_error_not_spam">无法标记为非垃圾邮件</string>
+    <string name="thread_error_block_sender">无法屏蔽发件人</string>
+    <string name="thread_error_unblock_sender">无法取消屏蔽发件人</string>
+    <string name="settings_swipe_report_spam">举报垃圾邮件</string>
+    <string name="cadence_mode_block_title">已屏蔽</string>
+    <string name="security_section_spam_blocking">垃圾邮件与屏蔽发件人</string>
+    <string name="security_blocked_senders_title">已屏蔽的发件人</string>
+    <string name="security_blocked_senders_empty_subtitle">暂无已屏蔽的发件人</string>
+    <plurals name="security_blocked_senders_count_subtitle">
+        <item quantity="other">已屏蔽 %1$d 位发件人</item>
+    </plurals>
+    <string name="blocked_senders_title">已屏蔽的发件人</string>
+    <string name="blocked_senders_search_placeholder">搜索已屏蔽的地址</string>
+    <string name="blocked_senders_empty_title">暂无已屏蔽的发件人</string>
+    <string name="blocked_senders_empty_body">来自已屏蔽发件人的邮件将自动移至垃圾邮件文件夹且不会发送通知。</string>
+    <string name="blocked_senders_no_matches">没有与“%1$s”匹配的已屏蔽发件人。</string>
+    <string name="blocked_senders_action_unblock">取消屏蔽</string>
+    <string name="blocked_senders_all_accounts">所有账号</string>
 </resources>

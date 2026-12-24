@@ -1335,6 +1335,8 @@ class MailboxViewModel(
         action: SwipeAction,
         archiveUndoMessage: String = "${bundle.threadCount} archived",
         deleteUndoMessage: String = "${bundle.threadCount} moved to Trash",
+        reportSpamUndoMessage: String = "${bundle.threadCount} reported as spam",
+        notSpamUndoMessage: String = "${bundle.threadCount} moved to Inbox",
         markReadUndoMessage: ((Boolean, Int) -> String)? = null,
         flagUndoMessage: ((Boolean, Int) -> String)? = null,
     ) {
@@ -1345,6 +1347,14 @@ class MailboxViewModel(
 
             SwipeAction.DELETE -> {
                 deleteBundle(bundle, undoMessage = deleteUndoMessage)
+            }
+
+            SwipeAction.REPORT_SPAM -> {
+                if (isMailboxJunk(bundle.mailboxId)) {
+                    markNotSpamBundle(bundle, undoMessage = notSpamUndoMessage)
+                } else {
+                    reportSpamBundle(bundle, undoMessage = reportSpamUndoMessage)
+                }
             }
 
             SwipeAction.MARK_READ -> {
@@ -1408,6 +1418,44 @@ class MailboxViewModel(
                 removeThreadsLocally(bundle.threads.mapTo(HashSet()) { it.key })
                 requestSoftReload()
             }.onFailure { err -> reportError(err, R.string.thread_error_delete) }
+        }
+    }
+
+    fun reportSpamBundle(
+        bundle: InboxListItem.BurstBundle,
+        undoMessage: String = "${bundle.threadCount} reported as spam",
+    ) {
+        if (bundle.threads.isEmpty()) return
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.moveThreadsWithUndo(
+                    threads = bundle.threads,
+                    destination = Destination.Junk,
+                    undoMessage = undoMessage,
+                )
+            }.onSuccess {
+                removeThreadsLocally(bundle.threads.mapTo(HashSet()) { it.key })
+                requestSoftReload()
+            }.onFailure { err -> reportError(err, R.string.thread_error_report_spam) }
+        }
+    }
+
+    fun markNotSpamBundle(
+        bundle: InboxListItem.BurstBundle,
+        undoMessage: String = "${bundle.threadCount} moved to Inbox",
+    ) {
+        if (bundle.threads.isEmpty()) return
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.moveThreadsWithUndo(
+                    threads = bundle.threads,
+                    destination = Destination.Inbox,
+                    undoMessage = undoMessage,
+                )
+            }.onSuccess {
+                removeThreadsLocally(bundle.threads.mapTo(HashSet()) { it.key })
+                requestSoftReload()
+            }.onFailure { err -> reportError(err, R.string.thread_error_not_spam) }
         }
     }
 
@@ -1534,16 +1582,45 @@ class MailboxViewModel(
         action: SwipeAction,
         archiveUndoMessage: String = "Conversation archived",
         deleteUndoMessage: String = "Moved to Trash",
+        reportSpamUndoMessage: String = "Reported as spam",
+        notSpamUndoMessage: String = "Moved to Inbox",
     ) {
         when (action) {
-            SwipeAction.ARCHIVE -> archiveThread(thread, undoMessage = archiveUndoMessage)
-            SwipeAction.DELETE -> deleteThread(thread, undoMessage = deleteUndoMessage)
-            SwipeAction.MARK_READ -> markThreadRead(thread, markRead = thread.unreadCount > 0)
-            SwipeAction.FLAG -> toggleFlag(thread)
-            SwipeAction.REMIND -> openRemindSheet(thread)
-            SwipeAction.NONE -> Unit
+            SwipeAction.ARCHIVE -> {
+                archiveThread(thread, undoMessage = archiveUndoMessage)
+            }
+
+            SwipeAction.DELETE -> {
+                deleteThread(thread, undoMessage = deleteUndoMessage)
+            }
+
+            SwipeAction.REPORT_SPAM -> {
+                if (isMailboxJunk(thread.mailboxId)) {
+                    markNotSpamThread(thread, undoMessage = notSpamUndoMessage)
+                } else {
+                    reportSpamThread(thread, undoMessage = reportSpamUndoMessage)
+                }
+            }
+
+            SwipeAction.MARK_READ -> {
+                markThreadRead(thread, markRead = thread.unreadCount > 0)
+            }
+
+            SwipeAction.FLAG -> {
+                toggleFlag(thread)
+            }
+
+            SwipeAction.REMIND -> {
+                openRemindSheet(thread)
+            }
+
+            SwipeAction.NONE -> {
+                Unit
+            }
         }
     }
+
+    private fun isMailboxJunk(mailboxId: String): Boolean = mailboxes.value.firstOrNull { it.id == mailboxId }?.role == MailboxRole.JUNK
 
     fun archiveThread(
         thread: ThreadSummary,
@@ -1580,6 +1657,44 @@ class MailboxViewModel(
                 removeThreadsLocally(setOf(thread.key))
                 requestSoftReload()
             }.onFailure { err -> reportError(err, R.string.thread_error_delete) }
+        }
+    }
+
+    fun reportSpamThread(
+        thread: ThreadSummary,
+        undoMessage: String = "Reported as spam",
+    ) {
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.moveThreadWithUndo(
+                    mailboxId = thread.mailboxId,
+                    threadId = thread.threadId,
+                    destination = Destination.Junk,
+                    undoMessage = undoMessage,
+                )
+            }.onSuccess {
+                removeThreadsLocally(setOf(thread.key))
+                requestSoftReload()
+            }.onFailure { err -> reportError(err, R.string.thread_error_report_spam) }
+        }
+    }
+
+    fun markNotSpamThread(
+        thread: ThreadSummary,
+        undoMessage: String = "Moved to Inbox",
+    ) {
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.moveThreadWithUndo(
+                    mailboxId = thread.mailboxId,
+                    threadId = thread.threadId,
+                    destination = Destination.Inbox,
+                    undoMessage = undoMessage,
+                )
+            }.onSuccess {
+                removeThreadsLocally(setOf(thread.key))
+                requestSoftReload()
+            }.onFailure { err -> reportError(err, R.string.thread_error_not_spam) }
         }
     }
 
@@ -1753,6 +1868,52 @@ class MailboxViewModel(
                 removeThreadsLocally(selected.mapTo(HashSet()) { it.key })
                 requestSoftReload()
             }.onFailure { err -> reportError(err, R.string.thread_error_delete) }
+        }
+    }
+
+    fun batchReportSpam(
+        undoMessage: ((Int) -> String)? = null,
+    ) {
+        val selected = selectedThreads()
+        if (selected.isEmpty()) return
+        val resolvedUndoMessage =
+            undoMessage?.invoke(selected.size)
+                ?: if (selected.size == 1) "Reported as spam" else "${selected.size} reported as spam"
+        clearSelection()
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.moveThreadsWithUndo(
+                    threads = selected,
+                    destination = Destination.Junk,
+                    undoMessage = resolvedUndoMessage,
+                )
+            }.onSuccess {
+                removeThreadsLocally(selected.mapTo(HashSet()) { it.key })
+                requestSoftReload()
+            }.onFailure { err -> reportError(err, R.string.thread_error_report_spam) }
+        }
+    }
+
+    fun batchMarkNotSpam(
+        undoMessage: ((Int) -> String)? = null,
+    ) {
+        val selected = selectedThreads()
+        if (selected.isEmpty()) return
+        val resolvedUndoMessage =
+            undoMessage?.invoke(selected.size)
+                ?: if (selected.size == 1) "Moved to Inbox" else "${selected.size} moved to Inbox"
+        clearSelection()
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.moveThreadsWithUndo(
+                    threads = selected,
+                    destination = Destination.Inbox,
+                    undoMessage = resolvedUndoMessage,
+                )
+            }.onSuccess {
+                removeThreadsLocally(selected.mapTo(HashSet()) { it.key })
+                requestSoftReload()
+            }.onFailure { err -> reportError(err, R.string.thread_error_not_spam) }
         }
     }
 

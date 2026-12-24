@@ -1386,4 +1386,48 @@ class NotificationPolicyTest {
             }
         }
     }
+
+    @Test
+    fun blockedSenderSuppressesNotificationsEvenWithUrgentSignals() {
+        val settings = sampleSettings(quietHoursEnabled = false, digestEnabled = false)
+        val nowMs = 1_700_000_000_000L
+        val utc = TimeZone.getTimeZone("UTC")
+        val blockedEmail = "spammer@evil.example"
+
+        val msg =
+            sampleMessage(
+                id = "blocked-1",
+                fromEmail = blockedEmail,
+                subject = "Your verification code is 123456",
+                preview = "Security alert: sign-in detected",
+                category = Category.PRIMARY,
+                signals = SendingSignals(automated = false),
+                bypassSignals = BypassSignals(otpCode = true, securityAlert = true),
+            )
+        val blockRules =
+            listOf(
+                StreamRule(
+                    id = "rule-block-1",
+                    accountId = null,
+                    scopeKind = StreamScopeKind.SENDER,
+                    scopeValue = blockedEmail,
+                    deliveryMode = DeliveryMode.BLOCK,
+                    updatedAt = (nowMs - 60_000L).toDouble() / 1000.0,
+                ),
+            )
+
+        val decision =
+            NotificationPolicy.decideNotification(
+                message = msg,
+                settings = settings,
+                streamState = null,
+                streamRules = blockRules,
+                nowMs = nowMs,
+                currentHour = 14,
+                timeZone = utc,
+            )
+
+        assertTrue("Expected SuppressSilent for blocked sender, got $decision", decision is NotificationDecision.SuppressSilent)
+        assertEquals("sender_blocked", (decision as NotificationDecision.SuppressSilent).reason)
+    }
 }

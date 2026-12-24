@@ -38,6 +38,7 @@ enum class SwipeAction {
     MARK_READ,
     FLAG,
     REMIND,
+    REPORT_SPAM,
     NONE,
 }
 

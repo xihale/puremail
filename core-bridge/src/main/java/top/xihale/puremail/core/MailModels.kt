@@ -471,6 +471,7 @@ enum class DeliveryMode {
     BURST_COALESCED,
     SCHEDULED_DIGEST,
     SILENT_IN_INBOX,
+    BLOCK,
 }
 
 data class StreamRule(

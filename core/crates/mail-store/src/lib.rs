@@ -62,6 +62,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("migrations/0038_unify_stream_rules.sql"),
     include_str!("migrations/0039_snoozed_thread_indexes.sql"),
     include_str!("migrations/0040_remove_fts5_prefix_indexes.sql"),
+    include_str!("migrations/0041_stream_rule_block_mode.sql"),
 ];
 
 pub struct Store {

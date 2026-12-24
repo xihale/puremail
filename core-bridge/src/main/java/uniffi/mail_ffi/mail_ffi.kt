@@ -681,6 +681,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_begin_sign_in(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_block_sender(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_body(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_body_cache_stats(
@@ -728,6 +730,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_mail_ffi_checksum_method_mailcore_list_accounts(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_list_active_bursts(
+    ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_list_blocked_senders(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_list_inbox_items(
     ): Int
@@ -833,6 +837,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_thread_reminder(
     ): Int
+    external fun uniffi_mail_ffi_checksum_method_mailcore_unblock_sender(
+    ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_unlock_account(
     ): Int
     external fun uniffi_mail_ffi_checksum_method_mailcore_unlock_smtp(
@@ -894,6 +900,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_begin_server_sign_in(`ptr`: Long
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_begin_sign_in(`ptr`: Long,`provider`: RustBuffer.ByValue,`loginHint`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): RustBuffer.ByValue
+external fun uniffi_mail_ffi_fn_method_mailcore_block_sender(`ptr`: Long,`accountId`: RustBuffer.ByValue,`senderEmail`: RustBuffer.ByValue,
+): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_body(`ptr`: Long,`emailId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_body_cache_stats(`ptr`: Long,
@@ -941,6 +949,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_has_scheduled_digest_activity(`p
 external fun uniffi_mail_ffi_fn_method_mailcore_list_accounts(`ptr`: Long,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_list_active_bursts(`ptr`: Long,`accountId`: RustBuffer.ByValue,`mailboxId`: RustBuffer.ByValue,`windowMinutes`: RustBuffer.ByValue,`minThreads`: RustBuffer.ByValue,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_list_blocked_senders(`ptr`: Long,`accountId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_list_inbox_items(`ptr`: Long,`scope`: RustBuffer.ByValue,`filter`: RustBuffer.ByValue,`category`: RustBuffer.ByValue,`cursor`: RustBuffer.ByValue,`limit`: Int,`config`: RustBuffer.ByValue,
 ): Long
@@ -1045,6 +1055,8 @@ external fun uniffi_mail_ffi_fn_method_mailcore_take_new_mail(`ptr`: Long,`accou
 external fun uniffi_mail_ffi_fn_method_mailcore_thread_emails(`ptr`: Long,`threadId`: RustBuffer.ByValue,`contextMailboxId`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_thread_reminder(`ptr`: Long,`mailboxId`: RustBuffer.ByValue,`threadId`: RustBuffer.ByValue,
+): Long
+external fun uniffi_mail_ffi_fn_method_mailcore_unblock_sender(`ptr`: Long,`accountId`: RustBuffer.ByValue,`senderEmail`: RustBuffer.ByValue,
 ): Long
 external fun uniffi_mail_ffi_fn_method_mailcore_unlock_account(`ptr`: Long,`accountId`: RustBuffer.ByValue,`secret`: RustBuffer.ByValue,uniffi_out_err: UniffiRustCallStatus, 
 ): Unit
@@ -1205,6 +1217,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_begin_sign_in() != 26043) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_block_sender() != 47081) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_body() != 20776) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1275,6 +1290,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_active_bursts() != 50226) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_blocked_senders() != 44730) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_list_inbox_items() != 14623) {
@@ -1431,6 +1449,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_thread_reminder() != 19256) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if (lib.uniffi_mail_ffi_checksum_method_mailcore_unblock_sender() != 56354) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if (lib.uniffi_mail_ffi_checksum_method_mailcore_unlock_account() != 18429) {
@@ -2322,6 +2343,8 @@ public interface MailCoreInterface {
     
     fun `beginSignIn`(`provider`: Authentication, `loginHint`: kotlin.String?): SignInRequest
     
+    suspend fun `blockSender`(`accountId`: kotlin.String?, `senderEmail`: kotlin.String): StreamRule
+    
     suspend fun `body`(`emailId`: kotlin.String): RenderedBody
     
     suspend fun `bodyCacheStats`(): BodyCacheStats
@@ -2369,6 +2392,8 @@ public interface MailCoreInterface {
     suspend fun `listAccounts`(): List<Account>
     
     suspend fun `listActiveBursts`(`accountId`: kotlin.String, `mailboxId`: kotlin.String, `windowMinutes`: kotlin.UInt?, `minThreads`: kotlin.UInt?): List<BurstStreamSummary>
+    
+    suspend fun `listBlockedSenders`(`accountId`: kotlin.String?): List<StreamRule>
     
     suspend fun `listInboxItems`(`scope`: ThreadScope, `filter`: ThreadFilter, `category`: Category?, `cursor`: kotlin.String?, `limit`: kotlin.UInt, `config`: BurstBundleConfig): InboxListPage
     
@@ -2473,6 +2498,8 @@ public interface MailCoreInterface {
     suspend fun `threadEmails`(`threadId`: kotlin.String, `contextMailboxId`: kotlin.String?): List<EmailSummary>
     
     suspend fun `threadReminder`(`mailboxId`: kotlin.String, `threadId`: kotlin.String): ThreadReminder
+    
+    suspend fun `unblockSender`(`accountId`: kotlin.String?, `senderEmail`: kotlin.String): kotlin.Boolean
     
     fun `unlockAccount`(`accountId`: kotlin.String, `secret`: kotlin.String)
     
@@ -2699,6 +2726,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
     )
     }
     
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `blockSender`(`accountId`: kotlin.String?, `senderEmail`: kotlin.String) : StreamRule {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_block_sender(
+                uniffiHandle,
+                FfiConverterOptionalString.lower(`accountId`),FfiConverterString.lower(`senderEmail`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterTypeStreamRule.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
 
     
     @Throws(CoreException::class)
@@ -3206,6 +3254,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
         { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterSequenceTypeBurstStreamSummary.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `listBlockedSenders`(`accountId`: kotlin.String?) : List<StreamRule> {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_list_blocked_senders(
+                uniffiHandle,
+                FfiConverterOptionalString.lower(`accountId`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_rust_buffer(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_rust_buffer(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
+        // lift function
+        { FfiConverterSequenceTypeStreamRule.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
     )
@@ -4268,6 +4337,27 @@ open class MailCore: Disposable, AutoCloseable, MailCoreInterface
         { future -> UniffiLib.ffi_mail_ffi_rust_future_free_rust_buffer(future) },
         // lift function
         { FfiConverterTypeThreadReminder.lift(it) },
+        // Error FFI converter
+        CoreException.ErrorHandler,
+    )
+    }
+
+    
+    @Throws(CoreException::class)
+    @Suppress("ASSIGNED_BUT_NEVER_ACCESSED_VARIABLE")
+    override suspend fun `unblockSender`(`accountId`: kotlin.String?, `senderEmail`: kotlin.String) : kotlin.Boolean {
+        return uniffiRustCallAsync(
+        callWithHandle { uniffiHandle ->
+            UniffiLib.uniffi_mail_ffi_fn_method_mailcore_unblock_sender(
+                uniffiHandle,
+                FfiConverterOptionalString.lower(`accountId`),FfiConverterString.lower(`senderEmail`),
+            )
+        },
+        { future, callback, continuation -> UniffiLib.ffi_mail_ffi_rust_future_poll_i8(future, callback, continuation) },
+        { future, continuation -> UniffiLib.ffi_mail_ffi_rust_future_complete_i8(future, continuation) },
+        { future -> UniffiLib.ffi_mail_ffi_rust_future_free_i8(future) },
+        // lift function
+        { FfiConverterBoolean.lift(it) },
         // Error FFI converter
         CoreException.ErrorHandler,
     )
@@ -7151,7 +7241,8 @@ enum class DeliveryMode {
     INSTANT,
     BURST_COALESCED,
     SCHEDULED_DIGEST,
-    SILENT_IN_INBOX;
+    SILENT_IN_INBOX,
+    BLOCK;
 
     
 

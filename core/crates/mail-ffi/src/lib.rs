@@ -818,6 +818,7 @@ pub enum DeliveryMode {
     BurstCoalesced,
     ScheduledDigest,
     SilentInInbox,
+    Block,
 }
 
 impl From<DeliveryMode> for mail_model::DeliveryMode {
@@ -827,6 +828,7 @@ impl From<DeliveryMode> for mail_model::DeliveryMode {
             DeliveryMode::BurstCoalesced => Self::BurstCoalesced,
             DeliveryMode::ScheduledDigest => Self::ScheduledDigest,
             DeliveryMode::SilentInInbox => Self::SilentInInbox,
+            DeliveryMode::Block => Self::Block,
         }
     }
 }
@@ -838,6 +840,7 @@ impl From<mail_model::DeliveryMode> for DeliveryMode {
             mail_model::DeliveryMode::BurstCoalesced => Self::BurstCoalesced,
             mail_model::DeliveryMode::ScheduledDigest => Self::ScheduledDigest,
             mail_model::DeliveryMode::SilentInInbox => Self::SilentInInbox,
+            mail_model::DeliveryMode::Block => Self::Block,
         }
     }
 }
@@ -2258,6 +2261,36 @@ impl MailCore {
     pub async fn delete_stream_rule(&self, rule_id: String) -> CoreResult<bool> {
         let rule_id = parse_id(&rule_id)?;
         self.blocking(move |engine| engine.delete_stream_rule(rule_id))
+            .await
+    }
+
+    pub async fn list_blocked_senders(
+        &self,
+        account_id: Option<String>,
+    ) -> CoreResult<Vec<StreamRule>> {
+        let rules = self
+            .blocking(move |engine| engine.list_blocked_senders(account_id.as_deref()))
+            .await?;
+        Ok(rules.into_iter().map(StreamRule::from).collect())
+    }
+
+    pub async fn block_sender(
+        &self,
+        account_id: Option<String>,
+        sender_email: String,
+    ) -> CoreResult<StreamRule> {
+        let rule = self
+            .blocking(move |engine| engine.block_sender(account_id.as_deref(), &sender_email))
+            .await?;
+        Ok(rule.into())
+    }
+
+    pub async fn unblock_sender(
+        &self,
+        account_id: Option<String>,
+        sender_email: String,
+    ) -> CoreResult<bool> {
+        self.blocking(move |engine| engine.unblock_sender(account_id.as_deref(), &sender_email))
             .await
     }
 

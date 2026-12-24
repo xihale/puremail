@@ -1562,6 +1562,213 @@ class MailRepository(
             deleted
         }
 
+    // --- Blocked Senders & Spam ---
+
+    fun isOwnAccountEmail(email: String): Boolean {
+        val normalized = email.trim().lowercase()
+        if (normalized.isEmpty()) return false
+        return _accounts.value.any { it.email.trim().lowercase() == normalized }
+    }
+
+    suspend fun listBlockedSenders(accountId: String? = null): List<StreamRule> =
+        withContext(ioDispatcher) {
+            gateway.listBlockedSenders(accountId)
+        }
+
+    /**
+     * Blocks [senderEmail] (optionally also moving a thread to [Destination.Junk])
+     * and registers a single reversible [UndoManager] entry.
+     */
+    suspend fun blockSenderWithUndo(
+        accountId: String?,
+        senderEmail: String,
+        undoMessage: String,
+        moveThreadMailboxId: String? = null,
+        moveThreadId: String? = null,
+        holdMs: Int = UndoManager.DEFAULT_HOLD_MS.toInt(),
+    ): StreamRule =
+        withContext(ioDispatcher) {
+            val normalized = senderEmail.trim().lowercase()
+            val normalizedAccountId = accountId?.trim()?.takeIf { it.isNotEmpty() }
+            val previousRule =
+                _streamRules.value.firstOrNull { rule ->
+                    rule.accountId == normalizedAccountId &&
+                        rule.scopeKind == StreamScopeKind.SENDER &&
+                        rule.scopeValue.trim().lowercase() == normalized
+                }
+            val createdRule = gateway.blockSender(normalizedAccountId, normalized)
+            val relocation =
+                if (moveThreadMailboxId != null && moveThreadId != null) {
+                    gateway.moveThread(moveThreadMailboxId, moveThreadId, Destination.Junk, holdMs)
+                } else {
+                    null
+                }
+            memoryCache.invalidateThreadPages(emptySet())
+            _streamRules.value = gateway.listStreamRules(accountId = null)
+
+            undoManager.enqueue(
+                message = undoMessage,
+                holdMs = holdMs.toLong(),
+            ) {
+                withContext(ioDispatcher) {
+                    if (previousRule != null) {
+                        gateway.setStreamRule(
+                            accountId = previousRule.accountId,
+                            scopeKind = previousRule.scopeKind,
+                            scopeValue = previousRule.scopeValue,
+                            deliveryMode = previousRule.deliveryMode,
+                        )
+                    } else {
+                        gateway.deleteStreamRule(createdRule.id)
+                    }
+                    if (relocation != null && relocation.emailIds.isNotEmpty() && relocation.targetMailboxId != null && moveThreadMailboxId != null) {
+                        gateway.moveEmails(
+                            emailIds = relocation.emailIds,
+                            fromMailboxId = relocation.targetMailboxId!!,
+                            destination = Destination.Mailbox(moveThreadMailboxId),
+                            holdMs = 0,
+                        )
+                    }
+                    memoryCache.invalidateThreadPages(emptySet())
+                    _streamRules.value = gateway.listStreamRules(accountId = null)
+                    refreshMailboxesAndSnoozedCount()
+                }
+            }
+            createdRule
+        }
+
+    suspend fun unblockSenderWithUndo(
+        accountId: String?,
+        senderEmail: String,
+        undoMessage: String,
+        holdMs: Int = UndoManager.DEFAULT_HOLD_MS.toInt(),
+    ): Boolean =
+        withContext(ioDispatcher) {
+            val normalized = senderEmail.trim().lowercase()
+            val normalizedAccountId = accountId?.trim()?.takeIf { it.isNotEmpty() }
+            val removedRules =
+                _streamRules.value.filter { rule ->
+                    rule.scopeKind == StreamScopeKind.SENDER &&
+                        rule.deliveryMode == DeliveryMode.BLOCK &&
+                        rule.scopeValue.trim().lowercase() == normalized &&
+                        (normalizedAccountId == null || rule.accountId == null || rule.accountId == normalizedAccountId)
+                }
+            val removed = gateway.unblockSender(normalizedAccountId, normalized)
+            if (removed) {
+                memoryCache.invalidateThreadPages(emptySet())
+                _streamRules.value = gateway.listStreamRules(accountId = null)
+                undoManager.enqueue(
+                    message = undoMessage,
+                    holdMs = holdMs.toLong(),
+                ) {
+                    withContext(ioDispatcher) {
+                        if (removedRules.isNotEmpty()) {
+                            removedRules.forEach { rule ->
+                                gateway.blockSender(rule.accountId, rule.scopeValue)
+                            }
+                        } else {
+                            gateway.blockSender(normalizedAccountId, normalized)
+                        }
+                        memoryCache.invalidateThreadPages(emptySet())
+                        _streamRules.value = gateway.listStreamRules(accountId = null)
+                    }
+                }
+            }
+            removed
+        }
+
+    suspend fun unblockRuleWithUndo(
+        rule: StreamRule,
+        undoMessage: String,
+        holdMs: Int = UndoManager.DEFAULT_HOLD_MS.toInt(),
+    ): Boolean =
+        withContext(ioDispatcher) {
+            val deleted = gateway.deleteStreamRule(rule.id)
+            if (deleted) {
+                memoryCache.invalidateThreadPages(emptySet())
+                _streamRules.value = gateway.listStreamRules(accountId = null)
+                undoManager.enqueue(
+                    message = undoMessage,
+                    holdMs = holdMs.toLong(),
+                ) {
+                    withContext(ioDispatcher) {
+                        gateway.blockSender(rule.accountId, rule.scopeValue)
+                        memoryCache.invalidateThreadPages(emptySet())
+                        _streamRules.value = gateway.listStreamRules(accountId = null)
+                    }
+                }
+            }
+            deleted
+        }
+
+    /**
+     * Moves a thread from Junk back to [Destination.Inbox] and optionally unblocks [unblockSenderEmail],
+     * registering a single reversible [UndoManager] entry.
+     */
+    suspend fun markNotSpamWithUndo(
+        mailboxId: String,
+        threadId: String,
+        undoMessage: String,
+        unblockAccountId: String? = null,
+        unblockSenderEmail: String? = null,
+        holdMs: Int = UndoManager.DEFAULT_HOLD_MS.toInt(),
+    ) = withContext(ioDispatcher) {
+        val relocation = gateway.moveThread(mailboxId, threadId, Destination.Inbox, holdMs)
+        val normalizedSender = unblockSenderEmail?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        val normalizedAccountId = unblockAccountId?.trim()?.takeIf { it.isNotEmpty() }
+        val removedRules =
+            if (normalizedSender != null) {
+                _streamRules.value.filter { rule ->
+                    rule.scopeKind == StreamScopeKind.SENDER &&
+                        rule.deliveryMode == DeliveryMode.BLOCK &&
+                        rule.scopeValue.trim().lowercase() == normalizedSender &&
+                        (normalizedAccountId == null || rule.accountId == null || rule.accountId == normalizedAccountId)
+                }
+            } else {
+                emptyList()
+            }
+        val unblocked =
+            if (normalizedSender != null) {
+                gateway.unblockSender(normalizedAccountId, normalizedSender)
+            } else {
+                false
+            }
+        memoryCache.invalidateThreadPages(emptySet())
+        if (unblocked) {
+            _streamRules.value = gateway.listStreamRules(accountId = null)
+        }
+        val canUndoMove = relocation.emailIds.isNotEmpty() && relocation.targetMailboxId != null
+        if (canUndoMove || unblocked) {
+            undoManager.enqueue(
+                message = undoMessage,
+                holdMs = holdMs.toLong(),
+            ) {
+                withContext(ioDispatcher) {
+                    if (canUndoMove) {
+                        gateway.moveEmails(
+                            emailIds = relocation.emailIds,
+                            fromMailboxId = relocation.targetMailboxId!!,
+                            destination = Destination.Mailbox(mailboxId),
+                            holdMs = 0,
+                        )
+                    }
+                    if (unblocked) {
+                        if (removedRules.isNotEmpty()) {
+                            removedRules.forEach { rule ->
+                                gateway.blockSender(rule.accountId, rule.scopeValue)
+                            }
+                        } else if (normalizedSender != null) {
+                            gateway.blockSender(normalizedAccountId, normalizedSender)
+                        }
+                        _streamRules.value = gateway.listStreamRules(accountId = null)
+                    }
+                    memoryCache.invalidateThreadPages(emptySet())
+                    refreshMailboxesAndSnoozedCount()
+                }
+            }
+        }
+    }
+
     /**
      * One-time idempotent migration from legacy DataStore [UserSettings.streamCadences]
      * into SQLite `stream_rule`. Existing SQLite rules are never overwritten.

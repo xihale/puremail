@@ -29,7 +29,18 @@ const NEW_MAIL: &str = "FROM email e
      JOIN mailbox m ON m.id = em.mailbox_id
      JOIN account a ON a.id = m.account_id
      WHERE m.account_id = ?1 AND m.role = 'inbox' AND em.is_seen = 0
-       AND e.received_at >= (a.notified_until - 10000) AND e.id > a.notified_email_id";
+       AND e.received_at >= (a.notified_until - 10000) AND e.id > a.notified_email_id
+       AND NOT EXISTS (
+         SELECT 1 FROM stream_rule sr
+         WHERE sr.scope_kind = 'sender'
+           AND sr.delivery_mode = 'Block'
+           AND (sr.account_id = m.account_id OR sr.account_id IS NULL)
+           AND sr.scope_value = lower(COALESCE(NULLIF(trim(e.original_sender), ''), e.sender, ''))
+           AND NOT EXISTS (
+             SELECT 1 FROM account own
+             WHERE LOWER(TRIM(own.email)) = sr.scope_value
+           )
+       )";
 
 fn new_mail(connection: &Connection, account_id: &str) -> Result<Vec<NewMessage>> {
     let mut statement = connection
@@ -88,6 +99,33 @@ impl Store {
             .storage()?
             .collect::<rusqlite::Result<_>>()
             .storage()
+    }
+
+    pub fn email_ids_for_uids(&self, mailbox_id: i64, uids: &[u32]) -> Result<Vec<i64>> {
+        if uids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let connection = self.read();
+        let mut out = Vec::new();
+        for chunk in uids.chunks(SQLITE_IN_CHUNK_SIZE) {
+            let mut statement = connection
+                .prepare(&format!(
+                    "SELECT email_id FROM email_mailbox
+                     WHERE mailbox_id = ?1 AND uid IN ({})",
+                    placeholders(chunk.len())
+                ))
+                .storage()?;
+            let params: Vec<Value> = std::iter::once(Value::Integer(mailbox_id))
+                .chain(chunk.iter().map(|&uid| Value::Integer(i64::from(uid))))
+                .collect();
+            let rows = statement
+                .query_map(params_from_iter(params), |row| row.get::<_, i64>(0))
+                .storage()?;
+            for row in rows {
+                out.push(row.storage()?);
+            }
+        }
+        Ok(out)
     }
 
     pub fn local_uid_count(&self, mailbox_id: i64) -> Result<u32> {

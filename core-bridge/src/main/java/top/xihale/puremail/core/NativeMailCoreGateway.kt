@@ -453,6 +453,18 @@ class NativeMailCoreGateway private constructor(
 
     override suspend fun deleteStreamRule(ruleId: String): Boolean = withIo { core.deleteStreamRule(ruleId) }
 
+    override suspend fun listBlockedSenders(accountId: String?): List<StreamRule> = withIo { core.listBlockedSenders(accountId).map { it.toDomain() } }
+
+    override suspend fun blockSender(
+        accountId: String?,
+        senderEmail: String,
+    ): StreamRule = withIo { core.blockSender(accountId, senderEmail).toDomain() }
+
+    override suspend fun unblockSender(
+        accountId: String?,
+        senderEmail: String,
+    ): Boolean = withIo { core.unblockSender(accountId, senderEmail) }
+
     override suspend fun setKeywords(
         emailIds: List<String>,
         add: List<Keyword>,
@@ -1077,6 +1089,7 @@ private fun DeliveryMode.toFfi(): FfiDeliveryMode =
         DeliveryMode.BURST_COALESCED -> FfiDeliveryMode.BURST_COALESCED
         DeliveryMode.SCHEDULED_DIGEST -> FfiDeliveryMode.SCHEDULED_DIGEST
         DeliveryMode.SILENT_IN_INBOX -> FfiDeliveryMode.SILENT_IN_INBOX
+        DeliveryMode.BLOCK -> FfiDeliveryMode.BLOCK
     }
 
 private fun FfiDeliveryMode.toDomain(): DeliveryMode =
@@ -1085,6 +1098,7 @@ private fun FfiDeliveryMode.toDomain(): DeliveryMode =
         FfiDeliveryMode.BURST_COALESCED -> DeliveryMode.BURST_COALESCED
         FfiDeliveryMode.SCHEDULED_DIGEST -> DeliveryMode.SCHEDULED_DIGEST
         FfiDeliveryMode.SILENT_IN_INBOX -> DeliveryMode.SILENT_IN_INBOX
+        FfiDeliveryMode.BLOCK -> DeliveryMode.BLOCK
     }
 
 private fun FfiStreamRule.toDomain(): StreamRule =

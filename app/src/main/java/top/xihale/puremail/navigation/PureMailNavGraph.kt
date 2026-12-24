@@ -43,6 +43,7 @@ import top.xihale.puremail.feature.settings.AccountsSettingsScreen
 import top.xihale.puremail.feature.settings.AppearanceSettingsScreen
 import top.xihale.puremail.feature.settings.BackupImportDialogs
 import top.xihale.puremail.feature.settings.BackupSettingsScreen
+import top.xihale.puremail.feature.settings.BlockedSendersScreen
 import top.xihale.puremail.feature.settings.HelpDiagnosticsScreen
 import top.xihale.puremail.feature.settings.IdentitySettingsScreen
 import top.xihale.puremail.feature.settings.NotificationsSettingsScreen
@@ -183,6 +184,9 @@ sealed interface Route {
 
     @Serializable
     data object SettingsSecurity : Route
+
+    @Serializable
+    data object SettingsBlockedSenders : Route
 
     @Serializable
     data object SettingsStorage : Route
@@ -1021,6 +1025,17 @@ fun PureMailRouteContent(
             Route.SettingsSecurity -> {
                 val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository, settingsViewModelOwner)
                 SecuritySettingsScreen(
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    onNavigateBack = onNavigateBack,
+                    onOpenBlockedSenders = { onNavigate(Route.SettingsBlockedSenders) },
+                    viewModel = settingsViewModel,
+                )
+            }
+
+            Route.SettingsBlockedSenders -> {
+                val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository, settingsViewModelOwner)
+                BlockedSendersScreen(
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
                     onNavigateBack = onNavigateBack,

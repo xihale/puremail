@@ -155,6 +155,24 @@ class SettingsViewModel(
         }
     }
 
+    fun unblockRule(
+        rule: StreamRule,
+        undoMessage: String = "Unblocked ${rule.scopeValue}",
+    ) {
+        viewModelScope.launch {
+            runSuspendCatching {
+                mailRepository.unblockRuleWithUndo(rule = rule, undoMessage = undoMessage)
+            }.onFailure { err ->
+                transientState.update {
+                    it.copy(
+                        error = err.message,
+                        errorRes = if (err.message == null) R.string.thread_error_unblock_sender else null,
+                    )
+                }
+            }
+        }
+    }
+
     // --- Appearance ---
 
     fun setThemePreference(preference: ThemePreference) {

@@ -87,6 +87,7 @@ import top.xihale.puremail.ui.icons.InsertDriveFile
 import top.xihale.puremail.ui.icons.MarkEmailRead
 import top.xihale.puremail.ui.icons.MarkEmailUnread
 import top.xihale.puremail.ui.icons.PictureAsPdf
+import top.xihale.puremail.ui.icons.ReportGmailerrorred
 import top.xihale.puremail.ui.icons.StarOutline
 import top.xihale.puremail.ui.icons.VideoFile
 import top.xihale.puremail.ui.motion.PureMailMotion
@@ -636,6 +637,10 @@ private fun swipeActionContentDescription(
             stringResource(R.string.inbox_action_delete)
         }
 
+        SwipeAction.REPORT_SPAM -> {
+            stringResource(R.string.spam_action_report)
+        }
+
         SwipeAction.MARK_READ -> {
             stringResource(
                 if (isUnread) R.string.inbox_action_mark_read else R.string.inbox_action_mark_unread,
@@ -674,6 +679,14 @@ private fun swipeActionStyle(
                 MaterialTheme.colorScheme.errorContainer,
                 MaterialTheme.colorScheme.onErrorContainer,
                 Icons.Outlined.DeleteOutline,
+            )
+        }
+
+        SwipeAction.REPORT_SPAM -> {
+            Triple(
+                MaterialTheme.colorScheme.errorContainer,
+                MaterialTheme.colorScheme.onErrorContainer,
+                Icons.Outlined.ReportGmailerrorred,
             )
         }
 
