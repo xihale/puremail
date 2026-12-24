@@ -298,13 +298,6 @@ class MailboxViewModel(
                     loadThreads(showLoading = false, resetToHead = true)
                 }
         }
-        viewModelScope.launch {
-            mailRepository.streamRules
-                .drop(1)
-                .collect {
-                    loadThreads(showLoading = false)
-                }
-        }
         val initialFilter = currentThreadFilter()
         val initialCategory = activeCategoryOrNull()
         val initialBurstConfig = currentBurstConfig()

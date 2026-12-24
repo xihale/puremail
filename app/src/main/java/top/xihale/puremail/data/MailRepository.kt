@@ -962,15 +962,13 @@ class MailRepository(
             }.distinctUntilChanged()
         return combine(mailboxTriggers, configFlow) { _, config -> config }
             .mapLatest { config ->
-                runSuspendCatching {
-                    gateway.getBurstBundle(
-                        accountId = accountId,
-                        mailboxId = mailboxId,
-                        streamKey = streamKey,
-                        bundleId = bundleId,
-                        config = config,
-                    )
-                }.getOrNull()
+                gateway.getBurstBundle(
+                    accountId = accountId,
+                    mailboxId = mailboxId,
+                    streamKey = streamKey,
+                    bundleId = bundleId,
+                    config = config,
+                )
             }.flowOn(ioDispatcher)
     }
 
