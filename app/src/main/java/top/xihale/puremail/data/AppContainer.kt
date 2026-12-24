@@ -82,6 +82,7 @@ interface AppContainer {
     val syncScheduler: SyncScheduler
     val appLockManager: AppLockManager
     val diagnosticLogStore: DiagnosticLogStore
+    val deviceContactsRepository: DeviceContactsRepository
 
     suspend fun setInstantPushEnabled(enabled: Boolean)
 
@@ -99,7 +100,10 @@ class DefaultAppContainer(
         CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override val diagnosticLogStore: DiagnosticLogStore by lazy {
-        DiagnosticLogStore(cacheDirectory = appContext.cacheDir).also { store ->
+        DiagnosticLogStore(
+            cacheDirectory = appContext.cacheDir,
+            scope = applicationScope,
+        ).also { store ->
             store.setVerboseEnabled(settingsRepository.settings.value.debugLoggingEnabled)
             applicationScope.launch(Dispatchers.IO) {
                 settingsRepository.settings
@@ -186,6 +190,9 @@ class DefaultAppContainer(
                 )
             },
             onSendFailuresCleared = { notificationHelper.cancelSendFailureNotification() },
+            onAccountsSynced = { accounts -> notificationHelper.syncAccountChannels(accounts) },
+            onAccountUpserted = { account -> notificationHelper.ensureAccountChannels(account) },
+            onAccountRemoved = { accountId -> notificationHelper.deleteAccountChannels(accountId) },
             diagnosticLogStore = diagnosticLogStore,
             localDraftFallbackStore = localDraftFallbackStore,
         )
@@ -219,6 +226,10 @@ class DefaultAppContainer(
 
     override val appLockManager: AppLockManager by lazy {
         AppLockManager(onLocked = { secretStore.clearCache() })
+    }
+
+    override val deviceContactsRepository: DeviceContactsRepository by lazy {
+        AndroidDeviceContactsRepository(appContext)
     }
 
     override suspend fun setInstantPushEnabled(enabled: Boolean) {

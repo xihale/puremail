@@ -16,11 +16,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import top.xihale.puremail.core.Attachment
 import top.xihale.puremail.data.MailRepository
@@ -30,22 +32,16 @@ import top.xihale.puremail.ui.components.PureMailSnackbarHost
 import top.xihale.puremail.ui.components.UndoSnackbarEffect
 import top.xihale.puremail.util.runSuspendCatching
 
-private data class RemovedThreadSnapshot(
-    val item: ThreadQueueItem,
-    val index: Int,
-    val undoEntryId: Long?,
-)
-
 /**
- * Hosts [ThreadScreen] pages inside a Compose [HorizontalPager] backed by an ordered
- * [ThreadNavQueue] snapshot, supporting horizontal swipe navigation, configurable
- * post-action auto-advance, and a hoisted Undo snackbar that restores removed threads.
+ * Hosts [ThreadScreen] pages inside a Compose [HorizontalPager] backed by a route-scoped
+ * [ThreadPagerViewModel], supporting horizontal swipe navigation, configurable post-action
+ * auto-advance, and a hoisted Undo snackbar that restores removed threads across rotations.
  */
 @Composable
 fun ThreadPagerScreen(
     mailRepository: MailRepository,
     settingsRepository: SettingsRepository,
-    initialQueue: ThreadNavQueue,
+    pagerViewModel: ThreadPagerViewModel,
     onBack: () -> Unit,
     onReply: (threadId: String, mailboxId: String, emailId: String, replyAll: Boolean) -> Unit,
     onForward: (threadId: String, mailboxId: String, emailId: String) -> Unit,
@@ -54,28 +50,44 @@ fun ThreadPagerScreen(
     onEditDraft: ((draftEmailId: String, accountId: String, threadId: String, mailboxId: String) -> Unit)? = null,
 ) {
     val settings by settingsRepository.settings.collectAsStateWithLifecycle()
+    val pagerUiState by pagerViewModel.uiState.collectAsStateWithLifecycle()
+    val queueItems = pagerUiState.queueItems
     val reduceMotion = LocalReduceMotion.current || settings.reduceMotion
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var queueItems by remember(initialQueue) { mutableStateOf(initialQueue.items) }
-    var lastRemovedForUndo by remember(initialQueue) { mutableStateOf<RemovedThreadSnapshot?>(null) }
-    var isAdvancing by remember(initialQueue) { mutableStateOf(false) }
+    var isAdvancing by remember(pagerViewModel) { mutableStateOf(false) }
 
     if (queueItems.isEmpty()) {
         LaunchedEffect(Unit) { onBack() }
         return
     }
 
-    val safeInitialPage =
-        remember(initialQueue) {
-            initialQueue.initialIndex.coerceIn(0, (initialQueue.items.size - 1).coerceAtLeast(0))
-        }
+    val safeInitialPage = remember(pagerViewModel) { pagerUiState.currentPageIndex }
     val pagerState =
         rememberPagerState(
             initialPage = safeInitialPage,
             pageCount = { queueItems.size },
         )
+
+    LaunchedEffect(pagerViewModel) {
+        val targetPage = pagerViewModel.uiState.value.currentPageIndex
+        if (pagerState.currentPage != targetPage && targetPage in pagerViewModel.uiState.value.queueItems.indices) {
+            pagerState.scrollToPage(targetPage)
+        }
+        snapshotFlow { pagerState.settledPage to pagerState.isScrollInProgress }
+            .distinctUntilChanged()
+            .collect { (settledPage, scrolling) ->
+                if (!scrolling && !isAdvancing) {
+                    val currentItem =
+                        pagerViewModel.uiState.value.queueItems
+                            .getOrNull(settledPage)
+                    if (currentItem != null) {
+                        pagerViewModel.onCurrentThreadChanged(currentItem)
+                    }
+                }
+            }
+    }
 
     val flingBehavior =
         if (reduceMotion) {
@@ -97,19 +109,8 @@ fun ThreadPagerScreen(
             mailRepository.applicationScope.launch(Dispatchers.IO) {
                 runSuspendCatching { mailRepository.undoManager.undo() }
             }
-            val removed = lastRemovedForUndo
-            if (
-                removed != null &&
-                (removed.undoEntryId == null || activeUndoId == null || removed.undoEntryId == activeUndoId)
-            ) {
-                lastRemovedForUndo = null
-                val (restoredItems, restoredIndex) =
-                    restoreRemovedItem(
-                        items = queueItems,
-                        item = removed.item,
-                        originalIndex = removed.index,
-                    )
-                queueItems = restoredItems
+            val restoredIndex = pagerViewModel.restoreLastRemoved(activeUndoId)
+            if (restoredIndex != null) {
                 coroutineScope.launch {
                     if (reduceMotion) {
                         pagerState.scrollToPage(restoredIndex)
@@ -120,7 +121,7 @@ fun ThreadPagerScreen(
             }
         },
         onDismiss = {
-            lastRemovedForUndo = null
+            pagerViewModel.clearLastRemovedForUndo()
             mailRepository.undoManager.dismiss()
         },
         enabled = true,
@@ -128,37 +129,48 @@ fun ThreadPagerScreen(
 
     val handleTriageAction: (ThreadQueueItem, ThreadTriageAction) -> Unit = { item, _ ->
         if (!isAdvancing) {
-            val removedIndex = queueItems.indexOfFirst { it.key == item.key }
+            val currentQueue = pagerViewModel.uiState.value.queueItems
+            val removedIndex = currentQueue.indexOfFirst { it.key == item.key }
             val resolution =
                 resolveAutoAdvance(
-                    items = queueItems,
+                    items = currentQueue,
                     removedIndex = removedIndex,
                     behavior = settings.autoAdvance,
                 )
             when (resolution) {
                 AutoAdvanceResolution.NavigateBack -> {
-                    lastRemovedForUndo = null
+                    pagerViewModel.clearLastRemovedForUndo()
                     onBack()
                 }
 
                 is AutoAdvanceResolution.Advance -> {
                     isAdvancing = true
-                    lastRemovedForUndo =
-                        RemovedThreadSnapshot(
-                            item = item,
-                            index = removedIndex,
-                            undoEntryId =
-                                mailRepository.undoManager.activeEntry.value
-                                    ?.id,
-                        )
+                    val undoEntryId =
+                        mailRepository.undoManager.activeEntry.value
+                            ?.id
                     coroutineScope.launch {
+                        var committed = false
                         try {
-                            if (!reduceMotion && resolution.animateToIndexBeforeRemoval in queueItems.indices) {
+                            if (!reduceMotion && resolution.animateToIndexBeforeRemoval in currentQueue.indices) {
                                 pagerState.animateScrollToPage(resolution.animateToIndexBeforeRemoval)
                             }
-                            queueItems = resolution.remainingItems
+                            pagerViewModel.commitAutoAdvance(
+                                removedItem = item,
+                                removedIndex = removedIndex,
+                                resolution = resolution,
+                                undoEntryId = undoEntryId,
+                            )
+                            committed = true
                             pagerState.scrollToPage(resolution.targetIndex)
                         } finally {
+                            if (!committed) {
+                                pagerViewModel.commitAutoAdvance(
+                                    removedItem = item,
+                                    removedIndex = removedIndex,
+                                    resolution = resolution,
+                                    undoEntryId = undoEntryId,
+                                )
+                            }
                             isAdvancing = false
                         }
                     }

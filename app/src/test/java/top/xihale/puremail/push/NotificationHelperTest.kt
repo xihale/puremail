@@ -1,5 +1,6 @@
 package top.xihale.puremail.push
 
+import android.app.NotificationManager
 import androidx.core.app.NotificationCompat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -7,11 +8,17 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.xihale.puremail.R
+import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Address
+import top.xihale.puremail.core.Authentication
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.NewMessage
+import top.xihale.puremail.core.Security
 import top.xihale.puremail.core.SendingSignals
+import top.xihale.puremail.core.ServerEndpoint
+import top.xihale.puremail.data.NotificationTriageAction
 import top.xihale.puremail.data.UserSettings
 
 class NotificationHelperTest {
@@ -221,6 +228,186 @@ class NotificationHelperTest {
         assertFalse(NotificationHelper.PICKUP_LIVE_UPDATE_NOTIFICATION_ID in targets)
         assertTrue(validStreamId in targets)
         assertFalse(outOfRangeStreamId in targets)
+    }
+
+    private fun sampleAccount(
+        id: String,
+        email: String,
+        displayName: String = "",
+    ): Account =
+        Account(
+            id = id,
+            email = email,
+            displayName = displayName,
+            username = email,
+            color = 0xFF324D6AL,
+            authentication = Authentication.PASSWORD,
+            imap = ServerEndpoint(host = "imap.example.com", port = 993, security = Security.TLS),
+            smtp = ServerEndpoint(host = "smtp.example.com", port = 465, security = Security.TLS),
+        )
+
+    @Test
+    fun computeAccountChannelSyncPlan_createsGroupAndFourCategoryChannelsPerAccount() {
+        val work = sampleAccount(id = "acc-work", email = "alex@acme.dev", displayName = "Work")
+        val personal = sampleAccount(id = "acc-personal", email = "alex@gmail.com", displayName = "   ")
+
+        val plan = NotificationHelper.computeAccountChannelSyncPlan(listOf(work, personal))
+
+        assertEquals(2, plan.groupsToUpsert.size)
+        assertEquals(
+            NotificationHelper.Companion.AccountChannelGroupSpec(
+                id = NotificationHelper.accountChannelGroupId("acc-work"),
+                name = "Work",
+            ),
+            plan.groupsToUpsert[0],
+        )
+        assertEquals(
+            NotificationHelper.Companion.AccountChannelGroupSpec(
+                id = NotificationHelper.accountChannelGroupId("acc-personal"),
+                name = "alex@gmail.com",
+            ),
+            plan.groupsToUpsert[1],
+        )
+
+        assertEquals(8, plan.channelsToUpsert.size)
+        val workChannels = plan.channelsToUpsert.filter { it.groupId == NotificationHelper.accountChannelGroupId("acc-work") }
+        assertEquals(4, workChannels.size)
+        val byCategory = workChannels.associateBy { it.category }
+        assertEquals(NotificationManager.IMPORTANCE_HIGH, byCategory.getValue(Category.PRIMARY).importance)
+        assertTrue(byCategory.getValue(Category.PRIMARY).showBadge)
+        assertEquals(NotificationManager.IMPORTANCE_DEFAULT, byCategory.getValue(Category.TRANSACTIONS).importance)
+        assertTrue(byCategory.getValue(Category.TRANSACTIONS).showBadge)
+        assertEquals(NotificationManager.IMPORTANCE_LOW, byCategory.getValue(Category.UPDATES).importance)
+        assertTrue(byCategory.getValue(Category.UPDATES).showBadge)
+        assertEquals(NotificationManager.IMPORTANCE_LOW, byCategory.getValue(Category.PROMOTIONS).importance)
+        assertFalse(byCategory.getValue(Category.PROMOTIONS).showBadge)
+    }
+
+    @Test
+    fun computeAccountChannelSyncPlan_preservesChannelIdsOnRenameAndDeletesOrphansOnRemoval() {
+        val workOriginal = sampleAccount(id = "acc-work", email = "alex@acme.dev", displayName = "Work")
+        val workRenamed = workOriginal.copy(displayName = "Acme Corp")
+        val removedId = "acc-old"
+
+        val existingGroups =
+            setOf(
+                NotificationHelper.accountChannelGroupId(workOriginal.id),
+                NotificationHelper.accountChannelGroupId(removedId),
+                "unrelated-group",
+            )
+        val existingChannels =
+            setOf(
+                NotificationHelper.CHANNEL_NEW_MAIL,
+                NotificationHelper.CHANNEL_NEW_MAIL_PRIMARY,
+                NotificationHelper.CHANNEL_DIGEST,
+                NotificationHelper.channelIdForAccountCategory(workOriginal.id, Category.PRIMARY),
+                NotificationHelper.channelIdForAccountCategory(removedId, Category.PRIMARY),
+                NotificationHelper.channelIdForAccountCategory(removedId, Category.TRANSACTIONS),
+                NotificationHelper.channelIdForAccountCategory(removedId, Category.UPDATES),
+                NotificationHelper.channelIdForAccountCategory(removedId, Category.PROMOTIONS),
+            )
+
+        val plan =
+            NotificationHelper.computeAccountChannelSyncPlan(
+                accounts = listOf(workRenamed),
+                existingGroupIds = existingGroups,
+                existingChannelIds = existingChannels,
+            )
+
+        assertEquals(
+            listOf(NotificationHelper.Companion.AccountChannelGroupSpec("account-group:acc-work", "Acme Corp")),
+            plan.groupsToUpsert,
+        )
+        assertEquals(
+            NotificationHelper.channelIdForAccountCategory(workOriginal.id, Category.PRIMARY),
+            plan.channelsToUpsert.first { it.category == Category.PRIMARY }.id,
+        )
+        assertEquals(
+            Category.entries.map { NotificationHelper.channelIdForAccountCategory(removedId, it) }.sorted(),
+            plan.channelIdsToDelete,
+        )
+        assertEquals(listOf(NotificationHelper.accountChannelGroupId(removedId)), plan.groupIdsToDelete)
+    }
+
+    @Test
+    fun channelRouting_usesPerAccountChannelsAndFallsBackToGlobalWhenAccountMissing() {
+        val work = sampleAccount(id = "acc-work", email = "alex@acme.dev", displayName = "Work")
+
+        assertEquals(
+            NotificationHelper.channelIdForAccountCategory("acc-work", Category.PRIMARY),
+            NotificationHelper.resolveMessageChannelId(category = Category.PRIMARY, account = work),
+        )
+        assertEquals(
+            NotificationHelper.CHANNEL_NEW_MAIL_TRANSACTIONS,
+            NotificationHelper.resolveMessageChannelId(category = Category.TRANSACTIONS, account = null),
+        )
+        assertEquals(
+            NotificationHelper.CHANNEL_OTP_LIVE_UPDATES,
+            NotificationHelper.resolveMessageChannelId(
+                category = Category.PRIMARY,
+                account = work,
+                promoteOtpLiveUpdate = true,
+            ),
+        )
+        assertEquals(
+            NotificationHelper.CHANNEL_PICKUP_LIVE_UPDATES,
+            NotificationHelper.resolveMessageChannelId(
+                category = Category.UPDATES,
+                account = work,
+                promotePickupLiveUpdate = true,
+            ),
+        )
+        assertEquals(
+            NotificationHelper.CHANNEL_SCHEDULE_LIVE_UPDATES,
+            NotificationHelper.resolveMessageChannelId(
+                category = Category.PRIMARY,
+                account = work,
+                promoteScheduleLiveUpdate = true,
+            ),
+        )
+        assertEquals(
+            NotificationHelper.channelIdForAccountCategory("acc-work", Category.UPDATES),
+            NotificationHelper.resolveAccountCategoryChannelId(account = work, category = Category.UPDATES),
+        )
+        assertEquals(
+            NotificationHelper.CHANNEL_NEW_MAIL_PROMOTIONS,
+            NotificationHelper.resolveAccountCategoryChannelId(account = null, category = Category.PROMOTIONS),
+        )
+    }
+
+    @Test
+    fun resolveGroupSummaryChannelId_picksHighestPriorityAccountCategoryOrGlobalFallback() {
+        val work = sampleAccount(id = "acc-work", email = "alex@acme.dev", displayName = "Work")
+        val mixedMessages =
+            listOf(
+                sampleMessage(id = "1", category = Category.PROMOTIONS),
+                sampleMessage(id = "2", category = Category.TRANSACTIONS),
+                sampleMessage(id = "3", category = Category.UPDATES),
+            )
+        assertEquals(
+            NotificationHelper.channelIdForAccountCategory("acc-work", Category.TRANSACTIONS),
+            NotificationHelper.resolveGroupSummaryChannelId(account = work, messages = mixedMessages),
+        )
+        assertEquals(
+            NotificationHelper.CHANNEL_NEW_MAIL,
+            NotificationHelper.resolveGroupSummaryChannelId(account = null, messages = mixedMessages),
+        )
+    }
+
+    @Test
+    fun resolveTriageQuickAction_selectsArchiveOrDeleteFromUserSettings() {
+        val defaultConfig = NotificationHelper.resolveTriageQuickAction(UserSettings())
+        assertEquals(NotificationActionReceiver.ACTION_ARCHIVE, defaultConfig.broadcastAction)
+        assertEquals(NotificationPolicy.ACTION_SLOT_ARCHIVE, defaultConfig.actionSlot)
+        assertEquals(R.string.action_archive, defaultConfig.labelResId)
+
+        val deleteConfig =
+            NotificationHelper.resolveTriageQuickAction(
+                UserSettings(notificationPrimaryAction = NotificationTriageAction.DELETE),
+            )
+        assertEquals(NotificationActionReceiver.ACTION_DELETE, deleteConfig.broadcastAction)
+        assertEquals(NotificationPolicy.ACTION_SLOT_DELETE, deleteConfig.actionSlot)
+        assertEquals(R.string.action_delete, deleteConfig.labelResId)
     }
 
     @Test

@@ -151,8 +151,8 @@ The `main` branch ruleset is declaratively defined in `.github/rulesets/main-ci-
 requires the single **`CI Gate`** status check (`ci-gate` in `.github/workflows/test.yml`, GitHub
 Actions integration) to pass before merge, while blocking force pushes and branch deletion.
 `ci-gate` runs with `if: always()`, depends on all CI jobs in `.github/workflows/test.yml` (`core`,
-`android`, `push-relay`, `push-relay-docker`), and fails if any upstream job does not conclude with
-`success`.
+`core-integration`, `android`, `push-relay`, `push-relay-docker`), and fails if any upstream job
+does not conclude with `success`.
 
 - Audit workflow and ruleset governance in read-only mode with
   `./tools/configure-github-ci.sh --check` (or `--repo OWNER/REPO`), and idempotently re-enable
@@ -192,13 +192,17 @@ just greenmail
   `compile_error!`, combine `--test-ca` with `--debug`.
 - **Never ship or release a `--test-ca` build.**
 
-To run the ignored `mail-sync` GreenMail integration tests while `just greenmail` is running:
+To run the ignored `mail-sync` GreenMail integration tests (matching the `core-integration` CI job):
 
 ```bash
+docker compose config -q
+tools/mail-server/mail-server.sh start # or: just greenmail
 cd core
 OPENMAILBOX_TEST_CA="$(cat ../tools/mail-server/.certificates/ca.pem)" \
-  cargo test -p mail-sync --features test-ca -- --ignored
+  cargo test -p mail-sync --test greenmail --features test-ca --locked -- --ignored
 ```
+
+Stop the container afterward with `tools/mail-server/mail-server.sh stop` (or `just stop`).
 
 ## Guardrails
 

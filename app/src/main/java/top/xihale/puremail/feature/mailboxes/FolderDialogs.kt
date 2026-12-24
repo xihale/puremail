@@ -11,9 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -21,7 +18,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,7 +35,9 @@ import top.xihale.puremail.core.MailCoreException
 import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
+import top.xihale.puremail.ui.components.StationeryDialog
 import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import top.xihale.puremail.ui.icons.ExpandMore
 import top.xihale.puremail.ui.icons.WarningAmber
 
@@ -129,11 +127,9 @@ fun CreateFolderDialog(
             customParents.firstOrNull { it.id == selectedParentId }
         }
 
-    AlertDialog(
+    StationeryDialog(
         onDismissRequest = { if (!isSubmitting) onDismiss() },
-        title = {
-            Text(text = stringResource(R.string.folder_dialog_create_title))
-        },
+        title = stringResource(R.string.folder_dialog_create_title),
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md)) {
                 OutlinedTextField(
@@ -157,6 +153,7 @@ fun CreateFolderDialog(
                             }
                         },
                     shape = StationeryInputShape,
+                    colors = stationeryTextFieldColors(),
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -228,43 +225,37 @@ fun CreateFolderDialog(
                 }
             }
         },
-        confirmButton = {
-            Button(
-                enabled = !isSubmitting,
-                onClick = {
-                    val localErr = validateFolderNameInput(name)
-                    if (localErr != null) {
-                        errorRes = localErr
-                        return@Button
-                    }
-                    isSubmitting = true
-                    errorRes = null
-                    coroutineScope.launch {
-                        val result = onConfirm(name.trim(), selectedParentId)
-                        isSubmitting = false
-                        result
-                            .onSuccess { onDismiss() }
-                            .onFailure { err -> errorRes = mapFolderCrudError(err) }
-                    }
-                },
-            ) {
-                if (isSubmitting) {
-                    ExpressiveLoadingIndicator(
-                        size = 16.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
+        confirmEnabled = !isSubmitting,
+        onConfirm = {
+            val localErr = validateFolderNameInput(name)
+            if (localErr != null) {
+                errorRes = localErr
+            } else {
+                isSubmitting = true
+                errorRes = null
+                coroutineScope.launch {
+                    val result = onConfirm(name.trim(), selectedParentId)
+                    isSubmitting = false
+                    result
+                        .onSuccess { onDismiss() }
+                        .onFailure { err -> errorRes = mapFolderCrudError(err) }
                 }
-                Text(stringResource(confirmLabelRes))
             }
         },
-        dismissButton = {
-            TextButton(
-                enabled = !isSubmitting,
-                onClick = onDismiss,
-            ) {
-                Text(stringResource(R.string.common_cancel))
+        confirmContent = {
+            if (isSubmitting) {
+                ExpressiveLoadingIndicator(
+                    size = 16.dp,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                )
+                Spacer(modifier = Modifier.width(8.dp))
             }
+            Text(stringResource(confirmLabelRes))
+        },
+        dismissEnabled = !isSubmitting,
+        onDismiss = onDismiss,
+        dismissContent = {
+            Text(stringResource(R.string.common_cancel))
         },
     )
 }
@@ -281,11 +272,9 @@ fun RenameFolderDialog(
     @StringRes var errorRes by remember { mutableStateOf<Int?>(null) }
     val coroutineScope = rememberCoroutineScope()
 
-    AlertDialog(
+    StationeryDialog(
         onDismissRequest = { if (!isSubmitting) onDismiss() },
-        title = {
-            Text(text = stringResource(R.string.folder_dialog_rename_title))
-        },
+        title = stringResource(R.string.folder_dialog_rename_title),
         text = {
             OutlinedTextField(
                 value = name,
@@ -307,23 +296,20 @@ fun RenameFolderDialog(
                         }
                     },
                 shape = StationeryInputShape,
+                colors = stationeryTextFieldColors(),
                 modifier = Modifier.fillMaxWidth(),
             )
         },
-        confirmButton = {
-            Button(
-                enabled = !isSubmitting,
-                onClick = {
-                    val localErr = validateFolderNameInput(name)
-                    if (localErr != null) {
-                        errorRes = localErr
-                        return@Button
-                    }
-                    val trimmed = name.trim()
-                    if (trimmed == mailbox.name) {
-                        onDismiss()
-                        return@Button
-                    }
+        confirmEnabled = !isSubmitting,
+        onConfirm = {
+            val localErr = validateFolderNameInput(name)
+            if (localErr != null) {
+                errorRes = localErr
+            } else {
+                val trimmed = name.trim()
+                if (trimmed == mailbox.name) {
+                    onDismiss()
+                } else {
                     isSubmitting = true
                     errorRes = null
                     coroutineScope.launch {
@@ -333,25 +319,23 @@ fun RenameFolderDialog(
                             .onSuccess { onDismiss() }
                             .onFailure { err -> errorRes = mapFolderCrudError(err) }
                     }
-                },
-            ) {
-                if (isSubmitting) {
-                    ExpressiveLoadingIndicator(
-                        size = 16.dp,
-                        color = MaterialTheme.colorScheme.onPrimary,
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
                 }
-                Text(stringResource(R.string.folder_rename_action))
             }
         },
-        dismissButton = {
-            TextButton(
-                enabled = !isSubmitting,
-                onClick = onDismiss,
-            ) {
-                Text(stringResource(R.string.common_cancel))
+        confirmContent = {
+            if (isSubmitting) {
+                ExpressiveLoadingIndicator(
+                    size = 16.dp,
+                    color = MaterialTheme.colorScheme.onPrimary,
+                )
+                Spacer(modifier = Modifier.width(8.dp))
             }
+            Text(stringResource(R.string.folder_rename_action))
+        },
+        dismissEnabled = !isSubmitting,
+        onDismiss = onDismiss,
+        dismissContent = {
+            Text(stringResource(R.string.common_cancel))
         },
     )
 }
@@ -367,7 +351,7 @@ fun DeleteFolderDialog(
     @StringRes var errorRes by remember { mutableStateOf<Int?>(null) }
     val coroutineScope = rememberCoroutineScope()
 
-    AlertDialog(
+    StationeryDialog(
         onDismissRequest = { if (!isSubmitting) onDismiss() },
         icon = {
             Icon(
@@ -376,9 +360,7 @@ fun DeleteFolderDialog(
                 tint = MaterialTheme.colorScheme.error,
             )
         },
-        title = {
-            Text(text = stringResource(R.string.folder_dialog_delete_title))
-        },
+        title = stringResource(R.string.folder_dialog_delete_title),
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm)) {
                 Text(
@@ -396,43 +378,33 @@ fun DeleteFolderDialog(
                 }
             }
         },
-        confirmButton = {
-            Button(
-                enabled = !isSubmitting,
-                colors =
-                    ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.error,
-                        contentColor = MaterialTheme.colorScheme.onError,
-                    ),
-                onClick = {
-                    isSubmitting = true
-                    errorRes = null
-                    coroutineScope.launch {
-                        val result = onConfirm()
-                        isSubmitting = false
-                        result
-                            .onSuccess { onDismiss() }
-                            .onFailure { err -> errorRes = mapFolderCrudError(err) }
-                    }
-                },
-            ) {
-                if (isSubmitting) {
-                    ExpressiveLoadingIndicator(
-                        size = 16.dp,
-                        color = MaterialTheme.colorScheme.onError,
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                }
-                Text(stringResource(R.string.folder_delete_action))
+        confirmEnabled = !isSubmitting,
+        isDestructiveConfirm = true,
+        onConfirm = {
+            isSubmitting = true
+            errorRes = null
+            coroutineScope.launch {
+                val result = onConfirm()
+                isSubmitting = false
+                result
+                    .onSuccess { onDismiss() }
+                    .onFailure { err -> errorRes = mapFolderCrudError(err) }
             }
         },
-        dismissButton = {
-            TextButton(
-                enabled = !isSubmitting,
-                onClick = onDismiss,
-            ) {
-                Text(stringResource(R.string.common_cancel))
+        confirmContent = {
+            if (isSubmitting) {
+                ExpressiveLoadingIndicator(
+                    size = 16.dp,
+                    color = MaterialTheme.colorScheme.onError,
+                )
+                Spacer(modifier = Modifier.width(8.dp))
             }
+            Text(stringResource(R.string.folder_delete_action))
+        },
+        dismissEnabled = !isSubmitting,
+        onDismiss = onDismiss,
+        dismissContent = {
+            Text(stringResource(R.string.common_cancel))
         },
     )
 }
