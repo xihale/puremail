@@ -32,14 +32,14 @@ class MemoryMailCache(
 ) {
     private val lock = Any()
 
-    private val inboxPages = object : LinkedHashMap<ThreadPageCacheKey, InboxListPage>(
-        maxThreadPages + 1,
-        0.75f,
-        true,
-    ) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ThreadPageCacheKey, InboxListPage>?): Boolean =
-            size > maxThreadPages
-    }
+    private val inboxPages =
+        object : LinkedHashMap<ThreadPageCacheKey, InboxListPage>(
+            maxThreadPages + 1,
+            0.75f,
+            true,
+        ) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ThreadPageCacheKey, InboxListPage>?): Boolean = size > maxThreadPages
+        }
 
     private data class BodyEntry(
         val body: RenderedBody,
@@ -49,28 +49,38 @@ class MemoryMailCache(
     private val bodies = LinkedHashMap<String, BodyEntry>(32, 0.75f, true)
     private var currentBodyBytes: Long = 0L
 
-    fun getInboxListPage(key: ThreadPageCacheKey): InboxListPage? = synchronized(lock) {
-        inboxPages[key]
-    }
+    fun getInboxListPage(key: ThreadPageCacheKey): InboxListPage? =
+        synchronized(lock) {
+            inboxPages[key]
+        }
 
-    fun putInboxListPage(key: ThreadPageCacheKey, page: InboxListPage) = synchronized(lock) {
+    fun putInboxListPage(
+        key: ThreadPageCacheKey,
+        page: InboxListPage,
+    ) = synchronized(lock) {
         inboxPages[key] = page
     }
 
-    fun invalidateInboxPages() = synchronized(lock) {
-        inboxPages.clear()
-    }
-
-    fun findThreadCategory(mailboxId: String, threadId: String): Category? = synchronized(lock) {
-        inboxPages.values.forEach { page ->
-            page.items.forEach { item ->
-                item.memberThreads.firstOrNull { it.mailboxId == mailboxId && it.threadId == threadId }
-                    ?.category
-                    ?.let { return@synchronized it }
-            }
+    fun invalidateInboxPages() =
+        synchronized(lock) {
+            inboxPages.clear()
         }
-        null
-    }
+
+    fun findThreadCategory(
+        mailboxId: String,
+        threadId: String,
+    ): Category? =
+        synchronized(lock) {
+            inboxPages.values.forEach { page ->
+                page.items.forEach { item ->
+                    item.memberThreads
+                        .firstOrNull { it.mailboxId == mailboxId && it.threadId == threadId }
+                        ?.category
+                        ?.let { return@synchronized it }
+                }
+            }
+            null
+        }
 
     /**
      * Invalidates cached thread pages affected by [changedMailboxIds].
@@ -84,27 +94,33 @@ class MemoryMailCache(
             inboxPages.clear()
             return@synchronized
         }
-        val affectsUnified = unifiedMailboxIds.isEmpty() ||
-            changedMailboxIds.any { it in unifiedMailboxIds }
+        val affectsUnified =
+            unifiedMailboxIds.isEmpty() ||
+                changedMailboxIds.any { it in unifiedMailboxIds }
         val inboxIterator = inboxPages.entries.iterator()
         while (inboxIterator.hasNext()) {
             val key = inboxIterator.next().key
-            val shouldEvict = when (val scope = key.scope) {
-                is ThreadScope.Unified -> affectsUnified
-                is ThreadScope.Mailbox -> scope.mailboxId in changedMailboxIds
-                is ThreadScope.Snoozed -> true
-            }
+            val shouldEvict =
+                when (val scope = key.scope) {
+                    is ThreadScope.Unified -> affectsUnified
+                    is ThreadScope.Mailbox -> scope.mailboxId in changedMailboxIds
+                    is ThreadScope.Snoozed -> true
+                }
             if (shouldEvict) {
                 inboxIterator.remove()
             }
         }
     }
 
-    fun getBody(emailId: String): RenderedBody? = synchronized(lock) {
-        bodies[emailId]?.body
-    }
+    fun getBody(emailId: String): RenderedBody? =
+        synchronized(lock) {
+            bodies[emailId]?.body
+        }
 
-    fun putBody(emailId: String, body: RenderedBody) = synchronized(lock) {
+    fun putBody(
+        emailId: String,
+        body: RenderedBody,
+    ) = synchronized(lock) {
         val bytes = estimateBodyBytes(body)
         // Skip caching single pathological bodies larger than half the total L1 budget
         if (bytes > maxBodyBytes / 2L && maxBodyBytes > 0L) {
@@ -121,24 +137,27 @@ class MemoryMailCache(
         trimBodiesLocked()
     }
 
-    fun clearBodies() = synchronized(lock) {
-        bodies.clear()
-        currentBodyBytes = 0L
-    }
+    fun clearBodies() =
+        synchronized(lock) {
+            bodies.clear()
+            currentBodyBytes = 0L
+        }
 
-    fun clearAll() = synchronized(lock) {
-        inboxPages.clear()
-        bodies.clear()
-        currentBodyBytes = 0L
-    }
+    fun clearAll() =
+        synchronized(lock) {
+            inboxPages.clear()
+            bodies.clear()
+            currentBodyBytes = 0L
+        }
 
-    fun stats(): MemoryCacheStats = synchronized(lock) {
-        MemoryCacheStats(
-            threadPageCount = inboxPages.size,
-            bodyCount = bodies.size,
-            estimatedBodyBytes = currentBodyBytes,
-        )
-    }
+    fun stats(): MemoryCacheStats =
+        synchronized(lock) {
+            MemoryCacheStats(
+                threadPageCount = inboxPages.size,
+                bodyCount = bodies.size,
+                estimatedBodyBytes = currentBodyBytes,
+            )
+        }
 
     private fun trimBodiesLocked() {
         val iterator = bodies.entries.iterator()

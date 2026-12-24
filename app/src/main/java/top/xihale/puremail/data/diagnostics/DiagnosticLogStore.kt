@@ -114,18 +114,20 @@ class DiagnosticLogStore(
     ) {
         if (level == DiagnosticLevel.DEBUG && !verboseEnabled) return
         val sanitized = DiagnosticRedactor.sanitizeEntry(message) ?: return
-        val formattedMessage = if (accountIndex != null) {
-            "account=#$accountIndex $sanitized"
-        } else {
-            sanitized
-        }
+        val formattedMessage =
+            if (accountIndex != null) {
+                "account=#$accountIndex $sanitized"
+            } else {
+                sanitized
+            }
         val finalMessage = DiagnosticRedactor.sanitizeEntry(formattedMessage) ?: return
-        val entry = DiagnosticLogEntry(
-            timestampEpochMs = clock(),
-            level = level,
-            category = category,
-            message = finalMessage,
-        )
+        val entry =
+            DiagnosticLogEntry(
+                timestampEpochMs = clock(),
+                level = level,
+                category = category,
+                message = finalMessage,
+            )
         val entryBytes = serializedByteSize(entry)
 
         synchronized(lock) {
@@ -133,10 +135,11 @@ class DiagnosticLogStore(
             currentBytes += entryBytes
             trimToBoundsLocked()
             val listCopy = buffer.toList()
-            _snapshot.value = DiagnosticLogSnapshot(
-                entries = listCopy,
-                totalBytes = currentBytes,
-            )
+            _snapshot.value =
+                DiagnosticLogSnapshot(
+                    entries = listCopy,
+                    totalBytes = currentBytes,
+                )
             persistToCacheLocked(listCopy)
         }
     }
@@ -163,9 +166,10 @@ class DiagnosticLogStore(
         authRequiredAccountIds: Set<String>,
     ): String {
         val entriesSnapshot = synchronized(lock) { buffer.toList() }
-        val generatedAt = DateTimeFormatter.ISO_INSTANT
-            .withZone(ZoneOffset.UTC)
-            .format(Instant.ofEpochMilli(clock()))
+        val generatedAt =
+            DateTimeFormatter.ISO_INSTANT
+                .withZone(ZoneOffset.UTC)
+                .format(Instant.ofEpochMilli(clock()))
 
         val builder = StringBuilder()
         builder.appendLine("PureMail Diagnostics Report")
@@ -183,36 +187,50 @@ class DiagnosticLogStore(
                 val accountNum = idx + 1
                 val needsAuth = account.id in authRequiredAccountIds
                 val status = syncStates[account.id]
-                val statusSummary = when {
-                    needsAuth -> {
-                        val failedDetail = (status as? SyncStatus.Failed)
-                            ?.let { UserFacingErrorMapper.mapSyncFailure(it).diagnosticDetail }
-                        if (failedDetail != null) {
-                            "AUTH_REQUIRED - $failedDetail"
-                        } else {
-                            "AUTH_REQUIRED"
+                val statusSummary =
+                    when {
+                        needsAuth -> {
+                            val failedDetail =
+                                (status as? SyncStatus.Failed)
+                                    ?.let { UserFacingErrorMapper.mapSyncFailure(it).diagnosticDetail }
+                            if (failedDetail != null) {
+                                "AUTH_REQUIRED - $failedDetail"
+                            } else {
+                                "AUTH_REQUIRED"
+                            }
+                        }
+
+                        status is SyncStatus.Failed -> {
+                            val detail = UserFacingErrorMapper.mapSyncFailure(status).diagnosticDetail
+                            if (detail != null) {
+                                "FAILED (${status.kind.name}) - $detail"
+                            } else {
+                                "FAILED (${status.kind.name})"
+                            }
+                        }
+
+                        status is SyncStatus.Syncing -> {
+                            "SYNCING"
+                        }
+
+                        status is SyncStatus.Offline -> {
+                            "OFFLINE"
+                        }
+
+                        status is SyncStatus.Idle -> {
+                            val synced =
+                                status.lastSyncedAt?.let { secs ->
+                                    DateTimeFormatter.ISO_INSTANT
+                                        .withZone(ZoneOffset.UTC)
+                                        .format(Instant.ofEpochSecond(secs.toLong()))
+                                }
+                            if (synced != null) "HEALTHY (last sync $synced)" else "HEALTHY"
+                        }
+
+                        else -> {
+                            "HEALTHY"
                         }
                     }
-                    status is SyncStatus.Failed -> {
-                        val detail = UserFacingErrorMapper.mapSyncFailure(status).diagnosticDetail
-                        if (detail != null) {
-                            "FAILED (${status.kind.name}) - $detail"
-                        } else {
-                            "FAILED (${status.kind.name})"
-                        }
-                    }
-                    status is SyncStatus.Syncing -> "SYNCING"
-                    status is SyncStatus.Offline -> "OFFLINE"
-                    status is SyncStatus.Idle -> {
-                        val synced = status.lastSyncedAt?.let { secs ->
-                            DateTimeFormatter.ISO_INSTANT
-                                .withZone(ZoneOffset.UTC)
-                                .format(Instant.ofEpochSecond(secs.toLong()))
-                        }
-                        if (synced != null) "HEALTHY (last sync $synced)" else "HEALTHY"
-                    }
-                    else -> "HEALTHY"
-                }
                 builder.appendLine("Account #$accountNum (${account.authentication.name}): $statusSummary")
             }
         }
@@ -241,16 +259,18 @@ class DiagnosticLogStore(
         val dir = requireNotNull(cacheDirectory) { "cacheDirectory must be configured to export logs" }
         val diagnosticsDir = File(dir, DIR_DIAGNOSTICS).apply { mkdirs() }
         // Remove stale export files so cache stays tidy.
-        diagnosticsDir.listFiles { file ->
-            file.isFile && file.name.startsWith(EXPORT_FILE_PREFIX) && file.name.endsWith(".txt")
-        }?.forEach { it.delete() }
+        diagnosticsDir
+            .listFiles { file ->
+                file.isFile && file.name.startsWith(EXPORT_FILE_PREFIX) && file.name.endsWith(".txt")
+            }?.forEach { it.delete() }
 
-        val content = buildExportBundle(
-            metadata = metadata,
-            accounts = accounts,
-            syncStates = syncStates,
-            authRequiredAccountIds = authRequiredAccountIds,
-        )
+        val content =
+            buildExportBundle(
+                metadata = metadata,
+                accounts = accounts,
+                syncStates = syncStates,
+                authRequiredAccountIds = authRequiredAccountIds,
+            )
         val fileName = "${EXPORT_FILE_PREFIX}${clock()}.txt"
         val exportFile = File(diagnosticsDir, fileName)
         exportFile.writeText(content, Charsets.UTF_8)
@@ -268,11 +288,9 @@ class DiagnosticLogStore(
         }
     }
 
-    private fun serializedByteSize(entry: DiagnosticLogEntry): Long =
-        (entry.formatLine().toByteArray(Charsets.UTF_8).size + 1).toLong()
+    private fun serializedByteSize(entry: DiagnosticLogEntry): Long = (entry.formatLine().toByteArray(Charsets.UTF_8).size + 1).toLong()
 
-    private fun ringBufferFile(): File? =
-        cacheDirectory?.let { File(File(it, DIR_DIAGNOSTICS), RING_BUFFER_FILENAME) }
+    private fun ringBufferFile(): File? = cacheDirectory?.let { File(File(it, DIR_DIAGNOSTICS), RING_BUFFER_FILENAME) }
 
     private fun loadFromCache() {
         val file = ringBufferFile() ?: return
@@ -287,10 +305,11 @@ class DiagnosticLogStore(
                 currentBytes += serializedByteSize(parsed)
             }
             trimToBoundsLocked()
-            _snapshot.value = DiagnosticLogSnapshot(
-                entries = buffer.toList(),
-                totalBytes = currentBytes,
-            )
+            _snapshot.value =
+                DiagnosticLogSnapshot(
+                    entries = buffer.toList(),
+                    totalBytes = currentBytes,
+                )
         }
     }
 
@@ -315,10 +334,12 @@ class DiagnosticLogStore(
     private fun parsePersistedLine(line: String): DiagnosticLogEntry? {
         val match = PERSISTED_LINE_REGEX.matchEntire(line.trim()) ?: return null
         val epochMs = runCatching { Instant.parse(match.groupValues[1]).toEpochMilli() }.getOrNull() ?: return null
-        val level = runCatching { DiagnosticLevel.valueOf(match.groupValues[2].uppercase(Locale.US)) }.getOrNull()
-            ?: return null
-        val category = runCatching { DiagnosticCategory.valueOf(match.groupValues[3].uppercase(Locale.US)) }.getOrNull()
-            ?: return null
+        val level =
+            runCatching { DiagnosticLevel.valueOf(match.groupValues[2].uppercase(Locale.US)) }.getOrNull()
+                ?: return null
+        val category =
+            runCatching { DiagnosticCategory.valueOf(match.groupValues[3].uppercase(Locale.US)) }.getOrNull()
+                ?: return null
         val sanitizedMessage = DiagnosticRedactor.sanitizeEntry(match.groupValues[4]) ?: return null
         return DiagnosticLogEntry(
             timestampEpochMs = epochMs,

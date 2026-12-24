@@ -7,16 +7,16 @@ import top.xihale.puremail.core.Mailbox
 import top.xihale.puremail.core.MailboxRole
 
 class SystemEntryPointsTest {
-
     @Test
     fun `countInboxUnread sums only INBOX mailboxes and ignores negative counts`() {
-        val mailboxes = listOf(
-            Mailbox(id = "m1", accountId = "a1", name = "INBOX", depth = 0, role = MailboxRole.INBOX, unreadCount = 3),
-            Mailbox(id = "m2", accountId = "a1", name = "Sent", depth = 0, role = MailboxRole.SENT, unreadCount = 9),
-            Mailbox(id = "m3", accountId = "a2", name = "Inbox", depth = 0, role = MailboxRole.INBOX, unreadCount = 4),
-            Mailbox(id = "m4", accountId = "a3", name = "Inbox", depth = 0, role = MailboxRole.INBOX, unreadCount = -2),
-            Mailbox(id = "m5", accountId = "a1", name = "Archive", depth = 0, role = MailboxRole.ARCHIVE, unreadCount = 12),
-        )
+        val mailboxes =
+            listOf(
+                Mailbox(id = "m1", accountId = "a1", name = "INBOX", depth = 0, role = MailboxRole.INBOX, unreadCount = 3),
+                Mailbox(id = "m2", accountId = "a1", name = "Sent", depth = 0, role = MailboxRole.SENT, unreadCount = 9),
+                Mailbox(id = "m3", accountId = "a2", name = "Inbox", depth = 0, role = MailboxRole.INBOX, unreadCount = 4),
+                Mailbox(id = "m4", accountId = "a3", name = "Inbox", depth = 0, role = MailboxRole.INBOX, unreadCount = -2),
+                Mailbox(id = "m5", accountId = "a1", name = "Archive", depth = 0, role = MailboxRole.ARCHIVE, unreadCount = 12),
+            )
         assertEquals(7, countInboxUnread(mailboxes))
     }
 

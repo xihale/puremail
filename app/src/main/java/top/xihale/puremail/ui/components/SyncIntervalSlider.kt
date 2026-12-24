@@ -63,14 +63,14 @@ object SyncIntervalOptions {
         return VALUES_MINUTES.indices.minByOrNull { abs(VALUES_MINUTES[it] - clamped) } ?: 0
     }
 
-    fun minutesAtIndex(index: Int): Int =
-        VALUES_MINUTES[index.coerceIn(0, VALUES_MINUTES.lastIndex)]
+    fun minutesAtIndex(index: Int): Int = VALUES_MINUTES[index.coerceIn(0, VALUES_MINUTES.lastIndex)]
 
-    fun batteryWarningLevel(minutes: Int): SyncBatteryWarning = when {
-        minutes <= HIGH_BATTERY_THRESHOLD_MINUTES -> SyncBatteryWarning.HIGH
-        minutes < BATTERY_WARNING_THRESHOLD_MINUTES -> SyncBatteryWarning.MODERATE
-        else -> SyncBatteryWarning.NONE
-    }
+    fun batteryWarningLevel(minutes: Int): SyncBatteryWarning =
+        when {
+            minutes <= HIGH_BATTERY_THRESHOLD_MINUTES -> SyncBatteryWarning.HIGH
+            minutes < BATTERY_WARNING_THRESHOLD_MINUTES -> SyncBatteryWarning.MODERATE
+            else -> SyncBatteryWarning.NONE
+        }
 }
 
 /**
@@ -89,11 +89,12 @@ fun SyncIntervalSlider(
     val selectedIndex = SyncIntervalOptions.indexOfMinutes(selectedMinutes)
     val snappedMinutes = SyncIntervalOptions.minutesAtIndex(selectedIndex)
     val warning = SyncIntervalOptions.batteryWarningLevel(snappedMinutes)
-    val sliderState = rememberSliderState(
-        value = selectedIndex.toFloat(),
-        steps = SyncIntervalOptions.VALUES_MINUTES.size - 2,
-        trackRange = 0f..SyncIntervalOptions.VALUES_MINUTES.lastIndex.toFloat(),
-    )
+    val sliderState =
+        rememberSliderState(
+            value = selectedIndex.toFloat(),
+            steps = SyncIntervalOptions.VALUES_MINUTES.size - 2,
+            trackRange = 0f..SyncIntervalOptions.VALUES_MINUTES.lastIndex.toFloat(),
+        )
     LaunchedEffect(selectedIndex) {
         val target = selectedIndex.toFloat()
         if (sliderState.value != target) {
@@ -101,16 +102,18 @@ fun SyncIntervalSlider(
         }
     }
 
-    val accentColor = when (warning) {
-        SyncBatteryWarning.HIGH -> scheme.error
-        SyncBatteryWarning.MODERATE -> thingsTodayYellowColor()
-        SyncBatteryWarning.NONE -> scheme.primary
-    }
-    val activeTickColor = when (warning) {
-        SyncBatteryWarning.HIGH -> scheme.onError.copy(alpha = 0.65f)
-        SyncBatteryWarning.MODERATE -> scheme.surface.copy(alpha = 0.7f)
-        SyncBatteryWarning.NONE -> scheme.onPrimary.copy(alpha = 0.65f)
-    }
+    val accentColor =
+        when (warning) {
+            SyncBatteryWarning.HIGH -> scheme.error
+            SyncBatteryWarning.MODERATE -> thingsTodayYellowColor()
+            SyncBatteryWarning.NONE -> scheme.primary
+        }
+    val activeTickColor =
+        when (warning) {
+            SyncBatteryWarning.HIGH -> scheme.onError.copy(alpha = 0.65f)
+            SyncBatteryWarning.MODERATE -> scheme.surface.copy(alpha = 0.7f)
+            SyncBatteryWarning.NONE -> scheme.onPrimary.copy(alpha = 0.65f)
+        }
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -125,10 +128,11 @@ fun SyncIntervalSlider(
             )
             Text(
                 text = syncIntervalDisplayLabel(snappedMinutes),
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    fontFeatureSettings = "tnum",
-                ),
+                style =
+                    MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                    ),
                 color = if (enabled) accentColor else scheme.onSurfaceVariant.copy(alpha = 0.4f),
             )
         }
@@ -146,20 +150,22 @@ fun SyncIntervalSlider(
             },
             onValueChangeFinished = onMinutesChangeFinished,
             enabled = enabled,
-            colors = SliderDefaults.colors(
-                thumbColor = accentColor,
-                activeTrackColor = accentColor,
-                activeTickColor = activeTickColor,
-                inactiveTrackColor = scheme.surfaceContainerHighest,
-                inactiveTickColor = scheme.onSurfaceVariant.copy(alpha = 0.55f),
-            ),
+            colors =
+                SliderDefaults.colors(
+                    thumbColor = accentColor,
+                    activeTrackColor = accentColor,
+                    activeTickColor = activeTickColor,
+                    inactiveTrackColor = scheme.surfaceContainerHighest,
+                    inactiveTickColor = scheme.onSurfaceVariant.copy(alpha = 0.55f),
+                ),
             modifier = Modifier.fillMaxWidth(),
         )
 
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             SyncIntervalOptions.LABELED_INDICES.forEach { stopIndex ->
@@ -167,15 +173,17 @@ fun SyncIntervalSlider(
                 val isCurrent = stopIndex == selectedIndex
                 Text(
                     text = syncIntervalShortLabel(stopMinutes),
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = when {
-                        !enabled -> scheme.onSurfaceVariant.copy(alpha = 0.35f)
-                        isCurrent -> accentColor
-                        else -> scheme.onSurfaceVariant
-                    },
+                    style =
+                        MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Normal,
+                            fontFeatureSettings = "tnum",
+                        ),
+                    color =
+                        when {
+                            !enabled -> scheme.onSurfaceVariant.copy(alpha = 0.35f)
+                            isCurrent -> accentColor
+                            else -> scheme.onSurfaceVariant
+                        },
                 )
             }
         }
@@ -185,27 +193,31 @@ fun SyncIntervalSlider(
             enter = PureMailMotion.expandEnter(),
             exit = PureMailMotion.shrinkExit(),
         ) {
-            val containerColor = when (warning) {
-                SyncBatteryWarning.HIGH -> scheme.errorContainer
-                SyncBatteryWarning.MODERATE -> thingsTodayYellowColor().copy(alpha = 0.14f)
-                SyncBatteryWarning.NONE -> scheme.surfaceContainer
-            }
-            val contentColor = when (warning) {
-                SyncBatteryWarning.HIGH -> scheme.onErrorContainer
-                SyncBatteryWarning.MODERATE -> scheme.onSurface
-                SyncBatteryWarning.NONE -> scheme.onSurfaceVariant
-            }
-            val iconTint = when (warning) {
-                SyncBatteryWarning.HIGH -> scheme.error
-                SyncBatteryWarning.MODERATE -> thingsTodayYellowColor()
-                SyncBatteryWarning.NONE -> scheme.onSurfaceVariant
-            }
+            val containerColor =
+                when (warning) {
+                    SyncBatteryWarning.HIGH -> scheme.errorContainer
+                    SyncBatteryWarning.MODERATE -> thingsTodayYellowColor().copy(alpha = 0.14f)
+                    SyncBatteryWarning.NONE -> scheme.surfaceContainer
+                }
+            val contentColor =
+                when (warning) {
+                    SyncBatteryWarning.HIGH -> scheme.onErrorContainer
+                    SyncBatteryWarning.MODERATE -> scheme.onSurface
+                    SyncBatteryWarning.NONE -> scheme.onSurfaceVariant
+                }
+            val iconTint =
+                when (warning) {
+                    SyncBatteryWarning.HIGH -> scheme.error
+                    SyncBatteryWarning.MODERATE -> thingsTodayYellowColor()
+                    SyncBatteryWarning.NONE -> scheme.onSurfaceVariant
+                }
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = containerColor,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = OpenMailboxSpacing.md),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = OpenMailboxSpacing.md),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -215,19 +227,21 @@ fun SyncIntervalSlider(
                         imageVector = Icons.Rounded.WarningAmber,
                         contentDescription = null,
                         tint = iconTint,
-                        modifier = Modifier
-                            .padding(top = 1.dp)
-                            .size(18.dp),
+                        modifier =
+                            Modifier
+                                .padding(top = 1.dp)
+                                .size(18.dp),
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = stringResource(
-                            if (warning == SyncBatteryWarning.HIGH) {
-                                R.string.sync_interval_warning_high
-                            } else {
-                                R.string.sync_interval_warning_moderate
-                            },
-                        ),
+                        text =
+                            stringResource(
+                                if (warning == SyncBatteryWarning.HIGH) {
+                                    R.string.sync_interval_warning_high
+                                } else {
+                                    R.string.sync_interval_warning_moderate
+                                },
+                            ),
                         style = MaterialTheme.typography.bodySmall,
                         color = contentColor,
                     )
@@ -238,15 +252,17 @@ fun SyncIntervalSlider(
 }
 
 @Composable
-fun syncIntervalDisplayLabel(minutes: Int): String = if (minutes >= 60 && minutes % 60 == 0) {
-    stringResource(R.string.sync_interval_value_hour, minutes / 60)
-} else {
-    stringResource(R.string.sync_interval_value_min, minutes)
-}
+fun syncIntervalDisplayLabel(minutes: Int): String =
+    if (minutes >= 60 && minutes % 60 == 0) {
+        stringResource(R.string.sync_interval_value_hour, minutes / 60)
+    } else {
+        stringResource(R.string.sync_interval_value_min, minutes)
+    }
 
 @Composable
-private fun syncIntervalShortLabel(minutes: Int): String = if (minutes >= 60 && minutes % 60 == 0) {
-    stringResource(R.string.sync_interval_short_hour, minutes / 60)
-} else {
-    stringResource(R.string.sync_interval_short_min, minutes)
-}
+private fun syncIntervalShortLabel(minutes: Int): String =
+    if (minutes >= 60 && minutes % 60 == 0) {
+        stringResource(R.string.sync_interval_short_hour, minutes / 60)
+    } else {
+        stringResource(R.string.sync_interval_short_min, minutes)
+    }

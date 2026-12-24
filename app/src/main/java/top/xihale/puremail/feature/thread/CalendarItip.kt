@@ -117,6 +117,7 @@ internal fun parseCalendarEvent(
                 }
                 continue
             }
+
             "END:VEVENT" -> {
                 if (inVEvent) {
                     inVEvent = false
@@ -124,10 +125,12 @@ internal fun parseCalendarEvent(
                 }
                 continue
             }
+
             "BEGIN:VALARM" -> {
                 if (inVEvent) inVAlarm = true
                 continue
             }
+
             "END:VALARM" -> {
                 if (inVAlarm) inVAlarm = false
                 continue
@@ -138,57 +141,88 @@ internal fun parseCalendarEvent(
 
         val prop = parseIcsProperty(line) ?: continue
         when (prop.name) {
-            "SUMMARY" -> if (summary == null) {
-                summary = unescapeIcsText(prop.value).trim().ifBlank { null }
+            "SUMMARY" -> {
+                if (summary == null) {
+                    summary = unescapeIcsText(prop.value).trim().ifBlank { null }
+                }
             }
-            "UID" -> if (uid == null) {
-                uid = prop.value.trim().ifBlank { null }
+
+            "UID" -> {
+                if (uid == null) {
+                    uid = prop.value.trim().ifBlank { null }
+                }
             }
-            "DTSTART" -> if (dtStartProp == null) {
-                dtStartProp = prop
+
+            "DTSTART" -> {
+                if (dtStartProp == null) {
+                    dtStartProp = prop
+                }
             }
-            "DTEND" -> if (dtEndProp == null) {
-                dtEndProp = prop
+
+            "DTEND" -> {
+                if (dtEndProp == null) {
+                    dtEndProp = prop
+                }
             }
-            "DURATION" -> if (durationRaw == null) {
-                durationRaw = prop.value.trim().ifBlank { null }
+
+            "DURATION" -> {
+                if (durationRaw == null) {
+                    durationRaw = prop.value.trim().ifBlank { null }
+                }
             }
-            "SEQUENCE" -> if (sequence == null) {
-                sequence = prop.value.trim().toIntOrNull()
+
+            "SEQUENCE" -> {
+                if (sequence == null) {
+                    sequence = prop.value.trim().toIntOrNull()
+                }
             }
-            "RECURRENCE-ID" -> if (recurrenceIdLine == null) {
-                recurrenceIdLine = prop.rawLine.trim().ifBlank { null }
+
+            "RECURRENCE-ID" -> {
+                if (recurrenceIdLine == null) {
+                    recurrenceIdLine = prop.rawLine.trim().ifBlank { null }
+                }
             }
-            "LOCATION" -> if (location == null) {
-                location = unescapeIcsText(prop.value).trim().ifBlank { null }
+
+            "LOCATION" -> {
+                if (location == null) {
+                    location = unescapeIcsText(prop.value).trim().ifBlank { null }
+                }
             }
-            "DESCRIPTION" -> if (description == null) {
-                description = unescapeIcsText(prop.value).trim().ifBlank { null }
+
+            "DESCRIPTION" -> {
+                if (description == null) {
+                    description = unescapeIcsText(prop.value).trim().ifBlank { null }
+                }
             }
-            "ORGANIZER" -> if (organizerEmail == null) {
-                val parsedEmail = stripMailto(prop.value).trim().ifBlank { null }
-                val parsedCn = prop.params["CN"]?.let { unescapeIcsText(it).trim() }?.ifBlank { null }
-                organizerEmail = parsedEmail
-                organizerName = parsedCn
-                organizerLine = prop.rawLine.trim().ifBlank { null }
+
+            "ORGANIZER" -> {
+                if (organizerEmail == null) {
+                    val parsedEmail = stripMailto(prop.value).trim().ifBlank { null }
+                    val parsedCn = prop.params["CN"]?.let { unescapeIcsText(it).trim() }?.ifBlank { null }
+                    organizerEmail = parsedEmail
+                    organizerName = parsedCn
+                    organizerLine = prop.rawLine.trim().ifBlank { null }
+                }
             }
         }
     }
 
     val startParsed = dtStartProp?.let { parseIcsDateTime(it, displayZone) }
     val endParsedFromDtEnd = dtEndProp?.let { parseIcsDateTime(it, displayZone) }
-    val endParsed = endParsedFromDtEnd ?: if (startParsed != null && !durationRaw.isNullOrBlank()) {
-        applyIcsDuration(startParsed, durationRaw)
-    } else {
-        null
-    }
+    val endParsed =
+        endParsedFromDtEnd ?: if (startParsed != null && !durationRaw.isNullOrBlank()) {
+            applyIcsDuration(startParsed, durationRaw)
+        } else {
+            null
+        }
 
-    val startLabel = formatDateRangeLabel(
-        start = startParsed,
-        end = endParsed,
-        displayZone = displayZone,
-        locale = displayLocale,
-    )
+    val startLabel =
+        formatDateRangeLabel(
+            start = startParsed,
+            end = endParsed,
+            displayZone = displayZone,
+            locale = displayLocale,
+        )
 
     return ParsedCalendarEvent(
         summary = summary ?: defaultSummary,
@@ -228,50 +262,57 @@ internal fun buildItipReply(
     val cleanAttendeeEmail = stripMailto(attendeeEmail).trim().takeIf { it.isNotBlank() } ?: return null
 
     val dtStampFormatted = ICS_UTC_FORMATTER.format(dtStamp.atOffset(ZoneOffset.UTC))
-    val organizerProp = event.organizerLine?.takeIf {
-        it.startsWith("ORGANIZER", ignoreCase = true) && it.contains(':')
-    } ?: buildAddressProperty(
-        propertyName = "ORGANIZER",
-        displayName = event.organizerName,
-        email = organizerEmail,
-        extraParams = emptyList(),
-    )
-    val attendeeProp = buildAddressProperty(
-        propertyName = "ATTENDEE",
-        displayName = attendeeName,
-        email = cleanAttendeeEmail,
-        extraParams = listOf("PARTSTAT=$normalizedPartstat"),
-    )
+    val organizerProp =
+        event.organizerLine?.takeIf {
+            it.startsWith("ORGANIZER", ignoreCase = true) && it.contains(':')
+        } ?: buildAddressProperty(
+            propertyName = "ORGANIZER",
+            displayName = event.organizerName,
+            email = organizerEmail,
+            extraParams = emptyList(),
+        )
+    val attendeeProp =
+        buildAddressProperty(
+            propertyName = "ATTENDEE",
+            displayName = attendeeName,
+            email = cleanAttendeeEmail,
+            extraParams = listOf("PARTSTAT=$normalizedPartstat"),
+        )
 
-    val lines = buildList {
-        add("BEGIN:VCALENDAR")
-        add("PRODID:-//PureMail//PureMail Android//EN")
-        add("VERSION:2.0")
-        add("CALSCALE:GREGORIAN")
-        add("METHOD:REPLY")
-        add("BEGIN:VEVENT")
-        add("UID:$uid")
-        add("DTSTAMP:$dtStampFormatted")
-        add("SEQUENCE:${event.sequence ?: 0}")
-        event.recurrenceIdLine?.takeIf { it.isNotBlank() }?.let { add(it) }
-        event.dtStartLine?.takeIf { it.isNotBlank() }?.let { add(it) }
-        event.dtEndLine?.takeIf { it.isNotBlank() }?.let { add(it) }
-        add("SUMMARY:${escapeIcsText(event.summary)}")
-        add(organizerProp)
-        add(attendeeProp)
-        add("END:VEVENT")
-        add("END:VCALENDAR")
-    }
+    val lines =
+        buildList {
+            add("BEGIN:VCALENDAR")
+            add("PRODID:-//PureMail//PureMail Android//EN")
+            add("VERSION:2.0")
+            add("CALSCALE:GREGORIAN")
+            add("METHOD:REPLY")
+            add("BEGIN:VEVENT")
+            add("UID:$uid")
+            add("DTSTAMP:$dtStampFormatted")
+            add("SEQUENCE:${event.sequence ?: 0}")
+            event.recurrenceIdLine?.takeIf { it.isNotBlank() }?.let { add(it) }
+            event.dtStartLine?.takeIf { it.isNotBlank() }?.let { add(it) }
+            event.dtEndLine?.takeIf { it.isNotBlank() }?.let { add(it) }
+            add("SUMMARY:${escapeIcsText(event.summary)}")
+            add(organizerProp)
+            add(attendeeProp)
+            add("END:VEVENT")
+            add("END:VCALENDAR")
+        }
 
     return lines.joinToString(separator = "\r\n", postfix = "\r\n")
 }
 
-internal fun buildItipReplySubject(summary: String, partstat: String): String {
-    val prefix = when (partstat.trim().uppercase(Locale.ROOT)) {
-        "ACCEPTED" -> "Accepted"
-        "TENTATIVE" -> "Tentative"
-        else -> "Declined"
-    }
+internal fun buildItipReplySubject(
+    summary: String,
+    partstat: String,
+): String {
+    val prefix =
+        when (partstat.trim().uppercase(Locale.ROOT)) {
+            "ACCEPTED" -> "Accepted"
+            "TENTATIVE" -> "Tentative"
+            else -> "Declined"
+        }
     return "$prefix: $summary"
 }
 
@@ -280,11 +321,12 @@ internal fun buildItipReplyBodyText(
     partstat: String,
     attendeeLabel: String,
 ): String {
-    val verb = when (partstat.trim().uppercase(Locale.ROOT)) {
-        "ACCEPTED" -> "accepted"
-        "TENTATIVE" -> "tentatively accepted"
-        else -> "declined"
-    }
+    val verb =
+        when (partstat.trim().uppercase(Locale.ROOT)) {
+            "ACCEPTED" -> "accepted"
+            "TENTATIVE" -> "tentatively accepted"
+            else -> "declined"
+        }
     return buildString {
         append("$attendeeLabel has $verb the invitation: ${event.summary}")
         if (!event.startLabel.isNullOrBlank()) {
@@ -344,7 +386,12 @@ private fun parseIcsProperty(line: String): ParsedIcsProperty? {
     val value = line.substring(colonIdx + 1)
 
     val parts = splitUnquoted(head, ';')
-    val name = parts.firstOrNull()?.trim()?.uppercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return null
+    val name =
+        parts
+            .firstOrNull()
+            ?.trim()
+            ?.uppercase(Locale.ROOT)
+            ?.takeIf { it.isNotEmpty() } ?: return null
     val params = linkedMapOf<String, String>()
     for (i in 1 until parts.size) {
         val part = parts[i]
@@ -352,18 +399,22 @@ private fun parseIcsProperty(line: String): ParsedIcsProperty? {
         if (eqIdx > 0) {
             val key = part.substring(0, eqIdx).trim().uppercase(Locale.ROOT)
             val rawVal = part.substring(eqIdx + 1).trim()
-            val unquoted = if (rawVal.length >= 2 && rawVal.startsWith('"') && rawVal.endsWith('"')) {
-                rawVal.substring(1, rawVal.length - 1)
-            } else {
-                rawVal
-            }
+            val unquoted =
+                if (rawVal.length >= 2 && rawVal.startsWith('"') && rawVal.endsWith('"')) {
+                    rawVal.substring(1, rawVal.length - 1)
+                } else {
+                    rawVal
+                }
             params[key] = unquoted
         }
     }
     return ParsedIcsProperty(name = name, params = params, value = value, rawLine = line)
 }
 
-private fun indexOfUnquoted(text: String, target: Char): Int {
+private fun indexOfUnquoted(
+    text: String,
+    target: Char,
+): Int {
     var inQuotes = false
     for (i in text.indices) {
         val c = text[i]
@@ -376,7 +427,10 @@ private fun indexOfUnquoted(text: String, target: Char): Int {
     return -1
 }
 
-private fun splitUnquoted(text: String, delimiter: Char): List<String> {
+private fun splitUnquoted(
+    text: String,
+    delimiter: Char,
+): List<String> {
     val result = mutableListOf<String>()
     val current = StringBuilder()
     var inQuotes = false
@@ -395,8 +449,7 @@ private fun splitUnquoted(text: String, delimiter: Char): List<String> {
     return result
 }
 
-private fun stripMailto(raw: String): String =
-    raw.trim().replaceFirst(Regex("^mailto:", RegexOption.IGNORE_CASE), "")
+private fun stripMailto(raw: String): String = raw.trim().replaceFirst(Regex("^mailto:", RegexOption.IGNORE_CASE), "")
 
 private fun unescapeIcsText(raw: String): String {
     if (!raw.contains('\\')) return raw
@@ -421,18 +474,19 @@ private fun unescapeIcsText(raw: String): String {
     return sb.toString()
 }
 
-private fun escapeIcsText(raw: String): String = buildString(raw.length) {
-    val normalized = raw.replace("\r\n", "\n").replace("\r", "\n")
-    for (c in normalized) {
-        when (c) {
-            '\\' -> append("\\\\")
-            ';' -> append("\\;")
-            ',' -> append("\\,")
-            '\n' -> append("\\n")
-            else -> append(c)
+private fun escapeIcsText(raw: String): String =
+    buildString(raw.length) {
+        val normalized = raw.replace("\r\n", "\n").replace("\r", "\n")
+        for (c in normalized) {
+            when (c) {
+                '\\' -> append("\\\\")
+                ';' -> append("\\;")
+                ',' -> append("\\,")
+                '\n' -> append("\\n")
+                else -> append(c)
+            }
         }
     }
-}
 
 private fun buildAddressProperty(
     propertyName: String,
@@ -440,18 +494,20 @@ private fun buildAddressProperty(
     email: String,
     extraParams: List<String>,
 ): String {
-    val params = buildList {
-        val cleanName = displayName
-            ?.replace("\r", "")
-            ?.replace("\n", " ")
-            ?.replace("\"", "")
-            ?.trim()
-            ?.takeIf { it.isNotBlank() }
-        if (cleanName != null) {
-            add("CN=\"$cleanName\"")
+    val params =
+        buildList {
+            val cleanName =
+                displayName
+                    ?.replace("\r", "")
+                    ?.replace("\n", " ")
+                    ?.replace("\"", "")
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() }
+            if (cleanName != null) {
+                add("CN=\"$cleanName\"")
+            }
+            addAll(extraParams)
         }
-        addAll(extraParams)
-    }
     return if (params.isEmpty()) {
         "$propertyName:mailto:$email"
     } else {
@@ -466,8 +522,9 @@ private fun parseIcsDateTime(
     val cleaned = prop.value.trim()
     if (cleaned.isBlank()) return null
 
-    val isDateValue = prop.params["VALUE"].equals("DATE", ignoreCase = true) ||
-        (cleaned.length == 8 && cleaned.all(Char::isDigit))
+    val isDateValue =
+        prop.params["VALUE"].equals("DATE", ignoreCase = true) ||
+            (cleaned.length == 8 && cleaned.all(Char::isDigit))
 
     if (isDateValue) {
         return runCatching {
@@ -492,28 +549,34 @@ private fun parseIcsDateTime(
     }
 
     return runCatching {
-        val zdt = when {
-            cleaned.endsWith("Z", ignoreCase = true) && cleaned.length >= 16 -> {
-                LocalDateTime.parse(cleaned.take(15), ICS_LOCAL_FORMATTER).atZone(ZoneOffset.UTC)
+        val zdt =
+            when {
+                cleaned.endsWith("Z", ignoreCase = true) && cleaned.length >= 16 -> {
+                    LocalDateTime.parse(cleaned.take(15), ICS_LOCAL_FORMATTER).atZone(ZoneOffset.UTC)
+                }
+
+                cleaned.contains('T') && cleaned.length >= 15 -> {
+                    val zone =
+                        prop.params["TZID"]?.let { tzid ->
+                            try {
+                                ZoneId.of(tzid)
+                            } catch (_: DateTimeException) {
+                                defaultZone
+                            }
+                        } ?: defaultZone
+                    LocalDateTime.parse(cleaned.take(15), ICS_LOCAL_FORMATTER).atZone(zone)
+                }
+
+                else -> {
+                    return ParsedIcsDateTime(
+                        zonedDateTime = null,
+                        localDate = null,
+                        isAllDay = false,
+                        epochMillis = null,
+                        fallbackText = cleaned,
+                    )
+                }
             }
-            cleaned.contains('T') && cleaned.length >= 15 -> {
-                val zone = prop.params["TZID"]?.let { tzid ->
-                    try {
-                        ZoneId.of(tzid)
-                    } catch (_: DateTimeException) {
-                        defaultZone
-                    }
-                } ?: defaultZone
-                LocalDateTime.parse(cleaned.take(15), ICS_LOCAL_FORMATTER).atZone(zone)
-            }
-            else -> return ParsedIcsDateTime(
-                zonedDateTime = null,
-                localDate = null,
-                isAllDay = false,
-                epochMillis = null,
-                fallbackText = cleaned,
-            )
-        }
         ParsedIcsDateTime(
             zonedDateTime = zdt,
             localDate = zdt.toLocalDate(),
@@ -532,10 +595,11 @@ private fun parseIcsDateTime(
     }
 }
 
-private val ICS_DURATION_REGEX = Regex(
-    """^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$""",
-    RegexOption.IGNORE_CASE,
-)
+private val ICS_DURATION_REGEX =
+    Regex(
+        """^([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$""",
+        RegexOption.IGNORE_CASE,
+    )
 
 private fun applyIcsDuration(
     start: ParsedIcsDateTime,
@@ -563,12 +627,13 @@ private fun applyIcsDuration(
     }
 
     val startZdt = start.zonedDateTime ?: return null
-    val endZdt = startZdt
-        .plusWeeks(weeks * sign)
-        .plusDays(days * sign)
-        .plusHours(hours * sign)
-        .plusMinutes(minutes * sign)
-        .plusSeconds(seconds * sign)
+    val endZdt =
+        startZdt
+            .plusWeeks(weeks * sign)
+            .plusDays(days * sign)
+            .plusHours(hours * sign)
+            .plusMinutes(minutes * sign)
+            .plusSeconds(seconds * sign)
     return ParsedIcsDateTime(
         zonedDateTime = endZdt,
         localDate = endZdt.toLocalDate(),

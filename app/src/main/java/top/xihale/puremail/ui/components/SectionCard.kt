@@ -70,10 +70,11 @@ fun SettingsSubpageTopBar(
         title = {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleLarge.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.3).sp,
-                ),
+                style =
+                    MaterialTheme.typography.titleLarge.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.3).sp,
+                    ),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -87,10 +88,11 @@ fun SettingsSubpageTopBar(
             }
         },
         actions = actions,
-        colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.surface,
-            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ),
+        colors =
+            TopAppBarDefaults.topAppBarColors(
+                containerColor = MaterialTheme.colorScheme.surface,
+                scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            ),
     )
 }
 
@@ -104,16 +106,18 @@ fun SectionHeader(
 ) {
     Text(
         text = title,
-        style = MaterialTheme.typography.labelLarge.copy(
-            fontWeight = FontWeight.SemiBold,
-        ),
+        style =
+            MaterialTheme.typography.labelLarge.copy(
+                fontWeight = FontWeight.SemiBold,
+            ),
         color = MaterialTheme.colorScheme.primary,
-        modifier = modifier.padding(
-            start = 24.dp,
-            end = OpenMailboxSpacing.lg,
-            top = 20.dp,
-            bottom = OpenMailboxSpacing.sm,
-        ),
+        modifier =
+            modifier.padding(
+                start = 24.dp,
+                end = OpenMailboxSpacing.lg,
+                top = 20.dp,
+                bottom = OpenMailboxSpacing.sm,
+            ),
     )
 }
 
@@ -134,9 +138,10 @@ fun SectionCard(
     itemContent: @Composable (index: Int) -> Unit,
 ) {
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = OpenMailboxSpacing.lg),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = OpenMailboxSpacing.lg),
         verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.segmentedGap),
     ) {
         for (index in 0 until itemCount) {
@@ -167,11 +172,12 @@ fun SectionItem(
     @DrawableRes iconRes: Int? = null,
     showIconBadge: Boolean = false,
     iconContainerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
-    iconTint: Color = if (showIconBadge) {
-        MaterialTheme.colorScheme.onSurface
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    },
+    iconTint: Color =
+        if (showIconBadge) {
+            MaterialTheme.colorScheme.onSurface
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
     badgeText: String? = null,
     badgeContainerColor: Color = MaterialTheme.colorScheme.secondaryContainer,
     badgeContentColor: Color = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -179,28 +185,28 @@ fun SectionItem(
     onClick: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    val rowAlpha = animateFloatAsState(
-        targetValue = if (enabled) 1f else 0.42f,
-        animationSpec = PureMailMotion.fastEffectsSpec(),
-        label = "sectionItemAlpha",
-    )
+    val rowAlpha =
+        animateFloatAsState(
+            targetValue = if (enabled) 1f else 0.42f,
+            animationSpec = PureMailMotion.fastEffectsSpec(),
+            label = "sectionItemAlpha",
+        )
     val needsAlphaLayer by remember(enabled) {
         derivedStateOf { !enabled || rowAlpha.value < 1f }
     }
-    val rowModifier = modifier
-        .fillMaxWidth()
-        .defaultMinSize(minHeight = 56.dp)
-        .let { base ->
-            if (onClick != null && enabled) base.clickable(onClick = onClick) else base
-        }
-        .then(
-            if (needsAlphaLayer) {
-                Modifier.graphicsLayer { alpha = rowAlpha.value }
-            } else {
-                Modifier
-            },
-        )
-        .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md)
+    val rowModifier =
+        modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 56.dp)
+            .let { base ->
+                if (onClick != null && enabled) base.clickable(onClick = onClick) else base
+            }.then(
+                if (needsAlphaLayer) {
+                    Modifier.graphicsLayer { alpha = rowAlpha.value }
+                } else {
+                    Modifier
+                },
+            ).padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md)
 
     Row(
         modifier = rowModifier,
@@ -209,10 +215,11 @@ fun SectionItem(
         if (icon != null || iconRes != null) {
             if (showIconBadge) {
                 Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(StationeryIconBadgeShape)
-                        .background(iconContainerColor),
+                    modifier =
+                        Modifier
+                            .size(36.dp)
+                            .clip(StationeryIconBadgeShape)
+                            .background(iconContainerColor),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (iconRes != null) {
@@ -255,9 +262,10 @@ fun SectionItem(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge.copy(
-                    fontWeight = FontWeight.Medium,
-                ),
+                style =
+                    MaterialTheme.typography.bodyLarge.copy(
+                        fontWeight = FontWeight.Medium,
+                    ),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -282,9 +290,10 @@ fun SectionItem(
             ) {
                 Text(
                     text = badgeText,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                    ),
+                    style =
+                        MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
                     color = badgeContentColor,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                 )
@@ -352,11 +361,12 @@ fun SectionRadioItem(
         title = title,
         subtitle = subtitle,
         icon = icon,
-        iconTint = if (selected) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
+        iconTint =
+            if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
         onClick = onClick,
         trailing = {
             RadioButton(

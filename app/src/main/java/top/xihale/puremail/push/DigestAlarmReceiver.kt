@@ -19,13 +19,16 @@ import top.xihale.puremail.data.UserSettings
  * (no `SCHEDULE_EXACT_ALARM` permission required).
  */
 class DigestAlarmReceiver : BroadcastReceiver() {
-
-    override fun onReceive(context: Context, intent: Intent) {
+    override fun onReceive(
+        context: Context,
+        intent: Intent,
+    ) {
         val appContext = context.applicationContext
-        val app = appContext as? PureMailApp ?: run {
-            cancel(appContext)
-            return
-        }
+        val app =
+            appContext as? PureMailApp ?: run {
+                cancel(appContext)
+                return
+            }
         val pending = goAsync()
         scope.launch {
             try {

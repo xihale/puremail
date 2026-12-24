@@ -348,7 +348,6 @@
     <string name="inbox_remote_unread_sync_action">同步</string>
     <string name="inbox_sync_banner_auth_required">需要重新登录 · 请重连以继续同步</string>
     <string name="inbox_sync_banner_reconnect">重连</string>
-    <string name="inbox_sync_banner_error_detail">同步出错 · %1$s</string>
     <string name="inbox_sync_banner_offline">离线 · 正在显示已缓存邮件</string>
     <string name="inbox_select_conversation">选择一封邮件开始阅读</string>
     <string name="inbox_clear_filters">清除筛选</string>
@@ -445,7 +444,6 @@
     <string name="remind_title">提醒我</string>
     <string name="remind_pick_date_time">选择日期和时间</string>
     <string name="remind_custom">自定义</string>
-    <string name="remind_clear">清除提醒</string>
     <string name="remind_next">下一步</string>
     <string name="remind_cancel">取消</string>
     <string name="remind_select_time">选择时间</string>
@@ -491,7 +489,6 @@
     <string name="thread_unavailable_subtitle">此会话可能已被移动或删除。</string>
     <string name="thread_cd_unflag_conversation">取消会话星标</string>
     <string name="thread_cd_flag_conversation">为会话标星</string>
-    <string name="thread_remind_chip">提醒 · %1$s</string>
     <string name="thread_to_recipients">发给 %1$s</string>
     <string name="thread_recipient_me">我</string>
     <string name="thread_cd_toggle_recipients">展开或收起收件人详情</string>
@@ -1078,10 +1075,8 @@
     <!-- Virtual burst bundles & Unified Digest Reader -->
     <string name="burst_cd_more_options">更多合并流操作</string>
     <string name="burst_action_mark_all_read">全部已读</string>
-    <string name="burst_action_archive">归档</string>
     <string name="burst_action_archive_bundle">归档整组</string>
     <string name="burst_action_unbundle">拆分为单条</string>
-    <string name="burst_action_cadence">送达频率</string>
     <string name="burst_action_delivery_cadence">送达频率</string>
     <string name="burst_digest_empty_title">已全部处理</string>
     <string name="burst_digest_empty_subtitle">暂无剩余邮件</string>

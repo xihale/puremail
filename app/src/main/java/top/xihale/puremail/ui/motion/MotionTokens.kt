@@ -23,9 +23,9 @@ import top.xihale.puremail.theme.LocalReduceMotion
  * [MaterialTheme.motionScheme] directly so they automatically honor both the
  * in-app `reduceMotion` setting and the system "Remove animations" setting.
  */
+@Suppress("ktlint:standard:property-naming")
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 object PureMailMotion {
-
     const val SharedAxisXEnterOffsetFraction = 0.16f
     const val SharedAxisXExitOffsetFraction = 0.06f
     const val ModalRiseOffsetFraction = 0.10f
@@ -37,38 +37,38 @@ object PureMailMotion {
      * Motion scheme whose spatial and effects specs all snap instantly, so Material 3
      * components stop bouncing/sliding when reduced motion is enabled.
      */
-    val ReducedMotionScheme: MotionScheme = object : MotionScheme {
-        override fun <T> fastSpatialSpec(): FiniteAnimationSpec<T> = snap()
-        override fun <T> defaultSpatialSpec(): FiniteAnimationSpec<T> = snap()
-        override fun <T> slowSpatialSpec(): FiniteAnimationSpec<T> = snap()
-        override fun <T> fastEffectsSpec(): FiniteAnimationSpec<T> = snap()
-        override fun <T> defaultEffectsSpec(): FiniteAnimationSpec<T> = snap()
-        override fun <T> slowEffectsSpec(): FiniteAnimationSpec<T> = snap()
-    }
+    val ReducedMotionScheme: MotionScheme =
+        object : MotionScheme {
+            override fun <T> fastSpatialSpec(): FiniteAnimationSpec<T> = snap()
+
+            override fun <T> defaultSpatialSpec(): FiniteAnimationSpec<T> = snap()
+
+            override fun <T> slowSpatialSpec(): FiniteAnimationSpec<T> = snap()
+
+            override fun <T> fastEffectsSpec(): FiniteAnimationSpec<T> = snap()
+
+            override fun <T> defaultEffectsSpec(): FiniteAnimationSpec<T> = snap()
+
+            override fun <T> slowEffectsSpec(): FiniteAnimationSpec<T> = snap()
+        }
 
     @Composable
-    fun <T> fastSpatialSpec(): FiniteAnimationSpec<T> =
-        if (LocalReduceMotion.current) snap() else MaterialTheme.motionScheme.fastSpatialSpec()
+    fun <T> fastSpatialSpec(): FiniteAnimationSpec<T> = if (LocalReduceMotion.current) snap() else MaterialTheme.motionScheme.fastSpatialSpec()
 
     @Composable
-    fun <T> defaultSpatialSpec(): FiniteAnimationSpec<T> =
-        if (LocalReduceMotion.current) snap() else MaterialTheme.motionScheme.defaultSpatialSpec()
+    fun <T> defaultSpatialSpec(): FiniteAnimationSpec<T> = if (LocalReduceMotion.current) snap() else MaterialTheme.motionScheme.defaultSpatialSpec()
 
     @Composable
-    fun <T> slowSpatialSpec(): FiniteAnimationSpec<T> =
-        if (LocalReduceMotion.current) snap() else MaterialTheme.motionScheme.slowSpatialSpec()
+    fun <T> slowSpatialSpec(): FiniteAnimationSpec<T> = if (LocalReduceMotion.current) snap() else MaterialTheme.motionScheme.slowSpatialSpec()
 
     @Composable
-    fun <T> fastEffectsSpec(): FiniteAnimationSpec<T> =
-        if (LocalReduceMotion.current) snap() else MaterialTheme.motionScheme.fastEffectsSpec()
+    fun <T> fastEffectsSpec(): FiniteAnimationSpec<T> = if (LocalReduceMotion.current) snap() else MaterialTheme.motionScheme.fastEffectsSpec()
 
     @Composable
-    fun <T> defaultEffectsSpec(): FiniteAnimationSpec<T> =
-        if (LocalReduceMotion.current) snap() else MaterialTheme.motionScheme.defaultEffectsSpec()
+    fun <T> defaultEffectsSpec(): FiniteAnimationSpec<T> = if (LocalReduceMotion.current) snap() else MaterialTheme.motionScheme.defaultEffectsSpec()
 
     @Composable
-    fun <T> slowEffectsSpec(): FiniteAnimationSpec<T> =
-        if (LocalReduceMotion.current) snap() else MaterialTheme.motionScheme.slowEffectsSpec()
+    fun <T> slowEffectsSpec(): FiniteAnimationSpec<T> = if (LocalReduceMotion.current) snap() else MaterialTheme.motionScheme.slowEffectsSpec()
 
     /**
      * Critically damped (non-bouncy) spatial spring for height/clip expansions and

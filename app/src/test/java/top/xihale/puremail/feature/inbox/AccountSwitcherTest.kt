@@ -24,31 +24,35 @@ import top.xihale.puremail.data.UndoManager
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AccountSwitcherTest {
-
     @get:Rule
     val mainDispatcherRule = MainDispatcherRule()
 
-    private fun sampleAccount(index: Int): Account = Account(
-        id = "acc_$index",
-        email = "user$index@example.com",
-        displayName = "Account $index",
-        username = "user$index@example.com",
-        imap = ServerEndpoint(host = "imap.example.com", port = 993, security = Security.TLS),
-        smtp = ServerEndpoint(host = "smtp.example.com", port = 465, security = Security.TLS),
-        color = 0L,
-        authentication = Authentication.PASSWORD,
-    )
+    private fun sampleAccount(index: Int): Account =
+        Account(
+            id = "acc_$index",
+            email = "user$index@example.com",
+            displayName = "Account $index",
+            username = "user$index@example.com",
+            imap = ServerEndpoint(host = "imap.example.com", port = 993, security = Security.TLS),
+            smtp = ServerEndpoint(host = "smtp.example.com", port = 465, security = Security.TLS),
+            color = 0L,
+            authentication = Authentication.PASSWORD,
+        )
 
-    private fun sampleInbox(accountIndex: Int, unread: Int): Mailbox = Mailbox(
-        id = "mb_inbox_$accountIndex",
-        accountId = "acc_$accountIndex",
-        name = "INBOX",
-        depth = 0,
-        role = MailboxRole.INBOX,
-        selectable = true,
-        totalCount = unread + 10,
-        unreadCount = unread,
-    )
+    private fun sampleInbox(
+        accountIndex: Int,
+        unread: Int,
+    ): Mailbox =
+        Mailbox(
+            id = "mb_inbox_$accountIndex",
+            accountId = "acc_$accountIndex",
+            name = "INBOX",
+            depth = 0,
+            role = MailboxRole.INBOX,
+            selectable = true,
+            totalCount = unread + 10,
+            unreadCount = unread,
+        )
 
     @Test
     fun buildAccountSwitcherTargetsReturnsSingleAccountWithoutUnifiedRow() {
@@ -92,12 +96,13 @@ class AccountSwitcherTest {
     @Test
     fun isAccountTargetSelectedHandlesSingleAndMultiAccountScopes() {
         val unified = QuickSwitchTarget.Unified(unreadCount = 5)
-        val acc1 = QuickSwitchTarget.AccountInbox(
-            account = sampleAccount(1),
-            avatarUrl = null,
-            inboxMailboxId = "mb_inbox_1",
-            unreadCount = 5,
-        )
+        val acc1 =
+            QuickSwitchTarget.AccountInbox(
+                account = sampleAccount(1),
+                avatarUrl = null,
+                inboxMailboxId = "mb_inbox_1",
+                unreadCount = 5,
+            )
 
         // Single-account setup highlights the sole account even when scope is Unified.
         assertTrue(isAccountTargetSelected(acc1, ThreadScope.Unified, accountCount = 1))
@@ -112,30 +117,32 @@ class AccountSwitcherTest {
     }
 
     @Test
-    fun mailboxViewModelOpensAndDismissesAccountSwitcherSheetExclusively() = runTest {
-        val gateway = FakeMailCoreGateway(seedSampleData = true)
-        val settings = InMemorySettingsRepository()
-        val repo = MailRepository(
-            gateway = gateway,
-            secretStore = InMemorySecretStore(),
-            settingsRepository = settings,
-            undoManager = UndoManager(scope = backgroundScope),
-            scope = backgroundScope,
-        )
-        repo.boot()
+    fun mailboxViewModelOpensAndDismissesAccountSwitcherSheetExclusively() =
+        runTest {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(scope = backgroundScope),
+                    scope = backgroundScope,
+                )
+            repo.boot()
 
-        val vm = MailboxViewModel(repo, settings)
-        advanceUntilIdle()
+            val vm = MailboxViewModel(repo, settings)
+            advanceUntilIdle()
 
-        assertNull(vm.uiState.value.activeSheet)
+            assertNull(vm.uiState.value.activeSheet)
 
-        vm.openFiltersSheet()
-        assertEquals(MailboxSheet.Filters, vm.uiState.value.activeSheet)
+            vm.openFiltersSheet()
+            assertEquals(MailboxSheet.Filters, vm.uiState.value.activeSheet)
 
-        vm.openAccountSwitcherSheet()
-        assertEquals(MailboxSheet.AccountSwitcher, vm.uiState.value.activeSheet)
+            vm.openAccountSwitcherSheet()
+            assertEquals(MailboxSheet.AccountSwitcher, vm.uiState.value.activeSheet)
 
-        vm.dismissSheet()
-        assertNull(vm.uiState.value.activeSheet)
-    }
+            vm.dismissSheet()
+            assertNull(vm.uiState.value.activeSheet)
+        }
 }

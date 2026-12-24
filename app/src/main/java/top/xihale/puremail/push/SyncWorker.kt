@@ -31,7 +31,6 @@ class SyncWorker(
     appContext: Context,
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
-
     override suspend fun doWork(): Result {
         val app = applicationContext as? PureMailApp ?: return Result.failure()
         val container = app.container
@@ -44,14 +43,15 @@ class SyncWorker(
                 val targetAccountId = inputData.getString(KEY_TARGET_ACCOUNT_ID)?.takeIf { it.isNotBlank() }
                 val targetMailbox = inputData.getString(KEY_TARGET_MAILBOX)?.takeIf { it.isNotBlank() }
                 val targetUid = inputData.getLong(KEY_TARGET_UID, -1L).takeIf { it >= 0L }
-                val newMessages = if (targetAccountId != null) {
-                    container.mailRepository.checkNewMailForAccount(
-                        accountId = targetAccountId,
-                        budgetMs = 15_000,
-                    )
-                } else {
-                    container.mailRepository.checkNewMail(budgetMs = 15_000)
-                }
+                val newMessages =
+                    if (targetAccountId != null) {
+                        container.mailRepository.checkNewMailForAccount(
+                            accountId = targetAccountId,
+                            budgetMs = 15_000,
+                        )
+                    } else {
+                        container.mailRepository.checkNewMail(budgetMs = 15_000)
+                    }
                 runSuspendCatching {
                     container.mailRepository.drainLocalFallbackDrafts(accountId = targetAccountId)
                 }
@@ -59,7 +59,7 @@ class SyncWorker(
                 val settings = container.settingsRepository.settings.value
                 Log.i(
                     TAG,
-                    "work=${id} checkNewMail returned ${newMessages.size} message(s) in ${elapsedMs}ms " +
+                    "work=$id checkNewMail returned ${newMessages.size} message(s) in ${elapsedMs}ms " +
                         "(targetAccount=${targetAccountId != null}, mailbox=${targetMailbox ?: "*"}, uid=${targetUid ?: -1}); " +
                         "notificationsEnabled=${settings.notificationsEnabled}, " +
                         "hasPermission=${container.notificationHelper.hasNotificationPermission()}",
@@ -70,7 +70,7 @@ class SyncWorker(
                 PureMailWidgetUpdater.requestUpdate(applicationContext)
                 Result.success()
             }.getOrElse { err ->
-                Log.w(TAG, "work=${id} failed (${err::class.simpleName}), scheduling retry")
+                Log.w(TAG, "work=$id failed (${err::class.simpleName}), scheduling retry")
                 Result.retry()
             }
         }
@@ -100,7 +100,9 @@ class SyncWorker(
     }
 }
 
-class SyncScheduler(private val context: Context) {
+class SyncScheduler(
+    private val context: Context,
+) {
     private val appContext: Context = context.applicationContext
 
     private val workManager: WorkManager
@@ -132,6 +134,7 @@ class SyncScheduler(private val context: Context) {
                     forceUpdate = true,
                 )
             }
+
             BackgroundDeliveryMode.INSTANT_PUSH -> {
                 PushPreferences.setEnabled(appContext, true)
                 try {
@@ -142,6 +145,7 @@ class SyncScheduler(private val context: Context) {
                 mailRepository?.setBackgroundWatch(true)
                 cancelPeriodicSync()
             }
+
             BackgroundDeliveryMode.PERIODIC_POLL -> {
                 PushPreferences.setEnabled(appContext, false)
                 PushService.stop(appContext)
@@ -157,6 +161,7 @@ class SyncScheduler(private val context: Context) {
                     )
                 }
             }
+
             BackgroundDeliveryMode.OFF -> {
                 PushPreferences.setEnabled(appContext, false)
                 PushService.stop(appContext)
@@ -192,22 +197,23 @@ class SyncScheduler(private val context: Context) {
         intervalMinutes: Long = DEFAULT_POLLING_INTERVAL_MINUTES,
         forceUpdate: Boolean = false,
     ) {
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
-            .setRequiresBatteryNotLow(true)
-            .build()
+        val constraints =
+            Constraints
+                .Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .setRequiresBatteryNotLow(true)
+                .build()
 
-        val request = PeriodicWorkRequestBuilder<SyncWorker>(
-            repeatInterval = intervalMinutes.coerceAtLeast(15L),
-            repeatIntervalTimeUnit = TimeUnit.MINUTES,
-        )
-            .setConstraints(constraints)
-            .setBackoffCriteria(
-                BackoffPolicy.EXPONENTIAL,
-                WorkRequest.MIN_BACKOFF_MILLIS,
-                TimeUnit.MILLISECONDS,
-            )
-            .build()
+        val request =
+            PeriodicWorkRequestBuilder<SyncWorker>(
+                repeatInterval = intervalMinutes.coerceAtLeast(15L),
+                repeatIntervalTimeUnit = TimeUnit.MINUTES,
+            ).setConstraints(constraints)
+                .setBackoffCriteria(
+                    BackoffPolicy.EXPONENTIAL,
+                    WorkRequest.MIN_BACKOFF_MILLIS,
+                    TimeUnit.MILLISECONDS,
+                ).build()
 
         workManager.enqueueUniquePeriodicWork(
             SyncWorker.PERIODIC_WORK_NAME,
@@ -225,23 +231,26 @@ class SyncScheduler(private val context: Context) {
         targetMailbox: String? = null,
         targetUid: Long? = null,
     ) {
-        val constraints = Constraints.Builder()
-            .setRequiredNetworkType(NetworkType.CONNECTED)
-            .build()
-        val data = workDataOf(
-            SyncWorker.KEY_TARGET_ACCOUNT_ID to targetAccountId,
-            SyncWorker.KEY_TARGET_MAILBOX to targetMailbox,
-            SyncWorker.KEY_TARGET_UID to (targetUid ?: -1L),
-        )
-        val request = OneTimeWorkRequestBuilder<SyncWorker>()
-            .setConstraints(constraints)
-            .setInputData(data)
-            .setBackoffCriteria(
-                BackoffPolicy.EXPONENTIAL,
-                WorkRequest.MIN_BACKOFF_MILLIS,
-                TimeUnit.MILLISECONDS,
+        val constraints =
+            Constraints
+                .Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+        val data =
+            workDataOf(
+                SyncWorker.KEY_TARGET_ACCOUNT_ID to targetAccountId,
+                SyncWorker.KEY_TARGET_MAILBOX to targetMailbox,
+                SyncWorker.KEY_TARGET_UID to (targetUid ?: -1L),
             )
-            .build()
+        val request =
+            OneTimeWorkRequestBuilder<SyncWorker>()
+                .setConstraints(constraints)
+                .setInputData(data)
+                .setBackoffCriteria(
+                    BackoffPolicy.EXPONENTIAL,
+                    WorkRequest.MIN_BACKOFF_MILLIS,
+                    TimeUnit.MILLISECONDS,
+                ).build()
         workManager.enqueueUniqueWork(
             SyncWorker.ONE_TIME_WORK_NAME,
             ExistingWorkPolicy.APPEND_OR_REPLACE,

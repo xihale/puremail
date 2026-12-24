@@ -67,28 +67,33 @@ fun ThreadPagerScreen(
         return
     }
 
-    val safeInitialPage = remember(initialQueue) {
-        initialQueue.initialIndex.coerceIn(0, (initialQueue.items.size - 1).coerceAtLeast(0))
-    }
-    val pagerState = rememberPagerState(
-        initialPage = safeInitialPage,
-        pageCount = { queueItems.size },
-    )
-
-    val flingBehavior = if (reduceMotion) {
-        PagerDefaults.flingBehavior(
-            state = pagerState,
-            snapAnimationSpec = snap(),
+    val safeInitialPage =
+        remember(initialQueue) {
+            initialQueue.initialIndex.coerceIn(0, (initialQueue.items.size - 1).coerceAtLeast(0))
+        }
+    val pagerState =
+        rememberPagerState(
+            initialPage = safeInitialPage,
+            pageCount = { queueItems.size },
         )
-    } else {
-        PagerDefaults.flingBehavior(state = pagerState)
-    }
+
+    val flingBehavior =
+        if (reduceMotion) {
+            PagerDefaults.flingBehavior(
+                state = pagerState,
+                snapAnimationSpec = snap(),
+            )
+        } else {
+            PagerDefaults.flingBehavior(state = pagerState)
+        }
 
     UndoSnackbarEffect(
         activeUndoFlow = mailRepository.undoManager.activeEntry,
         snackbarHostState = snackbarHostState,
         onUndo = {
-            val activeUndoId = mailRepository.undoManager.activeEntry.value?.id
+            val activeUndoId =
+                mailRepository.undoManager.activeEntry.value
+                    ?.id
             mailRepository.applicationScope.launch(Dispatchers.IO) {
                 runSuspendCatching { mailRepository.undoManager.undo() }
             }
@@ -98,11 +103,12 @@ fun ThreadPagerScreen(
                 (removed.undoEntryId == null || activeUndoId == null || removed.undoEntryId == activeUndoId)
             ) {
                 lastRemovedForUndo = null
-                val (restoredItems, restoredIndex) = restoreRemovedItem(
-                    items = queueItems,
-                    item = removed.item,
-                    originalIndex = removed.index,
-                )
+                val (restoredItems, restoredIndex) =
+                    restoreRemovedItem(
+                        items = queueItems,
+                        item = removed.item,
+                        originalIndex = removed.index,
+                    )
                 queueItems = restoredItems
                 coroutineScope.launch {
                     if (reduceMotion) {
@@ -123,23 +129,28 @@ fun ThreadPagerScreen(
     val handleTriageAction: (ThreadQueueItem, ThreadTriageAction) -> Unit = { item, _ ->
         if (!isAdvancing) {
             val removedIndex = queueItems.indexOfFirst { it.key == item.key }
-            val resolution = resolveAutoAdvance(
-                items = queueItems,
-                removedIndex = removedIndex,
-                behavior = settings.autoAdvance,
-            )
+            val resolution =
+                resolveAutoAdvance(
+                    items = queueItems,
+                    removedIndex = removedIndex,
+                    behavior = settings.autoAdvance,
+                )
             when (resolution) {
                 AutoAdvanceResolution.NavigateBack -> {
                     lastRemovedForUndo = null
                     onBack()
                 }
+
                 is AutoAdvanceResolution.Advance -> {
                     isAdvancing = true
-                    lastRemovedForUndo = RemovedThreadSnapshot(
-                        item = item,
-                        index = removedIndex,
-                        undoEntryId = mailRepository.undoManager.activeEntry.value?.id,
-                    )
+                    lastRemovedForUndo =
+                        RemovedThreadSnapshot(
+                            item = item,
+                            index = removedIndex,
+                            undoEntryId =
+                                mailRepository.undoManager.activeEntry.value
+                                    ?.id,
+                        )
                     coroutineScope.launch {
                         try {
                             if (!reduceMotion && resolution.animateToIndexBeforeRemoval in queueItems.indices) {
@@ -178,11 +189,12 @@ fun ThreadPagerScreen(
                 onForward = { emailId ->
                     onForward(item.threadId, item.mailboxId, emailId)
                 },
-                onEditDraft = onEditDraft?.let { editDraft ->
-                    { draftEmailId, accountId ->
-                        editDraft(draftEmailId, accountId, item.threadId, item.mailboxId)
-                    }
-                },
+                onEditDraft =
+                    onEditDraft?.let { editDraft ->
+                        { draftEmailId, accountId ->
+                            editDraft(draftEmailId, accountId, item.threadId, item.mailboxId)
+                        }
+                    },
                 onOpenAttachment = onOpenAttachment,
                 showBackButton = true,
                 showUndoSnackbar = false,
@@ -193,10 +205,11 @@ fun ThreadPagerScreen(
 
         PureMailSnackbarHost(
             hostState = snackbarHostState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 84.dp),
+            modifier =
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(bottom = 84.dp),
         )
     }
 }

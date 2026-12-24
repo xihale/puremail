@@ -18,14 +18,16 @@ object PushPreferences {
     private const val KEY_CHANNEL_NAME = "channelName"
     private const val KEY_STOPPED_TEXT = "stoppedText"
 
-    private fun prefs(context: Context): SharedPreferences =
-        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private fun prefs(context: Context): SharedPreferences = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun isEnabled(context: Context): Boolean =
         prefs(context).getBoolean(KEY_ENABLED, false) &&
             NotificationManagerCompat.from(context.applicationContext).areNotificationsEnabled()
 
-    fun setEnabled(context: Context, enabled: Boolean) {
+    fun setEnabled(
+        context: Context,
+        enabled: Boolean,
+    ) {
         prefs(context).edit { putBoolean(KEY_ENABLED, enabled) }
     }
 

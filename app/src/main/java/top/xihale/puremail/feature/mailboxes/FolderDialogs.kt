@@ -62,35 +62,48 @@ internal fun validateFolderNameInput(rawName: String): Int? {
  * invalid name, or server rejection) to an actionable localized string resource.
  */
 @StringRes
-internal fun mapFolderCrudError(error: Throwable): Int = when (error) {
-    is MailCoreException.Network -> R.string.folder_error_offline
-    is MailCoreException.Auth -> R.string.folder_error_auth
-    is MailCoreException.InvalidInput -> {
-        val detail = error.detail.lowercase()
-        if (detail.contains("system")) {
-            R.string.folder_error_system_protected
-        } else {
-            R.string.folder_error_invalid_chars
+internal fun mapFolderCrudError(error: Throwable): Int =
+    when (error) {
+        is MailCoreException.Network -> {
+            R.string.folder_error_offline
+        }
+
+        is MailCoreException.Auth -> {
+            R.string.folder_error_auth
+        }
+
+        is MailCoreException.InvalidInput -> {
+            val detail = error.detail.lowercase()
+            if (detail.contains("system")) {
+                R.string.folder_error_system_protected
+            } else {
+                R.string.folder_error_invalid_chars
+            }
+        }
+
+        is MailCoreException.Server -> {
+            val detail = error.detail.lowercase()
+            when {
+                detail.contains("alreadyexists") ||
+                    detail.contains("already exists") ||
+                    detail.contains("duplicate") ||
+                    detail.contains("exists") -> R.string.folder_error_duplicate
+
+                detail.contains("nonempty") ||
+                    detail.contains("not empty") ||
+                    detail.contains("haschildren") ||
+                    detail.contains("inferior") ||
+                    detail.contains("subfolder") ||
+                    detail.contains("child") -> R.string.folder_error_non_empty
+
+                else -> R.string.folder_error_generic
+            }
+        }
+
+        else -> {
+            R.string.folder_error_generic
         }
     }
-    is MailCoreException.Server -> {
-        val detail = error.detail.lowercase()
-        when {
-            detail.contains("alreadyexists") ||
-                detail.contains("already exists") ||
-                detail.contains("duplicate") ||
-                detail.contains("exists") -> R.string.folder_error_duplicate
-            detail.contains("nonempty") ||
-                detail.contains("not empty") ||
-                detail.contains("haschildren") ||
-                detail.contains("inferior") ||
-                detail.contains("subfolder") ||
-                detail.contains("child") -> R.string.folder_error_non_empty
-            else -> R.string.folder_error_generic
-        }
-    }
-    else -> R.string.folder_error_generic
-}
 
 @Composable
 fun CreateFolderDialog(
@@ -103,15 +116,18 @@ fun CreateFolderDialog(
     var selectedParentId by remember { mutableStateOf<String?>(null) }
     var parentMenuExpanded by remember { mutableStateOf(false) }
     var isSubmitting by remember { mutableStateOf(false) }
+
     @StringRes var errorRes by remember { mutableStateOf<Int?>(null) }
     val coroutineScope = rememberCoroutineScope()
 
-    val customParents = remember(parentCandidates) {
-        parentCandidates.filter { it.role == null }
-    }
-    val selectedParent = remember(customParents, selectedParentId) {
-        customParents.firstOrNull { it.id == selectedParentId }
-    }
+    val customParents =
+        remember(parentCandidates) {
+            parentCandidates.filter { it.role == null }
+        }
+    val selectedParent =
+        remember(customParents, selectedParentId) {
+            customParents.firstOrNull { it.id == selectedParentId }
+        }
 
     AlertDialog(
         onDismissRequest = { if (!isSubmitting) onDismiss() },
@@ -131,14 +147,15 @@ fun CreateFolderDialog(
                     singleLine = true,
                     enabled = !isSubmitting,
                     isError = errorRes != null,
-                    supportingText = errorRes?.let { resId ->
-                        {
-                            Text(
-                                text = stringResource(resId),
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                    },
+                    supportingText =
+                        errorRes?.let { resId ->
+                            {
+                                Text(
+                                    text = stringResource(resId),
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        },
                     shape = StationeryInputShape,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -163,8 +180,9 @@ fun CreateFolderDialog(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Text(
-                                        text = selectedParent?.name
-                                            ?: stringResource(R.string.folder_parent_top_level),
+                                        text =
+                                            selectedParent?.name
+                                                ?: stringResource(R.string.folder_parent_top_level),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f),
@@ -259,6 +277,7 @@ fun RenameFolderDialog(
 ) {
     var name by remember(mailbox.id) { mutableStateOf(mailbox.name) }
     var isSubmitting by remember { mutableStateOf(false) }
+
     @StringRes var errorRes by remember { mutableStateOf<Int?>(null) }
     val coroutineScope = rememberCoroutineScope()
 
@@ -278,14 +297,15 @@ fun RenameFolderDialog(
                 singleLine = true,
                 enabled = !isSubmitting,
                 isError = errorRes != null,
-                supportingText = errorRes?.let { resId ->
-                    {
-                        Text(
-                            text = stringResource(resId),
-                            color = MaterialTheme.colorScheme.error,
-                        )
-                    }
-                },
+                supportingText =
+                    errorRes?.let { resId ->
+                        {
+                            Text(
+                                text = stringResource(resId),
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    },
                 shape = StationeryInputShape,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -343,6 +363,7 @@ fun DeleteFolderDialog(
     onDismiss: () -> Unit,
 ) {
     var isSubmitting by remember { mutableStateOf(false) }
+
     @StringRes var errorRes by remember { mutableStateOf<Int?>(null) }
     val coroutineScope = rememberCoroutineScope()
 
@@ -378,10 +399,11 @@ fun DeleteFolderDialog(
         confirmButton = {
             Button(
                 enabled = !isSubmitting,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError,
-                ),
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
                 onClick = {
                     isSubmitting = true
                     errorRes = null

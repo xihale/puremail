@@ -87,9 +87,10 @@ fun BurstBundleRow(
     val currentSwipeLeftAction by rememberUpdatedState(swipeLeftAction)
     val currentSwipeRightAction by rememberUpdatedState(swipeRightAction)
 
-    val dismissState = rememberSwipeToDismissBoxState(
-        positionalThreshold = { totalDistance -> totalDistance * 0.40f },
-    )
+    val dismissState =
+        rememberSwipeToDismissBoxState(
+            positionalThreshold = { totalDistance -> totalDistance * 0.40f },
+        )
 
     val crossedThreshold by remember(dismissState) {
         derivedStateOf { dismissState.targetValue != SwipeToDismissBoxValue.Settled }
@@ -102,12 +103,13 @@ fun BurstBundleRow(
 
     if (isSelectionMode) {
         LaunchedEffect(Unit) {
-            val anchorsReady = try {
-                dismissState.requireOffset()
-                true
-            } catch (_: IllegalStateException) {
-                false
-            }
+            val anchorsReady =
+                try {
+                    dismissState.requireOffset()
+                    true
+                } catch (_: IllegalStateException) {
+                    false
+                }
             if (anchorsReady) {
                 dismissState.snapTo(SwipeToDismissBoxValue.Settled)
             }
@@ -122,11 +124,12 @@ fun BurstBundleRow(
         enableDismissFromStartToEnd = enableStartToEnd,
         enableDismissFromEndToStart = enableEndToStart,
         onDismiss = { value ->
-            val action = when (value) {
-                SwipeToDismissBoxValue.EndToStart -> currentSwipeLeftAction
-                SwipeToDismissBoxValue.StartToEnd -> currentSwipeRightAction
-                SwipeToDismissBoxValue.Settled -> SwipeAction.NONE
-            }
+            val action =
+                when (value) {
+                    SwipeToDismissBoxValue.EndToStart -> currentSwipeLeftAction
+                    SwipeToDismissBoxValue.StartToEnd -> currentSwipeRightAction
+                    SwipeToDismissBoxValue.Settled -> SwipeAction.NONE
+                }
             if (action != SwipeAction.NONE) {
                 if (action == SwipeAction.DELETE) {
                     currentHaptics.reject()
@@ -147,9 +150,10 @@ fun BurstBundleRow(
             val direction = dismissState.dismissDirection
             if (direction != SwipeToDismissBoxValue.Settled) {
                 Box(
-                    modifier = Modifier
-                        .padding(horizontal = OpenMailboxSpacing.md, vertical = 3.dp)
-                        .clip(StationeryTileShape),
+                    modifier =
+                        Modifier
+                            .padding(horizontal = OpenMailboxSpacing.md, vertical = 3.dp)
+                            .clip(StationeryTileShape),
                 ) {
                     SwipeBackground(
                         dismissState = dismissState,
@@ -193,109 +197,119 @@ private fun BurstBundleCardContent(
 ) {
     val reduceMotion = LocalReduceMotion.current
     val hasUnread = bundle.unreadCount > 0
-    val targetContainerColor = when {
-        isSelected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f)
-        isActiveDetail -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-        else -> MaterialTheme.colorScheme.surfaceContainerLow
-    }
-    val containerColor = if (isSelectionMode && !reduceMotion) {
-        animateColorAsState(
-            targetValue = targetContainerColor,
-            animationSpec = PureMailMotion.fastEffectsSpec(),
-            label = "burstBundleRowBg",
-        ).value
-    } else {
-        targetContainerColor
-    }
+    val targetContainerColor =
+        when {
+            isSelected -> MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.75f)
+            isActiveDetail -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+            else -> MaterialTheme.colorScheme.surfaceContainerLow
+        }
+    val containerColor =
+        if (isSelectionMode && !reduceMotion) {
+            animateColorAsState(
+                targetValue = targetContainerColor,
+                animationSpec = PureMailMotion.fastEffectsSpec(),
+                label = "burstBundleRowBg",
+            ).value
+        } else {
+            targetContainerColor
+        }
 
     val yesterdayLabel = stringResource(R.string.inbox_yesterday)
-    val windowText = remember(bundle.windowStart, bundle.windowEnd, timeFormat, yesterdayLabel) {
-        formatTimeWindow(
-            windowStartMillis = bundle.windowStart,
-            windowEndMillis = bundle.windowEnd,
-            timeFormat = timeFormat,
-            yesterdayLabel = yesterdayLabel,
+    val windowText =
+        remember(bundle.windowStart, bundle.windowEnd, timeFormat, yesterdayLabel) {
+            formatTimeWindow(
+                windowStartMillis = bundle.windowStart,
+                windowEndMillis = bundle.windowEnd,
+                timeFormat = timeFormat,
+                yesterdayLabel = yesterdayLabel,
+            )
+        }
+    val countPillText =
+        if (hasUnread) {
+            pluralStringResource(R.plurals.burst_unread_count_pill, bundle.unreadCount, bundle.unreadCount)
+        } else {
+            pluralStringResource(R.plurals.burst_total_count_pill, bundle.threadCount, bundle.threadCount)
+        }
+    val accessibilityDesc =
+        pluralStringResource(
+            R.plurals.burst_row_cd,
+            bundle.threadCount,
+            bundle.streamLabel,
+            bundle.threadCount,
+            bundle.unreadCount,
+            windowText,
         )
-    }
-    val countPillText = if (hasUnread) {
-        pluralStringResource(R.plurals.burst_unread_count_pill, bundle.unreadCount, bundle.unreadCount)
-    } else {
-        pluralStringResource(R.plurals.burst_total_count_pill, bundle.threadCount, bundle.threadCount)
-    }
-    val accessibilityDesc = pluralStringResource(
-        R.plurals.burst_row_cd,
-        bundle.threadCount,
-        bundle.streamLabel,
-        bundle.threadCount,
-        bundle.unreadCount,
-        windowText,
-    )
 
     Surface(
         shape = StationeryTileShape,
         color = containerColor,
         border = thingsPaperBorder(),
         shadowElevation = thingsPaperShadowElevation(),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = OpenMailboxSpacing.md, vertical = 3.dp)
-            .semantics { contentDescription = accessibilityDesc },
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = OpenMailboxSpacing.md, vertical = 3.dp)
+                .semantics { contentDescription = accessibilityDesc },
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 68.dp)
-                .combinedClickable(
-                    onClick = onClick,
-                    onLongClick = if (isSelectionMode) null else onLongClick,
-                )
-                .padding(
-                    horizontal = OpenMailboxSpacing.lg,
-                    vertical = OpenMailboxSpacing.md,
-                ),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 68.dp)
+                    .combinedClickable(
+                        onClick = onClick,
+                        onLongClick = if (isSelectionMode) null else onLongClick,
+                    ).padding(
+                        horizontal = OpenMailboxSpacing.lg,
+                        vertical = OpenMailboxSpacing.md,
+                    ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(modifier = Modifier.size(40.dp)) {
                 Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(StationeryIconBadgeShape)
-                        .background(
-                            if (isSelected) {
-                                MaterialTheme.colorScheme.primary
-                            } else if (hasUnread) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            },
-                        ),
+                    modifier =
+                        Modifier
+                            .size(40.dp)
+                            .clip(StationeryIconBadgeShape)
+                            .background(
+                                if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else if (hasUnread) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                            ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = if (isSelected) Icons.Rounded.Check else Icons.Rounded.Compress,
-                        contentDescription = if (isSelected) {
-                            stringResource(R.string.inbox_cd_selected)
-                        } else {
-                            null
-                        },
-                        tint = if (isSelected) {
-                            MaterialTheme.colorScheme.onPrimary
-                        } else if (hasUnread) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                        contentDescription =
+                            if (isSelected) {
+                                stringResource(R.string.inbox_cd_selected)
+                            } else {
+                                null
+                            },
+                        tint =
+                            if (isSelected) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else if (hasUnread) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                         modifier = Modifier.size(20.dp),
                     )
                 }
                 if (accountDotColor != null && !isSelected) {
                     Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(accountDotColor)
-                            .border(1.5.dp, containerColor, CircleShape),
+                        modifier =
+                            Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(10.dp)
+                                .clip(CircleShape)
+                                .background(accountDotColor)
+                                .border(1.5.dp, containerColor, CircleShape),
                     )
                 }
             }
@@ -313,17 +327,19 @@ private fun BurstBundleCardContent(
                 ) {
                     if (hasUnread) {
                         Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary),
+                            modifier =
+                                Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.primary),
                         )
                     }
                     Text(
                         text = bundle.streamLabel,
-                        style = MaterialTheme.typography.titleSmall.copy(
-                            fontWeight = if (hasUnread) FontWeight.SemiBold else FontWeight.Medium,
-                        ),
+                        style =
+                            MaterialTheme.typography.titleSmall.copy(
+                                fontWeight = if (hasUnread) FontWeight.SemiBold else FontWeight.Medium,
+                            ),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -331,10 +347,11 @@ private fun BurstBundleCardContent(
                     )
                     Text(
                         text = windowText,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontFeatureSettings = "tnum",
-                            fontWeight = FontWeight.Medium,
-                        ),
+                        style =
+                            MaterialTheme.typography.labelSmall.copy(
+                                fontFeatureSettings = "tnum",
+                                fontWeight = FontWeight.Medium,
+                            ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                     )
@@ -346,9 +363,10 @@ private fun BurstBundleCardContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = bundle.summaryRollup.ifBlank {
-                            pluralStringResource(R.plurals.burst_summary_fallback, bundle.threadCount, bundle.threadCount)
-                        },
+                        text =
+                            bundle.summaryRollup.ifBlank {
+                                pluralStringResource(R.plurals.burst_summary_fallback, bundle.threadCount, bundle.threadCount)
+                            },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -357,23 +375,26 @@ private fun BurstBundleCardContent(
                     )
                     Surface(
                         shape = CircleShape,
-                        color = if (hasUnread) {
-                            MaterialTheme.colorScheme.primaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        },
-                        contentColor = if (hasUnread) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
+                        color =
+                            if (hasUnread) {
+                                MaterialTheme.colorScheme.primaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHigh
+                            },
+                        contentColor =
+                            if (hasUnread) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                     ) {
                         Text(
                             text = countPillText,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                fontFeatureSettings = "tnum",
-                            ),
+                            style =
+                                MaterialTheme.typography.labelSmall.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum",
+                                ),
                             maxLines = 1,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                         )

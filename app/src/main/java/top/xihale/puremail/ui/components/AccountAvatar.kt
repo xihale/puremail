@@ -62,12 +62,13 @@ fun AccountAvatar(
     showContactPicture: Boolean = false,
     avatarUrl: String? = null,
 ) {
-    val initialsAndBg = remember(name, email) {
-        val key = "${name.orEmpty()}|$email"
-        avatarMonogramCache.get(key) ?: (
-            computeInitials(name, email) to avatarColorFor(email.ifBlank { name.orEmpty() })
-        ).also { avatarMonogramCache.put(key, it) }
-    }
+    val initialsAndBg =
+        remember(name, email) {
+            val key = "${name.orEmpty()}|$email"
+            avatarMonogramCache.get(key) ?: (
+                computeInitials(name, email) to avatarColorFor(email.ifBlank { name.orEmpty() })
+            ).also { avatarMonogramCache.put(key, it) }
+        }
     val initials = initialsAndBg.first
     val bgColor = initialsAndBg.second
     val explicitAvatarUrl = avatarUrl?.takeIf { it.isNotBlank() }
@@ -80,43 +81,48 @@ fun AccountAvatar(
             }
         }
     }
-    val cachedUrl = remember(email, showContactPicture, explicitAvatarUrl) {
-        if (explicitAvatarUrl == null && showContactPicture && email.contains("@")) {
-            gravatarUrlCache.get(email.trim().lowercase())
-        } else {
-            null
+    val cachedUrl =
+        remember(email, showContactPicture, explicitAvatarUrl) {
+            if (explicitAvatarUrl == null && showContactPicture && email.contains("@")) {
+                gravatarUrlCache.get(email.trim().lowercase())
+            } else {
+                null
+            }
         }
-    }
-    val needsAsyncHash = explicitAvatarUrl == null &&
-        showContactPicture &&
-        networkReady &&
-        cachedUrl == null &&
-        email.contains("@")
-    val resolvedAvatarUrl = if (needsAsyncHash) {
-        produceState<String?>(initialValue = null, key1 = email) {
-            value = withContext(Dispatchers.Default) { gravatarUrlFor(email) }
-        }.value
-    } else {
-        explicitAvatarUrl ?: if (networkReady) cachedUrl else null
-    }
+    val needsAsyncHash =
+        explicitAvatarUrl == null &&
+            showContactPicture &&
+            networkReady &&
+            cachedUrl == null &&
+            email.contains("@")
+    val resolvedAvatarUrl =
+        if (needsAsyncHash) {
+            produceState<String?>(initialValue = null, key1 = email) {
+                value = withContext(Dispatchers.Default) { gravatarUrlFor(email) }
+            }.value
+        } else {
+            explicitAvatarUrl ?: if (networkReady) cachedUrl else null
+        }
     var imageLoaded by remember(resolvedAvatarUrl) { mutableStateOf(false) }
 
     Box(modifier = modifier.size(size)) {
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clip(CircleShape)
-                .background(bgColor),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .background(bgColor),
             contentAlignment = Alignment.Center,
         ) {
             if (!imageLoaded) {
                 Text(
                     text = initials,
                     color = Color.White,
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = (size.value * 0.38f).sp,
-                    ),
+                    style =
+                        MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = (size.value * 0.38f).sp,
+                        ),
                 )
             }
             if (resolvedAvatarUrl != null) {
@@ -137,15 +143,38 @@ private val WHITESPACE_REGEX = Regex("\\s+")
 private val LOCAL_PART_SPLIT_REGEX = Regex("[._+-]+")
 private val DOMAIN_TLD_REGEX = Regex("^[a-zA-Z]{2,6}$")
 private val GENERIC_SUBDOMAINS = setOf("www", "mail", "smtp", "imap", "mx", "m", "email", "noreply", "no-reply")
-private val LOWER_HEX_DIGITS = charArrayOf(
-    '0', '1', '2', '3', '4', '5', '6', '7',
-    '8', '9', 'a', 'b', 'c', 'd', 'e', 'f',
-)
+private val LOWER_HEX_DIGITS =
+    charArrayOf(
+        '0',
+        '1',
+        '2',
+        '3',
+        '4',
+        '5',
+        '6',
+        '7',
+        '8',
+        '9',
+        'a',
+        'b',
+        'c',
+        'd',
+        'e',
+        'f',
+    )
 private val gravatarUrlCache = LruCache<String, String>(256)
 private val avatarMonogramCache = LruCache<String, Pair<String, Color>>(256)
 
-private fun computeInitials(name: String?, email: String): String {
-    val rawName = name?.trim()?.trim('"', '\'', '<', '>', '(', ')')?.trim().orEmpty()
+private fun computeInitials(
+    name: String?,
+    email: String,
+): String {
+    val rawName =
+        name
+            ?.trim()
+            ?.trim('"', '\'', '<', '>', '(', ')')
+            ?.trim()
+            .orEmpty()
     val isFromEmail: Boolean
     val source: String
     if (rawName.isNotEmpty() && !rawName.contains("@")) {
@@ -153,8 +182,9 @@ private fun computeInitials(name: String?, email: String): String {
         if (!rawName.any { it.isWhitespace() } && rawName.contains(".")) {
             val labels = rawName.split(".").filter { it.isNotBlank() }
             if (labels.size >= 2 && DOMAIN_TLD_REGEX.matches(labels.last())) {
-                val primary = labels.dropLast(1).firstOrNull { it.lowercase() !in GENERIC_SUBDOMAINS }
-                    ?: labels.first()
+                val primary =
+                    labels.dropLast(1).firstOrNull { it.lowercase() !in GENERIC_SUBDOMAINS }
+                        ?: labels.first()
                 return primary.firstLetterOrDigitUpper() ?: "?"
             }
         }
@@ -168,11 +198,12 @@ private fun computeInitials(name: String?, email: String): String {
 
     if (source.isEmpty()) return "?"
 
-    val parts = if (isFromEmail) {
-        source.split(LOCAL_PART_SPLIT_REGEX)
-    } else {
-        source.split(WHITESPACE_REGEX)
-    }.mapNotNull { it.firstLetterOrDigitUpper() }
+    val parts =
+        if (isFromEmail) {
+            source.split(LOCAL_PART_SPLIT_REGEX)
+        } else {
+            source.split(WHITESPACE_REGEX)
+        }.mapNotNull { it.firstLetterOrDigitUpper() }
 
     return when {
         parts.size >= 2 -> "${parts.first()}${parts.last()}"
@@ -181,8 +212,7 @@ private fun computeInitials(name: String?, email: String): String {
     }
 }
 
-private fun String.firstLetterOrDigitUpper(): String? =
-    firstOrNull { it.isLetterOrDigit() }?.uppercase()
+private fun String.firstLetterOrDigitUpper(): String? = firstOrNull { it.isLetterOrDigit() }?.uppercase()
 
 private fun gravatarUrlFor(email: String): String {
     val normalized = email.trim().lowercase()

@@ -10,17 +10,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import top.xihale.puremail.ui.icons.HelpOutline
-import top.xihale.puremail.ui.icons.AccessibilityNew
 import androidx.compose.material.icons.rounded.AccountCircle
-import top.xihale.puremail.ui.icons.Backup
-import top.xihale.puremail.ui.icons.CloudSync
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
-import top.xihale.puremail.ui.icons.MarkEmailRead
 import androidx.compose.material.icons.rounded.Notifications
-import top.xihale.puremail.ui.icons.Palette
-import top.xihale.puremail.ui.icons.Storage
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -50,6 +43,13 @@ import top.xihale.puremail.ui.components.SectionHeader
 import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.editorialTitleStyle
 import top.xihale.puremail.ui.components.horizontalCutoutPadding
+import top.xihale.puremail.ui.icons.AccessibilityNew
+import top.xihale.puremail.ui.icons.Backup
+import top.xihale.puremail.ui.icons.CloudSync
+import top.xihale.puremail.ui.icons.HelpOutline
+import top.xihale.puremail.ui.icons.MarkEmailRead
+import top.xihale.puremail.ui.icons.Palette
+import top.xihale.puremail.ui.icons.Storage
 
 /**
  * Settings Hub screen with collapsing `LargeTopAppBar` and M3 Expressive grouped segmented
@@ -73,45 +73,71 @@ fun SettingsScreen(
     onOpenStorage: () -> Unit = {},
     onOpenPushRelay: () -> Unit = {},
     onOpenHelpDiagnostics: () -> Unit = {},
-    viewModel: SettingsViewModel = viewModel(
-        factory = SettingsViewModel.factory(mailRepository, settingsRepository),
-    ),
+    viewModel: SettingsViewModel =
+        viewModel(
+            factory = SettingsViewModel.factory(mailRepository, settingsRepository),
+        ),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
-    val themeLabel = when (state.settings.themePreference) {
-        ThemePreference.SYSTEM -> stringResource(R.string.settings_theme_system)
-        ThemePreference.LIGHT -> stringResource(R.string.settings_theme_light)
-        ThemePreference.DARK -> if (state.settings.pureDark) {
-            stringResource(R.string.settings_theme_pure_dark)
-        } else {
-            stringResource(R.string.settings_theme_dark)
+    val themeLabel =
+        when (state.settings.themePreference) {
+            ThemePreference.SYSTEM -> {
+                stringResource(R.string.settings_theme_system)
+            }
+
+            ThemePreference.LIGHT -> {
+                stringResource(R.string.settings_theme_light)
+            }
+
+            ThemePreference.DARK -> {
+                if (state.settings.pureDark) {
+                    stringResource(R.string.settings_theme_pure_dark)
+                } else {
+                    stringResource(R.string.settings_theme_dark)
+                }
+            }
         }
-    }
-    val appearanceSubtitle = if (state.settings.dynamicColor) {
-        stringResource(R.string.settings_appearance_dynamic_suffix, themeLabel)
-    } else {
-        themeLabel
-    }
-    val notificationsSubtitle = when {
-        !state.settings.notificationsEnabled -> stringResource(R.string.settings_notifications_off)
-        state.settings.pushRelayEnabled && state.settings.unifiedPushEndpoint.isNotBlank() ->
-            stringResource(R.string.settings_notifications_on_relay)
-        state.settings.pushEnabled -> stringResource(R.string.settings_notifications_on_push)
-        state.settings.backgroundSyncEnabled -> stringResource(
-            R.string.settings_notifications_on_periodic_interval,
-            state.settings.backgroundSyncIntervalMinutes,
-        )
-        else -> stringResource(R.string.settings_notifications_on_manual)
-    }
+    val appearanceSubtitle =
+        if (state.settings.dynamicColor) {
+            stringResource(R.string.settings_appearance_dynamic_suffix, themeLabel)
+        } else {
+            themeLabel
+        }
+    val notificationsSubtitle =
+        when {
+            !state.settings.notificationsEnabled -> {
+                stringResource(R.string.settings_notifications_off)
+            }
+
+            state.settings.pushRelayEnabled && state.settings.unifiedPushEndpoint.isNotBlank() -> {
+                stringResource(R.string.settings_notifications_on_relay)
+            }
+
+            state.settings.pushEnabled -> {
+                stringResource(R.string.settings_notifications_on_push)
+            }
+
+            state.settings.backgroundSyncEnabled -> {
+                stringResource(
+                    R.string.settings_notifications_on_periodic_interval,
+                    state.settings.backgroundSyncIntervalMinutes,
+                )
+            }
+
+            else -> {
+                stringResource(R.string.settings_notifications_on_manual)
+            }
+        }
     val authIssuesCount = state.authRequiredAccountIds.size
 
     Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .horizontalCutoutPadding()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .horizontalCutoutPadding()
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             LargeTopAppBar(
@@ -130,10 +156,11 @@ fun SettingsScreen(
                     }
                 },
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                ),
+                colors =
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ),
             )
         },
     ) { innerPadding ->
@@ -141,137 +168,169 @@ fun SettingsScreen(
             maxWidth = AdaptiveFormMaxWidth,
             modifier = Modifier.padding(innerPadding),
         ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
-        ) {
-            SectionHeader(stringResource(R.string.settings_section_mail))
-            SectionCard(
-                itemCount = 1,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            Column(
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState()),
             ) {
-                SectionItem(
-                    title = stringResource(R.string.settings_accounts_title),
-                    subtitle = if (state.accounts.isEmpty()) {
-                        stringResource(R.string.settings_accounts_empty_subtitle)
-                    } else {
-                        state.accounts.joinToString(", ") { it.email }
-                    },
-                    icon = Icons.Rounded.AccountCircle,
-                    showIconBadge = true,
-                    badgeText = if (authIssuesCount > 0) {
-                        pluralStringResource(R.plurals.settings_accounts_reconnect_badge, authIssuesCount, authIssuesCount)
-                    } else {
-                        state.accounts.size.toString()
-                    },
-                    badgeContainerColor = if (authIssuesCount > 0) {
-                        MaterialTheme.colorScheme.errorContainer
-                    } else {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    },
-                    badgeContentColor = if (authIssuesCount > 0) {
-                        MaterialTheme.colorScheme.onErrorContainer
-                    } else {
-                        MaterialTheme.colorScheme.onSecondaryContainer
-                    },
-                    onClick = onOpenAccounts,
-                )
-            }
-
-            SectionHeader(stringResource(R.string.settings_section_preferences))
-            SectionCard(
-                itemCount = 4,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) { index ->
-                when (index) {
-                    0 -> SectionItem(
-                        title = stringResource(R.string.settings_appearance_title),
-                        subtitle = appearanceSubtitle,
-                        icon = Icons.Rounded.Palette,
+                SectionHeader(stringResource(R.string.settings_section_mail))
+                SectionCard(
+                    itemCount = 1,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    SectionItem(
+                        title = stringResource(R.string.settings_accounts_title),
+                        subtitle =
+                            if (state.accounts.isEmpty()) {
+                                stringResource(R.string.settings_accounts_empty_subtitle)
+                            } else {
+                                state.accounts.joinToString(", ") { it.email }
+                            },
+                        icon = Icons.Rounded.AccountCircle,
                         showIconBadge = true,
-                        onClick = onOpenAppearance,
-                    )
-                    1 -> SectionItem(
-                        title = stringResource(R.string.settings_reading_title),
-                        subtitle = stringResource(R.string.settings_reading_subtitle),
-                        icon = Icons.Rounded.MarkEmailRead,
-                        showIconBadge = true,
-                        onClick = onOpenReading,
-                    )
-                    2 -> SectionItem(
-                        title = stringResource(R.string.settings_notifications_title),
-                        subtitle = notificationsSubtitle,
-                        icon = Icons.Rounded.Notifications,
-                        showIconBadge = true,
-                        onClick = onOpenNotifications,
-                    )
-                    else -> SectionItem(
-                        title = stringResource(R.string.settings_accessibility_title),
-                        subtitle = if (state.settings.reduceMotion) {
-                            stringResource(R.string.settings_accessibility_reduce_motion_on)
-                        } else {
-                            stringResource(R.string.settings_accessibility_default_subtitle)
-                        },
-                        icon = Icons.Rounded.AccessibilityNew,
-                        showIconBadge = true,
-                        onClick = onOpenAccessibility,
+                        badgeText =
+                            if (authIssuesCount > 0) {
+                                pluralStringResource(R.plurals.settings_accounts_reconnect_badge, authIssuesCount, authIssuesCount)
+                            } else {
+                                state.accounts.size.toString()
+                            },
+                        badgeContainerColor =
+                            if (authIssuesCount > 0) {
+                                MaterialTheme.colorScheme.errorContainer
+                            } else {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            },
+                        badgeContentColor =
+                            if (authIssuesCount > 0) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            },
+                        onClick = onOpenAccounts,
                     )
                 }
-            }
 
-            SectionHeader(stringResource(R.string.settings_section_system))
-            SectionCard(
-                itemCount = 5,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) { index ->
-                when (index) {
-                    0 -> SectionItem(
-                        title = stringResource(R.string.settings_security_title),
-                        subtitle = if (state.settings.appLockEnabled) {
-                            stringResource(R.string.settings_security_app_lock_on)
-                        } else if (state.settings.hideAppInRecents) {
-                            stringResource(R.string.settings_security_hidden_recents)
-                        } else {
-                            stringResource(R.string.settings_security_default_subtitle)
-                        },
-                        icon = Icons.Rounded.Lock,
-                        showIconBadge = true,
-                        onClick = onOpenSecurity,
-                    )
-                    1 -> SectionItem(
-                        title = stringResource(R.string.settings_storage_title),
-                        subtitle = stringResource(R.string.settings_storage_subtitle),
-                        icon = Icons.Rounded.Storage,
-                        showIconBadge = true,
-                        onClick = onOpenStorage,
-                    )
-                    2 -> SectionItem(
-                        title = stringResource(R.string.settings_backup_title),
-                        subtitle = stringResource(R.string.settings_backup_subtitle),
-                        icon = Icons.Rounded.Backup,
-                        showIconBadge = true,
-                        onClick = onOpenBackup,
-                    )
-                    3 -> SectionItem(
-                        title = stringResource(R.string.settings_help_diagnostics_title),
-                        subtitle = stringResource(R.string.settings_help_diagnostics_subtitle),
-                        icon = Icons.AutoMirrored.Rounded.HelpOutline,
-                        showIconBadge = true,
-                        onClick = onOpenHelpDiagnostics,
-                    )
-                    else -> SectionItem(
-                        title = stringResource(R.string.settings_about_title),
-                        subtitle = stringResource(R.string.settings_about_version_license, BuildConfig.VERSION_NAME),
-                        icon = Icons.Rounded.Info,
-                        showIconBadge = true,
-                        onClick = onOpenAbout,
-                    )
+                SectionHeader(stringResource(R.string.settings_section_preferences))
+                SectionCard(
+                    itemCount = 4,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) { index ->
+                    when (index) {
+                        0 -> {
+                            SectionItem(
+                                title = stringResource(R.string.settings_appearance_title),
+                                subtitle = appearanceSubtitle,
+                                icon = Icons.Rounded.Palette,
+                                showIconBadge = true,
+                                onClick = onOpenAppearance,
+                            )
+                        }
+
+                        1 -> {
+                            SectionItem(
+                                title = stringResource(R.string.settings_reading_title),
+                                subtitle = stringResource(R.string.settings_reading_subtitle),
+                                icon = Icons.Rounded.MarkEmailRead,
+                                showIconBadge = true,
+                                onClick = onOpenReading,
+                            )
+                        }
+
+                        2 -> {
+                            SectionItem(
+                                title = stringResource(R.string.settings_notifications_title),
+                                subtitle = notificationsSubtitle,
+                                icon = Icons.Rounded.Notifications,
+                                showIconBadge = true,
+                                onClick = onOpenNotifications,
+                            )
+                        }
+
+                        else -> {
+                            SectionItem(
+                                title = stringResource(R.string.settings_accessibility_title),
+                                subtitle =
+                                    if (state.settings.reduceMotion) {
+                                        stringResource(R.string.settings_accessibility_reduce_motion_on)
+                                    } else {
+                                        stringResource(R.string.settings_accessibility_default_subtitle)
+                                    },
+                                icon = Icons.Rounded.AccessibilityNew,
+                                showIconBadge = true,
+                                onClick = onOpenAccessibility,
+                            )
+                        }
+                    }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(OpenMailboxSpacing.xxl))
-        }
+                SectionHeader(stringResource(R.string.settings_section_system))
+                SectionCard(
+                    itemCount = 5,
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) { index ->
+                    when (index) {
+                        0 -> {
+                            SectionItem(
+                                title = stringResource(R.string.settings_security_title),
+                                subtitle =
+                                    if (state.settings.appLockEnabled) {
+                                        stringResource(R.string.settings_security_app_lock_on)
+                                    } else if (state.settings.hideAppInRecents) {
+                                        stringResource(R.string.settings_security_hidden_recents)
+                                    } else {
+                                        stringResource(R.string.settings_security_default_subtitle)
+                                    },
+                                icon = Icons.Rounded.Lock,
+                                showIconBadge = true,
+                                onClick = onOpenSecurity,
+                            )
+                        }
+
+                        1 -> {
+                            SectionItem(
+                                title = stringResource(R.string.settings_storage_title),
+                                subtitle = stringResource(R.string.settings_storage_subtitle),
+                                icon = Icons.Rounded.Storage,
+                                showIconBadge = true,
+                                onClick = onOpenStorage,
+                            )
+                        }
+
+                        2 -> {
+                            SectionItem(
+                                title = stringResource(R.string.settings_backup_title),
+                                subtitle = stringResource(R.string.settings_backup_subtitle),
+                                icon = Icons.Rounded.Backup,
+                                showIconBadge = true,
+                                onClick = onOpenBackup,
+                            )
+                        }
+
+                        3 -> {
+                            SectionItem(
+                                title = stringResource(R.string.settings_help_diagnostics_title),
+                                subtitle = stringResource(R.string.settings_help_diagnostics_subtitle),
+                                icon = Icons.AutoMirrored.Rounded.HelpOutline,
+                                showIconBadge = true,
+                                onClick = onOpenHelpDiagnostics,
+                            )
+                        }
+
+                        else -> {
+                            SectionItem(
+                                title = stringResource(R.string.settings_about_title),
+                                subtitle = stringResource(R.string.settings_about_version_license, BuildConfig.VERSION_NAME),
+                                icon = Icons.Rounded.Info,
+                                showIconBadge = true,
+                                onClick = onOpenAbout,
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(OpenMailboxSpacing.xxl))
+            }
         }
     }
 }

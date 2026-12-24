@@ -32,11 +32,12 @@ private fun PreviewAddAccountShell(
             contentWindowInsets = WindowInsets(0),
         ) { innerPadding ->
             Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .statusBarsPadding()
-                    .navigationBarsPadding(),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                        .statusBarsPadding()
+                        .navigationBarsPadding(),
             ) {
                 EditorialStepHeader(
                     stepNumber = stepNumber,

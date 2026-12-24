@@ -67,16 +67,17 @@ fun CategoryButtonGroup(
     val hasBorder = unselectedBorder != null
     val borderWidthDp = unselectedBorder?.width ?: 1.dp
     val equalWidth = categories.size <= 4
-    val rowModifier = if (equalWidth) {
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = OpenMailboxSpacing.lg)
-    } else {
-        modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = OpenMailboxSpacing.lg)
-    }
+    val rowModifier =
+        if (equalWidth) {
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = OpenMailboxSpacing.lg)
+        } else {
+            modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = OpenMailboxSpacing.lg)
+        }
 
     val unselectedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
     val selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
@@ -96,99 +97,100 @@ fun CategoryButtonGroup(
             val interactionSource = remember(category) { MutableInteractionSource() }
             val isPressed by interactionSource.collectIsPressedAsState()
 
-            val selectedFraction = animateFloatAsState(
-                targetValue = if (isSelected) 1f else 0f,
-                animationSpec = PureMailMotion.noBounceSpatialSpec(),
-                label = "categorySelected",
-            )
-            val pressFraction = animateFloatAsState(
-                targetValue = if (isPressed) 1f else 0f,
-                animationSpec = PureMailMotion.fastSpatialSpec(),
-                label = "categoryPress",
-            )
-            val unreadDotProgress = animateFloatAsState(
-                targetValue = if (hasUnread) 1f else 0f,
-                animationSpec = PureMailMotion.fastEffectsSpec(),
-                label = "categoryUnreadDot",
-            )
+            val selectedFraction =
+                animateFloatAsState(
+                    targetValue = if (isSelected) 1f else 0f,
+                    animationSpec = PureMailMotion.noBounceSpatialSpec(),
+                    label = "categorySelected",
+                )
+            val pressFraction =
+                animateFloatAsState(
+                    targetValue = if (isPressed) 1f else 0f,
+                    animationSpec = PureMailMotion.fastSpatialSpec(),
+                    label = "categoryPress",
+                )
+            val unreadDotProgress =
+                animateFloatAsState(
+                    targetValue = if (hasUnread) 1f else 0f,
+                    animationSpec = PureMailMotion.fastEffectsSpec(),
+                    label = "categoryUnreadDot",
+                )
             val pillPath = remember { Path() }
             val isFirst = index == 0
             val isLast = index == categories.lastIndex
 
             Box(
-                modifier = Modifier
-                    .then(if (equalWidth) Modifier.weight(1f) else Modifier)
-                    .height(40.dp)
-                    .graphicsLayer {
-                        val s = 1f - 0.04f * pressFraction.value
-                        scaleX = s
-                        scaleY = s
-                    }
-                    .drawBehind {
-                        val sel = selectedFraction.value.coerceIn(0f, 1f)
-                        val press = pressFraction.value.coerceIn(0f, 1f)
-                        val pillR = size.height / 2f
-                        val innerR = 8.dp.toPx()
-                        val pressR = 12.dp.toPx()
+                modifier =
+                    Modifier
+                        .then(if (equalWidth) Modifier.weight(1f) else Modifier)
+                        .height(40.dp)
+                        .graphicsLayer {
+                            val s = 1f - 0.04f * pressFraction.value
+                            scaleX = s
+                            scaleY = s
+                        }.drawBehind {
+                            val sel = selectedFraction.value.coerceIn(0f, 1f)
+                            val press = pressFraction.value.coerceIn(0f, 1f)
+                            val pillR = size.height / 2f
+                            val innerR = 8.dp.toPx()
+                            val pressR = 12.dp.toPx()
 
-                        val baseStartR = if (isFirst) pillR else lerp(innerR, pressR, press)
-                        val baseEndR = if (isLast) pillR else lerp(innerR, pressR, press)
-                        val startR = lerp(baseStartR, pillR, sel)
-                        val endR = lerp(baseEndR, pillR, sel)
+                            val baseStartR = if (isFirst) pillR else lerp(innerR, pressR, press)
+                            val baseEndR = if (isLast) pillR else lerp(innerR, pressR, press)
+                            val startR = lerp(baseStartR, pillR, sel)
+                            val endR = lerp(baseEndR, pillR, sel)
 
-                        val bgColor = lerp(unselectedContainerColor, selectedContainerColor, sel)
-                        pillPath.rewind()
-                        pillPath.addRoundRect(
-                            RoundRect(
-                                left = 0f,
-                                top = 0f,
-                                right = size.width,
-                                bottom = size.height,
-                                topLeftCornerRadius = CornerRadius(startR, startR),
-                                bottomLeftCornerRadius = CornerRadius(startR, startR),
-                                topRightCornerRadius = CornerRadius(endR, endR),
-                                bottomRightCornerRadius = CornerRadius(endR, endR),
-                            ),
-                        )
-                        drawPath(path = pillPath, color = bgColor)
-
-                        val borderAlpha = 1f - sel
-                        if (hasBorder && borderAlpha > 0.01f) {
-                            drawPath(
-                                path = pillPath,
-                                color = borderBaseColor.copy(alpha = 0.65f * borderAlpha),
-                                style = Stroke(width = borderWidthDp.toPx()),
-                            )
-                        }
-
-                        val dotP = unreadDotProgress.value
-                        if (dotP > 0.01f) {
-                            val dotRadius = 3.dp.toPx() * (0.5f + 0.5f * dotP)
-                            drawCircle(
-                                color = unreadDotColor.copy(alpha = dotP),
-                                radius = dotRadius,
-                                center = Offset(
-                                    x = size.width - 10.dp.toPx(),
-                                    y = 10.dp.toPx(),
+                            val bgColor = lerp(unselectedContainerColor, selectedContainerColor, sel)
+                            pillPath.rewind()
+                            pillPath.addRoundRect(
+                                RoundRect(
+                                    left = 0f,
+                                    top = 0f,
+                                    right = size.width,
+                                    bottom = size.height,
+                                    topLeftCornerRadius = CornerRadius(startR, startR),
+                                    bottomLeftCornerRadius = CornerRadius(startR, startR),
+                                    topRightCornerRadius = CornerRadius(endR, endR),
+                                    bottomRightCornerRadius = CornerRadius(endR, endR),
                                 ),
                             )
-                        }
-                    }
-                    .clickable(
-                        interactionSource = interactionSource,
-                        indication = null,
-                        onClick = {
-                            if (!isSelected) {
-                                haptics.segmentTick()
-                                onSelect(category)
+                            drawPath(path = pillPath, color = bgColor)
+
+                            val borderAlpha = 1f - sel
+                            if (hasBorder && borderAlpha > 0.01f) {
+                                drawPath(
+                                    path = pillPath,
+                                    color = borderBaseColor.copy(alpha = 0.65f * borderAlpha),
+                                    style = Stroke(width = borderWidthDp.toPx()),
+                                )
                             }
-                        },
-                    )
-                    .semantics {
-                        role = Role.Tab
-                        this.selected = isSelected
-                    }
-                    .padding(horizontal = if (equalWidth) 8.dp else 14.dp),
+
+                            val dotP = unreadDotProgress.value
+                            if (dotP > 0.01f) {
+                                val dotRadius = 3.dp.toPx() * (0.5f + 0.5f * dotP)
+                                drawCircle(
+                                    color = unreadDotColor.copy(alpha = dotP),
+                                    radius = dotRadius,
+                                    center =
+                                        Offset(
+                                            x = size.width - 10.dp.toPx(),
+                                            y = 10.dp.toPx(),
+                                        ),
+                                )
+                            }
+                        }.clickable(
+                            interactionSource = interactionSource,
+                            indication = null,
+                            onClick = {
+                                if (!isSelected) {
+                                    haptics.segmentTick()
+                                    onSelect(category)
+                                }
+                            },
+                        ).semantics {
+                            role = Role.Tab
+                            this.selected = isSelected
+                        }.padding(horizontal = if (equalWidth) 8.dp else 14.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -206,9 +208,10 @@ fun CategoryButtonGroup(
 }
 
 @Composable
-fun Category.displayLabel(): String = when (this) {
-    Category.PRIMARY -> stringResource(R.string.category_primary)
-    Category.TRANSACTIONS -> stringResource(R.string.category_transactions)
-    Category.UPDATES -> stringResource(R.string.category_updates)
-    Category.PROMOTIONS -> stringResource(R.string.category_promotions)
-}
+fun Category.displayLabel(): String =
+    when (this) {
+        Category.PRIMARY -> stringResource(R.string.category_primary)
+        Category.TRANSACTIONS -> stringResource(R.string.category_transactions)
+        Category.UPDATES -> stringResource(R.string.category_updates)
+        Category.PROMOTIONS -> stringResource(R.string.category_promotions)
+    }

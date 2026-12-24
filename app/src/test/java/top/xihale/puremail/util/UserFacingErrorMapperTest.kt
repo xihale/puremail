@@ -16,19 +16,19 @@ import java.io.IOException
 import javax.xml.parsers.DocumentBuilderFactory
 
 class UserFacingErrorMapperTest {
-
     @Test
     fun `maps every MailCoreException subclass to a localized resource ID`() {
-        val cases = listOf(
-            MailCoreException.Network("tcp connect refused") to R.string.error_network,
-            MailCoreException.Auth() to R.string.error_auth,
-            MailCoreException.Server("IMAP NO temporary failure") to R.string.error_server,
-            MailCoreException.Storage("SQLITE_FULL") to R.string.error_storage,
-            MailCoreException.NotFound() to R.string.error_not_found,
-            MailCoreException.InvalidInput("bad mailbox id") to R.string.error_invalid_input,
-            MailCoreException.Cancelled() to R.string.error_cancelled,
-            MailCoreException.AccountExists() to R.string.error_account_exists,
-        )
+        val cases =
+            listOf(
+                MailCoreException.Network("tcp connect refused") to R.string.error_network,
+                MailCoreException.Auth() to R.string.error_auth,
+                MailCoreException.Server("IMAP NO temporary failure") to R.string.error_server,
+                MailCoreException.Storage("SQLITE_FULL") to R.string.error_storage,
+                MailCoreException.NotFound() to R.string.error_not_found,
+                MailCoreException.InvalidInput("bad mailbox id") to R.string.error_invalid_input,
+                MailCoreException.Cancelled() to R.string.error_cancelled,
+                MailCoreException.AccountExists() to R.string.error_account_exists,
+            )
 
         for ((exception, expectedRes) in cases) {
             val mapped = UserFacingErrorMapper.map(exception)
@@ -46,16 +46,18 @@ class UserFacingErrorMapperTest {
 
     @Test
     fun `maps InvalidInput attachment size limit to dedicated attachments too large resource`() {
-        val mapped = UserFacingErrorMapper.map(
-            MailCoreException.InvalidInput("attachments exceed 26214400 bytes"),
-        )
+        val mapped =
+            UserFacingErrorMapper.map(
+                MailCoreException.InvalidInput("attachments exceed 26214400 bytes"),
+            )
         assertEquals(R.string.error_attachments_too_large, mapped.messageRes)
         assertTrue(mapped.formatArgs.isEmpty())
         assertEquals("attachments exceed 26214400 bytes", mapped.diagnosticDetail)
 
-        val generic = UserFacingErrorMapper.map(
-            MailCoreException.InvalidInput("invalid recipient address"),
-        )
+        val generic =
+            UserFacingErrorMapper.map(
+                MailCoreException.InvalidInput("invalid recipient address"),
+            )
         assertEquals(R.string.error_invalid_input, generic.messageRes)
     }
 
@@ -88,11 +90,12 @@ class UserFacingErrorMapperTest {
         assertEquals(R.string.error_unknown, defaultMapped.messageRes)
         assertTrue(defaultMapped.formatArgs.isEmpty())
 
-        val customMapped = UserFacingErrorMapper.map(
-            error = RuntimeException("raw boom"),
-            fallbackRes = R.string.backup_oauth_start_failed,
-            fallbackArgs = listOf("alice@example.com"),
-        )
+        val customMapped =
+            UserFacingErrorMapper.map(
+                error = RuntimeException("raw boom"),
+                fallbackRes = R.string.backup_oauth_start_failed,
+                fallbackArgs = listOf("alice@example.com"),
+            )
         assertEquals(R.string.backup_oauth_start_failed, customMapped.messageRes)
         assertEquals(listOf("alice@example.com"), customMapped.formatArgs)
         assertEquals("raw boom", customMapped.diagnosticDetail)
@@ -102,44 +105,48 @@ class UserFacingErrorMapperTest {
     fun `maps every SyncErrorKind in SyncStatus Failed`() {
         assertEquals(
             R.string.error_network,
-            UserFacingErrorMapper.mapSyncFailure(
-                SyncStatus.Failed(SyncErrorKind.NETWORK, "network: dns lookup failed"),
-            ).messageRes,
+            UserFacingErrorMapper
+                .mapSyncFailure(
+                    SyncStatus.Failed(SyncErrorKind.NETWORK, "network: dns lookup failed"),
+                ).messageRes,
         )
         assertEquals(
             R.string.error_auth,
-            UserFacingErrorMapper.mapSyncFailure(
-                SyncStatus.Failed(SyncErrorKind.AUTH, "invalid credentials"),
-            ).messageRes,
+            UserFacingErrorMapper
+                .mapSyncFailure(
+                    SyncStatus.Failed(SyncErrorKind.AUTH, "invalid credentials"),
+                ).messageRes,
         )
         assertEquals(
             R.string.error_server,
-            UserFacingErrorMapper.mapSyncFailure(
-                SyncStatus.Failed(SyncErrorKind.SERVER, "server: 503 unavailable"),
-            ).messageRes,
+            UserFacingErrorMapper
+                .mapSyncFailure(
+                    SyncStatus.Failed(SyncErrorKind.SERVER, "server: 503 unavailable"),
+                ).messageRes,
         )
     }
 
     @Test
     fun `maps outbox raw lastError strings to localized resource IDs without exposing raw text`() {
-        val cases = listOf(
-            null to R.string.outbox_error_send_failed,
-            "   " to R.string.outbox_error_send_failed,
-            "send interrupted while in progress" to R.string.outbox_error_send_interrupted,
-            "network: tcp connect timed out" to R.string.error_network,
-            "TLS handshake timeout" to R.string.error_network,
-            "authentication failed" to R.string.error_auth,
-            "535 5.7.8 Authentication credentials invalid" to R.string.error_auth,
-            "invalid input: attachments exceed 26214400 bytes" to R.string.error_attachments_too_large,
-            "invalid input: invalid recipient address" to R.string.error_invalid_input,
-            "server: 550 5.1.1 user unknown" to R.string.error_server,
-            "SMTP rejected recipient 554" to R.string.error_server,
-            "storage: SQLITE_FULL" to R.string.error_storage,
-            "not found" to R.string.error_not_found,
-            "cancelled" to R.string.error_cancelled,
-            "unreadable operation" to R.string.outbox_error_send_failed,
-            "unexpected internal panic" to R.string.outbox_error_send_failed,
-        )
+        val cases =
+            listOf(
+                null to R.string.outbox_error_send_failed,
+                "   " to R.string.outbox_error_send_failed,
+                "send interrupted while in progress" to R.string.outbox_error_send_interrupted,
+                "network: tcp connect timed out" to R.string.error_network,
+                "TLS handshake timeout" to R.string.error_network,
+                "authentication failed" to R.string.error_auth,
+                "535 5.7.8 Authentication credentials invalid" to R.string.error_auth,
+                "invalid input: attachments exceed 26214400 bytes" to R.string.error_attachments_too_large,
+                "invalid input: invalid recipient address" to R.string.error_invalid_input,
+                "server: 550 5.1.1 user unknown" to R.string.error_server,
+                "SMTP rejected recipient 554" to R.string.error_server,
+                "storage: SQLITE_FULL" to R.string.error_storage,
+                "not found" to R.string.error_not_found,
+                "cancelled" to R.string.error_cancelled,
+                "unreadable operation" to R.string.outbox_error_send_failed,
+                "unexpected internal panic" to R.string.outbox_error_send_failed,
+            )
 
         for ((rawError, expectedRes) in cases) {
             val mapped = UserFacingErrorMapper.mapOutboxError(rawError)
@@ -154,9 +161,10 @@ class UserFacingErrorMapperTest {
             )
         }
 
-        val redacted = UserFacingErrorMapper.mapOutboxError(
-            "server: login failed password=topsecret token=xyz987",
-        )
+        val redacted =
+            UserFacingErrorMapper.mapOutboxError(
+                "server: login failed password=topsecret token=xyz987",
+            )
         assertEquals(R.string.error_server, redacted.messageRes)
         val redactedDetail = redacted.diagnosticDetail
         assertNotNull(redactedDetail)
@@ -173,9 +181,10 @@ class UserFacingErrorMapperTest {
         val stripped = UserFacingErrorMapper.sanitizeDiagnostic("network: connection reset\n\tat Foo.bar(Foo.kt:12)")
         assertEquals("connection reset", stripped)
 
-        val redacted = UserFacingErrorMapper.sanitizeDiagnostic(
-            "server: login failed password=supersecret Authorization: Bearer eyJhbGciOi.payload.sig token=abc123",
-        )
+        val redacted =
+            UserFacingErrorMapper.sanitizeDiagnostic(
+                "server: login failed password=supersecret Authorization: Bearer eyJhbGciOi.payload.sig token=abc123",
+            )
         assertNotNull(redacted)
         assertFalse(redacted!!.contains("supersecret"))
         assertFalse(redacted.contains("eyJhbGciOi"))
@@ -199,8 +208,18 @@ class UserFacingErrorMapperTest {
         val formatSpecifierRegex = Regex("""%(?:\d+\$)?[-#+ 0,(]*\d*(?:\.\d+)?[a-zA-Z]""")
         for ((key, enValue) in enStrings) {
             val zhValue = zhStrings.getValue(key)
-            val enSpecs = formatSpecifierRegex.findAll(enValue).map { it.value }.sorted().toList()
-            val zhSpecs = formatSpecifierRegex.findAll(zhValue).map { it.value }.sorted().toList()
+            val enSpecs =
+                formatSpecifierRegex
+                    .findAll(enValue)
+                    .map { it.value }
+                    .sorted()
+                    .toList()
+            val zhSpecs =
+                formatSpecifierRegex
+                    .findAll(zhValue)
+                    .map { it.value }
+                    .sorted()
+                    .toList()
             assertEquals("Format specifiers mismatch for key '$key'", enSpecs, zhSpecs)
         }
 
@@ -216,28 +235,48 @@ class UserFacingErrorMapperTest {
             val zhItems = zhPlurals.getValue(key)
             val enOther = enItems["other"] ?: enItems.values.first()
             val zhOther = zhItems["other"] ?: zhItems.values.first()
-            val enSpecs = formatSpecifierRegex.findAll(enOther).map { it.value }.sorted().toList()
+            val enSpecs =
+                formatSpecifierRegex
+                    .findAll(enOther)
+                    .map { it.value }
+                    .sorted()
+                    .toList()
             for ((quantity, enItemValue) in enItems) {
-                val itemSpecs = formatSpecifierRegex.findAll(enItemValue).map { it.value }.sorted().toList()
+                val itemSpecs =
+                    formatSpecifierRegex
+                        .findAll(enItemValue)
+                        .map { it.value }
+                        .sorted()
+                        .toList()
                 assertEquals("EN plural '$key' quantity '$quantity' format specifiers mismatch", enSpecs, itemSpecs)
             }
             for ((quantity, zhItemValue) in zhItems) {
-                val zhSpecs = formatSpecifierRegex.findAll(zhItemValue).map { it.value }.sorted().toList()
+                val zhSpecs =
+                    formatSpecifierRegex
+                        .findAll(zhItemValue)
+                        .map { it.value }
+                        .sorted()
+                        .toList()
                 assertEquals("ZH plural '$key' quantity '$quantity' format specifiers mismatch", enSpecs, zhSpecs)
             }
             assertEquals(
                 "Plurals format specifiers mismatch for key '$key'",
                 enSpecs,
-                formatSpecifierRegex.findAll(zhOther).map { it.value }.sorted().toList(),
+                formatSpecifierRegex
+                    .findAll(zhOther)
+                    .map { it.value }
+                    .sorted()
+                    .toList(),
             )
         }
     }
 
     private fun resolveStringsFile(relativePath: String): File {
-        val candidates = listOf(
-            File("src/main/res/$relativePath"),
-            File("app/src/main/res/$relativePath"),
-        )
+        val candidates =
+            listOf(
+                File("src/main/res/$relativePath"),
+                File("app/src/main/res/$relativePath"),
+            )
         return candidates.firstOrNull { it.isFile }
             ?: error("Could not locate $relativePath from ${File(".").absolutePath}")
     }

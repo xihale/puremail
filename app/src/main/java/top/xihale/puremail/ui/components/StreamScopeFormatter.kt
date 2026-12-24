@@ -8,21 +8,36 @@ import top.xihale.puremail.core.StreamScopeKind
 import java.util.Locale
 
 sealed interface FormattedScopeValue {
-    data class CategoryLabel(val category: Category) : FormattedScopeValue
-    data class MailingList(val listId: String) : FormattedScopeValue
-    data class SenderTopic(val sender: String, val topic: String) : FormattedScopeValue
+    data class CategoryLabel(
+        val category: Category,
+    ) : FormattedScopeValue
+
+    data class MailingList(
+        val listId: String,
+    ) : FormattedScopeValue
+
+    data class SenderTopic(
+        val sender: String,
+        val topic: String,
+    ) : FormattedScopeValue
+
     data object UnknownSender : FormattedScopeValue
-    data class Plain(val text: String) : FormattedScopeValue
+
+    data class Plain(
+        val text: String,
+    ) : FormattedScopeValue
 }
 
 object StreamScopeFormatter {
-
     private const val PREFIX_STREAM = "stream:"
     private const val PREFIX_LIST = "list:"
     private const val PREFIX_SENDER = "sender:"
     private const val UNKNOWN_SENDER = "unknown"
 
-    fun parse(scopeKind: StreamScopeKind, scopeValue: String): FormattedScopeValue {
+    fun parse(
+        scopeKind: StreamScopeKind,
+        scopeValue: String,
+    ): FormattedScopeValue {
         val trimmed = scopeValue.trim()
         if (trimmed.isEmpty()) {
             return FormattedScopeValue.Plain("")
@@ -33,8 +48,14 @@ object StreamScopeFormatter {
                     ?.let { FormattedScopeValue.CategoryLabel(it) }
                     ?: FormattedScopeValue.Plain(trimmed)
             }
-            StreamScopeKind.STREAM -> parseStreamValue(trimmed)
-            StreamScopeKind.SENDER, StreamScopeKind.DOMAIN -> FormattedScopeValue.Plain(trimmed)
+
+            StreamScopeKind.STREAM -> {
+                parseStreamValue(trimmed)
+            }
+
+            StreamScopeKind.SENDER, StreamScopeKind.DOMAIN -> {
+                FormattedScopeValue.Plain(trimmed)
+            }
         }
     }
 
@@ -61,6 +82,7 @@ object StreamScopeFormatter {
                 val remainder = trimmed.substring(PREFIX_STREAM.length).trim()
                 FormattedScopeValue.Plain(remainder.ifEmpty { trimmed })
             }
+
             trimmed.startsWith(PREFIX_LIST, ignoreCase = true) -> {
                 val listId = trimmed.substring(PREFIX_LIST.length).trim()
                 if (listId.isNotEmpty()) {
@@ -69,6 +91,7 @@ object StreamScopeFormatter {
                     FormattedScopeValue.Plain(trimmed)
                 }
             }
+
             trimmed.startsWith(PREFIX_SENDER, ignoreCase = true) -> {
                 val rest = trimmed.substring(PREFIX_SENDER.length)
                 val base = rest.substringBefore('|').trim()
@@ -92,20 +115,26 @@ object StreamScopeFormatter {
                     FormattedScopeValue.Plain(base)
                 }
             }
-            else -> FormattedScopeValue.Plain(trimmed)
+
+            else -> {
+                FormattedScopeValue.Plain(trimmed)
+            }
         }
     }
 }
 
 @Composable
-fun formatStreamScopeValue(scopeKind: StreamScopeKind, scopeValue: String): String =
-    StreamScopeFormatter.parse(scopeKind, scopeValue).asDisplayString()
+fun formatStreamScopeValue(
+    scopeKind: StreamScopeKind,
+    scopeValue: String,
+): String = StreamScopeFormatter.parse(scopeKind, scopeValue).asDisplayString()
 
 @Composable
-fun FormattedScopeValue.asDisplayString(): String = when (this) {
-    is FormattedScopeValue.CategoryLabel -> category.displayLabel()
-    is FormattedScopeValue.MailingList -> stringResource(R.string.cadence_scope_value_list, listId)
-    is FormattedScopeValue.SenderTopic -> stringResource(R.string.cadence_scope_value_sender_topic, sender, topic)
-    FormattedScopeValue.UnknownSender -> stringResource(R.string.cadence_scope_unknown_sender)
-    is FormattedScopeValue.Plain -> text
-}
+fun FormattedScopeValue.asDisplayString(): String =
+    when (this) {
+        is FormattedScopeValue.CategoryLabel -> category.displayLabel()
+        is FormattedScopeValue.MailingList -> stringResource(R.string.cadence_scope_value_list, listId)
+        is FormattedScopeValue.SenderTopic -> stringResource(R.string.cadence_scope_value_sender_topic, sender, topic)
+        FormattedScopeValue.UnknownSender -> stringResource(R.string.cadence_scope_unknown_sender)
+        is FormattedScopeValue.Plain -> text
+    }

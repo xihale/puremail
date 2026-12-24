@@ -16,8 +16,9 @@ internal fun resolveSettingsFeedbackMessage(
     state: SettingsUiState,
     resolveString: (Int) -> String,
 ): String? {
-    val resolvedError = state.errorRes?.let(resolveString)
-        ?: state.error?.takeIf { it.isNotBlank() }
+    val resolvedError =
+        state.errorRes?.let(resolveString)
+            ?: state.error?.takeIf { it.isNotBlank() }
     if (resolvedError != null) return resolvedError
     return state.statusMessageRes?.let(resolveString)
 }
@@ -35,9 +36,10 @@ fun SettingsFeedbackHost(
 ) {
     val resources = LocalResources.current
     val currentOnClearFeedback by rememberUpdatedState(onClearFeedback)
-    val feedbackMessage = resolveSettingsFeedbackMessage(state) { resId ->
-        resources.getString(resId)
-    }
+    val feedbackMessage =
+        resolveSettingsFeedbackMessage(state) { resId ->
+            resources.getString(resId)
+        }
 
     var readyForFeedback by remember { mutableStateOf(feedbackMessage == null) }
 

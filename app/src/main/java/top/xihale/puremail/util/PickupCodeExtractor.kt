@@ -13,7 +13,6 @@ data class ExtractedPickupCode(
  * (e.g. Cainiao Station, HiveBox / Fengchao, smart lockers).
  */
 object PickupCodeExtractor {
-
     private const val MAX_SCAN_CHARS = 1200
 
     private val KEYWORD_REGEX by lazy(LazyThreadSafetyMode.PUBLICATION) {
@@ -66,28 +65,39 @@ object PickupCodeExtractor {
         subject: String? = null,
         text: String? = null,
     ): ExtractedPickupCode? {
-        val combined = buildString {
-            if (!subject.isNullOrBlank()) append(subject.trim()).append('\n')
-            if (!text.isNullOrBlank()) append(text.trim())
-        }.take(MAX_SCAN_CHARS)
+        val combined =
+            buildString {
+                if (!subject.isNullOrBlank()) append(subject.trim()).append('\n')
+                if (!text.isNullOrBlank()) append(text.trim())
+            }.take(MAX_SCAN_CHARS)
 
         if (combined.isBlank() || !mightContainPickupKeyword(combined)) return null
         if (!KEYWORD_REGEX.containsMatchIn(combined)) return null
 
-        val code = STRONG_AFTER_KEYWORD_REGEX.find(combined)
-            ?.groupValues?.getOrNull(1)
-            ?.takeUnless { DATE_LIKE_REGEX.matches(it) }
-            ?: HYPHENATED_PICKUP_REGEX.findAll(combined)
-                .map { it.groupValues[1] }
-                .firstOrNull { candidate ->
-                    !DATE_LIKE_REGEX.matches(candidate) && candidate.any(Char::isDigit)
-                }
-            ?: NUMERIC_PICKUP_REGEX.findAll(combined)
-                .map { it.groupValues[1] }
-                .firstOrNull { !DATE_LIKE_REGEX.matches(it) }
-            ?: return null
+        val code =
+            STRONG_AFTER_KEYWORD_REGEX
+                .find(combined)
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.takeUnless { DATE_LIKE_REGEX.matches(it) }
+                ?: HYPHENATED_PICKUP_REGEX
+                    .findAll(combined)
+                    .map { it.groupValues[1] }
+                    .firstOrNull { candidate ->
+                        !DATE_LIKE_REGEX.matches(candidate) && candidate.any(Char::isDigit)
+                    }
+                ?: NUMERIC_PICKUP_REGEX
+                    .findAll(combined)
+                    .map { it.groupValues[1] }
+                    .firstOrNull { !DATE_LIKE_REGEX.matches(it) }
+                ?: return null
 
-        val station = STATION_REGEX.find(combined)?.groupValues?.getOrNull(1)?.trim()
+        val station =
+            STATION_REGEX
+                .find(combined)
+                ?.groupValues
+                ?.getOrNull(1)
+                ?.trim()
         return ExtractedPickupCode(
             code = code.uppercase(),
             stationHint = station,

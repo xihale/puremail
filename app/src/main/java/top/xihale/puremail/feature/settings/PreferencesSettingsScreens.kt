@@ -22,36 +22,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import top.xihale.puremail.ui.icons.Bedtime
-import top.xihale.puremail.ui.icons.BrightnessAuto
-import top.xihale.puremail.ui.icons.CloudSync
-import top.xihale.puremail.ui.icons.Contrast
-import top.xihale.puremail.ui.icons.DarkMode
-import top.xihale.puremail.ui.icons.DeleteOutline
-import top.xihale.puremail.ui.icons.Forum
-import top.xihale.puremail.ui.icons.Image
-import top.xihale.puremail.ui.icons.Inbox
-import top.xihale.puremail.ui.icons.Language
-import top.xihale.puremail.ui.icons.LightMode
 import androidx.compose.material.icons.rounded.Lock
-import top.xihale.puremail.ui.icons.NotificationsActive
-import top.xihale.puremail.ui.icons.NotificationsOff
-import top.xihale.puremail.ui.icons.Palette
 import androidx.compose.material.icons.rounded.Person
-import top.xihale.puremail.ui.icons.Quickreply
-import top.xihale.puremail.ui.icons.Schedule
-import top.xihale.puremail.ui.icons.SwipeLeft
-import top.xihale.puremail.ui.icons.SwipeRight
-import top.xihale.puremail.ui.icons.Sync
-import top.xihale.puremail.ui.icons.Tune
-import top.xihale.puremail.push.canPostPromotedNotifications
-import top.xihale.puremail.push.isIgnoringBatteryOptimizations
-import top.xihale.puremail.push.isPromotedNotificationsSupported
-import top.xihale.puremail.push.openAppNotificationPromotionSettings
-import top.xihale.puremail.push.requestIgnoreBatteryOptimizations
-import top.xihale.puremail.ui.components.SyncIntervalSlider
-import top.xihale.puremail.ui.components.formatStreamScopeValue
-import top.xihale.puremail.ui.components.rememberOnResumeState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -98,6 +70,11 @@ import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.ThemePreference
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.push.NotificationPolicy
+import top.xihale.puremail.push.canPostPromotedNotifications
+import top.xihale.puremail.push.isIgnoringBatteryOptimizations
+import top.xihale.puremail.push.isPromotedNotificationsSupported
+import top.xihale.puremail.push.openAppNotificationPromotionSettings
+import top.xihale.puremail.push.requestIgnoreBatteryOptimizations
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.SectionCard
 import top.xihale.puremail.ui.components.SectionHeader
@@ -105,10 +82,33 @@ import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.SectionRadioItem
 import top.xihale.puremail.ui.components.SectionSwitchItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
+import top.xihale.puremail.ui.components.SyncIntervalSlider
 import top.xihale.puremail.ui.components.displayLabel
+import top.xihale.puremail.ui.components.formatStreamScopeValue
+import top.xihale.puremail.ui.components.rememberOnResumeState
 import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
+import top.xihale.puremail.ui.icons.Bedtime
+import top.xihale.puremail.ui.icons.BrightnessAuto
+import top.xihale.puremail.ui.icons.CloudSync
+import top.xihale.puremail.ui.icons.Contrast
+import top.xihale.puremail.ui.icons.DarkMode
+import top.xihale.puremail.ui.icons.DeleteOutline
+import top.xihale.puremail.ui.icons.Forum
+import top.xihale.puremail.ui.icons.Image
+import top.xihale.puremail.ui.icons.Inbox
+import top.xihale.puremail.ui.icons.Language
+import top.xihale.puremail.ui.icons.LightMode
+import top.xihale.puremail.ui.icons.NotificationsActive
+import top.xihale.puremail.ui.icons.NotificationsOff
+import top.xihale.puremail.ui.icons.Palette
+import top.xihale.puremail.ui.icons.Quickreply
+import top.xihale.puremail.ui.icons.Schedule
+import top.xihale.puremail.ui.icons.SwipeLeft
+import top.xihale.puremail.ui.icons.SwipeRight
+import top.xihale.puremail.ui.icons.Sync
+import top.xihale.puremail.ui.icons.Tune
 import top.xihale.puremail.util.AppLanguage
 import top.xihale.puremail.util.PureMailLocaleManager
 
@@ -123,9 +123,10 @@ fun AppearanceSettingsScreen(
     settingsRepository: SettingsRepository,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
-    viewModel: SettingsViewModel = viewModel(
-        factory = SettingsViewModel.factory(mailRepository, settingsRepository),
-    ),
+    viewModel: SettingsViewModel =
+        viewModel(
+            factory = SettingsViewModel.factory(mailRepository, settingsRepository),
+        ),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val settings = state.settings
@@ -140,9 +141,10 @@ fun AppearanceSettingsScreen(
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             SettingsSubpageTopBar(
@@ -153,17 +155,19 @@ fun AppearanceSettingsScreen(
         },
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState()),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState()),
         ) {
             SectionHeader(stringResource(R.string.settings_appearance_section_theme))
-            val themes = listOf(
-                Triple(ThemePreference.SYSTEM, stringResource(R.string.settings_theme_follow_system), Icons.Rounded.BrightnessAuto),
-                Triple(ThemePreference.LIGHT, stringResource(R.string.settings_theme_light), Icons.Rounded.LightMode),
-                Triple(ThemePreference.DARK, stringResource(R.string.settings_theme_dark), Icons.Rounded.DarkMode),
-            )
+            val themes =
+                listOf(
+                    Triple(ThemePreference.SYSTEM, stringResource(R.string.settings_theme_follow_system), Icons.Rounded.BrightnessAuto),
+                    Triple(ThemePreference.LIGHT, stringResource(R.string.settings_theme_light), Icons.Rounded.LightMode),
+                    Triple(ThemePreference.DARK, stringResource(R.string.settings_theme_dark), Icons.Rounded.DarkMode),
+                )
             SectionCard(
                 itemCount = themes.size,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -183,34 +187,41 @@ fun AppearanceSettingsScreen(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
-                    0 -> SectionSwitchItem(
-                        title = stringResource(R.string.settings_appearance_dynamic_color_title),
-                        subtitle = if (supportsDynamicColor) {
-                            stringResource(R.string.settings_appearance_dynamic_color_subtitle)
-                        } else {
-                            stringResource(R.string.settings_appearance_dynamic_color_unsupported)
-                        },
-                        icon = Icons.Rounded.Palette,
-                        checked = settings.dynamicColor && supportsDynamicColor,
-                        onCheckedChange = viewModel::setDynamicColor,
-                        enabled = supportsDynamicColor,
-                    )
-                    else -> SectionSwitchItem(
-                        title = stringResource(R.string.settings_appearance_pure_dark_title),
-                        subtitle = stringResource(R.string.settings_appearance_pure_dark_subtitle),
-                        icon = Icons.Rounded.Contrast,
-                        checked = settings.pureDark,
-                        onCheckedChange = viewModel::setPureDark,
-                    )
+                    0 -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_appearance_dynamic_color_title),
+                            subtitle =
+                                if (supportsDynamicColor) {
+                                    stringResource(R.string.settings_appearance_dynamic_color_subtitle)
+                                } else {
+                                    stringResource(R.string.settings_appearance_dynamic_color_unsupported)
+                                },
+                            icon = Icons.Rounded.Palette,
+                            checked = settings.dynamicColor && supportsDynamicColor,
+                            onCheckedChange = viewModel::setDynamicColor,
+                            enabled = supportsDynamicColor,
+                        )
+                    }
+
+                    else -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_appearance_pure_dark_title),
+                            subtitle = stringResource(R.string.settings_appearance_pure_dark_subtitle),
+                            icon = Icons.Rounded.Contrast,
+                            checked = settings.pureDark,
+                            onCheckedChange = viewModel::setPureDark,
+                        )
+                    }
                 }
             }
 
             SectionHeader(stringResource(R.string.settings_appearance_section_time_format))
-            val formats = listOf(
-                TimeFormatPreference.SYSTEM to stringResource(R.string.settings_time_format_system),
-                TimeFormatPreference.H12 to stringResource(R.string.settings_time_format_12h),
-                TimeFormatPreference.H24 to stringResource(R.string.settings_time_format_24h),
-            )
+            val formats =
+                listOf(
+                    TimeFormatPreference.SYSTEM to stringResource(R.string.settings_time_format_system),
+                    TimeFormatPreference.H12 to stringResource(R.string.settings_time_format_12h),
+                    TimeFormatPreference.H24 to stringResource(R.string.settings_time_format_24h),
+                )
             SectionCard(
                 itemCount = formats.size,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -225,23 +236,24 @@ fun AppearanceSettingsScreen(
 
             if (supportsPerAppLanguage) {
                 SectionHeader(stringResource(R.string.settings_appearance_section_language))
-                val languages = listOf(
-                    Triple(
-                        AppLanguage.SYSTEM,
-                        stringResource(R.string.settings_language_system),
-                        stringResource(R.string.settings_language_system_subtitle),
-                    ),
-                    Triple(
-                        AppLanguage.ENGLISH,
-                        stringResource(R.string.settings_language_english),
-                        null,
-                    ),
-                    Triple(
-                        AppLanguage.CHINESE,
-                        stringResource(R.string.settings_language_chinese),
-                        null,
-                    ),
-                )
+                val languages =
+                    listOf(
+                        Triple(
+                            AppLanguage.SYSTEM,
+                            stringResource(R.string.settings_language_system),
+                            stringResource(R.string.settings_language_system_subtitle),
+                        ),
+                        Triple(
+                            AppLanguage.ENGLISH,
+                            stringResource(R.string.settings_language_english),
+                            null,
+                        ),
+                        Triple(
+                            AppLanguage.CHINESE,
+                            stringResource(R.string.settings_language_chinese),
+                            null,
+                        ),
+                    )
                 SectionCard(
                     itemCount = languages.size,
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -279,9 +291,10 @@ fun ReadingSettingsScreen(
     settingsRepository: SettingsRepository,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
-    viewModel: SettingsViewModel = viewModel(
-        factory = SettingsViewModel.factory(mailRepository, settingsRepository),
-    ),
+    viewModel: SettingsViewModel =
+        viewModel(
+            factory = SettingsViewModel.factory(mailRepository, settingsRepository),
+        ),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val settings = state.settings
@@ -339,9 +352,10 @@ fun ReadingSettingsScreen(
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             SettingsSubpageTopBar(
@@ -352,10 +366,11 @@ fun ReadingSettingsScreen(
         },
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState()),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState()),
         ) {
             SectionHeader(stringResource(R.string.settings_reading_section_privacy_layout))
             SectionCard(
@@ -363,27 +378,35 @@ fun ReadingSettingsScreen(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
-                    0 -> SectionSwitchItem(
-                        title = stringResource(R.string.settings_reading_remote_images_title),
-                        subtitle = stringResource(R.string.settings_reading_remote_images_subtitle),
-                        icon = Icons.Rounded.Image,
-                        checked = settings.loadRemoteImages,
-                        onCheckedChange = viewModel::setLoadRemoteImages,
-                    )
-                    1 -> SectionSwitchItem(
-                        title = stringResource(R.string.settings_reading_contact_pictures_title),
-                        subtitle = stringResource(R.string.settings_reading_contact_pictures_subtitle),
-                        icon = Icons.Rounded.Person,
-                        checked = settings.contactPictures,
-                        onCheckedChange = viewModel::setContactPictures,
-                    )
-                    else -> SectionSwitchItem(
-                        title = stringResource(R.string.settings_reading_categories_title),
-                        subtitle = stringResource(R.string.settings_reading_categories_subtitle),
-                        icon = Icons.Rounded.Inbox,
-                        checked = settings.categoriesEnabled,
-                        onCheckedChange = viewModel::setCategoriesEnabled,
-                    )
+                    0 -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_reading_remote_images_title),
+                            subtitle = stringResource(R.string.settings_reading_remote_images_subtitle),
+                            icon = Icons.Rounded.Image,
+                            checked = settings.loadRemoteImages,
+                            onCheckedChange = viewModel::setLoadRemoteImages,
+                        )
+                    }
+
+                    1 -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_reading_contact_pictures_title),
+                            subtitle = stringResource(R.string.settings_reading_contact_pictures_subtitle),
+                            icon = Icons.Rounded.Person,
+                            checked = settings.contactPictures,
+                            onCheckedChange = viewModel::setContactPictures,
+                        )
+                    }
+
+                    else -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_reading_categories_title),
+                            subtitle = stringResource(R.string.settings_reading_categories_subtitle),
+                            icon = Icons.Rounded.Inbox,
+                            checked = settings.categoriesEnabled,
+                            onCheckedChange = viewModel::setCategoriesEnabled,
+                        )
+                    }
                 }
             }
 
@@ -393,18 +416,23 @@ fun ReadingSettingsScreen(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
-                    0 -> SectionItem(
-                        title = stringResource(R.string.settings_reading_swipe_left),
-                        subtitle = settings.swipeLeft.displayLabel(),
-                        icon = Icons.Rounded.SwipeLeft,
-                        onClick = { pickingSwipeLeft = true },
-                    )
-                    else -> SectionItem(
-                        title = stringResource(R.string.settings_reading_swipe_right),
-                        subtitle = settings.swipeRight.displayLabel(),
-                        icon = Icons.Rounded.SwipeRight,
-                        onClick = { pickingSwipeRight = true },
-                    )
+                    0 -> {
+                        SectionItem(
+                            title = stringResource(R.string.settings_reading_swipe_left),
+                            subtitle = settings.swipeLeft.displayLabel(),
+                            icon = Icons.Rounded.SwipeLeft,
+                            onClick = { pickingSwipeLeft = true },
+                        )
+                    }
+
+                    else -> {
+                        SectionItem(
+                            title = stringResource(R.string.settings_reading_swipe_right),
+                            subtitle = settings.swipeRight.displayLabel(),
+                            icon = Icons.Rounded.SwipeRight,
+                            onClick = { pickingSwipeRight = true },
+                        )
+                    }
                 }
             }
 
@@ -455,10 +483,11 @@ private fun SwipeActionPickerDialog(
             Column {
                 SwipeAction.entries.forEach { action ->
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelect(action) }
-                            .padding(vertical = 8.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(action) }
+                                .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(
@@ -484,14 +513,15 @@ private fun SwipeActionPickerDialog(
 }
 
 @Composable
-private fun SwipeAction.displayLabel(): String = when (this) {
-    SwipeAction.ARCHIVE -> stringResource(R.string.settings_swipe_archive)
-    SwipeAction.DELETE -> stringResource(R.string.settings_swipe_delete)
-    SwipeAction.MARK_READ -> stringResource(R.string.settings_swipe_mark_read)
-    SwipeAction.FLAG -> stringResource(R.string.settings_swipe_flag)
-    SwipeAction.REMIND -> stringResource(R.string.settings_swipe_remind)
-    SwipeAction.NONE -> stringResource(R.string.settings_swipe_none)
-}
+private fun SwipeAction.displayLabel(): String =
+    when (this) {
+        SwipeAction.ARCHIVE -> stringResource(R.string.settings_swipe_archive)
+        SwipeAction.DELETE -> stringResource(R.string.settings_swipe_delete)
+        SwipeAction.MARK_READ -> stringResource(R.string.settings_swipe_mark_read)
+        SwipeAction.FLAG -> stringResource(R.string.settings_swipe_flag)
+        SwipeAction.REMIND -> stringResource(R.string.settings_swipe_remind)
+        SwipeAction.NONE -> stringResource(R.string.settings_swipe_none)
+    }
 
 @Composable
 private fun AutoAdvancePickerDialog(
@@ -513,10 +543,11 @@ private fun AutoAdvancePickerDialog(
             Column {
                 AutoAdvanceBehavior.entries.forEach { behavior ->
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelect(behavior) }
-                            .padding(vertical = 8.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(behavior) }
+                                .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(
@@ -542,11 +573,12 @@ private fun AutoAdvancePickerDialog(
 }
 
 @Composable
-private fun AutoAdvanceBehavior.displayLabel(): String = when (this) {
-    AutoAdvanceBehavior.NEWER -> stringResource(R.string.settings_auto_advance_newer)
-    AutoAdvanceBehavior.OLDER -> stringResource(R.string.settings_auto_advance_older)
-    AutoAdvanceBehavior.BACK_TO_LIST -> stringResource(R.string.settings_auto_advance_back_to_list)
-}
+private fun AutoAdvanceBehavior.displayLabel(): String =
+    when (this) {
+        AutoAdvanceBehavior.NEWER -> stringResource(R.string.settings_auto_advance_newer)
+        AutoAdvanceBehavior.OLDER -> stringResource(R.string.settings_auto_advance_older)
+        AutoAdvanceBehavior.BACK_TO_LIST -> stringResource(R.string.settings_auto_advance_back_to_list)
+    }
 
 private val UNDO_SEND_DELAY_OPTIONS = listOf(0, 5, 10, 20, 30)
 
@@ -565,10 +597,11 @@ private fun UndoSendDelayPickerDialog(
             Column {
                 UNDO_SEND_DELAY_OPTIONS.forEach { seconds ->
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelect(seconds) }
-                            .padding(vertical = 8.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(seconds) }
+                                .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(
@@ -594,11 +627,12 @@ private fun UndoSendDelayPickerDialog(
 }
 
 @Composable
-private fun undoSendDelayLabel(seconds: Int): String = if (seconds <= 0) {
-    stringResource(R.string.settings_undo_send_off)
-} else {
-    pluralStringResource(R.plurals.settings_undo_send_seconds, seconds, seconds)
-}
+private fun undoSendDelayLabel(seconds: Int): String =
+    if (seconds <= 0) {
+        stringResource(R.string.settings_undo_send_off)
+    } else {
+        pluralStringResource(R.plurals.settings_undo_send_seconds, seconds, seconds)
+    }
 
 /**
  * Notifications settings: master switch, background IMAP IDLE push,
@@ -613,9 +647,10 @@ fun NotificationsSettingsScreen(
     modifier: Modifier = Modifier,
     onOpenPushRelay: () -> Unit = {},
     onOpenSetupGuide: () -> Unit = {},
-    viewModel: SettingsViewModel = viewModel(
-        factory = SettingsViewModel.factory(mailRepository, settingsRepository),
-    ),
+    viewModel: SettingsViewModel =
+        viewModel(
+            factory = SettingsViewModel.factory(mailRepository, settingsRepository),
+        ),
 ) {
     val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -700,9 +735,10 @@ fun NotificationsSettingsScreen(
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             SettingsSubpageTopBar(
@@ -713,10 +749,11 @@ fun NotificationsSettingsScreen(
         },
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState()),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState()),
         ) {
             NotificationPermissionBanner()
 
@@ -727,72 +764,92 @@ fun NotificationsSettingsScreen(
             ) { index ->
                 val adjustedIndex = if (!showIntervalSlider && index >= 2) index + 1 else index
                 when (adjustedIndex) {
-                    0 -> SectionSwitchItem(
-                        title = stringResource(R.string.settings_notifications_enable_title),
-                        subtitle = stringResource(R.string.settings_notifications_enable_subtitle),
-                        icon = Icons.Rounded.NotificationsActive,
-                        checked = settings.notificationsEnabled,
-                        onCheckedChange = viewModel::setNotificationsEnabled,
-                    )
-                    1 -> SectionSwitchItem(
-                        title = stringResource(R.string.settings_notifications_bg_sync_title),
-                        subtitle = if (relayActive) {
-                            stringResource(R.string.settings_notifications_bg_sync_subtitle_relay)
-                        } else if (!batteryIgnored && settings.backgroundSyncEnabled && settings.notificationsEnabled) {
-                            stringResource(R.string.settings_notifications_bg_sync_subtitle_battery)
-                        } else {
-                            stringResource(R.string.settings_notifications_bg_sync_subtitle)
-                        },
-                        icon = Icons.Rounded.Schedule,
-                        checked = settings.backgroundSyncEnabled,
-                        onCheckedChange = { checked ->
-                            viewModel.setBackgroundSyncEnabled(checked)
-                            if (checked && !batteryIgnored) {
-                                requestIgnoreBatteryOptimizations(context)
-                            }
-                        },
-                        enabled = settings.notificationsEnabled && !settings.pushEnabled && !relayActive,
-                    )
-                    2 -> SyncIntervalSlider(
-                        selectedMinutes = sliderMinutes,
-                        onMinutesChange = { sliderMinutes = it },
-                        onMinutesChangeFinished = {
-                            viewModel.setBackgroundSyncIntervalMinutes(sliderMinutes)
-                        },
-                        modifier = Modifier.padding(
-                            horizontal = OpenMailboxSpacing.lg,
-                            vertical = OpenMailboxSpacing.md,
-                        ),
-                    )
-                    3 -> SectionSwitchItem(
-                        title = stringResource(R.string.settings_notifications_push_title),
-                        subtitle = stringResource(R.string.settings_notifications_push_subtitle),
-                        icon = Icons.Rounded.Sync,
-                        checked = settings.pushEnabled,
-                        onCheckedChange = { checked ->
-                            viewModel.setPushEnabled(checked)
-                            if (checked && !batteryIgnored) {
-                                requestIgnoreBatteryOptimizations(context)
-                            }
-                        },
-                        enabled = settings.notificationsEnabled && !relayActive,
-                    )
-                    4 -> SectionItem(
-                        title = stringResource(R.string.settings_notifications_relay_title),
-                        subtitle = if (settings.pushRelayEnabled && settings.pushRelayUrl.isNotBlank()) {
-                            stringResource(R.string.settings_notifications_relay_subtitle_on, settings.pushRelayUrl)
-                        } else {
-                            stringResource(R.string.settings_notifications_relay_subtitle_off)
-                        },
-                        icon = Icons.Rounded.CloudSync,
-                        onClick = onOpenPushRelay,
-                    )
-                    else -> SectionItem(
-                        title = stringResource(R.string.settings_notifications_setup_guide_title),
-                        subtitle = stringResource(R.string.settings_notifications_setup_guide_subtitle),
-                        icon = Icons.Rounded.Tune,
-                        onClick = onOpenSetupGuide,
-                    )
+                    0 -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_notifications_enable_title),
+                            subtitle = stringResource(R.string.settings_notifications_enable_subtitle),
+                            icon = Icons.Rounded.NotificationsActive,
+                            checked = settings.notificationsEnabled,
+                            onCheckedChange = viewModel::setNotificationsEnabled,
+                        )
+                    }
+
+                    1 -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_notifications_bg_sync_title),
+                            subtitle =
+                                if (relayActive) {
+                                    stringResource(R.string.settings_notifications_bg_sync_subtitle_relay)
+                                } else if (!batteryIgnored && settings.backgroundSyncEnabled && settings.notificationsEnabled) {
+                                    stringResource(R.string.settings_notifications_bg_sync_subtitle_battery)
+                                } else {
+                                    stringResource(R.string.settings_notifications_bg_sync_subtitle)
+                                },
+                            icon = Icons.Rounded.Schedule,
+                            checked = settings.backgroundSyncEnabled,
+                            onCheckedChange = { checked ->
+                                viewModel.setBackgroundSyncEnabled(checked)
+                                if (checked && !batteryIgnored) {
+                                    requestIgnoreBatteryOptimizations(context)
+                                }
+                            },
+                            enabled = settings.notificationsEnabled && !settings.pushEnabled && !relayActive,
+                        )
+                    }
+
+                    2 -> {
+                        SyncIntervalSlider(
+                            selectedMinutes = sliderMinutes,
+                            onMinutesChange = { sliderMinutes = it },
+                            onMinutesChangeFinished = {
+                                viewModel.setBackgroundSyncIntervalMinutes(sliderMinutes)
+                            },
+                            modifier =
+                                Modifier.padding(
+                                    horizontal = OpenMailboxSpacing.lg,
+                                    vertical = OpenMailboxSpacing.md,
+                                ),
+                        )
+                    }
+
+                    3 -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_notifications_push_title),
+                            subtitle = stringResource(R.string.settings_notifications_push_subtitle),
+                            icon = Icons.Rounded.Sync,
+                            checked = settings.pushEnabled,
+                            onCheckedChange = { checked ->
+                                viewModel.setPushEnabled(checked)
+                                if (checked && !batteryIgnored) {
+                                    requestIgnoreBatteryOptimizations(context)
+                                }
+                            },
+                            enabled = settings.notificationsEnabled && !relayActive,
+                        )
+                    }
+
+                    4 -> {
+                        SectionItem(
+                            title = stringResource(R.string.settings_notifications_relay_title),
+                            subtitle =
+                                if (settings.pushRelayEnabled && settings.pushRelayUrl.isNotBlank()) {
+                                    stringResource(R.string.settings_notifications_relay_subtitle_on, settings.pushRelayUrl)
+                                } else {
+                                    stringResource(R.string.settings_notifications_relay_subtitle_off)
+                                },
+                            icon = Icons.Rounded.CloudSync,
+                            onClick = onOpenPushRelay,
+                        )
+                    }
+
+                    else -> {
+                        SectionItem(
+                            title = stringResource(R.string.settings_notifications_setup_guide_title),
+                            subtitle = stringResource(R.string.settings_notifications_setup_guide_subtitle),
+                            icon = Icons.Rounded.Tune,
+                            onClick = onOpenSetupGuide,
+                        )
+                    }
                 }
             }
 
@@ -806,50 +863,67 @@ fun NotificationsSettingsScreen(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
-                    0 -> SectionSwitchItem(
-                        title = stringResource(R.string.settings_notifications_hide_content_title),
-                        subtitle = stringResource(R.string.settings_notifications_hide_content_subtitle),
-                        icon = Icons.Rounded.Lock,
-                        checked = settings.notificationPrivacyHideContent,
-                        onCheckedChange = viewModel::setNotificationPrivacyHideContent,
-                        enabled = settings.notificationsEnabled,
-                    )
-                    1 -> SectionSwitchItem(
-                        title = stringResource(R.string.settings_notifications_group_title),
-                        subtitle = stringResource(R.string.settings_notifications_group_subtitle),
-                        icon = Icons.Rounded.Forum,
-                        checked = settings.notificationGroupByAccount,
-                        onCheckedChange = viewModel::setNotificationGroupByAccount,
-                        enabled = settings.notificationsEnabled,
-                    )
-                    2 -> SectionSwitchItem(
-                        title = stringResource(R.string.settings_notifications_quick_actions_title),
-                        subtitle = stringResource(R.string.settings_notifications_quick_actions_subtitle),
-                        icon = Icons.Rounded.Quickreply,
-                        checked = settings.notificationShowQuickActions,
-                        onCheckedChange = viewModel::setNotificationShowQuickActions,
-                        enabled = settings.notificationsEnabled,
-                    )
-                    else -> SectionSwitchItem(
-                        title = stringResource(R.string.settings_notifications_live_updates_title),
-                        subtitle = when {
-                            settings.notificationPrivacyHideContent ->
-                                stringResource(R.string.settings_notifications_live_updates_subtitle_privacy)
-                            settings.liveUpdatesEnabled && !canPromoteLiveUpdates ->
-                                stringResource(R.string.settings_notifications_live_updates_subtitle_permission)
-                            else ->
-                                stringResource(R.string.settings_notifications_live_updates_subtitle)
-                        },
-                        icon = Icons.Rounded.NotificationsActive,
-                        checked = settings.liveUpdatesEnabled,
-                        onCheckedChange = { checked ->
-                            viewModel.setLiveUpdatesEnabled(checked)
-                            if (checked && !canPromoteLiveUpdates) {
-                                openAppNotificationPromotionSettings(context)
-                            }
-                        },
-                        enabled = settings.notificationsEnabled,
-                    )
+                    0 -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_notifications_hide_content_title),
+                            subtitle = stringResource(R.string.settings_notifications_hide_content_subtitle),
+                            icon = Icons.Rounded.Lock,
+                            checked = settings.notificationPrivacyHideContent,
+                            onCheckedChange = viewModel::setNotificationPrivacyHideContent,
+                            enabled = settings.notificationsEnabled,
+                        )
+                    }
+
+                    1 -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_notifications_group_title),
+                            subtitle = stringResource(R.string.settings_notifications_group_subtitle),
+                            icon = Icons.Rounded.Forum,
+                            checked = settings.notificationGroupByAccount,
+                            onCheckedChange = viewModel::setNotificationGroupByAccount,
+                            enabled = settings.notificationsEnabled,
+                        )
+                    }
+
+                    2 -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_notifications_quick_actions_title),
+                            subtitle = stringResource(R.string.settings_notifications_quick_actions_subtitle),
+                            icon = Icons.Rounded.Quickreply,
+                            checked = settings.notificationShowQuickActions,
+                            onCheckedChange = viewModel::setNotificationShowQuickActions,
+                            enabled = settings.notificationsEnabled,
+                        )
+                    }
+
+                    else -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_notifications_live_updates_title),
+                            subtitle =
+                                when {
+                                    settings.notificationPrivacyHideContent -> {
+                                        stringResource(R.string.settings_notifications_live_updates_subtitle_privacy)
+                                    }
+
+                                    settings.liveUpdatesEnabled && !canPromoteLiveUpdates -> {
+                                        stringResource(R.string.settings_notifications_live_updates_subtitle_permission)
+                                    }
+
+                                    else -> {
+                                        stringResource(R.string.settings_notifications_live_updates_subtitle)
+                                    }
+                                },
+                            icon = Icons.Rounded.NotificationsActive,
+                            checked = settings.liveUpdatesEnabled,
+                            onCheckedChange = { checked ->
+                                viewModel.setLiveUpdatesEnabled(checked)
+                                if (checked && !canPromoteLiveUpdates) {
+                                    openAppNotificationPromotionSettings(context)
+                                }
+                            },
+                            enabled = settings.notificationsEnabled,
+                        )
+                    }
                 }
             }
 
@@ -858,41 +932,52 @@ fun NotificationsSettingsScreen(
                 itemCount = 3,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
-                val formattedDigestTime = NotificationPolicy.formatTime(
-                    settings.notificationDigestHour,
-                    settings.notificationDigestMinute,
-                )
+                val formattedDigestTime =
+                    NotificationPolicy.formatTime(
+                        settings.notificationDigestHour,
+                        settings.notificationDigestMinute,
+                    )
                 when (index) {
-                    0 -> SectionSwitchItem(
-                        title = stringResource(R.string.settings_notifications_digest_title),
-                        subtitle = if (settings.notificationDigestEnabled) {
-                            stringResource(R.string.settings_notifications_digest_subtitle_on, formattedDigestTime)
-                        } else {
-                            stringResource(R.string.settings_notifications_digest_subtitle_off)
-                        },
-                        icon = Icons.Rounded.Schedule,
-                        checked = settings.notificationDigestEnabled,
-                        onCheckedChange = viewModel::setNotificationDigestEnabled,
-                        enabled = settings.notificationsEnabled,
-                    )
-                    1 -> SectionItem(
-                        title = stringResource(R.string.settings_notifications_digest_time_title),
-                        subtitle = formattedDigestTime,
-                        icon = Icons.Rounded.Schedule,
-                        enabled = settings.notificationsEnabled,
-                        onClick = { pickingDigestTime = true },
-                    )
-                    else -> SectionItem(
-                        title = stringResource(R.string.settings_notifications_burst_window_title),
-                        subtitle = pluralStringResource(
-                            R.plurals.settings_notifications_burst_window_minutes,
-                            settings.notificationBurstWindowMinutes,
-                            settings.notificationBurstWindowMinutes,
-                        ),
-                        icon = Icons.Rounded.Tune,
-                        enabled = settings.notificationsEnabled,
-                        onClick = { pickingBurstWindow = true },
-                    )
+                    0 -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_notifications_digest_title),
+                            subtitle =
+                                if (settings.notificationDigestEnabled) {
+                                    stringResource(R.string.settings_notifications_digest_subtitle_on, formattedDigestTime)
+                                } else {
+                                    stringResource(R.string.settings_notifications_digest_subtitle_off)
+                                },
+                            icon = Icons.Rounded.Schedule,
+                            checked = settings.notificationDigestEnabled,
+                            onCheckedChange = viewModel::setNotificationDigestEnabled,
+                            enabled = settings.notificationsEnabled,
+                        )
+                    }
+
+                    1 -> {
+                        SectionItem(
+                            title = stringResource(R.string.settings_notifications_digest_time_title),
+                            subtitle = formattedDigestTime,
+                            icon = Icons.Rounded.Schedule,
+                            enabled = settings.notificationsEnabled,
+                            onClick = { pickingDigestTime = true },
+                        )
+                    }
+
+                    else -> {
+                        SectionItem(
+                            title = stringResource(R.string.settings_notifications_burst_window_title),
+                            subtitle =
+                                pluralStringResource(
+                                    R.plurals.settings_notifications_burst_window_minutes,
+                                    settings.notificationBurstWindowMinutes,
+                                    settings.notificationBurstWindowMinutes,
+                                ),
+                            icon = Icons.Rounded.Tune,
+                            enabled = settings.notificationsEnabled,
+                            onClick = { pickingBurstWindow = true },
+                        )
+                    }
                 }
             }
 
@@ -902,32 +987,43 @@ fun NotificationsSettingsScreen(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
-                    0 -> SectionSwitchItem(
-                        title = stringResource(R.string.settings_notifications_quiet_title),
-                        subtitle = if (settings.notificationQuietHoursEnabled) {
-                            "${NotificationPolicy.formatHour(settings.quietHoursStartHour)} – ${NotificationPolicy.formatHour(settings.quietHoursEndHour)}"
-                        } else {
-                            stringResource(R.string.settings_notifications_quiet_subtitle_off)
-                        },
-                        icon = Icons.Rounded.Bedtime,
-                        checked = settings.notificationQuietHoursEnabled,
-                        onCheckedChange = viewModel::setNotificationQuietHoursEnabled,
-                        enabled = settings.notificationsEnabled,
-                    )
-                    1 -> SectionItem(
-                        title = stringResource(R.string.settings_notifications_quiet_start),
-                        subtitle = NotificationPolicy.formatHour(settings.quietHoursStartHour),
-                        icon = Icons.Rounded.Schedule,
-                        enabled = settings.notificationsEnabled,
-                        onClick = { pickingQuietStart = true },
-                    )
-                    else -> SectionItem(
-                        title = stringResource(R.string.settings_notifications_quiet_end),
-                        subtitle = NotificationPolicy.formatHour(settings.quietHoursEndHour),
-                        icon = Icons.Rounded.Schedule,
-                        enabled = settings.notificationsEnabled,
-                        onClick = { pickingQuietEnd = true },
-                    )
+                    0 -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.settings_notifications_quiet_title),
+                            subtitle =
+                                if (settings.notificationQuietHoursEnabled) {
+                                    "${NotificationPolicy.formatHour(
+                                        settings.quietHoursStartHour,
+                                    )} – ${NotificationPolicy.formatHour(settings.quietHoursEndHour)}"
+                                } else {
+                                    stringResource(R.string.settings_notifications_quiet_subtitle_off)
+                                },
+                            icon = Icons.Rounded.Bedtime,
+                            checked = settings.notificationQuietHoursEnabled,
+                            onCheckedChange = viewModel::setNotificationQuietHoursEnabled,
+                            enabled = settings.notificationsEnabled,
+                        )
+                    }
+
+                    1 -> {
+                        SectionItem(
+                            title = stringResource(R.string.settings_notifications_quiet_start),
+                            subtitle = NotificationPolicy.formatHour(settings.quietHoursStartHour),
+                            icon = Icons.Rounded.Schedule,
+                            enabled = settings.notificationsEnabled,
+                            onClick = { pickingQuietStart = true },
+                        )
+                    }
+
+                    else -> {
+                        SectionItem(
+                            title = stringResource(R.string.settings_notifications_quiet_end),
+                            subtitle = NotificationPolicy.formatHour(settings.quietHoursEndHour),
+                            icon = Icons.Rounded.Schedule,
+                            enabled = settings.notificationsEnabled,
+                            onClick = { pickingQuietEnd = true },
+                        )
+                    }
                 }
             }
 
@@ -939,19 +1035,22 @@ fun NotificationsSettingsScreen(
                 val category = Category.entries[index]
                 val enabled = category in settings.notificationCategories
                 val isSilent = category in settings.silentNotificationCategories
-                val channelId = top.xihale.puremail.push.NotificationHelper.channelIdForCategory(category)
+                val channelId =
+                    top.xihale.puremail.push.NotificationHelper
+                        .channelIdForCategory(category)
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 56.dp)
-                        .clickable(enabled = settings.notificationsEnabled) {
-                            val intent = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
-                                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                                putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
-                            }
-                            runCatching { context.startActivity(intent) }
-                        }
-                        .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .clickable(enabled = settings.notificationsEnabled) {
+                                val intent =
+                                    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {
+                                        putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                        putExtra(Settings.EXTRA_CHANNEL_ID, channelId)
+                                    }
+                                runCatching { context.startActivity(intent) }
+                            }.padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                 ) {
@@ -962,18 +1061,20 @@ fun NotificationsSettingsScreen(
                         Text(
                             text = category.displayLabel(),
                             style = MaterialTheme.typography.titleMedium,
-                            color = if (settings.notificationsEnabled && enabled) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
+                            color =
+                                if (settings.notificationsEnabled && enabled) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                         )
                         Text(
-                            text = when {
-                                !enabled -> stringResource(R.string.settings_notifications_category_off)
-                                isSilent -> stringResource(R.string.settings_notifications_category_silent)
-                                else -> stringResource(R.string.settings_notifications_category_sound)
-                            },
+                            text =
+                                when {
+                                    !enabled -> stringResource(R.string.settings_notifications_category_off)
+                                    isSilent -> stringResource(R.string.settings_notifications_category_silent)
+                                    else -> stringResource(R.string.settings_notifications_category_sound)
+                                },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -984,16 +1085,18 @@ fun NotificationsSettingsScreen(
                     ) {
                         Icon(
                             imageVector = if (isSilent) Icons.Rounded.NotificationsOff else Icons.Rounded.NotificationsActive,
-                            contentDescription = if (isSilent) {
-                                stringResource(R.string.settings_notifications_category_silent)
-                            } else {
-                                stringResource(R.string.settings_notifications_category_sound)
-                            },
-                            tint = if (settings.notificationsEnabled && enabled && !isSilent) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
+                            contentDescription =
+                                if (isSilent) {
+                                    stringResource(R.string.settings_notifications_category_silent)
+                                } else {
+                                    stringResource(R.string.settings_notifications_category_sound)
+                                },
+                            tint =
+                                if (settings.notificationsEnabled && enabled && !isSilent) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                         )
                     }
                     Switch(
@@ -1011,11 +1114,12 @@ fun NotificationsSettingsScreen(
                     val isSilenced = account.id in settings.silencedAccountIds
                     SectionSwitchItem(
                         title = account.displayName.ifBlank { account.email },
-                        subtitle = if (isSilenced) {
-                            stringResource(R.string.settings_notifications_account_muted)
-                        } else {
-                            stringResource(R.string.settings_notifications_account_active)
-                        },
+                        subtitle =
+                            if (isSilenced) {
+                                stringResource(R.string.settings_notifications_account_muted)
+                            } else {
+                                stringResource(R.string.settings_notifications_account_active)
+                            },
                         checked = !isSilenced,
                         onCheckedChange = { enabled ->
                             viewModel.setAccountSilenced(account.id, silenced = !enabled)
@@ -1044,22 +1148,24 @@ fun NotificationsSettingsScreen(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 ) { index ->
                     val rule = state.streamRules[index]
-                    val accountLabel = rule.accountId?.let { id ->
-                        accountsById[id]?.let { it.displayName.ifBlank { it.email } }
-                    } ?: stringResource(R.string.settings_notifications_cadence_all_accounts)
+                    val accountLabel =
+                        rule.accountId?.let { id ->
+                            accountsById[id]?.let { it.displayName.ifBlank { it.email } }
+                        } ?: stringResource(R.string.settings_notifications_cadence_all_accounts)
                     val scopeLabel = rule.scopeKind.displayLabel()
                     val formattedScopeValue = formatStreamScopeValue(rule.scopeKind, rule.scopeValue)
                     val modeLabel = rule.deliveryMode.displayLabel()
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { editingStreamRule = rule }
-                            .padding(
-                                start = OpenMailboxSpacing.lg,
-                                end = OpenMailboxSpacing.sm,
-                                top = OpenMailboxSpacing.md,
-                                bottom = OpenMailboxSpacing.md,
-                            ),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { editingStreamRule = rule }
+                                .padding(
+                                    start = OpenMailboxSpacing.lg,
+                                    end = OpenMailboxSpacing.sm,
+                                    top = OpenMailboxSpacing.md,
+                                    bottom = OpenMailboxSpacing.md,
+                                ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                     ) {
@@ -1099,20 +1205,22 @@ fun NotificationsSettingsScreen(
 }
 
 @Composable
-private fun StreamScopeKind.displayLabel(): String = when (this) {
-    StreamScopeKind.STREAM -> stringResource(R.string.cadence_scope_stream)
-    StreamScopeKind.SENDER -> stringResource(R.string.cadence_scope_sender)
-    StreamScopeKind.DOMAIN -> stringResource(R.string.cadence_scope_domain)
-    StreamScopeKind.CATEGORY -> stringResource(R.string.cadence_scope_category)
-}
+private fun StreamScopeKind.displayLabel(): String =
+    when (this) {
+        StreamScopeKind.STREAM -> stringResource(R.string.cadence_scope_stream)
+        StreamScopeKind.SENDER -> stringResource(R.string.cadence_scope_sender)
+        StreamScopeKind.DOMAIN -> stringResource(R.string.cadence_scope_domain)
+        StreamScopeKind.CATEGORY -> stringResource(R.string.cadence_scope_category)
+    }
 
 @Composable
-private fun DeliveryMode.displayLabel(): String = when (this) {
-    DeliveryMode.INSTANT -> stringResource(R.string.cadence_mode_instant_title)
-    DeliveryMode.BURST_COALESCED -> stringResource(R.string.cadence_mode_burst_title)
-    DeliveryMode.SCHEDULED_DIGEST -> stringResource(R.string.cadence_mode_digest_title)
-    DeliveryMode.SILENT_IN_INBOX -> stringResource(R.string.cadence_mode_silent_title)
-}
+private fun DeliveryMode.displayLabel(): String =
+    when (this) {
+        DeliveryMode.INSTANT -> stringResource(R.string.cadence_mode_instant_title)
+        DeliveryMode.BURST_COALESCED -> stringResource(R.string.cadence_mode_burst_title)
+        DeliveryMode.SCHEDULED_DIGEST -> stringResource(R.string.cadence_mode_digest_title)
+        DeliveryMode.SILENT_IN_INBOX -> stringResource(R.string.cadence_mode_silent_title)
+    }
 
 @Composable
 private fun DeliveryModePickerDialog(
@@ -1143,10 +1251,11 @@ private fun DeliveryModePickerDialog(
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 DeliveryMode.entries.forEach { mode ->
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectMode(mode) }
-                            .padding(vertical = 6.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectMode(mode) }
+                                .padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(
@@ -1185,16 +1294,18 @@ private fun HourPickerDialog(
         title = { Text(title, style = MaterialTheme.typography.headlineSmall) },
         text = {
             Column(
-                modifier = Modifier
-                    .heightIn(max = 320.dp)
-                    .verticalScroll(rememberScrollState()),
+                modifier =
+                    Modifier
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
             ) {
                 (0..23).forEach { hour ->
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelect(hour) }
-                            .padding(vertical = 6.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(hour) }
+                                .padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(
@@ -1228,11 +1339,12 @@ private fun DigestTimePickerDialog(
     onConfirm: (hour: Int, minute: Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val timePickerState = rememberTimePickerState(
-        initialHour = initialHour.coerceIn(0, 23),
-        initialMinute = initialMinute.coerceIn(0, 59),
-        is24Hour = is24Hour,
-    )
+    val timePickerState =
+        rememberTimePickerState(
+            initialHour = initialHour.coerceIn(0, 23),
+            initialMinute = initialMinute.coerceIn(0, 59),
+            is24Hour = is24Hour,
+        )
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = MaterialTheme.shapes.extraLarge,
@@ -1270,9 +1382,10 @@ private fun BurstWindowPickerDialog(
     onSelect: (Int) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val options = remember(selectedMinutes) {
-        (BURST_WINDOW_MINUTE_OPTIONS + selectedMinutes.coerceIn(1, 120)).distinct().sorted()
-    }
+    val options =
+        remember(selectedMinutes) {
+            (BURST_WINDOW_MINUTE_OPTIONS + selectedMinutes.coerceIn(1, 120)).distinct().sorted()
+        }
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = MaterialTheme.shapes.extraLarge,
@@ -1287,10 +1400,11 @@ private fun BurstWindowPickerDialog(
             Column {
                 options.forEach { minutes ->
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelect(minutes) }
-                            .padding(vertical = 8.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(minutes) }
+                                .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(
@@ -1298,11 +1412,12 @@ private fun BurstWindowPickerDialog(
                             onClick = { onSelect(minutes) },
                         )
                         Text(
-                            text = pluralStringResource(
-                                R.plurals.settings_notifications_burst_window_minutes,
-                                minutes,
-                                minutes,
-                            ),
+                            text =
+                                pluralStringResource(
+                                    R.plurals.settings_notifications_burst_window_minutes,
+                                    minutes,
+                                    minutes,
+                                ),
                             style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(start = OpenMailboxSpacing.sm),

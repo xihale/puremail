@@ -56,9 +56,10 @@ fun CalendarInviteCard(
     onAddToCalendar: (ParsedCalendarEvent) -> Unit = {},
 ) {
     val defaultSummary = stringResource(R.string.thread_calendar_invitation)
-    val event = remember(icsContent, defaultSummary) {
-        parseCalendarEvent(icsContent, defaultSummary = defaultSummary)
-    }
+    val event =
+        remember(icsContent, defaultSummary) {
+            parseCalendarEvent(icsContent, defaultSummary = defaultSummary)
+        }
     val isSending = sendingAnswer != null
     val rsvpEnabled = event.canReply && !isSending
 
@@ -202,14 +203,16 @@ fun CalendarInviteCard(
             FilledTonalButton(
                 onClick = { onAddToCalendar(event) },
                 shape = CircleShape,
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    contentColor = MaterialTheme.colorScheme.primary,
-                ),
+                colors =
+                    ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        contentColor = MaterialTheme.colorScheme.primary,
+                    ),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
             ) {
                 Icon(
                     imageVector = Icons.Outlined.EventAvailable,
@@ -242,20 +245,22 @@ private fun InviteAnswerButton(
     val isSelected = selectedAnswer == value
     val isHighlighted = isSelected || isSendingThis
     val containerColor by animateColorAsState(
-        targetValue = if (isHighlighted) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            MaterialTheme.colorScheme.surfaceContainer
-        },
+        targetValue =
+            if (isHighlighted) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainer
+            },
         animationSpec = PureMailMotion.fastEffectsSpec(),
         label = "invite_answer_container",
     )
     val contentColor by animateColorAsState(
-        targetValue = if (isHighlighted) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
+        targetValue =
+            if (isHighlighted) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
         animationSpec = PureMailMotion.fastEffectsSpec(),
         label = "invite_answer_content",
     )
@@ -263,20 +268,23 @@ private fun InviteAnswerButton(
         onClick = onClick,
         enabled = enabled,
         shape = CircleShape,
-        colors = ButtonDefaults.filledTonalButtonColors(
-            containerColor = containerColor,
-            contentColor = contentColor,
-            disabledContainerColor = if (isSendingThis) {
-                MaterialTheme.colorScheme.primaryContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.5f)
-            },
-            disabledContentColor = if (isSendingThis) {
-                MaterialTheme.colorScheme.onPrimaryContainer
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-            },
-        ),
+        colors =
+            ButtonDefaults.filledTonalButtonColors(
+                containerColor = containerColor,
+                contentColor = contentColor,
+                disabledContainerColor =
+                    if (isSendingThis) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.5f)
+                    },
+                disabledContentColor =
+                    if (isSendingThis) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                    },
+            ),
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
         modifier = modifier.heightIn(min = 48.dp),
     ) {

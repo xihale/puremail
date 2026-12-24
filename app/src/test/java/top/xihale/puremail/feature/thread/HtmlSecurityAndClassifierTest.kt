@@ -6,7 +6,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HtmlSecurityAndClassifierTest {
-
     // ---- HtmlComplexityClassifier ----
 
     @Test
@@ -33,24 +32,25 @@ class HtmlSecurityAndClassifierTest {
 
     @Test
     fun classifier_rejectsComplexLayoutAndMediaTags() {
-        val complexSnippets = listOf(
-            "<table><tr><td>Cell</td></tr></table>",
-            "<TABLE class=\"layout\"><tr><td>Newsletter</td></tr></TABLE>",
-            "<p>See photo: <img src=\"https://example.com/a.png\"></p>",
-            "<IMG src=\"cid:logo\" />",
-            "<style>body { color: red; }</style><p>Hi</p>",
-            "<svg viewBox=\"0 0 10 10\"><circle cx=\"5\" cy=\"5\" r=\"4\"/></svg>",
-            "<canvas id=\"c\"></canvas>",
-            "<video src=\"https://example.com/v.mp4\"></video>",
-            "<audio src=\"https://example.com/a.mp3\"></audio>",
-            "<center>Centered heading</center>",
-            "<pre>const x = 1;</pre>",
-            "<code>inline()</code>",
-            "<hr/>",
-            "<font color=\"#000000\">Dark text</font>",
-            "<font face=\"Arial\" COLOR=\"#333\">Legacy font</font>",
-            "<div align=\"center\">Aligned</div>",
-        )
+        val complexSnippets =
+            listOf(
+                "<table><tr><td>Cell</td></tr></table>",
+                "<TABLE class=\"layout\"><tr><td>Newsletter</td></tr></TABLE>",
+                "<p>See photo: <img src=\"https://example.com/a.png\"></p>",
+                "<IMG src=\"cid:logo\" />",
+                "<style>body { color: red; }</style><p>Hi</p>",
+                "<svg viewBox=\"0 0 10 10\"><circle cx=\"5\" cy=\"5\" r=\"4\"/></svg>",
+                "<canvas id=\"c\"></canvas>",
+                "<video src=\"https://example.com/v.mp4\"></video>",
+                "<audio src=\"https://example.com/a.mp3\"></audio>",
+                "<center>Centered heading</center>",
+                "<pre>const x = 1;</pre>",
+                "<code>inline()</code>",
+                "<hr/>",
+                "<font color=\"#000000\">Dark text</font>",
+                "<font face=\"Arial\" COLOR=\"#333\">Legacy font</font>",
+                "<div align=\"center\">Aligned</div>",
+            )
         for (snippet in complexSnippets) {
             assertFalse("Expected false for: $snippet", HtmlComplexityClassifier.canRenderNatively(snippet))
         }
@@ -58,14 +58,15 @@ class HtmlSecurityAndClassifierTest {
 
     @Test
     fun classifier_rejectsInlineStyleAndBackgroundAttributesAndEmbeddedImages() {
-        val complexSnippets = listOf(
-            "<p style=\"color: red;\">Styled</p>",
-            "<div STYLE = \"padding: 8px\">Styled with spaces</div>",
-            "<body bgcolor=\"#ffffff\"><p>Hi</p></body>",
-            "<div background=\"https://example.com/bg.png\">Hi</div>",
-            "<p>Inline data:image/png;base64,iVBORw0KGgo=</p>",
-            "<p>Inline cid:12345@mail.example.com</p>",
-        )
+        val complexSnippets =
+            listOf(
+                "<p style=\"color: red;\">Styled</p>",
+                "<div STYLE = \"padding: 8px\">Styled with spaces</div>",
+                "<body bgcolor=\"#ffffff\"><p>Hi</p></body>",
+                "<div background=\"https://example.com/bg.png\">Hi</div>",
+                "<p>Inline data:image/png;base64,iVBORw0KGgo=</p>",
+                "<p>Inline cid:12345@mail.example.com</p>",
+            )
         for (snippet in complexSnippets) {
             assertFalse("Expected false for: $snippet", HtmlComplexityClassifier.canRenderNatively(snippet))
         }
@@ -102,12 +103,13 @@ class HtmlSecurityAndClassifierTest {
 
     @Test
     fun subresourceFirewall_alwaysAllowsInlineAndAboutBlank() {
-        val alwaysAllowed = listOf(
-            "about:blank",
-            "ABOUT:BLANK",
-            "data:image/png;base64,abc123",
-            "cid:inline-logo@example.com",
-        )
+        val alwaysAllowed =
+            listOf(
+                "about:blank",
+                "ABOUT:BLANK",
+                "data:image/png;base64,abc123",
+                "cid:inline-logo@example.com",
+            )
         for (url in alwaysAllowed) {
             assertTrue("Should allow when blocked: $url", HtmlSafetyPolicy.shouldAllowSubresourceRequest(url, false))
             assertTrue("Should allow when enabled: $url", HtmlSafetyPolicy.shouldAllowSubresourceRequest(url, true))
@@ -120,14 +122,15 @@ class HtmlSecurityAndClassifierTest {
         assertFalse(HtmlSafetyPolicy.shouldAllowSubresourceRequest("", false))
         assertFalse(HtmlSafetyPolicy.shouldAllowSubresourceRequest("   ", true))
 
-        val deniedWhenBlocked = listOf(
-            "https://cdn.example.com/photo.jpg",
-            "http://cdn.example.com/photo.jpg",
-            "file:///etc/passwd",
-            "content://com.android.contacts/data",
-            "ftp://example.com/file.png",
-            "javascript:alert(1)",
-        )
+        val deniedWhenBlocked =
+            listOf(
+                "https://cdn.example.com/photo.jpg",
+                "http://cdn.example.com/photo.jpg",
+                "file:///etc/passwd",
+                "content://com.android.contacts/data",
+                "ftp://example.com/file.png",
+                "javascript:alert(1)",
+            )
         for (url in deniedWhenBlocked) {
             assertFalse("Should deny when blocked: $url", HtmlSafetyPolicy.shouldAllowSubresourceRequest(url, false))
         }
@@ -139,31 +142,33 @@ class HtmlSecurityAndClassifierTest {
         assertTrue(HtmlSafetyPolicy.shouldAllowSubresourceRequest("https://cdn.example.com/img?id=99#top", true))
         assertTrue(HtmlSafetyPolicy.shouldAllowSubresourceRequest("https://images.example.com/banner.webp?w=600", true))
 
-        val deniedSchemes = listOf(
-            "http://cdn.example.com/photo.jpg",
-            "file:///data/data/top.xihale.puremail/files/secret",
-            "content://top.xihale.puremail.provider/item",
-            "ftp://cdn.example.com/photo.jpg",
-            "javascript:alert(1)",
-            "https://",
-        )
+        val deniedSchemes =
+            listOf(
+                "http://cdn.example.com/photo.jpg",
+                "file:///data/data/top.xihale.puremail/files/secret",
+                "content://top.xihale.puremail.provider/item",
+                "ftp://cdn.example.com/photo.jpg",
+                "javascript:alert(1)",
+                "https://",
+            )
         for (url in deniedSchemes) {
             assertFalse("Should deny scheme: $url", HtmlSafetyPolicy.shouldAllowSubresourceRequest(url, true))
         }
 
-        val deniedNonImageExtensions = listOf(
-            "https://cdn.example.com/tracker.js",
-            "https://cdn.example.com/module.mjs?v=2",
-            "https://cdn.example.com/styles.CSS#hash",
-            "https://cdn.example.com/font.woff",
-            "https://cdn.example.com/font.woff2",
-            "https://cdn.example.com/font.ttf",
-            "https://cdn.example.com/font.otf",
-            "https://cdn.example.com/clip.mp4",
-            "https://cdn.example.com/clip.webm",
-            "https://cdn.example.com/audio.mp3",
-            "https://cdn.example.com/payload.wasm",
-        )
+        val deniedNonImageExtensions =
+            listOf(
+                "https://cdn.example.com/tracker.js",
+                "https://cdn.example.com/module.mjs?v=2",
+                "https://cdn.example.com/styles.CSS#hash",
+                "https://cdn.example.com/font.woff",
+                "https://cdn.example.com/font.woff2",
+                "https://cdn.example.com/font.ttf",
+                "https://cdn.example.com/font.otf",
+                "https://cdn.example.com/clip.mp4",
+                "https://cdn.example.com/clip.webm",
+                "https://cdn.example.com/audio.mp3",
+                "https://cdn.example.com/payload.wasm",
+            )
         for (url in deniedNonImageExtensions) {
             assertFalse("Should deny non-image extension: $url", HtmlSafetyPolicy.shouldAllowSubresourceRequest(url, true))
         }

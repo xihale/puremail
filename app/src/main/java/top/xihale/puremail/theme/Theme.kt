@@ -5,7 +5,6 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MotionScheme
-import top.xihale.puremail.ui.motion.PureMailMotion
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
@@ -15,6 +14,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import top.xihale.puremail.data.ThemePreference
+import top.xihale.puremail.ui.motion.PureMailMotion
 
 val LocalReduceMotion = staticCompositionLocalOf { false }
 
@@ -32,45 +32,61 @@ fun PureMailTheme(
     reduceMotion: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val darkTheme = when (themePreference) {
-        ThemePreference.SYSTEM -> isSystemInDarkTheme()
-        ThemePreference.LIGHT -> false
-        ThemePreference.DARK -> true
-    }
-
-    val context = LocalContext.current
-    val colorScheme = remember(darkTheme, dynamicColor, pureDark, context) {
-        val baseScheme = when {
-            dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-                if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            }
-            darkTheme -> OpenMailboxDarkColorScheme
-            else -> OpenMailboxLightColorScheme
+    val darkTheme =
+        when (themePreference) {
+            ThemePreference.SYSTEM -> isSystemInDarkTheme()
+            ThemePreference.LIGHT -> false
+            ThemePreference.DARK -> true
         }
 
-        when {
-            darkTheme && pureDark -> baseScheme.withPureDarkSurfaces()
-            darkTheme -> {
-                // dynamicDarkColorScheme() on Android 12+ maps surfaceContainerLowest to #000000,
-                // which causes elevated cards to invert to pure black when pureDark is off.
-                val lowest = baseScheme.surfaceContainerLowest
-                if (lowest == Color(0xFF000000) || (lowest.red < 0.03f && lowest.green < 0.03f && lowest.blue < 0.03f)) {
-                    baseScheme.copy(surfaceContainerLowest = baseScheme.surfaceContainerLow)
-                } else {
+    val context = LocalContext.current
+    val colorScheme =
+        remember(darkTheme, dynamicColor, pureDark, context) {
+            val baseScheme =
+                when {
+                    dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
+                        if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+                    }
+
+                    darkTheme -> {
+                        OpenMailboxDarkColorScheme
+                    }
+
+                    else -> {
+                        OpenMailboxLightColorScheme
+                    }
+                }
+
+            when {
+                darkTheme && pureDark -> {
+                    baseScheme.withPureDarkSurfaces()
+                }
+
+                darkTheme -> {
+                    // dynamicDarkColorScheme() on Android 12+ maps surfaceContainerLowest to #000000,
+                    // which causes elevated cards to invert to pure black when pureDark is off.
+                    val lowest = baseScheme.surfaceContainerLowest
+                    if (lowest == Color(0xFF000000) || (lowest.red < 0.03f && lowest.green < 0.03f && lowest.blue < 0.03f)) {
+                        baseScheme.copy(surfaceContainerLowest = baseScheme.surfaceContainerLow)
+                    } else {
+                        baseScheme
+                    }
+                }
+
+                else -> {
                     baseScheme
                 }
             }
-            else -> baseScheme
         }
-    }
 
-    val motionScheme = remember(reduceMotion) {
-        if (reduceMotion) {
-            PureMailMotion.ReducedMotionScheme
-        } else {
-            MotionScheme.expressive()
+    val motionScheme =
+        remember(reduceMotion) {
+            if (reduceMotion) {
+                PureMailMotion.ReducedMotionScheme
+            } else {
+                MotionScheme.expressive()
+            }
         }
-    }
 
     CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
         MaterialExpressiveTheme(

@@ -8,32 +8,33 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HtmlBodyWebViewTest {
+    private val darkPalette =
+        HtmlThemePalette(
+            isDark = true,
+            surfaceHex = "#242932",
+            surfaceContainerLowHex = "#2C323D",
+            onSurfaceHex = "#F2F4F8",
+            onSurfaceVariantHex = "#9AA3B2",
+            primaryHex = "#4C96FF",
+            onPrimaryHex = "#002B66",
+            primaryContainerHex = "#1E3252",
+            onPrimaryContainerHex = "#BFD9FF",
+            outlineVariantHex = "#313844",
+        )
 
-    private val darkPalette = HtmlThemePalette(
-        isDark = true,
-        surfaceHex = "#242932",
-        surfaceContainerLowHex = "#2C323D",
-        onSurfaceHex = "#F2F4F8",
-        onSurfaceVariantHex = "#9AA3B2",
-        primaryHex = "#4C96FF",
-        onPrimaryHex = "#002B66",
-        primaryContainerHex = "#1E3252",
-        onPrimaryContainerHex = "#BFD9FF",
-        outlineVariantHex = "#313844",
-    )
-
-    private val lightPalette = HtmlThemePalette(
-        isDark = false,
-        surfaceHex = "#FFFFFF",
-        surfaceContainerLowHex = "#F5F6F8",
-        onSurfaceHex = "#1C2129",
-        onSurfaceVariantHex = "#667085",
-        primaryHex = "#2D7FF9",
-        onPrimaryHex = "#FFFFFF",
-        primaryContainerHex = "#E8F1FF",
-        onPrimaryContainerHex = "#0B3D91",
-        outlineVariantHex = "#E4E7EC",
-    )
+    private val lightPalette =
+        HtmlThemePalette(
+            isDark = false,
+            surfaceHex = "#FFFFFF",
+            surfaceContainerLowHex = "#F5F6F8",
+            onSurfaceHex = "#1C2129",
+            onSurfaceVariantHex = "#667085",
+            primaryHex = "#2D7FF9",
+            onPrimaryHex = "#FFFFFF",
+            primaryContainerHex = "#E8F1FF",
+            onPrimaryContainerHex = "#0B3D91",
+            outlineVariantHex = "#E4E7EC",
+        )
 
     @Test
     fun colorToCssHex_formatsRgbAndMasksAlpha() {
@@ -45,14 +46,15 @@ class HtmlBodyWebViewTest {
 
     @Test
     fun stripColorSchemeMeta_removesPayPalAndVariants() {
-        val input = """
+        val input =
+            """
             <meta name="color-scheme" content="light dark">
             <meta name='supported-color-schemes' content='light dark' />
             <META CONTENT="light dark" NAME="color-scheme">
             <meta name=color-scheme content="dark">
             <meta name="viewport" content="width=device-width">
             <p>Your PayPal security code is 123456</p>
-        """.trimIndent()
+            """.trimIndent()
 
         val cleaned = stripColorSchemeMeta(input)
         assertFalse(cleaned.contains("color-scheme", ignoreCase = true))
@@ -62,11 +64,12 @@ class HtmlBodyWebViewTest {
 
     @Test
     fun stripClientPreheadersAndZeroWidth_removesHiddenPreheadersAndSpacerFloods() {
-        val input = """
+        val input =
+            """
             <div style="display:none;max-height:0;overflow:hidden">Hidden preheader text</div>
             <span style="font-size:0px;opacity:0">Zero size preview</span>
             <p>Hello&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;world</p>
-        """.trimIndent()
+            """.trimIndent()
 
         val cleaned = stripClientPreheadersAndZeroWidth(input)
         assertFalse(cleaned.contains("Hidden preheader text"))
@@ -96,19 +99,21 @@ class HtmlBodyWebViewTest {
         assertTrue(zhGmailCollapsed.contains("""<details class="om-quote">"""))
         assertTrue(zhGmailCollapsed.indexOf("好的") < zhGmailCollapsed.indexOf("""<details class="om-quote">"""))
 
-        val modernQqQuote = """
+        val modernQqQuote =
+            """
             <div>Hi~ 后续我再优化更新一次版本~</div>
             <div><div style="font-size:12px;"><b>原始邮件</b></div><div><b>发件人:</b> xihale &lt;xihale.top@qq.com&gt;</div><div><b>发件时间:</b> 2026年12月16日 09:58</div></div>
-        """.trimIndent()
+            """.trimIndent()
         val modernQqCollapsed = collapseQuotedReplies(modernQqQuote)
         assertTrue(modernQqCollapsed.contains("""<details class="om-quote">"""))
         assertTrue(modernQqCollapsed.indexOf("优化更新一次版本") < modernQqCollapsed.indexOf("""<details class="om-quote">"""))
 
-        val modernQqFlexTableQuote = """
+        val modernQqFlexTableQuote =
+            """
             <div>谢谢</div>
             <div style="display:flex;align-items:center;"><div style="font-size:12px;">原始邮件</div><hr style="flex-grow:1;"></div>
             <table><tr><td><span>发件人</span>：</td><td>xihale &lt;xihale.top@qq.com&gt;</td></tr></table>
-        """.trimIndent()
+            """.trimIndent()
         val modernQqFlexCollapsed = collapseQuotedReplies(modernQqFlexTableQuote)
         assertTrue(modernQqFlexCollapsed.contains("""<details class="om-quote">"""))
         assertTrue(modernQqFlexCollapsed.indexOf("谢谢") < modernQqFlexCollapsed.indexOf("""<details class="om-quote">"""))
@@ -123,19 +128,21 @@ class HtmlBodyWebViewTest {
 
     @Test
     fun buildStyledHtmlDocument_cleanDark_injectsMd3PaletteCspAndCleanReaderRules() {
-        val paypalBody = """
+        val paypalBody =
+            """
             <meta name="color-scheme" content="light dark">
             <div style="display:none">Secret preheader</div>
             <style>body { background: #ffffff !important; color: #000000 !important; }</style>
             <table bgcolor="#ffffff"><tr><td><p>Code: <b>987654</b></p></td></tr></table>
-        """.trimIndent()
+            """.trimIndent()
 
-        val doc = buildStyledHtmlDocument(
-            bodyHtml = paypalBody,
-            allowRemoteImages = false,
-            renderMode = HtmlRenderMode.CLEAN,
-            palette = darkPalette,
-        )
+        val doc =
+            buildStyledHtmlDocument(
+                bodyHtml = paypalBody,
+                allowRemoteImages = false,
+                renderMode = HtmlRenderMode.CLEAN,
+                palette = darkPalette,
+            )
 
         assertTrue(doc.contains("script-src 'none'"))
         assertTrue(doc.contains("""data-om-mode="clean""""))
@@ -166,12 +173,13 @@ class HtmlBodyWebViewTest {
 
     @Test
     fun buildStyledHtmlDocument_cleanLight_usesLightColorSchemeAndMd3Palette() {
-        val doc = buildStyledHtmlDocument(
-            bodyHtml = "<p>Hello light theme</p>",
-            allowRemoteImages = true,
-            renderMode = HtmlRenderMode.CLEAN,
-            palette = lightPalette,
-        )
+        val doc =
+            buildStyledHtmlDocument(
+                bodyHtml = "<p>Hello light theme</p>",
+                allowRemoteImages = true,
+                renderMode = HtmlRenderMode.CLEAN,
+                palette = lightPalette,
+            )
 
         assertTrue(doc.contains("script-src 'none'"))
         assertTrue(doc.contains("""data-om-mode="clean""""))
@@ -186,12 +194,13 @@ class HtmlBodyWebViewTest {
 
     @Test
     fun buildStyledHtmlDocument_originalModeLight_preservesOriginalStylingAndCspOnWhitePaper() {
-        val doc = buildStyledHtmlDocument(
-            bodyHtml = """<div style="background:#ffeeaa"><p>Newsletter</p></div>""",
-            allowRemoteImages = false,
-            renderMode = HtmlRenderMode.ORIGINAL,
-            palette = lightPalette,
-        )
+        val doc =
+            buildStyledHtmlDocument(
+                bodyHtml = """<div style="background:#ffeeaa"><p>Newsletter</p></div>""",
+                allowRemoteImages = false,
+                renderMode = HtmlRenderMode.ORIGINAL,
+                palette = lightPalette,
+            )
 
         assertTrue(doc.contains("script-src 'none'"))
         assertTrue(doc.contains("""data-om-mode="original""""))
@@ -209,12 +218,13 @@ class HtmlBodyWebViewTest {
 
     @Test
     fun buildStyledHtmlDocument_originalModeDark_usesDarkColorSchemeAndSurfaceWithoutCleanOverride() {
-        val doc = buildStyledHtmlDocument(
-            bodyHtml = """<div style="background:#ffeeaa"><p>Newsletter</p></div>""",
-            allowRemoteImages = false,
-            renderMode = HtmlRenderMode.ORIGINAL,
-            palette = darkPalette,
-        )
+        val doc =
+            buildStyledHtmlDocument(
+                bodyHtml = """<div style="background:#ffeeaa"><p>Newsletter</p></div>""",
+                allowRemoteImages = false,
+                renderMode = HtmlRenderMode.ORIGINAL,
+                palette = darkPalette,
+            )
 
         assertTrue(doc.contains("script-src 'none'"))
         assertTrue(doc.contains("""data-om-mode="original""""))
@@ -244,12 +254,13 @@ class HtmlBodyWebViewTest {
 
     @Test
     fun buildStyledHtmlDocument_wrapsBodyInPuremailRootAndAvoidsHtmlPaddingRunaway() {
-        val doc = buildStyledHtmlDocument(
-            bodyHtml = """<table height="100%"><tr><td><pre>License key block</pre></td></tr></table>""",
-            allowRemoteImages = false,
-            renderMode = HtmlRenderMode.CLEAN,
-            palette = darkPalette,
-        )
+        val doc =
+            buildStyledHtmlDocument(
+                bodyHtml = """<table height="100%"><tr><td><pre>License key block</pre></td></tr></table>""",
+                allowRemoteImages = false,
+                renderMode = HtmlRenderMode.CLEAN,
+                palette = darkPalette,
+            )
 
         assertTrue(doc.contains("""<body><div id="puremail-body-root" data-om-mode="clean" data-om-remote-images="0" data-om-dark="1">"""))
         assertTrue(doc.contains("display: flow-root !important;"))
@@ -313,12 +324,13 @@ class HtmlBodyWebViewTest {
 
     @Test
     fun cleanReader_promotesHierarchyCardsKvTablesMutedInkAndPrunesNoise() {
-        val doc = buildStyledHtmlDocument(
-            bodyHtml = """<div style="background:#f3f4f6"><p>Order summary</p></div>""",
-            allowRemoteImages = false,
-            renderMode = HtmlRenderMode.CLEAN,
-            palette = lightPalette,
-        )
+        val doc =
+            buildStyledHtmlDocument(
+                bodyHtml = """<div style="background:#f3f4f6"><p>Order summary</p></div>""",
+                allowRemoteImages = false,
+                renderMode = HtmlRenderMode.CLEAN,
+                palette = lightPalette,
+            )
         assertTrue(doc.contains("#puremail-body-root .om-muted"))
         assertTrue(doc.contains("#puremail-body-root .om-callout-card"))
         assertTrue(doc.contains("table.om-kv-table"))
@@ -337,25 +349,27 @@ class HtmlBodyWebViewTest {
 
     @Test
     fun stripClientPreheadersAndZeroWidth_preservesSteamZeroPtTdWrapper() {
-        val steamHtml = """
+        val steamHtml =
+            """
             <table><tr>
               <td class="td" style="width:775px; min-width:775px; font-size:0pt; line-height:0pt;">
                 <table><tr><td style="font-size:16px">Thank you for your Steam purchase!</td></tr></table>
               </td>
             </tr></table>
-        """.trimIndent()
+            """.trimIndent()
         val cleaned = stripClientPreheadersAndZeroWidth(steamHtml)
         assertTrue(cleaned.contains("Thank you for your Steam purchase!"))
     }
 
     @Test
     fun buildStyledHtmlDocument_enablesHorizontalScrollAndAvoidsBluntInlineLinkPillSelector() {
-        val doc = buildStyledHtmlDocument(
-            bodyHtml = """<p><a href="https://gitguardian.com" style="padding:0;background:transparent">GitGuardian</a></p>""",
-            allowRemoteImages = false,
-            renderMode = HtmlRenderMode.CLEAN,
-            palette = darkPalette,
-        )
+        val doc =
+            buildStyledHtmlDocument(
+                bodyHtml = """<p><a href="https://gitguardian.com" style="padding:0;background:transparent">GitGuardian</a></p>""",
+                allowRemoteImages = false,
+                renderMode = HtmlRenderMode.CLEAN,
+                palette = darkPalette,
+            )
 
         assertTrue(doc.contains("a.om-cta-btn"))
         assertFalse(doc.contains("""a[style*="padding"]"""))
@@ -432,17 +446,19 @@ class HtmlBodyWebViewTest {
 
     @Test
     fun phase2Fixes_wideTablesPreWrapCtaContrastCalloutGuardMutedInkKvRowsAndHr() {
-        val doc = buildStyledHtmlDocument(
-            bodyHtml = """
-                <table><tr><th>Item</th><th>Current</th><th>New</th><th>Effective</th></tr>
-                <tr><td>Standard</td><td>$0.015</td><td>$0.0185</td><td>January 1, 2027</td></tr></table>
-                <pre>Download: https://example.com/libero</pre>
-                <hr style="background:#fff;height:1px" />
-            """.trimIndent(),
-            allowRemoteImages = false,
-            renderMode = HtmlRenderMode.CLEAN,
-            palette = darkPalette,
-        )
+        val doc =
+            buildStyledHtmlDocument(
+                bodyHtml =
+                    """
+                    <table><tr><th>Item</th><th>Current</th><th>New</th><th>Effective</th></tr>
+                    <tr><td>Standard</td><td>$0.015</td><td>$0.0185</td><td>January 1, 2027</td></tr></table>
+                    <pre>Download: https://example.com/libero</pre>
+                    <hr style="background:#fff;height:1px" />
+                    """.trimIndent(),
+                allowRemoteImages = false,
+                renderMode = HtmlRenderMode.CLEAN,
+                palette = darkPalette,
+            )
 
         // 1. P0: Wide multi-column data table horizontal scroll container & readable column widths
         assertTrue(doc.contains("#puremail-body-root .om-table-scroll"))
@@ -496,33 +512,39 @@ class HtmlBodyWebViewTest {
 
     @Test
     fun layoutNormalizeAndMeasureJs_batchesDomReadsBeforeWritesAndDelegatesStaticCss() {
-        val doc = buildStyledHtmlDocument(
-            bodyHtml = """<div><p>Hello</p><hr /></div>""",
-            allowRemoteImages = false,
-            renderMode = HtmlRenderMode.CLEAN,
-            palette = darkPalette,
-        )
+        val doc =
+            buildStyledHtmlDocument(
+                bodyHtml = """<div><p>Hello</p><hr /></div>""",
+                allowRemoteImages = false,
+                renderMode = HtmlRenderMode.CLEAN,
+                palette = darkPalette,
+            )
         assertTrue(doc.contains("#puremail-body-root .om-hidden"))
         assertTrue(doc.contains("div:not(.om-callout-card):not(.om-table-scroll)"))
         assertTrue(doc.contains("#puremail-body-root hr"))
 
         val js = LAYOUT_NORMALIZE_AND_MEASURE_JS
         // Strip JS line comments so comments never cause false positives.
-        val codeOnly = js.lines()
-            .joinToString("\n") { line ->
-                val idx = line.indexOf("//")
-                if (idx >= 0 && !line.substring(0, idx).contains("://")) line.substring(0, idx) else line
-            }
+        val codeOnly =
+            js
+                .lines()
+                .joinToString("\n") { line ->
+                    val idx = line.indexOf("//")
+                    if (idx >= 0 && !line.substring(0, idx).contains("://")) line.substring(0, idx) else line
+                }
 
         // Passes 6 and 7 must use in-memory hiddenSet / isHiddenEl with zero getComputedStyle calls.
         val pass6Start = js.indexOf("// 6.")
         val pass8Start = js.indexOf("// 8.")
         assertTrue("Expected Pass 6 and Pass 8 markers in JS", pass6Start > 0 && pass8Start > pass6Start)
-        val passes6And7Code = js.substring(pass6Start, pass8Start).lines()
-            .joinToString("\n") { line ->
-                val idx = line.indexOf("//")
-                if (idx >= 0 && !line.substring(0, idx).contains("://")) line.substring(0, idx) else line
-            }
+        val passes6And7Code =
+            js
+                .substring(pass6Start, pass8Start)
+                .lines()
+                .joinToString("\n") { line ->
+                    val idx = line.indexOf("//")
+                    if (idx >= 0 && !line.substring(0, idx).contains("://")) line.substring(0, idx) else line
+                }
         assertFalse(
             "Passes 6 and 7 must not call window.getComputedStyle",
             passes6And7Code.contains("getComputedStyle"),
@@ -533,19 +555,20 @@ class HtmlBodyWebViewTest {
         assertTrue(js.contains("hasVisibleFontDescendant"))
         assertTrue(js.contains("hiddenSet"))
 
-        val mutationTokens = listOf(
-            ".style.setProperty(",
-            ".style.removeProperty(",
-            ".classList.add(",
-            ".classList.remove(",
-            ".removeAttribute(",
-            ".setAttribute(",
-            ".insertBefore(",
-            ".appendChild(",
-            ".replaceChild(",
-            "hideNode(",
-            "harmonizeCta(",
-        )
+        val mutationTokens =
+            listOf(
+                ".style.setProperty(",
+                ".style.removeProperty(",
+                ".classList.add(",
+                ".classList.remove(",
+                ".removeAttribute(",
+                ".setAttribute(",
+                ".insertBefore(",
+                ".appendChild(",
+                ".replaceChild(",
+                "hideNode(",
+                "harmonizeCta(",
+            )
 
         // Every for/while loop body must not combine window.getComputedStyle with DOM/style mutations.
         val loopHeaderRegex = Regex("""\b(?:for|while)\s*\(""")
@@ -555,7 +578,10 @@ class HtmlBodyWebViewTest {
             var i = match.range.last
             while (i < codeOnly.length) {
                 when (codeOnly[i]) {
-                    '(' -> parenDepth++
+                    '(' -> {
+                        parenDepth++
+                    }
+
                     ')' -> {
                         parenDepth--
                         if (parenDepth == 0) break
@@ -571,7 +597,10 @@ class HtmlBodyWebViewTest {
             var j = bodyStart
             while (j < codeOnly.length) {
                 when (codeOnly[j]) {
-                    '{' -> braceDepth++
+                    '{' -> {
+                        braceDepth++
+                    }
+
                     '}' -> {
                         braceDepth--
                         if (braceDepth == 0) break

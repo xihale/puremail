@@ -22,189 +22,202 @@ import kotlin.io.path.createTempDirectory
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LocalDraftFallbackStoreTest {
-
     private val testDispatcher = StandardTestDispatcher()
 
     @Test
-    fun `file store persists drafts across reload and deduplicates by id and draftEmailId`() = runTest(testDispatcher) {
-        val dir = createTempDirectory("puremail-draft-fallback-test").toFile()
-        try {
-            val store1 = FileLocalDraftFallbackStore(dir)
-            val first = LocalFallbackDraft(
-                id = "local-1",
-                accountId = "acc-1",
-                to = listOf(SerializableAddress("Alice", "alice@example.com")),
-                subject = "Offline v1",
-                body = "First version",
-                quotedText = "> quoted",
-                inReplyToEmailId = "105",
-                draftEmailId = "draft-42",
-                attachments = listOf(SerializableAttachment("/tmp/a.pdf", "a.pdf", "application/pdf")),
-                updatedAtMs = 1_000L,
-            )
-            store1.upsert(first)
-            assertEquals(1, store1.drafts.value.size)
+    fun `file store persists drafts across reload and deduplicates by id and draftEmailId`() =
+        runTest(testDispatcher) {
+            val dir = createTempDirectory("puremail-draft-fallback-test").toFile()
+            try {
+                val store1 = FileLocalDraftFallbackStore(dir)
+                val first =
+                    LocalFallbackDraft(
+                        id = "local-1",
+                        accountId = "acc-1",
+                        to = listOf(SerializableAddress("Alice", "alice@example.com")),
+                        subject = "Offline v1",
+                        body = "First version",
+                        quotedText = "> quoted",
+                        inReplyToEmailId = "105",
+                        draftEmailId = "draft-42",
+                        attachments = listOf(SerializableAttachment("/tmp/a.pdf", "a.pdf", "application/pdf")),
+                        updatedAtMs = 1_000L,
+                    )
+                store1.upsert(first)
+                assertEquals(1, store1.drafts.value.size)
 
-            // Upserting a new local ID with the same (accountId, draftEmailId) deduplicates.
-            val replacement = first.copy(
-                id = "local-2",
-                subject = "Offline v2",
-                body = "Second version",
-                updatedAtMs = 2_000L,
-            )
-            store1.upsert(replacement)
-            assertEquals(1, store1.drafts.value.size)
-            assertEquals("local-2", store1.drafts.value.first().id)
+                // Upserting a new local ID with the same (accountId, draftEmailId) deduplicates.
+                val replacement =
+                    first.copy(
+                        id = "local-2",
+                        subject = "Offline v2",
+                        body = "Second version",
+                        updatedAtMs = 2_000L,
+                    )
+                store1.upsert(replacement)
+                assertEquals(1, store1.drafts.value.size)
+                assertEquals(
+                    "local-2",
+                    store1.drafts.value
+                        .first()
+                        .id,
+                )
 
-            // Simulate process restart with a fresh FileLocalDraftFallbackStore pointing to the same dir.
-            val store2 = FileLocalDraftFallbackStore(dir)
-            val reloaded = store2.load()
-            assertEquals(1, reloaded.size)
-            val entry = reloaded.first()
-            assertEquals("local-2", entry.id)
-            assertEquals("acc-1", entry.accountId)
-            assertEquals("Offline v2", entry.subject)
-            assertEquals("Second version", entry.body)
-            assertEquals("> quoted", entry.quotedText)
-            assertEquals("105", entry.inReplyToEmailId)
-            assertEquals("draft-42", entry.draftEmailId)
-            assertEquals(listOf("a.pdf"), entry.attachments.map { it.filename })
+                // Simulate process restart with a fresh FileLocalDraftFallbackStore pointing to the same dir.
+                val store2 = FileLocalDraftFallbackStore(dir)
+                val reloaded = store2.load()
+                assertEquals(1, reloaded.size)
+                val entry = reloaded.first()
+                assertEquals("local-2", entry.id)
+                assertEquals("acc-1", entry.accountId)
+                assertEquals("Offline v2", entry.subject)
+                assertEquals("Second version", entry.body)
+                assertEquals("> quoted", entry.quotedText)
+                assertEquals("105", entry.inReplyToEmailId)
+                assertEquals("draft-42", entry.draftEmailId)
+                assertEquals(listOf("a.pdf"), entry.attachments.map { it.filename })
 
-            // Removing by server draftEmailId clears the entry and deletes the backing file.
-            store2.removeMatching(accountId = "acc-1", draftEmailId = "draft-42")
-            assertTrue(store2.drafts.value.isEmpty())
-            assertFalse(File(dir, FileLocalDraftFallbackStore.DEFAULT_FILE_NAME).exists())
-        } finally {
-            dir.deleteRecursively()
+                // Removing by server draftEmailId clears the entry and deletes the backing file.
+                store2.removeMatching(accountId = "acc-1", draftEmailId = "draft-42")
+                assertTrue(store2.drafts.value.isEmpty())
+                assertFalse(File(dir, FileLocalDraftFallbackStore.DEFAULT_FILE_NAME).exists())
+            } finally {
+                dir.deleteRecursively()
+            }
         }
-    }
 
     @Test
-    fun `drainLocalFallbackDrafts replays queued drafts, deduplicates concurrent calls, and retains on failure`() = runTest(testDispatcher) {
-        val dir = createTempDirectory("puremail-draft-drain-test").toFile()
-        try {
-            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
-            val failSaves = AtomicBoolean(true)
-            val saveCallCount = AtomicInteger(0)
-            val gate = CompletableDeferred<Unit>()
-            val gateFirstSave = AtomicBoolean(false)
+    fun `drainLocalFallbackDrafts replays queued drafts, deduplicates concurrent calls, and retains on failure`() =
+        runTest(testDispatcher) {
+            val dir = createTempDirectory("puremail-draft-drain-test").toFile()
+            try {
+                val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+                val failSaves = AtomicBoolean(true)
+                val saveCallCount = AtomicInteger(0)
+                val gate = CompletableDeferred<Unit>()
+                val gateFirstSave = AtomicBoolean(false)
 
-            val flakyGateway = object : MailCoreGateway by baseGateway {
-                override suspend fun saveDraft(draft: Draft) {
-                    saveCallCount.incrementAndGet()
-                    if (gateFirstSave.compareAndSet(true, false)) {
-                        gate.await()
+                val flakyGateway =
+                    object : MailCoreGateway by baseGateway {
+                        override suspend fun saveDraft(draft: Draft) {
+                            saveCallCount.incrementAndGet()
+                            if (gateFirstSave.compareAndSet(true, false)) {
+                                gate.await()
+                            }
+                            if (failSaves.get()) {
+                                throw MailCoreException.InvalidInput("no drafts mailbox")
+                            }
+                            baseGateway.saveDraft(draft)
+                        }
                     }
-                    if (failSaves.get()) {
-                        throw MailCoreException.InvalidInput("no drafts mailbox")
-                    }
-                    baseGateway.saveDraft(draft)
-                }
+
+                val store = FileLocalDraftFallbackStore(dir)
+                val entry =
+                    LocalFallbackDraft(
+                        id = "local-offline-1",
+                        accountId = "acc-1",
+                        to = listOf(SerializableAddress(null, "maya@design.studio")),
+                        subject = "Queued offline",
+                        body = "Will sync once online",
+                        draftEmailId = "draft-99",
+                        updatedAtMs = 5_000L,
+                    )
+                store.upsert(entry)
+
+                val settings = InMemorySettingsRepository()
+                val repo =
+                    MailRepository(
+                        gateway = flakyGateway,
+                        secretStore = InMemorySecretStore(),
+                        settingsRepository = settings,
+                        undoManager = UndoManager(backgroundScope),
+                        scope = backgroundScope,
+                        ioDispatcher = testDispatcher,
+                        localDraftFallbackStore = store,
+                    )
+                repo.boot()
+                advanceUntilIdle()
+
+                // While offline/missing Drafts mailbox, drain keeps the entry intact.
+                assertEquals(0, repo.drainLocalFallbackDrafts())
+                assertEquals(1, repo.localFallbackDrafts.value.size)
+                assertEquals(0, baseGateway.savedDrafts.size)
+
+                // Recover connectivity and trigger two concurrent drains; mutex ensures only one replay.
+                failSaves.set(false)
+                saveCallCount.set(0)
+                gateFirstSave.set(true)
+
+                val d1 = async { repo.drainLocalFallbackDrafts() }
+                val d2 = async { repo.drainLocalFallbackDrafts() }
+                advanceUntilIdle()
+                gate.complete(Unit)
+                val results = awaitAll(d1, d2)
+
+                assertEquals(1, results.sum())
+                assertEquals(1, saveCallCount.get())
+                assertEquals(1, baseGateway.savedDrafts.size)
+                assertEquals("draft-99", baseGateway.savedDrafts.first().draftEmailId)
+                assertEquals("Queued offline", baseGateway.savedDrafts.first().subject)
+                assertTrue(repo.localFallbackDrafts.value.isEmpty())
+            } finally {
+                dir.deleteRecursively()
             }
+        }
 
-            val store = FileLocalDraftFallbackStore(dir)
-            val entry = LocalFallbackDraft(
-                id = "local-offline-1",
-                accountId = "acc-1",
-                to = listOf(SerializableAddress(null, "maya@design.studio")),
-                subject = "Queued offline",
-                body = "Will sync once online",
-                draftEmailId = "draft-99",
-                updatedAtMs = 5_000L,
-            )
-            store.upsert(entry)
-
+    @Test
+    fun `refreshAccountsAndMailboxes and onForeground trigger local fallback draft drain`() =
+        runTest {
+            val baseGateway = FakeMailCoreGateway(seedSampleData = true)
+            val store = InMemoryLocalDraftFallbackStore()
             val settings = InMemorySettingsRepository()
-            val repo = MailRepository(
-                gateway = flakyGateway,
-                secretStore = InMemorySecretStore(),
-                settingsRepository = settings,
-                undoManager = UndoManager(backgroundScope),
-                scope = backgroundScope,
-                ioDispatcher = testDispatcher,
-                localDraftFallbackStore = store,
-            )
+            val repo =
+                MailRepository(
+                    gateway = baseGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                    localDraftFallbackStore = store,
+                )
             repo.boot()
             advanceUntilIdle()
 
-            // While offline/missing Drafts mailbox, drain keeps the entry intact.
-            assertEquals(0, repo.drainLocalFallbackDrafts())
-            assertEquals(1, repo.localFallbackDrafts.value.size)
-            assertEquals(0, baseGateway.savedDrafts.size)
-
-            // Recover connectivity and trigger two concurrent drains; mutex ensures only one replay.
-            failSaves.set(false)
-            saveCallCount.set(0)
-            gateFirstSave.set(true)
-
-            val d1 = async { repo.drainLocalFallbackDrafts() }
-            val d2 = async { repo.drainLocalFallbackDrafts() }
+            // 1. Trigger via refreshAccountsAndMailboxes
+            repo.saveLocalFallbackDraft(
+                LocalFallbackDraft(
+                    id = "local-refresh",
+                    accountId = "acc-1",
+                    subject = "Drain on refresh",
+                    body = "Body 1",
+                    updatedAtMs = 1_000L,
+                ),
+            )
+            repo.refreshAccountsAndMailboxes()
             advanceUntilIdle()
-            gate.complete(Unit)
-            val results = awaitAll(d1, d2)
-
-            assertEquals(1, results.sum())
-            assertEquals(1, saveCallCount.get())
-            assertEquals(1, baseGateway.savedDrafts.size)
-            assertEquals("draft-99", baseGateway.savedDrafts.first().draftEmailId)
-            assertEquals("Queued offline", baseGateway.savedDrafts.first().subject)
             assertTrue(repo.localFallbackDrafts.value.isEmpty())
-        } finally {
-            dir.deleteRecursively()
+            assertEquals(listOf("Drain on refresh"), baseGateway.savedDrafts.map { it.subject })
+
+            // 2. Trigger via onForeground
+            repo.saveLocalFallbackDraft(
+                LocalFallbackDraft(
+                    id = "local-foreground",
+                    accountId = "acc-1",
+                    subject = "Drain on foreground",
+                    body = "Body 2",
+                    updatedAtMs = 2_000L,
+                ),
+            )
+            baseGateway.onBackground()
+            assertFalse(baseGateway.isForeground)
+            repo.onForeground()
+            testScheduler.runCurrent()
+            assertTrue("gateway.onForeground should have run", baseGateway.isForeground)
+            assertEquals(
+                "expected local drafts to drain onForeground; savedDrafts=${baseGateway.savedDrafts.map { it.subject }}",
+                emptyList<LocalFallbackDraft>(),
+                repo.localFallbackDrafts.value,
+            )
+            assertEquals(listOf("Drain on refresh", "Drain on foreground"), baseGateway.savedDrafts.map { it.subject })
         }
-    }
-
-    @Test
-    fun `refreshAccountsAndMailboxes and onForeground trigger local fallback draft drain`() = runTest {
-        val baseGateway = FakeMailCoreGateway(seedSampleData = true)
-        val store = InMemoryLocalDraftFallbackStore()
-        val settings = InMemorySettingsRepository()
-        val repo = MailRepository(
-            gateway = baseGateway,
-            secretStore = InMemorySecretStore(),
-            settingsRepository = settings,
-            undoManager = UndoManager(backgroundScope),
-            scope = backgroundScope,
-            localDraftFallbackStore = store,
-        )
-        repo.boot()
-        advanceUntilIdle()
-
-        // 1. Trigger via refreshAccountsAndMailboxes
-        repo.saveLocalFallbackDraft(
-            LocalFallbackDraft(
-                id = "local-refresh",
-                accountId = "acc-1",
-                subject = "Drain on refresh",
-                body = "Body 1",
-                updatedAtMs = 1_000L,
-            ),
-        )
-        repo.refreshAccountsAndMailboxes()
-        advanceUntilIdle()
-        assertTrue(repo.localFallbackDrafts.value.isEmpty())
-        assertEquals(listOf("Drain on refresh"), baseGateway.savedDrafts.map { it.subject })
-
-        // 2. Trigger via onForeground
-        repo.saveLocalFallbackDraft(
-            LocalFallbackDraft(
-                id = "local-foreground",
-                accountId = "acc-1",
-                subject = "Drain on foreground",
-                body = "Body 2",
-                updatedAtMs = 2_000L,
-            ),
-        )
-        baseGateway.onBackground()
-        assertFalse(baseGateway.isForeground)
-        repo.onForeground()
-        testScheduler.runCurrent()
-        assertTrue("gateway.onForeground should have run", baseGateway.isForeground)
-        assertEquals(
-            "expected local drafts to drain onForeground; savedDrafts=${baseGateway.savedDrafts.map { it.subject }}",
-            emptyList<LocalFallbackDraft>(),
-            repo.localFallbackDrafts.value,
-        )
-        assertEquals(listOf("Drain on refresh", "Drain on foreground"), baseGateway.savedDrafts.map { it.subject })
-    }
 }

@@ -7,7 +7,6 @@ import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.StreamScopeKind
 
 class StreamScopeFormatterTest {
-
     @Test
     fun formatsStreamPrefixByStrippingPrefix() {
         assertEquals(

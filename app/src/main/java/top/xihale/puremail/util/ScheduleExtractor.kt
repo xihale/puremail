@@ -16,7 +16,6 @@ data class ExtractedScheduleEvent(
  * within the next 24 hours, suitable for Android 16+ chronometer countdown Live Updates.
  */
 object ScheduleExtractor {
-
     private const val MAX_SCAN_CHARS = 1200
     const val MAX_LOOKAHEAD_MS: Long = 24 * 60 * 60_000L
     const val MIN_LOOKAHEAD_MS: Long = 60_000L
@@ -74,19 +73,21 @@ object ScheduleExtractor {
         nowMillis: Long = System.currentTimeMillis(),
         timeZone: TimeZone = TimeZone.getDefault(),
     ): ExtractedScheduleEvent? {
-        val combined = buildString {
-            if (!subject.isNullOrBlank()) append(subject.trim()).append('\n')
-            if (!text.isNullOrBlank()) append(text.trim())
-        }.take(MAX_SCAN_CHARS)
+        val combined =
+            buildString {
+                if (!subject.isNullOrBlank()) append(subject.trim()).append('\n')
+                if (!text.isNullOrBlank()) append(text.trim())
+            }.take(MAX_SCAN_CHARS)
 
         if (combined.isBlank() || !mightContainScheduleKeyword(combined)) return null
         if (!KEYWORD_REGEX.containsMatchIn(combined)) return null
 
         val eventMillis = parseUpcomingTimeMillis(combined, nowMillis, timeZone) ?: return null
-        val label = TRAIN_CODE_REGEX.find(combined)?.groupValues?.getOrNull(1)
-            ?: FLIGHT_CODE_REGEX.find(combined)?.groupValues?.getOrNull(1)
-            ?: KEYWORD_REGEX.find(combined)?.value
-            ?: return null
+        val label =
+            TRAIN_CODE_REGEX.find(combined)?.groupValues?.getOrNull(1)
+                ?: FLIGHT_CODE_REGEX.find(combined)?.groupValues?.getOrNull(1)
+                ?: KEYWORD_REGEX.find(combined)?.value
+                ?: return null
 
         return ExtractedScheduleEvent(
             label = label,
@@ -130,15 +131,16 @@ object ScheduleExtractor {
             val hour = m.groupValues[1].toIntOrNull() ?: return@let
             val minute = m.groupValues[2].toIntOrNull() ?: return@let
             if (hour !in 0..23 || minute !in 0..59) return@let
-            val today = buildCandidateMillis(
-                year = nowCal.get(Calendar.YEAR),
-                month = nowCal.get(Calendar.MONTH),
-                day = nowCal.get(Calendar.DAY_OF_MONTH),
-                hour = hour,
-                minute = minute,
-                timeZone = timeZone,
-                nowMillis = nowMillis,
-            )
+            val today =
+                buildCandidateMillis(
+                    year = nowCal.get(Calendar.YEAR),
+                    month = nowCal.get(Calendar.MONTH),
+                    day = nowCal.get(Calendar.DAY_OF_MONTH),
+                    hour = hour,
+                    minute = minute,
+                    timeZone = timeZone,
+                    nowMillis = nowMillis,
+                )
             if (today != null) return today
         }
 
@@ -155,11 +157,12 @@ object ScheduleExtractor {
         nowMillis: Long,
     ): Long? {
         if (month !in 0..11 || day !in 1..31 || hour !in 0..23 || minute !in 0..59) return null
-        val cal = Calendar.getInstance(timeZone).apply {
-            isLenient = false
-            clear()
-            set(year, month, day, hour, minute, 0)
-        }
+        val cal =
+            Calendar.getInstance(timeZone).apply {
+                isLenient = false
+                clear()
+                set(year, month, day, hour, minute, 0)
+            }
         val ts = runCatching { cal.timeInMillis }.getOrNull() ?: return null
         val delta = ts - nowMillis
         return ts.takeIf { delta in MIN_LOOKAHEAD_MS..MAX_LOOKAHEAD_MS }

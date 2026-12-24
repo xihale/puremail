@@ -84,10 +84,11 @@ internal fun AccountSwitcherSheet(
     onOpenSettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val sheetState = rememberBottomSheetState(
-        initialValue = SheetValue.Hidden,
-        enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-    )
+    val sheetState =
+        rememberBottomSheetState(
+            initialValue = SheetValue.Hidden,
+            enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+        )
     val coroutineScope = rememberCoroutineScope()
     var isDismissing by remember { mutableStateOf(false) }
 
@@ -111,36 +112,41 @@ internal fun AccountSwitcherSheet(
         containerColor = thingsSheetContainerColor(),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding(),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding(),
         ) {
             Text(
                 text = stringResource(R.string.account_switcher_title),
-                style = MaterialTheme.typography.headlineSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                ),
+                style =
+                    MaterialTheme.typography.headlineSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                    ),
                 color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(
-                    start = OpenMailboxSpacing.xl,
-                    end = OpenMailboxSpacing.xl,
-                    top = OpenMailboxSpacing.xs,
-                    bottom = OpenMailboxSpacing.md,
-                ),
+                modifier =
+                    Modifier.padding(
+                        start = OpenMailboxSpacing.xl,
+                        end = OpenMailboxSpacing.xl,
+                        top = OpenMailboxSpacing.xs,
+                        bottom = OpenMailboxSpacing.md,
+                    ),
             )
 
             if (targets.isNotEmpty()) {
                 LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .selectableGroup(),
-                    contentPadding = PaddingValues(
-                        start = OpenMailboxSpacing.lg,
-                        end = OpenMailboxSpacing.lg,
-                        top = OpenMailboxSpacing.xs,
-                        bottom = OpenMailboxSpacing.xs,
-                    ),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .selectableGroup(),
+                    contentPadding =
+                        PaddingValues(
+                            start = OpenMailboxSpacing.lg,
+                            end = OpenMailboxSpacing.lg,
+                            top = OpenMailboxSpacing.xs,
+                            bottom = OpenMailboxSpacing.xs,
+                        ),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     items(
@@ -153,11 +159,12 @@ internal fun AccountSwitcherSheet(
                             }
                         },
                     ) { target ->
-                        val isActive = isAccountTargetSelected(
-                            target = target,
-                            currentScope = currentScope,
-                            accountCount = accountCount,
-                        )
+                        val isActive =
+                            isAccountTargetSelected(
+                                target = target,
+                                currentScope = currentScope,
+                                accountCount = accountCount,
+                            )
                         AccountSwitcherCard(
                             target = target,
                             isActive = isActive,
@@ -181,13 +188,14 @@ internal fun AccountSwitcherSheet(
             Spacer(modifier = Modifier.height(OpenMailboxSpacing.md))
 
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        start = OpenMailboxSpacing.lg,
-                        end = OpenMailboxSpacing.lg,
-                        bottom = OpenMailboxSpacing.xl,
-                    ),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = OpenMailboxSpacing.lg,
+                            end = OpenMailboxSpacing.lg,
+                            bottom = OpenMailboxSpacing.xl,
+                        ),
                 verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
             ) {
                 AccountSwitcherActionCard(
@@ -224,56 +232,67 @@ private fun AccountSwitcherCard(
     onClick: () -> Unit,
 ) {
     val containerColor by animateColorAsState(
-        targetValue = if (isActive) {
-            MaterialTheme.colorScheme.primaryContainer
-        } else {
-            thingsSheetItemContainerColor()
-        },
+        targetValue =
+            if (isActive) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                thingsSheetItemContainerColor()
+            },
         animationSpec = PureMailMotion.fastEffectsSpec(),
         label = "account_switcher_card_container",
     )
     val titleColor by animateColorAsState(
-        targetValue = if (isActive) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurface
-        },
+        targetValue =
+            if (isActive) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
         animationSpec = PureMailMotion.fastEffectsSpec(),
         label = "account_switcher_card_title",
     )
     val subtitleColor by animateColorAsState(
-        targetValue = if (isActive) {
-            MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.80f)
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
+        targetValue =
+            if (isActive) {
+                MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.80f)
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
         animationSpec = PureMailMotion.fastEffectsSpec(),
         label = "account_switcher_card_subtitle",
     )
     val countColor by animateColorAsState(
-        targetValue = if (isActive) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant
-        },
+        targetValue =
+            if (isActive) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
         animationSpec = PureMailMotion.fastEffectsSpec(),
         label = "account_switcher_card_count",
     )
 
-    val title = when (target) {
-        is QuickSwitchTarget.Unified -> stringResource(R.string.drawer_unified_inbox)
-        is QuickSwitchTarget.AccountInbox ->
-            target.account.displayName.takeIf { it.isNotBlank() } ?: target.account.email
-    }
-    val subtitle = (target as? QuickSwitchTarget.AccountInbox)
-        ?.takeIf { it.account.displayName.isNotBlank() }
-        ?.account
-        ?.email
-    val unreadCd = if (target.unreadCount > 0) {
-        pluralStringResource(R.plurals.account_switcher_cd_unread, target.unreadCount, target.unreadCount)
-    } else {
-        null
-    }
+    val title =
+        when (target) {
+            is QuickSwitchTarget.Unified -> {
+                stringResource(R.string.drawer_unified_inbox)
+            }
+
+            is QuickSwitchTarget.AccountInbox -> {
+                target.account.displayName.takeIf { it.isNotBlank() } ?: target.account.email
+            }
+        }
+    val subtitle =
+        (target as? QuickSwitchTarget.AccountInbox)
+            ?.takeIf { it.account.displayName.isNotBlank() }
+            ?.account
+            ?.email
+    val unreadCd =
+        if (target.unreadCount > 0) {
+            pluralStringResource(R.plurals.account_switcher_cd_unread, target.unreadCount, target.unreadCount)
+        } else {
+            null
+        }
 
     Surface(
         shape = StationeryInputShape,
@@ -283,19 +302,19 @@ private fun AccountSwitcherCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .clip(StationeryInputShape)
-                .selectable(
-                    selected = isActive,
-                    role = Role.RadioButton,
-                    onClick = onClick,
-                )
-                .padding(
-                    horizontal = OpenMailboxSpacing.lg,
-                    vertical = OpenMailboxSpacing.md,
-                ),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .clip(StationeryInputShape)
+                    .selectable(
+                        selected = isActive,
+                        role = Role.RadioButton,
+                        onClick = onClick,
+                    ).padding(
+                        horizontal = OpenMailboxSpacing.lg,
+                        vertical = OpenMailboxSpacing.md,
+                    ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -304,21 +323,24 @@ private fun AccountSwitcherCard(
             ) {
                 when (target) {
                     is QuickSwitchTarget.Unified -> {
-                        val iconWellColor = if (isActive) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                        } else {
-                            MaterialTheme.colorScheme.primaryContainer
-                        }
-                        val iconTint = if (isActive) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        }
+                        val iconWellColor =
+                            if (isActive) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer
+                            }
+                        val iconTint =
+                            if (isActive) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            }
                         Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(iconWellColor),
+                            modifier =
+                                Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .background(iconWellColor),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
@@ -329,6 +351,7 @@ private fun AccountSwitcherCard(
                             )
                         }
                     }
+
                     is QuickSwitchTarget.AccountInbox -> {
                         AccountAvatar(
                             name = target.account.displayName,
@@ -346,9 +369,10 @@ private fun AccountSwitcherCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontWeight = FontWeight.SemiBold,
-                    ),
+                    style =
+                        MaterialTheme.typography.titleSmall.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
                     color = titleColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -373,16 +397,18 @@ private fun AccountSwitcherCard(
                     if (target.unreadCount > 0) {
                         Text(
                             text = if (target.unreadCount > 99) "99+" else target.unreadCount.toString(),
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
-                                fontFeatureSettings = "tnum",
-                            ),
+                            style =
+                                MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                                    fontFeatureSettings = "tnum",
+                                ),
                             color = countColor,
-                            modifier = if (unreadCd != null) {
-                                Modifier.semantics { contentDescription = unreadCd }
-                            } else {
-                                Modifier
-                            },
+                            modifier =
+                                if (unreadCd != null) {
+                                    Modifier.semantics { contentDescription = unreadCd }
+                                } else {
+                                    Modifier
+                                },
                         )
                     }
                     if (isActive) {
@@ -406,11 +432,12 @@ private fun AccountSwitcherActionCard(
     onClick: () -> Unit,
 ) {
     val isLight = MaterialTheme.colorScheme.surface.luminance() >= 0.5f
-    val iconWellColor = if (isLight) {
-        MaterialTheme.colorScheme.surface
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh
-    }
+    val iconWellColor =
+        if (isLight) {
+            MaterialTheme.colorScheme.surface
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        }
 
     Surface(
         shape = StationeryInputShape,
@@ -420,25 +447,26 @@ private fun AccountSwitcherActionCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .clip(StationeryInputShape)
-                .clickable(
-                    role = Role.Button,
-                    onClick = onClick,
-                )
-                .padding(
-                    horizontal = OpenMailboxSpacing.lg,
-                    vertical = OpenMailboxSpacing.md,
-                ),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .clip(StationeryInputShape)
+                    .clickable(
+                        role = Role.Button,
+                        onClick = onClick,
+                    ).padding(
+                        horizontal = OpenMailboxSpacing.lg,
+                        vertical = OpenMailboxSpacing.md,
+                    ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(iconWellColor),
+                modifier =
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(iconWellColor),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -453,9 +481,10 @@ private fun AccountSwitcherActionCard(
 
             Text(
                 text = label,
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                ),
+                style =
+                    MaterialTheme.typography.titleSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                    ),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

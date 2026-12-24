@@ -9,14 +9,14 @@ import java.io.IOException
 import java.io.InputStream
 
 class BackupFileValidatorTest {
-
     @Test
     fun `valid ombak file with matching magic header passes validation`() {
         val encrypted = BackupCrypto.encrypt("{}".toByteArray(Charsets.UTF_8), "secret".toCharArray())
 
-        val result = BackupFileValidator.validate("puremail-backup-20260417.ombak") {
-            ByteArrayInputStream(encrypted)
-        }
+        val result =
+            BackupFileValidator.validate("puremail-backup-20260417.ombak") {
+                ByteArrayInputStream(encrypted)
+            }
 
         assertEquals(BackupFileValidationResult.Valid, result)
     }
@@ -25,9 +25,10 @@ class BackupFileValidatorTest {
     fun `ombak extension check is case-insensitive`() {
         val encrypted = BackupCrypto.encrypt("{}".toByteArray(Charsets.UTF_8), "secret".toCharArray())
 
-        val result = BackupFileValidator.validate("BACKUP.OMBAK") {
-            ByteArrayInputStream(encrypted)
-        }
+        val result =
+            BackupFileValidator.validate("BACKUP.OMBAK") {
+                ByteArrayInputStream(encrypted)
+            }
 
         assertEquals(BackupFileValidationResult.Valid, result)
     }
@@ -37,10 +38,11 @@ class BackupFileValidatorTest {
         val wrongNames = listOf("notes.txt", "archive.zip", "photo.jpg", "backup.ombak.bak", "noextension")
         for (name in wrongNames) {
             var opened = false
-            val result = BackupFileValidator.validate(name) {
-                opened = true
-                ByteArrayInputStream("OMBAK1payload".toByteArray(Charsets.US_ASCII))
-            }
+            val result =
+                BackupFileValidator.validate(name) {
+                    opened = true
+                    ByteArrayInputStream("OMBAK1payload".toByteArray(Charsets.US_ASCII))
+                }
             assertFalse("Stream should not be opened for $name", opened)
             assertEquals(BackupFileValidationResult.InvalidExtension(name), result)
         }
@@ -48,18 +50,20 @@ class BackupFileValidatorTest {
 
     @Test
     fun `ombak extension with invalid magic bytes is rejected`() {
-        val invalidPayloads = listOf(
-            "PK\u0003\u0004zipfile".toByteArray(Charsets.US_ASCII),
-            "plain text file".toByteArray(Charsets.UTF_8),
-            "OMBAK2future".toByteArray(Charsets.US_ASCII),
-            "OMBA".toByteArray(Charsets.US_ASCII), // too short
-            ByteArray(0), // empty file
-        )
+        val invalidPayloads =
+            listOf(
+                "PK\u0003\u0004zipfile".toByteArray(Charsets.US_ASCII),
+                "plain text file".toByteArray(Charsets.UTF_8),
+                "OMBAK2future".toByteArray(Charsets.US_ASCII),
+                "OMBA".toByteArray(Charsets.US_ASCII), // too short
+                ByteArray(0), // empty file
+            )
 
         for (payload in invalidPayloads) {
-            val result = BackupFileValidator.validate("fake.ombak") {
-                ByteArrayInputStream(payload)
-            }
+            val result =
+                BackupFileValidator.validate("fake.ombak") {
+                    ByteArrayInputStream(payload)
+                }
             assertEquals(BackupFileValidationResult.InvalidMagicHeader, result)
         }
     }
@@ -87,15 +91,22 @@ class BackupFileValidatorTest {
     fun `handles chunked reads and unreadable streams cleanly`() {
         val magicBytes = "OMBAK1rest-of-archive".toByteArray(Charsets.US_ASCII)
         // InputStream that returns 1 byte per read() call
-        val chunkedStream = object : InputStream() {
-            private var index = 0
-            override fun read(): Int = if (index < magicBytes.size) magicBytes[index++].toInt() and 0xFF else -1
-            override fun read(b: ByteArray, off: Int, len: Int): Int {
-                if (index >= magicBytes.size) return -1
-                b[off] = magicBytes[index++]
-                return 1
+        val chunkedStream =
+            object : InputStream() {
+                private var index = 0
+
+                override fun read(): Int = if (index < magicBytes.size) magicBytes[index++].toInt() and 0xFF else -1
+
+                override fun read(
+                    b: ByteArray,
+                    off: Int,
+                    len: Int,
+                ): Int {
+                    if (index >= magicBytes.size) return -1
+                    b[off] = magicBytes[index++]
+                    return 1
+                }
             }
-        }
 
         assertEquals(
             BackupFileValidationResult.Valid,

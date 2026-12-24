@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import top.xihale.puremail.ui.icons.NotificationsOff
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -40,46 +39,48 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import top.xihale.puremail.R
 import top.xihale.puremail.theme.OpenMailboxSpacing
+import top.xihale.puremail.ui.icons.NotificationsOff
 
 /**
  * Displays a prominent banner when Android notification permission (`POST_NOTIFICATIONS` on
  * Android 13+ or system notification toggle) is disabled, offering 1-tap permission grant.
  */
 @Composable
-fun NotificationPermissionBanner(
-    modifier: Modifier = Modifier,
-) {
+fun NotificationPermissionBanner(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
     fun checkGranted(): Boolean {
-        val runtimeGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) == PackageManager.PERMISSION_GRANTED
-        } else {
-            true
-        }
+        val runtimeGranted =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) == PackageManager.PERMISSION_GRANTED
+            } else {
+                true
+            }
         return runtimeGranted && NotificationManagerCompat.from(context).areNotificationsEnabled()
     }
 
     var isGranted by remember { mutableStateOf(checkGranted()) }
     var alreadyRequested by remember { mutableStateOf(false) }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        alreadyRequested = true
-        isGranted = granted && NotificationManagerCompat.from(context).areNotificationsEnabled()
-    }
+    val permissionLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.RequestPermission(),
+        ) { granted ->
+            alreadyRequested = true
+            isGranted = granted && NotificationManagerCompat.from(context).areNotificationsEnabled()
+        }
 
     DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                isGranted = checkGranted()
+        val observer =
+            LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    isGranted = checkGranted()
+                }
             }
-        }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
@@ -89,9 +90,10 @@ fun NotificationPermissionBanner(
     Surface(
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.errorContainer,
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.sm),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.sm),
     ) {
         Column(
             modifier = Modifier.padding(OpenMailboxSpacing.md),
@@ -123,9 +125,10 @@ fun NotificationPermissionBanner(
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !alreadyRequested) {
                         permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     } else {
-                        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                        }
+                        val intent =
+                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                            }
                         runCatching { context.startActivity(intent) }
                     }
                 },

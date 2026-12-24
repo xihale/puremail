@@ -10,7 +10,6 @@ import top.xihale.puremail.R
  * and system Device Credential (PIN / Pattern / Password).
  */
 object BiometricAuthenticator {
-
     fun authenticate(
         activity: FragmentActivity,
         title: String = activity.getString(R.string.security_biometric_title),
@@ -19,29 +18,35 @@ object BiometricAuthenticator {
         onError: (String) -> Unit = {},
     ) {
         val executor = ContextCompat.getMainExecutor(activity)
-        val callback = object : BiometricPrompt.AuthenticationCallback() {
-            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                super.onAuthenticationSucceeded(result)
-                onSuccess()
-            }
+        val callback =
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    super.onAuthenticationSucceeded(result)
+                    onSuccess()
+                }
 
-            override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                super.onAuthenticationError(errorCode, errString)
-                onError(errString.toString())
-            }
+                override fun onAuthenticationError(
+                    errorCode: Int,
+                    errString: CharSequence,
+                ) {
+                    super.onAuthenticationError(errorCode, errString)
+                    onError(errString.toString())
+                }
 
-            override fun onAuthenticationFailed() {
-                super.onAuthenticationFailed()
-                onError(activity.getString(R.string.security_biometric_not_recognized))
+                override fun onAuthenticationFailed() {
+                    super.onAuthenticationFailed()
+                    onError(activity.getString(R.string.security_biometric_not_recognized))
+                }
             }
-        }
 
         val prompt = BiometricPrompt(activity, executor, callback)
-        val promptInfo = BiometricPrompt.PromptInfo.Builder()
-            .setTitle(title)
-            .setSubtitle(subtitle)
-            .setAllowedAuthenticators(AppLockManager.ALLOWED_AUTHENTICATORS)
-            .build()
+        val promptInfo =
+            BiometricPrompt.PromptInfo
+                .Builder()
+                .setTitle(title)
+                .setSubtitle(subtitle)
+                .setAllowedAuthenticators(AppLockManager.ALLOWED_AUTHENTICATORS)
+                .build()
 
         runCatching {
             prompt.authenticate(promptInfo)

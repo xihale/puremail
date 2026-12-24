@@ -6,7 +6,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SearchQueryHelperAndHighlightTest {
-
     @Test
     fun parseExposesFreeTermsAlongsideOperatorsAndQuotedPhrases() {
         val parsed = SearchQueryHelper.parse("from:swiss has:attachment flight invoice \"boarding pass\"")
@@ -26,12 +25,13 @@ class SearchQueryHelperAndHighlightTest {
     @Test
     fun highlightQueryHighlightsNonAdjacentMultiWordTermsCaseInsensitively() {
         val text = "Confirmed Flight to Zurich — hotel Invoice attached"
-        val result = highlightQuery(
-            text = text,
-            terms = listOf("flight", "invoice"),
-            background = Color.Yellow,
-            foreground = Color.Black,
-        )
+        val result =
+            highlightQuery(
+                text = text,
+                terms = listOf("flight", "invoice"),
+                background = Color.Yellow,
+                foreground = Color.Black,
+            )
 
         assertEquals(text, result.text)
         val highlightedSubstrings = result.spanStyles.map { text.substring(it.start, it.end) }
@@ -41,12 +41,13 @@ class SearchQueryHelperAndHighlightTest {
     @Test
     fun highlightQueryMergesOverlappingAndAdjacentSpans() {
         val text = "Reinvoice for flightlight"
-        val result = highlightQuery(
-            text = text,
-            terms = listOf("re", "invoice", "flight", "light", "inv"),
-            background = Color.Yellow,
-            foreground = Color.Black,
-        )
+        val result =
+            highlightQuery(
+                text = text,
+                terms = listOf("re", "invoice", "flight", "light", "inv"),
+                background = Color.Yellow,
+                foreground = Color.Black,
+            )
 
         assertEquals(text, result.text)
         val highlightedSubstrings = result.spanStyles.map { text.substring(it.start, it.end) }

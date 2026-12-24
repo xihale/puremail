@@ -30,24 +30,21 @@ val AdaptiveFormMaxWidth: Dp = 680.dp
 
 /** Returns `true` when the device is currently in landscape orientation. */
 @Composable
-fun isLandscapeOrientation(): Boolean =
-    LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+fun isLandscapeOrientation(): Boolean = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
 /**
  * Returns `true` when the window is wide enough (`>= 720dp`) for a side-by-side
  * list-detail layout (most modern phones in landscape, foldables, and tablets).
  */
 @Composable
-fun isTwoPaneLayout(): Boolean =
-    LocalWindowInfo.current.containerDpSize.width >= TWO_PANE_MIN_WIDTH_DP.dp
+fun isTwoPaneLayout(): Boolean = LocalWindowInfo.current.containerDpSize.width >= TWO_PANE_MIN_WIDTH_DP.dp
 
 /**
  * Applies horizontal display-cutout safe insets so camera notches in landscape
  * never clip edge content or toolbars.
  */
 @Composable
-fun Modifier.horizontalCutoutPadding(): Modifier =
-    this.windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+fun Modifier.horizontalCutoutPadding(): Modifier = this.windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
 
 /**
  * Centers content horizontally within [maxWidth] on wide/landscape displays while
@@ -60,15 +57,17 @@ fun AdaptiveCenteredBox(
     content: @Composable BoxScope.() -> Unit,
 ) {
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .horizontalCutoutPadding(),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .horizontalCutoutPadding(),
         contentAlignment = Alignment.TopCenter,
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .widthIn(max = maxWidth),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .widthIn(max = maxWidth),
             content = content,
         )
     }
@@ -85,15 +84,17 @@ fun AdaptiveCenteredRowContainer(
     content: @Composable BoxScope.() -> Unit,
 ) {
     Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .horizontalCutoutPadding(),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .horizontalCutoutPadding(),
         contentAlignment = Alignment.Center,
     ) {
         Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .widthIn(max = maxWidth),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = maxWidth),
             content = content,
         )
     }

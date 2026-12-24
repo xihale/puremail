@@ -26,94 +26,97 @@ val ThingsTodayYellowDark = Color(0xFFFFC933)
  * Light ColorScheme — Things 3 tactile paper-on-tray palette (`#F5F6F8` tray, `#FFFFFF` paper,
  * `#E4E7EC` hairline, Inbox Blue `#2D7FF9`, Verified Teal `#219A8F`).
  */
-val OpenMailboxLightColorScheme = lightColorScheme(
-    primary = BrandCerulean,
-    onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = PrimaryFixedLight,
-    onPrimaryContainer = OnPrimaryFixedLight,
-    secondary = Color(0xFF4B5563),
-    onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFECEFF3),
-    onSecondaryContainer = Color(0xFF1C2129),
-    tertiary = Color(0xFF219A8F),
-    onTertiary = Color(0xFFFFFFFF),
-    tertiaryContainer = Color(0xFFE3F5F3),
-    onTertiaryContainer = Color(0xFF0D4F49),
-    error = Color(0xFFE54D4D),
-    onError = Color(0xFFFFFFFF),
-    errorContainer = Color(0xFFFDECEC),
-    onErrorContainer = Color(0xFF8C1D1D),
-    background = Color(0xFFF5F6F8),
-    onBackground = Color(0xFF1C2129),
-    surface = Color(0xFFF5F6F8),
-    onSurface = Color(0xFF1C2129),
-    surfaceVariant = Color(0xFFECEFF3),
-    onSurfaceVariant = Color(0xFF667085),
-    surfaceContainerLowest = Color(0xFFFFFFFF),
-    surfaceContainerLow = Color(0xFFFFFFFF),
-    surfaceContainer = Color(0xFFECEFF3),
-    surfaceContainerHigh = Color(0xFFE5E9F0),
-    surfaceContainerHighest = Color(0xFFDCE1E8),
-    outline = Color(0xFF98A2B3),
-    outlineVariant = Color(0xFFE4E7EC),
-    inverseSurface = Color(0xFF1B1F25),
-    inverseOnSurface = Color(0xFFF2F4F8),
-    inversePrimary = Color(0xFF4C96FF),
-    scrim = Color(0xFF000000),
-)
+val OpenMailboxLightColorScheme =
+    lightColorScheme(
+        primary = BrandCerulean,
+        onPrimary = Color(0xFFFFFFFF),
+        primaryContainer = PrimaryFixedLight,
+        onPrimaryContainer = OnPrimaryFixedLight,
+        secondary = Color(0xFF4B5563),
+        onSecondary = Color(0xFFFFFFFF),
+        secondaryContainer = Color(0xFFECEFF3),
+        onSecondaryContainer = Color(0xFF1C2129),
+        tertiary = Color(0xFF219A8F),
+        onTertiary = Color(0xFFFFFFFF),
+        tertiaryContainer = Color(0xFFE3F5F3),
+        onTertiaryContainer = Color(0xFF0D4F49),
+        error = Color(0xFFE54D4D),
+        onError = Color(0xFFFFFFFF),
+        errorContainer = Color(0xFFFDECEC),
+        onErrorContainer = Color(0xFF8C1D1D),
+        background = Color(0xFFF5F6F8),
+        onBackground = Color(0xFF1C2129),
+        surface = Color(0xFFF5F6F8),
+        onSurface = Color(0xFF1C2129),
+        surfaceVariant = Color(0xFFECEFF3),
+        onSurfaceVariant = Color(0xFF667085),
+        surfaceContainerLowest = Color(0xFFFFFFFF),
+        surfaceContainerLow = Color(0xFFFFFFFF),
+        surfaceContainer = Color(0xFFECEFF3),
+        surfaceContainerHigh = Color(0xFFE5E9F0),
+        surfaceContainerHighest = Color(0xFFDCE1E8),
+        outline = Color(0xFF98A2B3),
+        outlineVariant = Color(0xFFE4E7EC),
+        inverseSurface = Color(0xFF1B1F25),
+        inverseOnSurface = Color(0xFFF2F4F8),
+        inversePrimary = Color(0xFF4C96FF),
+        scrim = Color(0xFF000000),
+    )
 
 /**
  * Dark ColorScheme — Things 3 deep cool slate palette (`#1B1F25` tray, `#242932` elevated cards,
  * `#313844` hairline, Inbox Blue `#4C96FF`, Verified Teal `#3CC2B5`).
  */
-val OpenMailboxDarkColorScheme = darkColorScheme(
-    primary = Color(0xFF4C96FF),
-    onPrimary = Color(0xFF062552),
-    primaryContainer = Color(0xFF1E3252),
-    onPrimaryContainer = Color(0xFFBFD9FF),
-    secondary = Color(0xFF9AA3B2),
-    onSecondary = Color(0xFF1B1F25),
-    secondaryContainer = Color(0xFF2C323D),
-    onSecondaryContainer = Color(0xFFE5EAF2),
-    tertiary = Color(0xFF3CC2B5),
-    onTertiary = Color(0xFF063733),
-    tertiaryContainer = Color(0xFF193836),
-    onTertiaryContainer = Color(0xFFA7EAE3),
-    error = Color(0xFFFF6B6B),
-    onError = Color(0xFF5C0A0A),
-    errorContainer = Color(0xFF4A1F24),
-    onErrorContainer = Color(0xFFFFD6D6),
-    background = Color(0xFF1B1F25),
-    onBackground = Color(0xFFF2F4F8),
-    surface = Color(0xFF1B1F25),
-    onSurface = Color(0xFFF2F4F8),
-    surfaceVariant = Color(0xFF2C323D),
-    onSurfaceVariant = Color(0xFF9AA3B2),
-    surfaceContainerLowest = Color(0xFF242932),
-    surfaceContainerLow = Color(0xFF242932),
-    surfaceContainer = Color(0xFF2C323D),
-    surfaceContainerHigh = Color(0xFF343B47),
-    surfaceContainerHighest = Color(0xFF3E4654),
-    outline = Color(0xFF687385),
-    outlineVariant = Color(0xFF313844),
-    inverseSurface = Color(0xFFF5F6F8),
-    inverseOnSurface = Color(0xFF1C2129),
-    inversePrimary = Color(0xFF2D7FF9),
-    scrim = Color(0xFF000000),
-)
+val OpenMailboxDarkColorScheme =
+    darkColorScheme(
+        primary = Color(0xFF4C96FF),
+        onPrimary = Color(0xFF062552),
+        primaryContainer = Color(0xFF1E3252),
+        onPrimaryContainer = Color(0xFFBFD9FF),
+        secondary = Color(0xFF9AA3B2),
+        onSecondary = Color(0xFF1B1F25),
+        secondaryContainer = Color(0xFF2C323D),
+        onSecondaryContainer = Color(0xFFE5EAF2),
+        tertiary = Color(0xFF3CC2B5),
+        onTertiary = Color(0xFF063733),
+        tertiaryContainer = Color(0xFF193836),
+        onTertiaryContainer = Color(0xFFA7EAE3),
+        error = Color(0xFFFF6B6B),
+        onError = Color(0xFF5C0A0A),
+        errorContainer = Color(0xFF4A1F24),
+        onErrorContainer = Color(0xFFFFD6D6),
+        background = Color(0xFF1B1F25),
+        onBackground = Color(0xFFF2F4F8),
+        surface = Color(0xFF1B1F25),
+        onSurface = Color(0xFFF2F4F8),
+        surfaceVariant = Color(0xFF2C323D),
+        onSurfaceVariant = Color(0xFF9AA3B2),
+        surfaceContainerLowest = Color(0xFF242932),
+        surfaceContainerLow = Color(0xFF242932),
+        surfaceContainer = Color(0xFF2C323D),
+        surfaceContainerHigh = Color(0xFF343B47),
+        surfaceContainerHighest = Color(0xFF3E4654),
+        outline = Color(0xFF687385),
+        outlineVariant = Color(0xFF313844),
+        inverseSurface = Color(0xFFF5F6F8),
+        inverseOnSurface = Color(0xFF1C2129),
+        inversePrimary = Color(0xFF2D7FF9),
+        scrim = Color(0xFF000000),
+    )
 
 /**
  * Applies the canonical Pure Dark (OLED black) surface ladder to any dark [ColorScheme].
  */
-fun ColorScheme.withPureDarkSurfaces(): ColorScheme = copy(
-    background = Color(0xFF000000),
-    surface = Color(0xFF000000),
-    surfaceContainerLowest = Color(0xFF000000),
-    surfaceContainerLow = Color(0xFF111214),
-    surfaceContainer = Color(0xFF191B1E),
-    surfaceContainerHigh = Color(0xFF212428),
-    surfaceContainerHighest = Color(0xFF2A2D32),
-)
+fun ColorScheme.withPureDarkSurfaces(): ColorScheme =
+    copy(
+        background = Color(0xFF000000),
+        surface = Color(0xFF000000),
+        surfaceContainerLowest = Color(0xFF000000),
+        surfaceContainerLow = Color(0xFF111214),
+        surfaceContainer = Color(0xFF191B1E),
+        surfaceContainerHigh = Color(0xFF212428),
+        surfaceContainerHighest = Color(0xFF2A2D32),
+    )
 
 val OpenMailboxPureDarkColorScheme = OpenMailboxDarkColorScheme.withPureDarkSurfaces()
 
@@ -126,20 +129,21 @@ data class AccountColorOption(
 /**
  * Preserved OpenMailbox multi-account dot palette (12 distinct hues) paired with localized labels.
  */
-val ACCOUNT_COLOR_OPTIONS: List<AccountColorOption> = listOf(
-    AccountColorOption(Color(0xFF109BE6), R.string.account_color_blue),
-    AccountColorOption(Color(0xFF34C759), R.string.account_color_green),
-    AccountColorOption(Color(0xFFFF9500), R.string.account_color_orange),
-    AccountColorOption(Color(0xFFAF52DE), R.string.account_color_purple),
-    AccountColorOption(Color(0xFFFF2D55), R.string.account_color_pink),
-    AccountColorOption(Color(0xFF5AC8FA), R.string.account_color_cyan),
-    AccountColorOption(Color(0xFFFFCC00), R.string.account_color_yellow),
-    AccountColorOption(Color(0xFF8E8E93), R.string.account_color_grey),
-    AccountColorOption(Color(0xFF5856D6), R.string.account_color_indigo),
-    AccountColorOption(Color(0xFFFF3B30), R.string.account_color_red),
-    AccountColorOption(Color(0xFFA2845E), R.string.account_color_brown),
-    AccountColorOption(Color(0xFF00C7BE), R.string.account_color_mint),
-)
+val ACCOUNT_COLOR_OPTIONS: List<AccountColorOption> =
+    listOf(
+        AccountColorOption(Color(0xFF109BE6), R.string.account_color_blue),
+        AccountColorOption(Color(0xFF34C759), R.string.account_color_green),
+        AccountColorOption(Color(0xFFFF9500), R.string.account_color_orange),
+        AccountColorOption(Color(0xFFAF52DE), R.string.account_color_purple),
+        AccountColorOption(Color(0xFFFF2D55), R.string.account_color_pink),
+        AccountColorOption(Color(0xFF5AC8FA), R.string.account_color_cyan),
+        AccountColorOption(Color(0xFFFFCC00), R.string.account_color_yellow),
+        AccountColorOption(Color(0xFF8E8E93), R.string.account_color_grey),
+        AccountColorOption(Color(0xFF5856D6), R.string.account_color_indigo),
+        AccountColorOption(Color(0xFFFF3B30), R.string.account_color_red),
+        AccountColorOption(Color(0xFFA2845E), R.string.account_color_brown),
+        AccountColorOption(Color(0xFF00C7BE), R.string.account_color_mint),
+    )
 
 /**
  * Preserved OpenMailbox multi-account dot palette (12 distinct hues).
@@ -149,16 +153,17 @@ val ACCOUNT_COLORS: List<Color> = ACCOUNT_COLOR_OPTIONS.map { it.color }
 /**
  * Deterministic contact avatar fallback hues.
  */
-val AVATAR_COLORS: List<Color> = listOf(
-    Color(0xFF5E8BDE),
-    Color(0xFF3FAE8C),
-    Color(0xFFD9822B),
-    Color(0xFF9B6BD3),
-    Color(0xFFD4577B),
-    Color(0xFF4AA3C9),
-    Color(0xFF8A9A3B),
-    Color(0xFFC46A4F),
-)
+val AVATAR_COLORS: List<Color> =
+    listOf(
+        Color(0xFF5E8BDE),
+        Color(0xFF3FAE8C),
+        Color(0xFFD9822B),
+        Color(0xFF9B6BD3),
+        Color(0xFFD4577B),
+        Color(0xFF4AA3C9),
+        Color(0xFF8A9A3B),
+        Color(0xFFC46A4F),
+    )
 
 fun avatarColorFor(seed: String): Color {
     if (seed.isBlank()) return AVATAR_COLORS.first()
@@ -166,5 +171,4 @@ fun avatarColorFor(seed: String): Color {
     return AVATAR_COLORS[index]
 }
 
-fun accountColorFromArgb(argb: Long): Color =
-    if (argb == 0L) ACCOUNT_COLORS.first() else Color(argb.toInt())
+fun accountColorFromArgb(argb: Long): Color = if (argb == 0L) ACCOUNT_COLORS.first() else Color(argb.toInt())

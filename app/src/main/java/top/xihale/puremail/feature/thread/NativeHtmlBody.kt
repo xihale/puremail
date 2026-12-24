@@ -2,7 +2,6 @@ package top.xihale.puremail.feature.thread
 
 import android.content.Context
 import android.content.Intent
-import androidx.core.net.toUri
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
@@ -11,7 +10,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,7 +19,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import top.xihale.puremail.R
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.LinkInteractionListener
@@ -31,6 +28,9 @@ import androidx.compose.ui.text.fromHtml
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.net.toUri
+import top.xihale.puremail.R
+import top.xihale.puremail.ui.components.thingsDialogContainerColor
 
 /**
  * Native Compose renderer for simple rich-text HTML emails (zero WebView overhead).
@@ -50,60 +50,68 @@ fun NativeHtmlBody(
     val currentOnSuspiciousLink by rememberUpdatedState(onSuspiciousLink)
     var pendingSuspiciousUrl by remember { mutableStateOf<Pair<String?, String>?>(null) }
 
-    val annotatedText = remember(html, linkColor) {
-        var parsed = AnnotatedString("")
-        val listener = LinkInteractionListener { link ->
-            if (link is LinkAnnotation.Url) {
-                val href = link.url
-                if (!HtmlSafetyPolicy.isAllowedExternalScheme(href)) {
-                    return@LinkInteractionListener
-                }
-                val displayText = parsed
-                    .getLinkAnnotations(0, parsed.length)
-                    .firstOrNull { it.item === link || (it.item as? LinkAnnotation.Url)?.url == href }
-                    ?.let { range -> parsed.text.substring(range.start, range.end) }
+    val annotatedText =
+        remember(html, linkColor) {
+            var parsed = AnnotatedString("")
+            val listener =
+                LinkInteractionListener { link ->
+                    if (link is LinkAnnotation.Url) {
+                        val href = link.url
+                        if (!HtmlSafetyPolicy.isAllowedExternalScheme(href)) {
+                            return@LinkInteractionListener
+                        }
+                        val displayText =
+                            parsed
+                                .getLinkAnnotations(0, parsed.length)
+                                .firstOrNull { it.item === link || (it.item as? LinkAnnotation.Url)?.url == href }
+                                ?.let { range -> parsed.text.substring(range.start, range.end) }
 
-                if (HtmlSafetyPolicy.isSuspiciousLink(displayText, href)) {
-                    val callback = currentOnSuspiciousLink
-                    if (callback != null) {
-                        callback(displayText, href)
-                    } else {
-                        pendingSuspiciousUrl = displayText to href
+                        if (HtmlSafetyPolicy.isSuspiciousLink(displayText, href)) {
+                            val callback = currentOnSuspiciousLink
+                            if (callback != null) {
+                                callback(displayText, href)
+                            } else {
+                                pendingSuspiciousUrl = displayText to href
+                            }
+                        } else {
+                            openExternalUrl(context, href)
+                        }
                     }
-                } else {
-                    openExternalUrl(context, href)
                 }
-            }
-        }
 
-        parsed = AnnotatedString.fromHtml(
-            htmlString = html,
-            linkStyles = TextLinkStyles(
-                style = SpanStyle(
-                    color = linkColor,
-                    textDecoration = TextDecoration.Underline,
-                ),
-            ),
-            linkInteractionListener = listener,
-        )
-        val trimmedEnd = parsed.text.indexOfLast { !it.isWhitespace() } + 1
-        if (trimmedEnd < parsed.length) {
-            parsed = parsed.subSequence(0, trimmedEnd)
+            parsed =
+                AnnotatedString.fromHtml(
+                    htmlString = html,
+                    linkStyles =
+                        TextLinkStyles(
+                            style =
+                                SpanStyle(
+                                    color = linkColor,
+                                    textDecoration = TextDecoration.Underline,
+                                ),
+                        ),
+                    linkInteractionListener = listener,
+                )
+            val trimmedEnd = parsed.text.indexOfLast { !it.isWhitespace() } + 1
+            if (trimmedEnd < parsed.length) {
+                parsed = parsed.subSequence(0, trimmedEnd)
+            }
+            parsed
         }
-        parsed
-    }
 
     SelectionContainer(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
         Text(
             text = annotatedText,
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontSize = 15.5.sp,
-                lineHeight = 24.sp,
-            ),
+            style =
+                MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 15.5.sp,
+                    lineHeight = 24.sp,
+                ),
             color = MaterialTheme.colorScheme.onSurface,
         )
     }
@@ -142,20 +150,22 @@ internal fun SuspiciousLinkDialog(
         },
         text = {
             val bodyIntro = stringResource(R.string.thread_suspicious_link_body)
-            val shownLine = displayText?.takeIf { it.isNotBlank() }?.let {
-                stringResource(R.string.thread_suspicious_link_shown, it)
-            }
+            val shownLine =
+                displayText?.takeIf { it.isNotBlank() }?.let {
+                    stringResource(R.string.thread_suspicious_link_shown, it)
+                }
             val actualLine = stringResource(R.string.thread_suspicious_link_actual, targetUrl)
             Text(
-                text = buildString {
-                    append(bodyIntro)
-                    append("\n\n")
-                    if (shownLine != null) {
-                        append(shownLine)
-                        append("\n")
-                    }
-                    append(actualLine)
-                },
+                text =
+                    buildString {
+                        append(bodyIntro)
+                        append("\n\n")
+                        if (shownLine != null) {
+                            append(shownLine)
+                            append("\n")
+                        }
+                        append(actualLine)
+                    },
                 style = MaterialTheme.typography.bodyMedium,
             )
         },
@@ -172,10 +182,14 @@ internal fun SuspiciousLinkDialog(
     )
 }
 
-internal fun openExternalUrl(context: Context, url: String) {
+internal fun openExternalUrl(
+    context: Context,
+    url: String,
+) {
     runCatching {
-        val intent = Intent(Intent.ACTION_VIEW, url.toUri())
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val intent =
+            Intent(Intent.ACTION_VIEW, url.toUri())
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
     }
 }

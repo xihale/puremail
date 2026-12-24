@@ -17,7 +17,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.serialization.Serializable
-import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.OutgoingAttachment
 import top.xihale.puremail.data.MailRepository
@@ -36,14 +35,13 @@ import top.xihale.puremail.feature.inbox.MailboxScreen
 import top.xihale.puremail.feature.onboarding.OnboardingScreen
 import top.xihale.puremail.feature.onboarding.PermissionSetupScreen
 import top.xihale.puremail.feature.outbox.OutboxScreen
-import top.xihale.puremail.feature.settings.BackupImportDialogs
-import top.xihale.puremail.feature.settings.rememberBackupImportController
 import top.xihale.puremail.feature.search.SearchScreen
 import top.xihale.puremail.feature.settings.AboutSettingsScreen
 import top.xihale.puremail.feature.settings.AccessibilitySettingsScreen
 import top.xihale.puremail.feature.settings.AccountDetailSettingsScreen
 import top.xihale.puremail.feature.settings.AccountsSettingsScreen
 import top.xihale.puremail.feature.settings.AppearanceSettingsScreen
+import top.xihale.puremail.feature.settings.BackupImportDialogs
 import top.xihale.puremail.feature.settings.BackupSettingsScreen
 import top.xihale.puremail.feature.settings.HelpDiagnosticsScreen
 import top.xihale.puremail.feature.settings.IdentitySettingsScreen
@@ -55,9 +53,11 @@ import top.xihale.puremail.feature.settings.ServersSettingsScreen
 import top.xihale.puremail.feature.settings.SettingsScreen
 import top.xihale.puremail.feature.settings.SettingsViewModel
 import top.xihale.puremail.feature.settings.StorageSettingsScreen
+import top.xihale.puremail.feature.settings.rememberBackupImportController
 import top.xihale.puremail.feature.thread.MessageFileScreen
 import top.xihale.puremail.feature.thread.ThreadNavQueue
 import top.xihale.puremail.feature.thread.ThreadPagerScreen
+import top.xihale.puremail.theme.LocalReduceMotion
 
 /**
  * Type-safe routes used inside the single-Activity [PureMailNavHost].
@@ -147,13 +147,19 @@ sealed interface Route {
     data object SettingsAccounts : Route
 
     @Serializable
-    data class SettingsAccountDetail(val accountId: String) : Route
+    data class SettingsAccountDetail(
+        val accountId: String,
+    ) : Route
 
     @Serializable
-    data class SettingsIdentity(val accountId: String) : Route
+    data class SettingsIdentity(
+        val accountId: String,
+    ) : Route
 
     @Serializable
-    data class SettingsServers(val accountId: String) : Route
+    data class SettingsServers(
+        val accountId: String,
+    ) : Route
 
     @Serializable
     data object SettingsAppearance : Route
@@ -190,9 +196,19 @@ sealed interface Route {
  * External intent / deep-link actions forwarded from [top.xihale.puremail.MainActivity].
  */
 sealed interface AppLaunchAction {
-    data class OAuthCallback(val url: String) : AppLaunchAction
-    data class OpenCompose(val params: ComposeInitialParams) : AppLaunchAction
-    data class OpenThread(val threadId: String, val mailboxId: String) : AppLaunchAction
+    data class OAuthCallback(
+        val url: String,
+    ) : AppLaunchAction
+
+    data class OpenCompose(
+        val params: ComposeInitialParams,
+    ) : AppLaunchAction
+
+    data class OpenThread(
+        val threadId: String,
+        val mailboxId: String,
+    ) : AppLaunchAction
+
     data class OpenDigest(
         val accountId: String,
         val mailboxId: String,
@@ -202,9 +218,17 @@ sealed interface AppLaunchAction {
         val windowStart: Double = 0.0,
         val windowEnd: Double = windowStart,
     ) : AppLaunchAction
-    data class OpenMessageFile(val filePath: String) : AppLaunchAction
-    data class OpenSearch(val mailboxId: String? = null) : AppLaunchAction
+
+    data class OpenMessageFile(
+        val filePath: String,
+    ) : AppLaunchAction
+
+    data class OpenSearch(
+        val mailboxId: String? = null,
+    ) : AppLaunchAction
+
     data object OpenInbox : AppLaunchAction
+
     data object OpenOutbox : AppLaunchAction
 }
 
@@ -225,60 +249,86 @@ fun PureMailNavHost(
     diagnosticLogStore: DiagnosticLogStore? = null,
 ) {
     val context = LocalContext.current
-    val resolvedDiagnosticLogStore = remember(diagnosticLogStore, context) {
-        diagnosticLogStore
-            ?: (context.applicationContext as? top.xihale.puremail.PureMailApp)?.container?.diagnosticLogStore
-            ?: DiagnosticLogStore()
-    }
+    val resolvedDiagnosticLogStore =
+        remember(diagnosticLogStore, context) {
+            diagnosticLogStore
+                ?: (context.applicationContext as? top.xihale.puremail.PureMailApp)?.container?.diagnosticLogStore
+                ?: DiagnosticLogStore()
+        }
     val reduceMotion = LocalReduceMotion.current
     val settingsViewModelOwner = LocalViewModelStoreOwner.current
 
-    val navViewModel: PureMailNavViewModel = if (settingsViewModelOwner != null) {
-        viewModel(
-            viewModelStoreOwner = settingsViewModelOwner,
-            factory = PureMailNavViewModel.factory {
-                when {
-                    mailRepository.accounts.value.isEmpty() -> Route.Onboarding
-                    !settingsRepository.settings.value.setupGuideCompleted -> {
-                        Route.PermissionSetup(fromSettings = false)
-                    }
-                    else -> Route.Mailbox
-                }
-            },
-        )
-    } else {
-        viewModel(
-            factory = PureMailNavViewModel.factory {
-                when {
-                    mailRepository.accounts.value.isEmpty() -> Route.Onboarding
-                    !settingsRepository.settings.value.setupGuideCompleted -> {
-                        Route.PermissionSetup(fromSettings = false)
-                    }
-                    else -> Route.Mailbox
-                }
-            },
-        )
-    }
+    val navViewModel: PureMailNavViewModel =
+        if (settingsViewModelOwner != null) {
+            viewModel(
+                viewModelStoreOwner = settingsViewModelOwner,
+                factory =
+                    PureMailNavViewModel.factory {
+                        when {
+                            mailRepository.accounts.value.isEmpty() -> {
+                                Route.Onboarding
+                            }
+
+                            !settingsRepository.settings.value.setupGuideCompleted -> {
+                                Route.PermissionSetup(fromSettings = false)
+                            }
+
+                            else -> {
+                                Route.Mailbox
+                            }
+                        }
+                    },
+            )
+        } else {
+            viewModel(
+                factory =
+                    PureMailNavViewModel.factory {
+                        when {
+                            mailRepository.accounts.value.isEmpty() -> {
+                                Route.Onboarding
+                            }
+
+                            !settingsRepository.settings.value.setupGuideCompleted -> {
+                                Route.PermissionSetup(fromSettings = false)
+                            }
+
+                            else -> {
+                                Route.Mailbox
+                            }
+                        }
+                    },
+            )
+        }
     val controller = navViewModel.controller
 
-    val navigateTo: (Route) -> Unit = remember(controller) {
-        { route -> controller.push(route) }
-    }
-    val navigateBack: () -> Unit = remember(controller) {
-        { controller.pop() }
-    }
-    val resetToRoot: () -> Unit = remember(controller, mailRepository, settingsRepository) {
-        {
-            val target = when {
-                mailRepository.accounts.value.isEmpty() -> Route.Onboarding
-                !settingsRepository.settings.value.setupGuideCompleted -> {
-                    Route.PermissionSetup(fromSettings = false)
-                }
-                else -> Route.Mailbox
-            }
-            controller.reset(target)
+    val navigateTo: (Route) -> Unit =
+        remember(controller) {
+            { route -> controller.push(route) }
         }
-    }
+    val navigateBack: () -> Unit =
+        remember(controller) {
+            { controller.pop() }
+        }
+    val resetToRoot: () -> Unit =
+        remember(controller, mailRepository, settingsRepository) {
+            {
+                val target =
+                    when {
+                        mailRepository.accounts.value.isEmpty() -> {
+                            Route.Onboarding
+                        }
+
+                        !settingsRepository.settings.value.setupGuideCompleted -> {
+                            Route.PermissionSetup(fromSettings = false)
+                        }
+
+                        else -> {
+                            Route.Mailbox
+                        }
+                    }
+                controller.reset(target)
+            }
+        }
 
     val undoSendReopen by RouteLaunchState.pendingUndoSendReopen.collectAsStateWithLifecycle()
     LaunchedEffect(undoSendReopen) {
@@ -314,6 +364,7 @@ fun PureMailNavHost(
                     navigateTo(Route.AddAccountCredentials())
                 }
             }
+
             is AppLaunchAction.OpenCompose -> {
                 if (mailRepository.accounts.value.isNotEmpty()) {
                     RouteLaunchState.pendingComposePrefill = action.params
@@ -332,16 +383,19 @@ fun PureMailNavHost(
                     )
                 }
             }
+
             is AppLaunchAction.OpenThread -> {
                 navigateTo(Route.Thread(threadId = action.threadId, mailboxId = action.mailboxId))
             }
+
             is AppLaunchAction.OpenDigest -> {
                 if (mailRepository.accounts.value.isNotEmpty() || action.accountId.isNotBlank()) {
-                    val bundleId = buildDigestBundleId(
-                        accountId = action.accountId,
-                        streamKey = action.streamKey,
-                        threadIds = action.threadIds,
-                    )
+                    val bundleId =
+                        buildDigestBundleId(
+                            accountId = action.accountId,
+                            streamKey = action.streamKey,
+                            threadIds = action.threadIds,
+                        )
                     navigateTo(
                         Route.BurstDigest(
                             bundleId = bundleId,
@@ -356,19 +410,23 @@ fun PureMailNavHost(
                     )
                 }
             }
+
             is AppLaunchAction.OpenMessageFile -> {
                 navigateTo(Route.MessageFile(filePath = action.filePath))
             }
+
             is AppLaunchAction.OpenSearch -> {
                 if (mailRepository.accounts.value.isNotEmpty()) {
                     navigateTo(Route.Search(mailboxId = action.mailboxId))
                 }
             }
+
             AppLaunchAction.OpenInbox -> {
                 if (mailRepository.accounts.value.isNotEmpty()) {
                     resetToRoot()
                 }
             }
+
             AppLaunchAction.OpenOutbox -> {
                 if (mailRepository.accounts.value.isNotEmpty()) {
                     navigateTo(Route.Outbox)
@@ -421,27 +479,30 @@ fun PureMailRouteContent(
     diagnosticLogStore: DiagnosticLogStore? = null,
 ) {
     val context = LocalContext.current
-    val resolvedDiagnosticLogStore = remember(diagnosticLogStore, context) {
-        diagnosticLogStore
-            ?: (context.applicationContext as? top.xihale.puremail.PureMailApp)?.container?.diagnosticLogStore
-            ?: DiagnosticLogStore()
-    }
+    val resolvedDiagnosticLogStore =
+        remember(diagnosticLogStore, context) {
+            diagnosticLogStore
+                ?: (context.applicationContext as? top.xihale.puremail.PureMailApp)?.container?.diagnosticLogStore
+                ?: DiagnosticLogStore()
+        }
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface),
     ) {
         when (route) {
             Route.Onboarding -> {
                 val accounts by mailRepository.accounts.collectAsStateWithLifecycle()
                 val snackbarHostState = remember { SnackbarHostState() }
-                val importController = rememberBackupImportController(
-                    mailRepository = mailRepository,
-                    settingsRepository = settingsRepository,
-                    secretStore = secretStore,
-                    snackbarHostState = snackbarHostState,
-                    onRestoreCompletedWithAccounts = onResetToRoot,
-                )
+                val importController =
+                    rememberBackupImportController(
+                        mailRepository = mailRepository,
+                        settingsRepository = settingsRepository,
+                        secretStore = secretStore,
+                        snackbarHostState = snackbarHostState,
+                        onRestoreCompletedWithAccounts = onResetToRoot,
+                    )
                 OnboardingScreen(
                     onSelectProvider = { provider ->
                         onNavigate(Route.AddAccount(provider.name))
@@ -481,8 +542,9 @@ fun PureMailRouteContent(
             }
 
             is Route.AddAccountCredentials -> {
-                val initialProvider = runCatching { EmailProvider.valueOf(route.providerName) }
-                    .getOrDefault(EmailProvider.GOOGLE)
+                val initialProvider =
+                    runCatching { EmailProvider.valueOf(route.providerName) }
+                        .getOrDefault(EmailProvider.GOOGLE)
                 val oauthCallbackUrl by RouteLaunchState.pendingOAuthCallback.collectAsStateWithLifecycle()
                 LaunchedEffect(Unit) {
                     RouteLaunchState.pendingReauthAccountId = null
@@ -538,12 +600,13 @@ fun PureMailRouteContent(
                         )
                     },
                     onEditLocalDraft = { localDraft ->
-                        RouteLaunchState.pendingComposePrefill = ComposeInitialParams(
-                            mode = ComposeMode.EDIT_DRAFT,
-                            accountId = localDraft.accountId,
-                            draftEmailId = localDraft.draftEmailId,
-                            localDraftId = localDraft.id,
-                        )
+                        RouteLaunchState.pendingComposePrefill =
+                            ComposeInitialParams(
+                                mode = ComposeMode.EDIT_DRAFT,
+                                accountId = localDraft.accountId,
+                                draftEmailId = localDraft.draftEmailId,
+                                localDraftId = localDraft.id,
+                            )
                         onNavigate(
                             Route.Compose(
                                 mode = ComposeMode.EDIT_DRAFT.name,
@@ -613,16 +676,17 @@ fun PureMailRouteContent(
                         onNavigate(Route.Compose(accountId = accountId))
                     },
                     onEditDraft = { draft ->
-                        val params = ComposeInitialParams(
-                            mode = ComposeMode.NEW,
-                            accountId = draft.accountId,
-                            prefillTo = draft.to.map { it.email },
-                            prefillCc = draft.cc.map { it.email },
-                            prefillBcc = draft.bcc.map { it.email },
-                            prefillSubject = draft.subject,
-                            prefillBody = draft.bodyText,
-                            sharedAttachments = draft.attachments,
-                        )
+                        val params =
+                            ComposeInitialParams(
+                                mode = ComposeMode.NEW,
+                                accountId = draft.accountId,
+                                prefillTo = draft.to.map { it.email },
+                                prefillCc = draft.cc.map { it.email },
+                                prefillBcc = draft.bcc.map { it.email },
+                                prefillSubject = draft.subject,
+                                prefillBody = draft.bodyText,
+                                sharedAttachments = draft.attachments,
+                            )
                         RouteLaunchState.pendingComposePrefill = params
                         onNavigate(
                             Route.Compose(
@@ -650,10 +714,11 @@ fun PureMailRouteContent(
             }
 
             is Route.Thread -> {
-                val initialQueue = remember(route.threadId, route.mailboxId, route.queueId) {
-                    RouteLaunchState.getThreadQueue(route.queueId)
-                        ?: ThreadNavQueue.single(route.threadId, route.mailboxId)
-                }
+                val initialQueue =
+                    remember(route.threadId, route.mailboxId, route.queueId) {
+                        RouteLaunchState.getThreadQueue(route.queueId)
+                            ?: ThreadNavQueue.single(route.threadId, route.mailboxId)
+                    }
                 ThreadPagerScreen(
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
@@ -708,9 +773,10 @@ fun PureMailRouteContent(
             }
 
             is Route.BurstDigest -> {
-                val fallbackLabel = route.streamLabel.ifBlank {
-                    stringResource(top.xihale.puremail.R.string.notif_digest_default_label)
-                }
+                val fallbackLabel =
+                    route.streamLabel.ifBlank {
+                        stringResource(top.xihale.puremail.R.string.notif_digest_default_label)
+                    }
                 BurstDigestScreen(
                     accountId = route.accountId,
                     mailboxId = route.mailboxId,
@@ -771,18 +837,19 @@ fun PureMailRouteContent(
                         RouteLaunchState.pendingComposePrefill = null
                     }
                 }
-                val initialParams = richPrefill ?: ComposeInitialParams(
-                    mode = mode,
-                    accountId = route.accountId,
-                    replyToEmailId = route.replyToEmailId,
-                    draftEmailId = route.draftEmailId,
-                    threadId = route.threadId,
-                    mailboxId = route.mailboxId,
-                    mailtoUri = route.mailtoUri,
-                    prefillSubject = route.prefillSubject,
-                    prefillBody = route.prefillBody,
-                    sharedAttachments = emptyList<OutgoingAttachment>(),
-                )
+                val initialParams =
+                    richPrefill ?: ComposeInitialParams(
+                        mode = mode,
+                        accountId = route.accountId,
+                        replyToEmailId = route.replyToEmailId,
+                        draftEmailId = route.draftEmailId,
+                        threadId = route.threadId,
+                        mailboxId = route.mailboxId,
+                        mailtoUri = route.mailtoUri,
+                        prefillSubject = route.prefillSubject,
+                        prefillBody = route.prefillBody,
+                        sharedAttachments = emptyList<OutgoingAttachment>(),
+                    )
                 ComposeScreen(
                     mailRepository = mailRepository,
                     settingsRepository = settingsRepository,
@@ -831,9 +898,10 @@ fun PureMailRouteContent(
             is Route.SettingsAccountDetail -> {
                 val settingsViewModel = rememberActivitySettingsViewModel(mailRepository, settingsRepository, settingsViewModelOwner)
                 val reauthCallback by RouteLaunchState.pendingReauthCallback.collectAsStateWithLifecycle()
-                val matchingReauthUrl = reauthCallback
-                    ?.takeIf { it.first == route.accountId }
-                    ?.second
+                val matchingReauthUrl =
+                    reauthCallback
+                        ?.takeIf { it.first == route.accountId }
+                        ?.second
                 AccountDetailSettingsScreen(
                     accountId = route.accountId,
                     mailRepository = mailRepository,
@@ -978,16 +1046,17 @@ private fun rememberActivitySettingsViewModel(
     mailRepository: MailRepository,
     settingsRepository: SettingsRepository,
     owner: ViewModelStoreOwner? = null,
-): SettingsViewModel = if (owner != null) {
-    viewModel(
-        viewModelStoreOwner = owner,
-        factory = SettingsViewModel.factory(mailRepository, settingsRepository),
-    )
-} else {
-    viewModel(
-        factory = SettingsViewModel.factory(mailRepository, settingsRepository),
-    )
-}
+): SettingsViewModel =
+    if (owner != null) {
+        viewModel(
+            viewModelStoreOwner = owner,
+            factory = SettingsViewModel.factory(mailRepository, settingsRepository),
+        )
+    } else {
+        viewModel(
+            factory = SettingsViewModel.factory(mailRepository, settingsRepository),
+        )
+    }
 
 internal fun buildDigestBundleId(
     accountId: String,

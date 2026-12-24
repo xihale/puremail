@@ -1,8 +1,7 @@
 package top.xihale.puremail.data.backup
 
 import androidx.compose.runtime.Immutable
-import top.xihale.puremail.util.UserFacingError
-
+import kotlinx.serialization.Serializable
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.AccountConfig
 import top.xihale.puremail.core.Authentication
@@ -11,7 +10,7 @@ import top.xihale.puremail.core.ServerConfig
 import top.xihale.puremail.core.ServerEndpoint
 import top.xihale.puremail.data.AccountIdentity
 import top.xihale.puremail.data.UserSettings
-import kotlinx.serialization.Serializable
+import top.xihale.puremail.util.UserFacingError
 
 /**
  * Serializable representation of a [ServerEndpoint] for `.ombak` archives.
@@ -25,11 +24,12 @@ data class ServerEndpointBackup(
     fun toServerEndpoint(): ServerEndpoint = ServerEndpoint(host = host, port = port, security = security)
 
     companion object {
-        fun from(endpoint: ServerEndpoint): ServerEndpointBackup = ServerEndpointBackup(
-            host = endpoint.host,
-            port = endpoint.port,
-            security = endpoint.security,
-        )
+        fun from(endpoint: ServerEndpoint): ServerEndpointBackup =
+            ServerEndpointBackup(
+                host = endpoint.host,
+                port = endpoint.port,
+                security = endpoint.security,
+            )
     }
 }
 
@@ -52,39 +52,42 @@ data class AccountBackup(
     val password: String? = null,
     val smtpPassword: String? = null,
 ) {
-    fun toAccountConfig(): AccountConfig = AccountConfig(
-        email = email,
-        displayName = displayName,
-        username = username,
-        smtpUsername = smtpUsername,
-        imap = imap.toServerEndpoint(),
-        smtp = smtp.toServerEndpoint(),
-    )
+    fun toAccountConfig(): AccountConfig =
+        AccountConfig(
+            email = email,
+            displayName = displayName,
+            username = username,
+            smtpUsername = smtpUsername,
+            imap = imap.toServerEndpoint(),
+            smtp = smtp.toServerEndpoint(),
+        )
 
-    fun toServerConfig(): ServerConfig = ServerConfig(
-        imap = imap.toServerEndpoint(),
-        smtp = smtp.toServerEndpoint(),
-        username = username,
-        smtpUsername = smtpUsername,
-    )
+    fun toServerConfig(): ServerConfig =
+        ServerConfig(
+            imap = imap.toServerEndpoint(),
+            smtp = smtp.toServerEndpoint(),
+            username = username,
+            smtpUsername = smtpUsername,
+        )
 
     companion object {
         fun from(
             account: Account,
             password: String? = null,
             smtpPassword: String? = null,
-        ): AccountBackup = AccountBackup(
-            email = account.email,
-            displayName = account.displayName,
-            username = account.username,
-            smtpUsername = account.smtpUsername,
-            imap = ServerEndpointBackup.from(account.imap),
-            smtp = ServerEndpointBackup.from(account.smtp),
-            color = account.color,
-            authentication = account.authentication,
-            password = password,
-            smtpPassword = smtpPassword,
-        )
+        ): AccountBackup =
+            AccountBackup(
+                email = account.email,
+                displayName = account.displayName,
+                username = account.username,
+                smtpUsername = account.smtpUsername,
+                imap = ServerEndpointBackup.from(account.imap),
+                smtp = ServerEndpointBackup.from(account.smtp),
+                color = account.color,
+                authentication = account.authentication,
+                password = password,
+                smtpPassword = smtpPassword,
+            )
     }
 }
 

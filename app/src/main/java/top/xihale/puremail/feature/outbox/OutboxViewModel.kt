@@ -32,7 +32,6 @@ class OutboxViewModel(
     private val mailRepository: MailRepository,
     settingsRepository: SettingsRepository,
 ) : ViewModel() {
-
     val outboxMessages: StateFlow<List<OutboxMessage>> = mailRepository.outboxMessages
     val accounts: StateFlow<List<Account>> = mailRepository.accounts
     val settings: StateFlow<UserSettings> = settingsRepository.settings
@@ -56,8 +55,7 @@ class OutboxViewModel(
             runSuspendCatching { mailRepository.retryOutboxMessage(opId) }
                 .onSuccess {
                     _snackbarEvents.tryEmit(OutboxSnackbarEvent(R.string.outbox_snackbar_retrying))
-                }
-                .onFailure { err ->
+                }.onFailure { err ->
                     reportActionFailure("retry", err)
                 }
             setBusy(opId, false)
@@ -65,9 +63,10 @@ class OutboxViewModel(
     }
 
     fun retryAll() {
-        val targets = outboxMessages.value
-            .filter { it.status == OutboxStatus.FAILED && !it.inFlight && it.id !in _busyOpIds.value }
-            .map { it.id }
+        val targets =
+            outboxMessages.value
+                .filter { it.status == OutboxStatus.FAILED && !it.inFlight && it.id !in _busyOpIds.value }
+                .map { it.id }
         if (targets.isEmpty()) return
 
         viewModelScope.launch {
@@ -84,9 +83,10 @@ class OutboxViewModel(
                     }
                 setBusy(opId, false)
             }
-            val failedRes = firstError?.let { err ->
-                UserFacingErrorMapper.map(err, fallbackRes = R.string.outbox_snackbar_action_failed).messageRes
-            }
+            val failedRes =
+                firstError?.let { err ->
+                    UserFacingErrorMapper.map(err, fallbackRes = R.string.outbox_snackbar_action_failed).messageRes
+                }
             _snackbarEvents.tryEmit(
                 OutboxSnackbarEvent(failedRes ?: R.string.outbox_snackbar_retrying_all),
             )
@@ -100,15 +100,18 @@ class OutboxViewModel(
             runSuspendCatching { mailRepository.cancelOutboxMessage(opId) }
                 .onSuccess {
                     _snackbarEvents.tryEmit(OutboxSnackbarEvent(R.string.outbox_snackbar_cancelled))
-                }
-                .onFailure { err ->
+                }.onFailure { err ->
                     reportActionFailure("cancel", err)
                 }
             setBusy(opId, false)
         }
     }
 
-    fun edit(opId: String, attachmentDir: String, onDraftLoaded: (Draft) -> Unit) {
+    fun edit(
+        opId: String,
+        attachmentDir: String,
+        onDraftLoaded: (Draft) -> Unit,
+    ) {
         if (opId in _busyOpIds.value) return
         viewModelScope.launch {
             setBusy(opId, true)
@@ -116,15 +119,17 @@ class OutboxViewModel(
                 .onSuccess { draft ->
                     setBusy(opId, false)
                     onDraftLoaded(draft)
-                }
-                .onFailure { err ->
+                }.onFailure { err ->
                     setBusy(opId, false)
                     reportActionFailure("edit", err)
                 }
         }
     }
 
-    private fun reportActionFailure(action: String, err: Throwable) {
+    private fun reportActionFailure(
+        action: String,
+        err: Throwable,
+    ) {
         val mapped = UserFacingErrorMapper.map(err, fallbackRes = R.string.outbox_snackbar_action_failed)
         Log.w(
             TAG,
@@ -133,7 +138,10 @@ class OutboxViewModel(
         _snackbarEvents.tryEmit(OutboxSnackbarEvent(mapped.messageRes))
     }
 
-    private fun setBusy(opId: String, busy: Boolean) {
+    private fun setBusy(
+        opId: String,
+        busy: Boolean,
+    ) {
         _busyOpIds.update { current ->
             if (busy) current + opId else current - opId
         }
@@ -144,9 +152,7 @@ class OutboxViewModel(
         private val settingsRepository: SettingsRepository,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return OutboxViewModel(mailRepository, settingsRepository) as T
-        }
+        override fun <T : ViewModel> create(modelClass: Class<T>): T = OutboxViewModel(mailRepository, settingsRepository) as T
     }
 
     private companion object {

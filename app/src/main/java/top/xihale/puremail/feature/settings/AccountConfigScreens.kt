@@ -4,25 +4,22 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
-import top.xihale.puremail.ui.icons.AlternateEmail
-import top.xihale.puremail.ui.icons.DeleteOutline
-import top.xihale.puremail.ui.icons.Visibility
-import top.xihale.puremail.ui.icons.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -52,7 +49,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -73,6 +69,10 @@ import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryTextField
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import top.xihale.puremail.ui.components.thingsDialogContainerColor
+import top.xihale.puremail.ui.icons.AlternateEmail
+import top.xihale.puremail.ui.icons.DeleteOutline
+import top.xihale.puremail.ui.icons.Visibility
+import top.xihale.puremail.ui.icons.VisibilityOff
 import top.xihale.puremail.util.isValidEmailAddress
 
 /**
@@ -87,9 +87,10 @@ fun IdentitySettingsScreen(
     settingsRepository: SettingsRepository,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
-    viewModel: SettingsViewModel = viewModel(
-        factory = SettingsViewModel.factory(mailRepository, settingsRepository),
-    ),
+    viewModel: SettingsViewModel =
+        viewModel(
+            factory = SettingsViewModel.factory(mailRepository, settingsRepository),
+        ),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val account = state.accounts.firstOrNull { it.id == accountId }
@@ -124,9 +125,10 @@ fun IdentitySettingsScreen(
     )
 
     Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
@@ -138,20 +140,22 @@ fun IdentitySettingsScreen(
         },
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .consumeWindowInsets(innerPadding)
-                .imePadding()
-                .verticalScroll(rememberScrollState()),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
+                    .imePadding()
+                    .verticalScroll(rememberScrollState()),
         ) {
             SectionHeader(stringResource(R.string.account_section_signature))
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = OpenMailboxSpacing.lg),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = OpenMailboxSpacing.lg),
             ) {
                 Column(
                     modifier = Modifier.padding(OpenMailboxSpacing.lg),
@@ -236,9 +240,10 @@ fun IdentitySettingsScreen(
                 Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = OpenMailboxSpacing.lg),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = OpenMailboxSpacing.lg),
                 ) {
                     Text(
                         text = stringResource(R.string.account_aliases_empty),
@@ -254,9 +259,10 @@ fun IdentitySettingsScreen(
             FilledTonalButton(
                 onClick = { showAddAliasDialog = true },
                 shape = CircleShape,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = OpenMailboxSpacing.lg),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = OpenMailboxSpacing.lg),
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
@@ -302,11 +308,12 @@ private fun AddAliasDialog(
                     placeholder = { Text(stringResource(R.string.account_alias_email_placeholder)) },
                     singleLine = true,
                     isError = showEmailError,
-                    supportingText = if (showEmailError) {
-                        { Text(stringResource(R.string.settings_error_invalid_alias)) }
-                    } else {
-                        null
-                    },
+                    supportingText =
+                        if (showEmailError) {
+                            { Text(stringResource(R.string.settings_error_invalid_alias)) }
+                        } else {
+                            null
+                        },
                     shape = StationeryInputShape,
                     colors = stationeryTextFieldColors(),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
@@ -346,9 +353,10 @@ fun ServersSettingsScreen(
     settingsRepository: SettingsRepository,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
-    viewModel: SettingsViewModel = viewModel(
-        factory = SettingsViewModel.factory(mailRepository, settingsRepository),
-    ),
+    viewModel: SettingsViewModel =
+        viewModel(
+            factory = SettingsViewModel.factory(mailRepository, settingsRepository),
+        ),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val account = state.accounts.firstOrNull { it.id == accountId }
@@ -369,9 +377,10 @@ fun ServersSettingsScreen(
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             SettingsSubpageTopBar(
@@ -394,13 +403,14 @@ fun ServersSettingsScreen(
         val resolvedStatus = state.statusMessageRes?.let { stringResource(it) }
 
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .consumeWindowInsets(innerPadding)
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = OpenMailboxSpacing.lg),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = OpenMailboxSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
         ) {
             resolvedError?.let { err ->
@@ -533,22 +543,25 @@ fun ServersSettingsScreen(
                         onValueChange = { newPassword = it },
                         label = { Text(stringResource(R.string.account_update_password_label)) },
                         singleLine = true,
-                        obfuscationMode = if (passwordVisible) {
-                            TextObfuscationMode.Visible
-                        } else {
-                            TextObfuscationMode.Hidden
-                        },
+                        obfuscationMode =
+                            if (passwordVisible) {
+                                TextObfuscationMode.Visible
+                            } else {
+                                TextObfuscationMode.Hidden
+                            },
                         trailingIcon = {
                             IconButton(onClick = { passwordVisible = !passwordVisible }) {
                                 Icon(
-                                    imageVector = if (passwordVisible) {
-                                        Icons.Rounded.VisibilityOff
-                                    } else {
-                                        Icons.Rounded.Visibility
-                                    },
-                                    contentDescription = stringResource(
-                                        if (passwordVisible) R.string.account_hide_password_cd else R.string.account_show_password_cd,
-                                    ),
+                                    imageVector =
+                                        if (passwordVisible) {
+                                            Icons.Rounded.VisibilityOff
+                                        } else {
+                                            Icons.Rounded.Visibility
+                                        },
+                                    contentDescription =
+                                        stringResource(
+                                            if (passwordVisible) R.string.account_hide_password_cd else R.string.account_show_password_cd,
+                                        ),
                                 )
                             }
                         },
@@ -563,20 +576,22 @@ fun ServersSettingsScreen(
                     val sPort = smtpPort.toIntOrNull() ?: 465
                     viewModel.updateServers(
                         accountId = account.id,
-                        servers = ServerConfig(
-                            imap = ServerEndpoint(imapHost.trim(), iPort, imapSecurity),
-                            smtp = ServerEndpoint(smtpHost.trim(), sPort, smtpSecurity),
-                            username = username.trim().ifEmpty { account.email },
-                            smtpUsername = smtpUsername.trim().takeIf { it.isNotEmpty() },
-                        ),
+                        servers =
+                            ServerConfig(
+                                imap = ServerEndpoint(imapHost.trim(), iPort, imapSecurity),
+                                smtp = ServerEndpoint(smtpHost.trim(), sPort, smtpSecurity),
+                                username = username.trim().ifEmpty { account.email },
+                                smtpUsername = smtpUsername.trim().takeIf { it.isNotEmpty() },
+                            ),
                         secret = newPassword.takeIf { it.isNotEmpty() },
                     )
                 },
                 enabled = !state.isBusy && imapHost.isNotBlank() && smtpHost.isNotBlank(),
                 shape = CircleShape,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .height(50.dp),
             ) {
                 if (state.isBusy) {
                     ExpressiveLoadingIndicator(

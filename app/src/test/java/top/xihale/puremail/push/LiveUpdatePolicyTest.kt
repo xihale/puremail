@@ -7,7 +7,6 @@ import org.junit.Test
 import top.xihale.puremail.data.UserSettings
 
 class LiveUpdatePolicyTest {
-
     @Test
     fun parseExpiryDurationMillisHandlesUnitsAndBounds() {
         assertEquals(LiveUpdatePolicy.DEFAULT_OTP_TIMEOUT_MS, LiveUpdatePolicy.parseExpiryDurationMillis(null))
@@ -38,11 +37,12 @@ class LiveUpdatePolicyTest {
 
     @Test
     fun shouldPromoteOtpRespectsSdkSettingsAndPrivacy() {
-        val base = UserSettings(
-            notificationsEnabled = true,
-            liveUpdatesEnabled = true,
-            notificationPrivacyHideContent = false,
-        )
+        val base =
+            UserSettings(
+                notificationsEnabled = true,
+                liveUpdatesEnabled = true,
+                notificationPrivacyHideContent = false,
+            )
 
         assertTrue(LiveUpdatePolicy.shouldPromoteOtp(base, "482910", sdkInt = 36))
         assertTrue(LiveUpdatePolicy.shouldPromoteOtp(base, "482910", sdkInt = 37))

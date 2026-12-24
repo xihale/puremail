@@ -52,7 +52,6 @@ data class PureMailWidgetSnapshot(
  * refresh immediately after background syncs or manual refresh taps.
  */
 object PureMailWidgetUpdater {
-
     private const val TAG = "PureMailWidgetUpdater"
     const val MAX_WIDGET_THREADS = 5
     private const val SETTINGS_LOAD_TIMEOUT_MS = 2_000L
@@ -60,10 +59,11 @@ object PureMailWidgetUpdater {
     val KEY_SNAPSHOT_JSON = stringPreferencesKey("puremail_widget_snapshot_json")
     val KEY_REVISION = intPreferencesKey("puremail_widget_revision")
 
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
+    private val json =
+        Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
 
     fun encodeSnapshot(snapshot: PureMailWidgetSnapshot): String = json.encodeToString(snapshot)
 
@@ -77,9 +77,10 @@ object PureMailWidgetUpdater {
         val app = appContext as? PureMailApp ?: return PureMailWidgetSnapshot(isLocked = true)
         val container = app.container
 
-        val settingsLoaded = withTimeoutOrNull(SETTINGS_LOAD_TIMEOUT_MS) {
-            container.settingsRepository.isLoaded.first { it }
-        } == true
+        val settingsLoaded =
+            withTimeoutOrNull(SETTINGS_LOAD_TIMEOUT_MS) {
+                container.settingsRepository.isLoaded.first { it }
+            } == true
         val settings = container.settingsRepository.settings.value
 
         // Fail closed if settings have not finished loading or App Lock is enabled.
@@ -112,42 +113,47 @@ object PureMailWidgetUpdater {
         }
 
         val mailboxes = container.mailRepository.mailboxes.value
-        val unreadCount = mailboxes
-            .asSequence()
-            .filter { it.role == MailboxRole.INBOX }
-            .sumOf { it.unreadCount.coerceAtLeast(0) }
+        val unreadCount =
+            mailboxes
+                .asSequence()
+                .filter { it.role == MailboxRole.INBOX }
+                .sumOf { it.unreadCount.coerceAtLeast(0) }
 
-        val threads = runSuspendCatching {
-            container.mailRepository.listThreads(
-                scope = ThreadScope.Unified,
-                limit = MAX_WIDGET_THREADS,
-            ).threads
-        }.onFailure { err ->
-            Log.w(TAG, "Failed to load inbox threads for widget", err)
-        }.getOrDefault(emptyList())
+        val threads =
+            runSuspendCatching {
+                container.mailRepository
+                    .listThreads(
+                        scope = ThreadScope.Unified,
+                        limit = MAX_WIDGET_THREADS,
+                    ).threads
+            }.onFailure { err ->
+                Log.w(TAG, "Failed to load inbox threads for widget", err)
+            }.getOrDefault(emptyList())
 
-        val is24Hour = when (settings.timeFormat) {
-            TimeFormatPreference.H24 -> true
-            TimeFormatPreference.H12 -> false
-            TimeFormatPreference.SYSTEM -> DateFormat.is24HourFormat(appContext)
-        }
+        val is24Hour =
+            when (settings.timeFormat) {
+                TimeFormatPreference.H24 -> true
+                TimeFormatPreference.H12 -> false
+                TimeFormatPreference.SYSTEM -> DateFormat.is24HourFormat(appContext)
+            }
         val zoneId = ZoneId.systemDefault()
         val nowInstant = Instant.now()
         val yesterdayLabel = appContext.getString(R.string.widget_time_yesterday)
         val unknownSender = appContext.getString(R.string.widget_unknown_sender)
         val noSubject = appContext.getString(R.string.widget_no_subject)
 
-        val items = threads.take(MAX_WIDGET_THREADS).map { thread ->
-            toWidgetThreadItem(
-                thread = thread,
-                unknownSender = unknownSender,
-                noSubject = noSubject,
-                yesterdayLabel = yesterdayLabel,
-                is24Hour = is24Hour,
-                nowInstant = nowInstant,
-                zoneId = zoneId,
-            )
-        }
+        val items =
+            threads.take(MAX_WIDGET_THREADS).map { thread ->
+                toWidgetThreadItem(
+                    thread = thread,
+                    unknownSender = unknownSender,
+                    noSubject = noSubject,
+                    yesterdayLabel = yesterdayLabel,
+                    is24Hour = is24Hour,
+                    nowInstant = nowInstant,
+                    zoneId = zoneId,
+                )
+            }
 
         return PureMailWidgetSnapshot(
             isLocked = false,
@@ -175,9 +181,10 @@ object PureMailWidgetUpdater {
             val widget = PureMailInboxWidget()
 
             for (glanceId in glanceIds) {
-                val currentEncoded = runSuspendCatching {
-                    getAppWidgetState(appContext, PreferencesGlanceStateDefinition, glanceId)[KEY_SNAPSHOT_JSON]
-                }.getOrNull()
+                val currentEncoded =
+                    runSuspendCatching {
+                        getAppWidgetState(appContext, PreferencesGlanceStateDefinition, glanceId)[KEY_SNAPSHOT_JSON]
+                    }.getOrNull()
                 if (currentEncoded == encoded) continue
 
                 updateAppWidgetState(appContext, glanceId) { prefs ->
@@ -201,20 +208,27 @@ object PureMailWidgetUpdater {
         zoneId: ZoneId,
         locale: Locale = Locale.getDefault(),
     ): WidgetThreadItem {
-        val sender = thread.latest.from.firstOrNull()?.let { address ->
-            address.name?.trim()?.takeIf { it.isNotEmpty() } ?: address.email.trim()
-        }?.takeIf { it.isNotEmpty() } ?: unknownSender
+        val sender =
+            thread.latest.from
+                .firstOrNull()
+                ?.let { address ->
+                    address.name?.trim()?.takeIf { it.isNotEmpty() } ?: address.email.trim()
+                }?.takeIf { it.isNotEmpty() } ?: unknownSender
 
-        val subject = thread.latest.subject?.trim()?.takeIf { it.isNotEmpty() } ?: noSubject
+        val subject =
+            thread.latest.subject
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() } ?: noSubject
 
-        val timestampLabel = formatWidgetTimestamp(
-            epochSeconds = thread.lastReceivedAt,
-            nowInstant = nowInstant,
-            zoneId = zoneId,
-            is24Hour = is24Hour,
-            yesterdayLabel = yesterdayLabel,
-            locale = locale,
-        )
+        val timestampLabel =
+            formatWidgetTimestamp(
+                epochSeconds = thread.lastReceivedAt,
+                nowInstant = nowInstant,
+                zoneId = zoneId,
+                is24Hour = is24Hour,
+                yesterdayLabel = yesterdayLabel,
+                locale = locale,
+            )
 
         return WidgetThreadItem(
             threadId = thread.threadId,
@@ -244,11 +258,16 @@ object PureMailWidgetUpdater {
                 val pattern = if (is24Hour) "HH:mm" else "h:mm a"
                 DateTimeFormatter.ofPattern(pattern, locale).format(messageZoned)
             }
-            messageDate == today.minusDays(1) -> yesterdayLabel
+
+            messageDate == today.minusDays(1) -> {
+                yesterdayLabel
+            }
+
             messageDate.year == today.year -> {
                 val pattern = if (locale.language == Locale.CHINESE.language) "M月d日" else "MMM d"
                 DateTimeFormatter.ofPattern(pattern, locale).format(messageZoned)
             }
+
             else -> {
                 DateTimeFormatter.ofPattern("yyyy/MM/dd", locale).format(messageZoned)
             }

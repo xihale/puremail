@@ -18,8 +18,10 @@ import top.xihale.puremail.util.runSuspendCatching
  * and reschedules `RTC_WAKEUP` digest alarms when the device timezone or system clock changes.
  */
 class BootReceiver : BroadcastReceiver() {
-
-    override fun onReceive(context: Context, intent: Intent) {
+    override fun onReceive(
+        context: Context,
+        intent: Intent,
+    ) {
         val action = intent.action ?: return
         if (!isSupportedAction(action)) {
             return
@@ -36,13 +38,14 @@ class BootReceiver : BroadcastReceiver() {
                 val settings = container.settingsRepository.settings.value
                 if (isTimeChangeAction(action)) {
                     if (settings.setupGuideCompleted) {
-                        val hasDigestStreams = if (settings.notificationsEnabled && !settings.notificationDigestEnabled) {
-                            runSuspendCatching {
-                                container.mailRepository.hasScheduledDigestActivity()
-                            }.getOrDefault(false)
-                        } else {
-                            false
-                        }
+                        val hasDigestStreams =
+                            if (settings.notificationsEnabled && !settings.notificationDigestEnabled) {
+                                runSuspendCatching {
+                                    container.mailRepository.hasScheduledDigestActivity()
+                                }.getOrDefault(false)
+                            } else {
+                                false
+                            }
                         container.syncScheduler.reconcileDigestSchedule(
                             settings = settings,
                             hasDigestStreams = hasDigestStreams,
@@ -58,11 +61,12 @@ class BootReceiver : BroadcastReceiver() {
                     )
                 ) {
                     val newToken = container.secretStore.getOrCreateUnifiedPushInstanceToken()
-                    val pkg = UnifiedPushReceiver.migrateLegacyRegistration(
-                        context = context.applicationContext,
-                        distributorPackage = settings.unifiedPushDistributorPackage.takeIf { it.isNotBlank() },
-                        instanceToken = newToken,
-                    )
+                    val pkg =
+                        UnifiedPushReceiver.migrateLegacyRegistration(
+                            context = context.applicationContext,
+                            distributorPackage = settings.unifiedPushDistributorPackage.takeIf { it.isNotBlank() },
+                            instanceToken = newToken,
+                        )
                     if (pkg != null) {
                         container.settingsRepository.setUnifiedPushDistributorPackage(pkg)
                     }
@@ -80,8 +84,7 @@ class BootReceiver : BroadcastReceiver() {
         private const val SETTINGS_LOAD_TIMEOUT_MS = 5_000L
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-        internal fun isTimeChangeAction(action: String?): Boolean =
-            action == Intent.ACTION_TIMEZONE_CHANGED || action == Intent.ACTION_TIME_CHANGED
+        internal fun isTimeChangeAction(action: String?): Boolean = action == Intent.ACTION_TIMEZONE_CHANGED || action == Intent.ACTION_TIME_CHANGED
 
         internal fun isSupportedAction(action: String?): Boolean =
             action == Intent.ACTION_BOOT_COMPLETED ||
@@ -92,10 +95,11 @@ class BootReceiver : BroadcastReceiver() {
             action: String,
             settings: UserSettings,
             existingInstanceToken: String?,
-        ): Boolean = action == Intent.ACTION_MY_PACKAGE_REPLACED &&
-            settings.pushRelayEnabled &&
-            settings.pushRelayMode == PushTransportMode.UNIFIED_PUSH &&
-            settings.unifiedPushEndpoint.isNotBlank() &&
-            existingInstanceToken == null
+        ): Boolean =
+            action == Intent.ACTION_MY_PACKAGE_REPLACED &&
+                settings.pushRelayEnabled &&
+                settings.pushRelayMode == PushTransportMode.UNIFIED_PUSH &&
+                settings.unifiedPushEndpoint.isNotBlank() &&
+                existingInstanceToken == null
     }
 }

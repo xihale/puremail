@@ -12,11 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import top.xihale.puremail.ui.icons.AlarmOff
-import top.xihale.puremail.ui.icons.CalendarMonth
-import top.xihale.puremail.ui.icons.Schedule
-import top.xihale.puremail.ui.icons.WbSunny
-import top.xihale.puremail.ui.icons.Weekend
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
@@ -49,6 +44,11 @@ import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
+import top.xihale.puremail.ui.icons.AlarmOff
+import top.xihale.puremail.ui.icons.CalendarMonth
+import top.xihale.puremail.ui.icons.Schedule
+import top.xihale.puremail.ui.icons.WbSunny
+import top.xihale.puremail.ui.icons.Weekend
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
@@ -91,16 +91,18 @@ fun RemindSheet(
         state = sheetState,
     ) { _ ->
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = OpenMailboxSpacing.xl)
-                .padding(bottom = OpenMailboxSpacing.xl),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = OpenMailboxSpacing.xl)
+                    .padding(bottom = OpenMailboxSpacing.xl),
             verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
         ) {
             Text(
-                text = stringResource(
-                    if (hasExistingReminder) R.string.snoozed_reschedule else R.string.remind_title,
-                ),
+                text =
+                    stringResource(
+                        if (hasExistingReminder) R.string.snoozed_reschedule else R.string.remind_title,
+                    ),
                 style = MaterialTheme.typography.headlineSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -131,10 +133,11 @@ fun RemindSheet(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(
-                        modifier = Modifier.padding(
-                            horizontal = OpenMailboxSpacing.lg,
-                            vertical = OpenMailboxSpacing.md,
-                        ),
+                        modifier =
+                            Modifier.padding(
+                                horizontal = OpenMailboxSpacing.lg,
+                                vertical = OpenMailboxSpacing.md,
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
                     ) {
@@ -155,21 +158,25 @@ fun RemindSheet(
     }
 
     if (showDatePicker) {
-        val datePickerState = rememberDatePickerState(
-            initialSelectedDateMillis = pickedDate
-                .atStartOfDay(ZoneId.of("UTC"))
-                .toInstant()
-                .toEpochMilli(),
-        )
+        val datePickerState =
+            rememberDatePickerState(
+                initialSelectedDateMillis =
+                    pickedDate
+                        .atStartOfDay(ZoneId.of("UTC"))
+                        .toInstant()
+                        .toEpochMilli(),
+            )
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
                 Button(
                     onClick = {
                         datePickerState.selectedDateMillis?.let { millis ->
-                            pickedDate = Instant.ofEpochMilli(millis)
-                                .atZone(ZoneId.of("UTC"))
-                                .toLocalDate()
+                            pickedDate =
+                                Instant
+                                    .ofEpochMilli(millis)
+                                    .atZone(ZoneId.of("UTC"))
+                                    .toLocalDate()
                         }
                         showDatePicker = false
                         showTimePicker = true
@@ -190,10 +197,11 @@ fun RemindSheet(
     }
 
     if (showTimePicker) {
-        val timePickerState = rememberTimePickerState(
-            initialHour = 9,
-            initialMinute = 0,
-        )
+        val timePickerState =
+            rememberTimePickerState(
+                initialHour = 9,
+                initialMinute = 0,
+            )
         AlertDialog(
             onDismissRequest = { showTimePicker = false },
             shape = MaterialTheme.shapes.extraLarge,
@@ -210,11 +218,15 @@ fun RemindSheet(
             confirmButton = {
                 Button(
                     onClick = {
-                        val target = ZonedDateTime.of(
-                            pickedDate,
-                            LocalTime.of(timePickerState.hour, timePickerState.minute),
-                            ZoneId.systemDefault(),
-                        ).toInstant().toEpochMilli().toDouble()
+                        val target =
+                            ZonedDateTime
+                                .of(
+                                    pickedDate,
+                                    LocalTime.of(timePickerState.hour, timePickerState.minute),
+                                    ZoneId.systemDefault(),
+                                ).toInstant()
+                                .toEpochMilli()
+                                .toDouble()
                         showTimePicker = false
                         sheetState.hide { onSelectRemindAt(target) }
                     },
@@ -248,9 +260,10 @@ private fun RemindOptionRow(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
         ) {
@@ -275,7 +288,9 @@ private fun RemindOptionRow(
     }
 }
 
-private class RemindFormatters(locale: Locale) {
+private class RemindFormatters(
+    locale: Locale,
+) {
     val timeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", locale)
     val dayTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, HH:mm", locale)
 }
@@ -305,16 +320,42 @@ private fun buildRemindPresets(): List<RemindPreset> {
     val zone = ZoneId.systemDefault()
     val now = ZonedDateTime.now(zone)
 
-    val laterToday = if (now.hour < 17) {
-        now.plusHours(3).withMinute(0).withSecond(0).withNano(0)
-    } else {
-        now.plusDays(1).withHour(9).withMinute(0).withSecond(0).withNano(0)
-    }
-    val tomorrow = now.plusDays(1).withHour(9).withMinute(0).withSecond(0).withNano(0)
-    val nextWeekend = now.with(TemporalAdjusters.next(DayOfWeek.SATURDAY))
-        .withHour(9).withMinute(0).withSecond(0).withNano(0)
-    val nextWeek = now.with(TemporalAdjusters.next(DayOfWeek.MONDAY))
-        .withHour(9).withMinute(0).withSecond(0).withNano(0)
+    val laterToday =
+        if (now.hour < 17) {
+            now
+                .plusHours(3)
+                .withMinute(0)
+                .withSecond(0)
+                .withNano(0)
+        } else {
+            now
+                .plusDays(1)
+                .withHour(9)
+                .withMinute(0)
+                .withSecond(0)
+                .withNano(0)
+        }
+    val tomorrow =
+        now
+            .plusDays(1)
+            .withHour(9)
+            .withMinute(0)
+            .withSecond(0)
+            .withNano(0)
+    val nextWeekend =
+        now
+            .with(TemporalAdjusters.next(DayOfWeek.SATURDAY))
+            .withHour(9)
+            .withMinute(0)
+            .withSecond(0)
+            .withNano(0)
+    val nextWeek =
+        now
+            .with(TemporalAdjusters.next(DayOfWeek.MONDAY))
+            .withHour(9)
+            .withMinute(0)
+            .withSecond(0)
+            .withNano(0)
 
     return listOf(
         RemindPreset(

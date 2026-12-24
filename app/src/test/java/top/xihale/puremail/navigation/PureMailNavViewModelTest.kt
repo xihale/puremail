@@ -16,14 +16,12 @@ import top.xihale.puremail.feature.thread.ThreadNavQueue
 import top.xihale.puremail.feature.thread.ThreadQueueItem
 
 class PureMailNavViewModelTest {
-
     class TrackedRouteViewModel : ViewModel() {
         var cleared = false
             private set
 
         override fun onCleared() {
             cleared = true
-            super.onCleared()
         }
     }
 
@@ -31,21 +29,22 @@ class PureMailNavViewModelTest {
     fun `back stack and per-route ViewModelStoreOwners are retained until ViewModel onCleared`() {
         val savedStateHandle = SavedStateHandle()
         val activityStore = ViewModelStore()
-        val factory = object : ViewModelProvider.Factory {
-            @Suppress("UNCHECKED_CAST")
-            override fun <T : ViewModel> create(modelClass: Class<T>): T =
-                PureMailNavViewModel(savedStateHandle, initialRoute = Route.Mailbox) as T
-        }
+        val factory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T = PureMailNavViewModel(savedStateHandle, initialRoute = Route.Mailbox) as T
+            }
 
         val navViewModel = ViewModelProvider(activityStore, factory)[PureMailNavViewModel::class.java]
         val controller = navViewModel.controller
 
-        val composeRoute = Route.Compose(
-            mode = ComposeMode.NEW.name,
-            accountId = "acc-1",
-            prefillSubject = "Draft subject",
-            prefillBody = "Draft body",
-        )
+        val composeRoute =
+            Route.Compose(
+                mode = ComposeMode.NEW.name,
+                accountId = "acc-1",
+                prefillSubject = "Draft subject",
+                prefillBody = "Draft body",
+            )
         controller.push(composeRoute)
 
         val mailboxEntry = controller.entries[0]
@@ -73,21 +72,23 @@ class PureMailNavViewModelTest {
     @Test
     fun `SavedStateHandle serializes and restores complex Route hierarchy after process death`() {
         val savedStateHandle = SavedStateHandle()
-        val firstVm = PureMailNavViewModel(
-            savedStateHandle = savedStateHandle,
-            initialRoute = Route.Mailbox,
-        )
+        val firstVm =
+            PureMailNavViewModel(
+                savedStateHandle = savedStateHandle,
+                initialRoute = Route.Mailbox,
+            )
 
         val threadRoute = Route.Thread(threadId = "thr-42", mailboxId = "mb-1")
-        val composeRoute = Route.Compose(
-            mode = ComposeMode.REPLY.name,
-            accountId = "acc-1",
-            replyToEmailId = "msg-99",
-            threadId = "thr-42",
-            mailboxId = "mb-1",
-            prefillSubject = "Re: Hello",
-            prefillBody = "Unsaved body",
-        )
+        val composeRoute =
+            Route.Compose(
+                mode = ComposeMode.REPLY.name,
+                accountId = "acc-1",
+                replyToEmailId = "msg-99",
+                threadId = "thr-42",
+                mailboxId = "mb-1",
+                prefillSubject = "Re: Hello",
+                prefillBody = "Unsaved body",
+            )
         firstVm.controller.push(threadRoute)
         firstVm.controller.push(composeRoute)
 
@@ -96,10 +97,11 @@ class PureMailNavViewModelTest {
 
         // Simulate process death by recreating PureMailNavViewModel from the persisted SavedStateHandle
         val restoredHandle = SavedStateHandle(mapOf(PureMailNavViewModel.KEY_BACK_STACK to serialized))
-        val restoredVm = PureMailNavViewModel(
-            savedStateHandle = restoredHandle,
-            initialRoute = Route.Onboarding,
-        )
+        val restoredVm =
+            PureMailNavViewModel(
+                savedStateHandle = restoredHandle,
+                initialRoute = Route.Onboarding,
+            )
 
         assertEquals(
             listOf(Route.Mailbox, threadRoute, composeRoute),
@@ -118,29 +120,34 @@ class PureMailNavViewModelTest {
         vm.controller.push(Route.SettingsSecurity)
         vm.controller.pop()
 
-        val afterPop = PureMailNavViewModel(
-            savedStateHandle = SavedStateHandle(
-                mapOf(PureMailNavViewModel.KEY_BACK_STACK to savedStateHandle.get<String>(PureMailNavViewModel.KEY_BACK_STACK)),
-            ),
-            initialRoute = Route.Onboarding,
-        )
+        val afterPop =
+            PureMailNavViewModel(
+                savedStateHandle =
+                    SavedStateHandle(
+                        mapOf(PureMailNavViewModel.KEY_BACK_STACK to savedStateHandle.get<String>(PureMailNavViewModel.KEY_BACK_STACK)),
+                    ),
+                initialRoute = Route.Onboarding,
+            )
         assertEquals(listOf(Route.Mailbox, Route.Settings), afterPop.controller.entries.map { it.route })
 
         vm.controller.reset(Route.Onboarding)
-        val afterReset = PureMailNavViewModel(
-            savedStateHandle = SavedStateHandle(
-                mapOf(PureMailNavViewModel.KEY_BACK_STACK to savedStateHandle.get<String>(PureMailNavViewModel.KEY_BACK_STACK)),
-            ),
-            initialRoute = Route.Mailbox,
-        )
+        val afterReset =
+            PureMailNavViewModel(
+                savedStateHandle =
+                    SavedStateHandle(
+                        mapOf(PureMailNavViewModel.KEY_BACK_STACK to savedStateHandle.get<String>(PureMailNavViewModel.KEY_BACK_STACK)),
+                    ),
+                initialRoute = Route.Mailbox,
+            )
         assertEquals(listOf(Route.Onboarding), afterReset.controller.entries.map { it.route })
     }
 
     @Test
     fun `malformed SavedStateHandle payload falls back to initialRoute`() {
-        val corruptedHandle = SavedStateHandle(
-            mapOf(PureMailNavViewModel.KEY_BACK_STACK to "{not valid json"),
-        )
+        val corruptedHandle =
+            SavedStateHandle(
+                mapOf(PureMailNavViewModel.KEY_BACK_STACK to "{not valid json"),
+            )
         val vm = PureMailNavViewModel(corruptedHandle, initialRoute = Route.Mailbox)
         assertEquals(listOf(Route.Mailbox), vm.controller.entries.map { it.route })
     }
@@ -182,13 +189,15 @@ class PureMailNavViewModelTest {
 
     @Test
     fun `RouteLaunchState registers and retrieves ThreadNavQueue by id and ignores unknown ids`() {
-        val queue = ThreadNavQueue(
-            items = listOf(
-                ThreadQueueItem("t-1", "mb-1"),
-                ThreadQueueItem("t-2", "mb-1"),
-            ),
-            initialIndex = 1,
-        )
+        val queue =
+            ThreadNavQueue(
+                items =
+                    listOf(
+                        ThreadQueueItem("t-1", "mb-1"),
+                        ThreadQueueItem("t-2", "mb-1"),
+                    ),
+                initialIndex = 1,
+            )
         val queueId = RouteLaunchState.registerThreadQueue(queue)
         assertEquals(queue, RouteLaunchState.getThreadQueue(queueId))
         assertEquals(null, RouteLaunchState.getThreadQueue(null))

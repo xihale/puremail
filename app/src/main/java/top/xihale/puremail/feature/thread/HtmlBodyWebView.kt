@@ -3,7 +3,6 @@ package top.xihale.puremail.feature.thread
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.MutableContextWrapper
-import android.graphics.Color as AndroidColor
 import android.os.Build
 import android.view.MotionEvent
 import android.view.ViewGroup
@@ -45,14 +44,15 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import top.xihale.puremail.ui.motion.PureMailMotion
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
+import top.xihale.puremail.ui.motion.PureMailMotion
 import java.io.ByteArrayInputStream
 import java.util.ArrayDeque
 import java.util.Locale
+import android.graphics.Color as AndroidColor
 
 private val MIN_INITIAL_HEIGHT_DP = 96.dp
 internal const val MIN_MEASURED_HEIGHT_CSS_PX = 48
@@ -104,16 +104,18 @@ fun HtmlBodyWebView(
 ) {
     if (html.isNullOrBlank()) {
         SelectionContainer(
-            modifier = modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+            modifier =
+                modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
         ) {
             Text(
                 text = plainText,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 15.5.sp,
-                    lineHeight = 24.sp,
-                ),
+                style =
+                    MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 15.5.sp,
+                        lineHeight = 24.sp,
+                    ),
                 color = MaterialTheme.colorScheme.onSurface,
             )
         }
@@ -124,59 +126,62 @@ fun HtmlBodyWebView(
     val colorScheme = MaterialTheme.colorScheme
     val surfaceColor = containerColor
     val isDarkTheme = surfaceColor.luminance() < 0.5f
-    val innerWellColor = if (containerColor == colorScheme.surfaceContainerLow) {
-        colorScheme.surfaceContainer
-    } else {
-        colorScheme.surfaceContainerLow
-    }
+    val innerWellColor =
+        if (containerColor == colorScheme.surfaceContainerLow) {
+            colorScheme.surfaceContainer
+        } else {
+            colorScheme.surfaceContainerLow
+        }
 
     val isOriginalMode = renderMode == HtmlRenderMode.ORIGINAL
-    val themePalette = remember(
-        isDarkTheme,
-        surfaceColor,
-        innerWellColor,
-        colorScheme.onSurface,
-        colorScheme.onSurfaceVariant,
-        colorScheme.primary,
-        colorScheme.onPrimary,
-        colorScheme.primaryContainer,
-        colorScheme.onPrimaryContainer,
-        colorScheme.outlineVariant,
-    ) {
-        HtmlThemePalette(
-            isDark = isDarkTheme,
-            surfaceHex = colorToCssHex(surfaceColor.toArgb()),
-            surfaceContainerLowHex = colorToCssHex(innerWellColor.toArgb()),
-            onSurfaceHex = colorToCssHex(colorScheme.onSurface.toArgb()),
-            onSurfaceVariantHex = colorToCssHex(colorScheme.onSurfaceVariant.toArgb()),
-            primaryHex = colorToCssHex(colorScheme.primary.toArgb()),
-            onPrimaryHex = colorToCssHex(colorScheme.onPrimary.toArgb()),
-            primaryContainerHex = colorToCssHex(colorScheme.primaryContainer.toArgb()),
-            onPrimaryContainerHex = colorToCssHex(colorScheme.onPrimaryContainer.toArgb()),
-            outlineVariantHex = colorToCssHex(colorScheme.outlineVariant.toArgb()),
-        )
-    }
+    val themePalette =
+        remember(
+            isDarkTheme,
+            surfaceColor,
+            innerWellColor,
+            colorScheme.onSurface,
+            colorScheme.onSurfaceVariant,
+            colorScheme.primary,
+            colorScheme.onPrimary,
+            colorScheme.primaryContainer,
+            colorScheme.onPrimaryContainer,
+            colorScheme.outlineVariant,
+        ) {
+            HtmlThemePalette(
+                isDark = isDarkTheme,
+                surfaceHex = colorToCssHex(surfaceColor.toArgb()),
+                surfaceContainerLowHex = colorToCssHex(innerWellColor.toArgb()),
+                onSurfaceHex = colorToCssHex(colorScheme.onSurface.toArgb()),
+                onSurfaceVariantHex = colorToCssHex(colorScheme.onSurfaceVariant.toArgb()),
+                primaryHex = colorToCssHex(colorScheme.primary.toArgb()),
+                onPrimaryHex = colorToCssHex(colorScheme.onPrimary.toArgb()),
+                primaryContainerHex = colorToCssHex(colorScheme.primaryContainer.toArgb()),
+                onPrimaryContainerHex = colorToCssHex(colorScheme.onPrimaryContainer.toArgb()),
+                outlineVariantHex = colorToCssHex(colorScheme.outlineVariant.toArgb()),
+            )
+        }
 
     val containerBgColor = surfaceColor
     val webViewBgColorArgb = surfaceColor.toArgb()
 
     var pendingSuspiciousLink by remember { mutableStateOf<Pair<String?, String>?>(null) }
 
-    val renderKey = remember(
-        html,
-        allowRemoteImages,
-        renderMode,
-        themePalette,
-    ) {
-        HtmlRenderKey(
-            htmlIdentity = System.identityHashCode(html),
-            htmlLength = html.length,
-            htmlHash = html.hashCode(),
-            allowRemoteImages = allowRemoteImages,
-            renderMode = renderMode,
-            palette = themePalette,
-        )
-    }
+    val renderKey =
+        remember(
+            html,
+            allowRemoteImages,
+            renderMode,
+            themePalette,
+        ) {
+            HtmlRenderKey(
+                htmlIdentity = System.identityHashCode(html),
+                htmlLength = html.length,
+                htmlHash = html.hashCode(),
+                allowRemoteImages = allowRemoteImages,
+                renderMode = renderMode,
+                palette = themePalette,
+            )
+        }
 
     var contentHeightDp by remember(renderKey) { mutableStateOf(MIN_INITIAL_HEIGHT_DP) }
     var isReady by remember(renderKey) { mutableStateOf(false) }
@@ -188,11 +193,12 @@ fun HtmlBodyWebView(
         isReady = true
     }
 
-    val contentAlphaState = animateFloatAsState(
-        targetValue = if (isReady) 1f else 0f,
-        animationSpec = PureMailMotion.fastEffectsSpec(),
-        label = "htmlWebViewFadeIn",
-    )
+    val contentAlphaState =
+        animateFloatAsState(
+            targetValue = if (isReady) 1f else 0f,
+            animationSpec = PureMailMotion.fastEffectsSpec(),
+            label = "htmlWebViewFadeIn",
+        )
 
     val currentAllowRemoteImages by rememberUpdatedState(allowRemoteImages)
     val currentOnReady by rememberUpdatedState(newValue = { isReady = true })
@@ -205,18 +211,19 @@ fun HtmlBodyWebView(
         },
     )
 
-    val syncWrappedHtml = remember(html, allowRemoteImages, renderMode, themePalette) {
-        if (html.length < ASYNC_STYLE_HTML_THRESHOLD_CHARS) {
-            buildStyledHtmlDocument(
-                bodyHtml = html,
-                allowRemoteImages = allowRemoteImages,
-                renderMode = renderMode,
-                palette = themePalette,
-            )
-        } else {
-            null
+    val syncWrappedHtml =
+        remember(html, allowRemoteImages, renderMode, themePalette) {
+            if (html.length < ASYNC_STYLE_HTML_THRESHOLD_CHARS) {
+                buildStyledHtmlDocument(
+                    bodyHtml = html,
+                    allowRemoteImages = allowRemoteImages,
+                    renderMode = renderMode,
+                    palette = themePalette,
+                )
+            } else {
+                null
+            }
         }
-    }
     val asyncWrappedHtml by produceState<Pair<HtmlRenderKey, String>?>(
         initialValue = null,
         key1 = renderKey,
@@ -227,14 +234,15 @@ fun HtmlBodyWebView(
             return@produceState
         }
         value = null
-        val styled = withContext(Dispatchers.Default) {
-            buildStyledHtmlDocument(
-                bodyHtml = html,
-                allowRemoteImages = allowRemoteImages,
-                renderMode = renderMode,
-                palette = themePalette,
-            )
-        }
+        val styled =
+            withContext(Dispatchers.Default) {
+                buildStyledHtmlDocument(
+                    bodyHtml = html,
+                    allowRemoteImages = allowRemoteImages,
+                    renderMode = renderMode,
+                    palette = themePalette,
+                )
+            }
         value = renderKey to styled
     }
     val wrappedHtml = syncWrappedHtml ?: asyncWrappedHtml?.takeIf { it.first == renderKey }?.second
@@ -253,13 +261,14 @@ fun HtmlBodyWebView(
         if (webView == null) {
             onDispose {}
         } else {
-            val observer = LifecycleEventObserver { _, event ->
-                when (event) {
-                    Lifecycle.Event.ON_PAUSE -> webView.onPause()
-                    Lifecycle.Event.ON_RESUME -> webView.onResume()
-                    else -> Unit
+            val observer =
+                LifecycleEventObserver { _, event ->
+                    when (event) {
+                        Lifecycle.Event.ON_PAUSE -> webView.onPause()
+                        Lifecycle.Event.ON_RESUME -> webView.onResume()
+                        else -> Unit
+                    }
                 }
-            }
             lifecycleOwner.lifecycle.addObserver(observer)
             onDispose {
                 lifecycleOwner.lifecycle.removeObserver(observer)
@@ -267,68 +276,74 @@ fun HtmlBodyWebView(
         }
     }
 
-    val containerPadding = if (isOriginalMode) {
-        Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-    } else {
-        Modifier.padding(horizontal = 16.dp)
-    }
+    val containerPadding =
+        if (isOriginalMode) {
+            Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+        } else {
+            Modifier.padding(horizontal = 16.dp)
+        }
     Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(containerPadding)
-            .background(containerBgColor),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .then(containerPadding)
+                .background(containerBgColor),
     ) {
         AndroidView(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(contentHeightDp)
-                .graphicsLayer { alpha = contentAlphaState.value },
-                factory = { ctx ->
-                    HtmlWebViewPool.acquire(ctx).apply {
-                        webViewRef = this
-                        layoutParams = ViewGroup.LayoutParams(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .height(contentHeightDp)
+                    .graphicsLayer { alpha = contentAlphaState.value },
+            factory = { ctx ->
+                HtmlWebViewPool.acquire(ctx).apply {
+                    webViewRef = this
+                    layoutParams =
+                        ViewGroup.LayoutParams(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT,
                         )
-                        setParentScrolling(currentScrollingProvider())
-                        setBackgroundColor(webViewBgColorArgb)
-                        isVerticalScrollBarEnabled = false
-                        isHorizontalScrollBarEnabled = true
-                        isNestedScrollingEnabled = false
-                        onContentHeightChanged = { heightCssPx ->
-                            currentOnContentHeightChanged(heightCssPx)
+                    setParentScrolling(currentScrollingProvider())
+                    setBackgroundColor(webViewBgColorArgb)
+                    isVerticalScrollBarEnabled = false
+                    isHorizontalScrollBarEnabled = true
+                    isNestedScrollingEnabled = false
+                    onContentHeightChanged = { heightCssPx ->
+                        currentOnContentHeightChanged(heightCssPx)
+                    }
+                    settings.apply {
+                        // CSP `script-src 'none'` blocks all email scripts & inline handlers;
+                        // host-only `evaluateJavascript` runs in the isolated host context
+                        // to normalize desktop spacer tables and measure `#puremail-body-root`.
+                        javaScriptEnabled = true
+                        allowFileAccess = false
+                        allowContentAccess = false
+                        domStorageEnabled = false
+                        setSupportMultipleWindows(false)
+                        safeBrowsingEnabled = true
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            isAlgorithmicDarkeningAllowed = false
                         }
-                        settings.apply {
-                            // CSP `script-src 'none'` blocks all email scripts & inline handlers;
-                            // host-only `evaluateJavascript` runs in the isolated host context
-                            // to normalize desktop spacer tables and measure `#puremail-body-root`.
-                            javaScriptEnabled = true
-                            allowFileAccess = false
-                            allowContentAccess = false
-                            domStorageEnabled = false
-                            setSupportMultipleWindows(false)
-                            safeBrowsingEnabled = true
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                isAlgorithmicDarkeningAllowed = false
-                            }
-                            useWideViewPort = false
-                            loadWithOverviewMode = false
-                            setSupportZoom(true)
-                            builtInZoomControls = true
-                            displayZoomControls = false
-                            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                            cacheMode = if (allowRemoteImages) {
+                        useWideViewPort = false
+                        loadWithOverviewMode = false
+                        setSupportZoom(true)
+                        builtInZoomControls = true
+                        displayZoomControls = false
+                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        cacheMode =
+                            if (allowRemoteImages) {
                                 WebSettings.LOAD_DEFAULT
                             } else {
                                 WebSettings.LOAD_NO_CACHE
                             }
-                            blockNetworkLoads = !allowRemoteImages
-                            blockNetworkImage = !allowRemoteImages
-                            // Always allow inline data:image/* (resolved cid:) images;
-                            // remote images are gated by blockNetwork*, CSP, and shouldInterceptRequest.
-                            loadsImagesAutomatically = true
-                        }
-                        webViewClient = object : WebViewClient() {
+                        blockNetworkLoads = !allowRemoteImages
+                        blockNetworkImage = !allowRemoteImages
+                        // Always allow inline data:image/* (resolved cid:) images;
+                        // remote images are gated by blockNetwork*, CSP, and shouldInterceptRequest.
+                        loadsImagesAutomatically = true
+                    }
+                    webViewClient =
+                        object : WebViewClient() {
                             override fun shouldInterceptRequest(
                                 view: WebView,
                                 request: WebResourceRequest,
@@ -372,7 +387,10 @@ fun HtmlBodyWebView(
                                 return true
                             }
 
-                            override fun onPageCommitVisible(view: WebView, url: String?) {
+                            override fun onPageCommitVisible(
+                                view: WebView,
+                                url: String?,
+                            ) {
                                 super.onPageCommitVisible(view, url)
                                 val autoView = view as? AutoSizingWebView ?: return
                                 val gen = autoView.currentGeneration()
@@ -383,7 +401,10 @@ fun HtmlBodyWebView(
                                 }
                             }
 
-                            override fun onPageFinished(view: WebView, url: String?) {
+                            override fun onPageFinished(
+                                view: WebView,
+                                url: String?,
+                            ) {
                                 super.onPageFinished(view, url)
                                 val autoView = view as? AutoSizingWebView ?: return
                                 val gen = autoView.currentGeneration()
@@ -394,41 +415,42 @@ fun HtmlBodyWebView(
                                 }
                             }
                         }
-                        if (wrappedHtml != null) {
-                            tag = renderKey
-                            loadHtmlDocument(wrappedHtml)
-                        } else {
-                            tag = null
-                        }
+                    if (wrappedHtml != null) {
+                        tag = renderKey
+                        loadHtmlDocument(wrappedHtml)
+                    } else {
+                        tag = null
                     }
-                },
-                update = { webView ->
-                    webView.setBackgroundColor(webViewBgColorArgb)
-                    if (wrappedHtml != null && webView.tag != renderKey) {
-                        webView.settings.apply {
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                isAlgorithmicDarkeningAllowed = false
-                            }
-                            cacheMode = if (allowRemoteImages) {
+                }
+            },
+            update = { webView ->
+                webView.setBackgroundColor(webViewBgColorArgb)
+                if (wrappedHtml != null && webView.tag != renderKey) {
+                    webView.settings.apply {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            isAlgorithmicDarkeningAllowed = false
+                        }
+                        cacheMode =
+                            if (allowRemoteImages) {
                                 WebSettings.LOAD_DEFAULT
                             } else {
                                 WebSettings.LOAD_NO_CACHE
                             }
-                            blockNetworkLoads = !allowRemoteImages
-                            blockNetworkImage = !allowRemoteImages
-                            loadsImagesAutomatically = true
-                        }
-                        webView.tag = renderKey
-                        webView.loadHtmlDocument(wrappedHtml)
+                        blockNetworkLoads = !allowRemoteImages
+                        blockNetworkImage = !allowRemoteImages
+                        loadsImagesAutomatically = true
                     }
-                },
-                onRelease = { webView ->
-                    if (webViewRef === webView) {
-                        webViewRef = null
-                    }
-                    HtmlWebViewPool.release(webView)
-                },
-            )
+                    webView.tag = renderKey
+                    webView.loadHtmlDocument(wrappedHtml)
+                }
+            },
+            onRelease = { webView ->
+                if (webViewRef === webView) {
+                    webViewRef = null
+                }
+                HtmlWebViewPool.release(webView)
+            },
+        )
     }
 
     val suspiciousLink = pendingSuspiciousLink
@@ -455,7 +477,9 @@ fun HtmlBodyWebView(
  * independent of the WebView's own layout height, eliminating the classic Chromium
  * `getContentHeight()` + `PreDrawListener` infinite-growth feedback loop during scroll.
  */
-private class AutoSizingWebView(context: Context) : WebView(context) {
+private class AutoSizingWebView(
+    context: Context,
+) : WebView(context) {
     var onContentHeightChanged: ((Int) -> Unit)? = null
 
     private var isInitialized: Boolean = false
@@ -478,7 +502,12 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
         super.onDetachedFromWindow()
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+    override fun onSizeChanged(
+        w: Int,
+        h: Int,
+        oldw: Int,
+        oldh: Int,
+    ) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (isInitialized && !isDestroyed && oldw > 0 && w > 0 && w != oldw) {
             post {
@@ -497,19 +526,22 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
                     downX = event.x
                     downY = event.y
                 }
+
                 MotionEvent.ACTION_MOVE -> {
                     val dx = event.x - downX
                     val dy = event.y - downY
                     if (kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
                         val scrollDir = if (dx > 0f) -1 else 1
-                        val shouldClaim = shouldWebViewClaimHorizontalDrag(
-                            dx = dx,
-                            dy = dy,
-                            canScrollInDragDirection = canScrollHorizontally(scrollDir),
-                        )
+                        val shouldClaim =
+                            shouldWebViewClaimHorizontalDrag(
+                                dx = dx,
+                                dy = dy,
+                                canScrollInDragDirection = canScrollHorizontally(scrollDir),
+                            )
                         parent?.requestDisallowInterceptTouchEvent(shouldClaim)
                     }
                 }
+
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     parent?.requestDisallowInterceptTouchEvent(false)
                 }
@@ -524,7 +556,12 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
         return handled
     }
 
-    override fun onOverScrolled(scrollX: Int, scrollY: Int, clampedX: Boolean, clampedY: Boolean) {
+    override fun onOverScrolled(
+        scrollX: Int,
+        scrollY: Int,
+        clampedX: Boolean,
+        clampedY: Boolean,
+    ) {
         super.onOverScrolled(scrollX, scrollY, clampedX, clampedY)
         if (clampedX) {
             parent?.requestDisallowInterceptTouchEvent(false)
@@ -556,23 +593,27 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
         if (!isInitialized || isDestroyed) return
         deferredRecheckRunnable?.let { removeCallbacks(it) }
         val generation = loadGeneration
-        val runnable = Runnable {
-            deferredRecheckRunnable = null
-            if (isDestroyed || generation != loadGeneration) return@Runnable
-            if (isParentScrolling) {
-                pendingRecheckAfterScroll = true
-            } else {
-                pendingRecheckAfterScroll = false
-                syncContentHeight()
+        val runnable =
+            Runnable {
+                deferredRecheckRunnable = null
+                if (isDestroyed || generation != loadGeneration) return@Runnable
+                if (isParentScrolling) {
+                    pendingRecheckAfterScroll = true
+                } else {
+                    pendingRecheckAfterScroll = false
+                    syncContentHeight()
+                }
             }
-        }
         deferredRecheckRunnable = runnable
         postDelayed(runnable, SCROLL_IDLE_RECHECK_DELAY_MS)
     }
 
     fun currentGeneration(): Long = loadGeneration
 
-    fun postVisualStateReady(expectedGeneration: Long, onReady: () -> Unit) {
+    fun postVisualStateReady(
+        expectedGeneration: Long,
+        onReady: () -> Unit,
+    ) {
         if (!isInitialized || isDestroyed || expectedGeneration != loadGeneration) return
         postVisualStateCallback(
             expectedGeneration,
@@ -592,11 +633,12 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
         val generation = loadGeneration
         syncContentHeight()
         for (delayMs in HEIGHT_RECHECK_DELAYS_MS) {
-            val runnable = Runnable {
-                if (!isDestroyed && generation == loadGeneration) {
-                    syncContentHeight()
+            val runnable =
+                Runnable {
+                    if (!isDestroyed && generation == loadGeneration) {
+                        syncContentHeight()
+                    }
                 }
-            }
             delayedRunnables.add(runnable)
             postDelayed(runnable, delayMs)
         }
@@ -606,17 +648,21 @@ private class AutoSizingWebView(context: Context) : WebView(context) {
         if (!isInitialized || isDestroyed) return
         val generation = loadGeneration
         for (delayMs in TAP_RECHECK_DELAYS_MS) {
-            val runnable = Runnable {
-                if (!isDestroyed && generation == loadGeneration) {
-                    syncContentHeight()
+            val runnable =
+                Runnable {
+                    if (!isDestroyed && generation == loadGeneration) {
+                        syncContentHeight()
+                    }
                 }
-            }
             delayedRunnables.add(runnable)
             postDelayed(runnable, delayMs)
         }
     }
 
-    fun resolveClickedLinkDisplayText(targetUrl: String, onResolved: (String?) -> Unit) {
+    fun resolveClickedLinkDisplayText(
+        targetUrl: String,
+        onResolved: (String?) -> Unit,
+    ) {
         if (!isInitialized || isDestroyed) {
             onResolved(null)
             return
@@ -744,89 +790,152 @@ internal fun shouldWebViewClaimHorizontalDrag(
     canScrollInDragDirection: Boolean,
 ): Boolean = kotlin.math.abs(dx) > kotlin.math.abs(dy) && canScrollInDragDirection
 
-internal fun shouldHandleExternalNavigation(url: String?, hasGesture: Boolean): Boolean =
-    hasGesture && !url.isNullOrBlank() && HtmlSafetyPolicy.isAllowedExternalScheme(url)
+internal fun shouldHandleExternalNavigation(
+    url: String?,
+    hasGesture: Boolean,
+): Boolean = hasGesture && !url.isNullOrBlank() && HtmlSafetyPolicy.isAllowedExternalScheme(url)
 
-internal fun clampMeasuredHeightDp(heightCssPx: Int): Dp =
-    heightCssPx.dp.coerceIn(MIN_MEASURED_HEIGHT_DP, MAX_MEASURED_HEIGHT_DP)
+internal fun clampMeasuredHeightDp(heightCssPx: Int): Dp = heightCssPx.dp.coerceIn(MIN_MEASURED_HEIGHT_DP, MAX_MEASURED_HEIGHT_DP)
 
 internal fun parseMeasuredCssHeight(rawJsResult: String?): Int {
     if (rawJsResult.isNullOrBlank() || rawJsResult == "null" || rawJsResult == "undefined") return 0
     val cleaned = rawJsResult.trim().trim('"')
     val parsed = cleaned.toDoubleOrNull() ?: return 0
     if (!parsed.isFinite() || parsed <= 0.0) return 0
-    return kotlin.math.ceil(parsed)
+    return kotlin.math
+        .ceil(parsed)
         .coerceAtMost(MAX_MEASURED_HEIGHT_CSS_PX.toDouble())
         .toInt()
 }
 
-internal fun quoteJsString(value: String): String = buildString(value.length + 2) {
-    append('"')
-    for (ch in value) {
-        when (ch) {
-            '\\' -> append("\\\\")
-            '"' -> append("\\\"")
-            '\n' -> append("\\n")
-            '\r' -> append("\\r")
-            '\t' -> append("\\t")
-            '\u2028' -> append("\\u2028")
-            '\u2029' -> append("\\u2029")
-            else -> if (ch.code < 0x20) {
-                append(String.format(Locale.US, "\\u%04x", ch.code))
-            } else {
-                append(ch)
+internal fun quoteJsString(value: String): String =
+    buildString(value.length + 2) {
+        append('"')
+        for (ch in value) {
+            when (ch) {
+                '\\' -> {
+                    append("\\\\")
+                }
+
+                '"' -> {
+                    append("\\\"")
+                }
+
+                '\n' -> {
+                    append("\\n")
+                }
+
+                '\r' -> {
+                    append("\\r")
+                }
+
+                '\t' -> {
+                    append("\\t")
+                }
+
+                '\u2028' -> {
+                    append("\\u2028")
+                }
+
+                '\u2029' -> {
+                    append("\\u2029")
+                }
+
+                else -> {
+                    if (ch.code < 0x20) {
+                        append(String.format(Locale.US, "\\u%04x", ch.code))
+                    } else {
+                        append(ch)
+                    }
+                }
             }
         }
+        append('"')
     }
-    append('"')
-}
 
 internal fun parseJsStringResult(rawJsResult: String?): String? {
     if (rawJsResult.isNullOrBlank()) return null
     val trimmed = rawJsResult.trim()
     if (trimmed == "null" || trimmed == "undefined") return null
-    val unquoted = if (trimmed.length >= 2 && trimmed.first() == '"' && trimmed.last() == '"') {
-        val sb = StringBuilder(trimmed.length - 2)
-        var i = 1
-        val end = trimmed.length - 1
-        while (i < end) {
-            val c = trimmed[i]
-            if (c == '\\' && i + 1 < end) {
-                when (val next = trimmed[i + 1]) {
-                    '"' -> { sb.append('"'); i += 2 }
-                    '\\' -> { sb.append('\\'); i += 2 }
-                    '/' -> { sb.append('/'); i += 2 }
-                    'b' -> { sb.append('\b'); i += 2 }
-                    'f' -> { sb.append('\u000C'); i += 2 }
-                    'n' -> { sb.append('\n'); i += 2 }
-                    'r' -> { sb.append('\r'); i += 2 }
-                    't' -> { sb.append('\t'); i += 2 }
-                    'u' -> {
-                        if (i + 5 < end) {
-                            val code = trimmed.substring(i + 2, i + 6).toIntOrNull(16)
-                            if (code != null) {
-                                sb.append(code.toChar())
-                                i += 6
+    val unquoted =
+        if (trimmed.length >= 2 && trimmed.first() == '"' && trimmed.last() == '"') {
+            val sb = StringBuilder(trimmed.length - 2)
+            var i = 1
+            val end = trimmed.length - 1
+            while (i < end) {
+                val c = trimmed[i]
+                if (c == '\\' && i + 1 < end) {
+                    when (val next = trimmed[i + 1]) {
+                        '"' -> {
+                            sb.append('"')
+                            i += 2
+                        }
+
+                        '\\' -> {
+                            sb.append('\\')
+                            i += 2
+                        }
+
+                        '/' -> {
+                            sb.append('/')
+                            i += 2
+                        }
+
+                        'b' -> {
+                            sb.append('\b')
+                            i += 2
+                        }
+
+                        'f' -> {
+                            sb.append('\u000C')
+                            i += 2
+                        }
+
+                        'n' -> {
+                            sb.append('\n')
+                            i += 2
+                        }
+
+                        'r' -> {
+                            sb.append('\r')
+                            i += 2
+                        }
+
+                        't' -> {
+                            sb.append('\t')
+                            i += 2
+                        }
+
+                        'u' -> {
+                            if (i + 5 < end) {
+                                val code = trimmed.substring(i + 2, i + 6).toIntOrNull(16)
+                                if (code != null) {
+                                    sb.append(code.toChar())
+                                    i += 6
+                                } else {
+                                    sb.append(next)
+                                    i += 2
+                                }
                             } else {
                                 sb.append(next)
                                 i += 2
                             }
-                        } else {
+                        }
+
+                        else -> {
                             sb.append(next)
                             i += 2
                         }
                     }
-                    else -> { sb.append(next); i += 2 }
+                } else {
+                    sb.append(c)
+                    i += 1
                 }
-            } else {
-                sb.append(c)
-                i += 1
             }
+            sb.toString()
+        } else {
+            trimmed
         }
-        sb.toString()
-    } else {
-        trimmed
-    }
     return unquoted.trim().takeIf { it.isNotEmpty() }
 }
 
@@ -878,10 +987,11 @@ internal fun buildResolveClickedLinkTextJs(targetUrl: String): String {
   }
   return null;
 })();
-    """.trimIndent()
+        """.trimIndent()
 }
 
-internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
+internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String =
+    """
 (function() {
   var root = document.getElementById('puremail-body-root');
   if (!root) return Math.ceil(document.body ? document.body.scrollHeight : 0);
@@ -2103,7 +2213,7 @@ internal val LAYOUT_NORMALIZE_AND_MEASURE_JS: String = """
   var rectHeight = root.getBoundingClientRect().height || 0;
   return Math.ceil(rectHeight + padY);
 })();
-""".trimIndent()
+    """.trimIndent()
 
 @Immutable
 internal data class HtmlThemePalette(
@@ -2129,26 +2239,27 @@ private data class HtmlRenderKey(
     val palette: HtmlThemePalette,
 )
 
-internal fun colorToCssHex(argb: Int): String =
-    String.format(Locale.US, "#%06X", argb and 0x00FFFFFF)
+internal fun colorToCssHex(argb: Int): String = String.format(Locale.US, "#%06X", argb and 0x00FFFFFF)
 
-private val META_COLOR_SCHEME_REGEX = Regex(
-    pattern = """<meta\b[^>]*\bname\s*=\s*["']?(?:supported-)?color-schemes?["']?[^>]*>""",
-    options = setOf(RegexOption.IGNORE_CASE),
-)
+private val META_COLOR_SCHEME_REGEX =
+    Regex(
+        pattern = """<meta\b[^>]*\bname\s*=\s*["']?(?:supported-)?color-schemes?["']?[^>]*>""",
+        options = setOf(RegexOption.IGNORE_CASE),
+    )
 
-internal fun stripColorSchemeMeta(html: String): String =
-    META_COLOR_SCHEME_REGEX.replace(html, "")
+internal fun stripColorSchemeMeta(html: String): String = META_COLOR_SCHEME_REGEX.replace(html, "")
 
-private val ZERO_WIDTH_SPACER_FLOOD_REGEX = Regex(
-    pattern = """(?:(?:\u200B|\u200C|\u200D|\uFEFF|\u034F|\u00AD|&zwnj;|&zwj;|&#847;|&#x34f;|&#8203;|&#8204;|&#8205;|&#65279;)(?:\s|&nbsp;|&#160;)*){3,}""",
-    options = setOf(RegexOption.IGNORE_CASE),
-)
+private val ZERO_WIDTH_SPACER_FLOOD_REGEX =
+    Regex(
+        pattern = """(?:(?:\u200B|\u200C|\u200D|\uFEFF|\u034F|\u00AD|&zwnj;|&zwj;|&#847;|&#x34f;|&#8203;|&#8204;|&#8205;|&#65279;)(?:\s|&nbsp;|&#160;)*){3,}""",
+        options = setOf(RegexOption.IGNORE_CASE),
+    )
 
-private val HIDDEN_PREHEADER_BLOCK_REGEX = Regex(
-    pattern = """<(div|span|p)\b[^>]*\bstyle\s*=\s*["'][^"']*(?:display\s*:\s*none|max-height\s*:\s*0(?:px)?\b|font-size\s*:\s*0(?:px|pt|em|rem)?\b|opacity\s*:\s*0(?:\.0+)?\b)[^"']*["'][^>]*>[^<]*</\1>""",
-    options = setOf(RegexOption.IGNORE_CASE),
-)
+private val HIDDEN_PREHEADER_BLOCK_REGEX =
+    Regex(
+        pattern = """<(div|span|p)\b[^>]*\bstyle\s*=\s*["'][^"']*(?:display\s*:\s*none|max-height\s*:\s*0(?:px)?\b|font-size\s*:\s*0(?:px|pt|em|rem)?\b|opacity\s*:\s*0(?:\.0+)?\b)[^"']*["'][^>]*>[^<]*</\1>""",
+        options = setOf(RegexOption.IGNORE_CASE),
+    )
 
 internal fun stripClientPreheadersAndZeroWidth(html: String): String {
     var result = HIDDEN_PREHEADER_BLOCK_REGEX.replace(html, "")
@@ -2156,72 +2267,86 @@ internal fun stripClientPreheadersAndZeroWidth(html: String): String {
     return result
 }
 
-private val GMAIL_QUOTE_DIV_REGEX = Regex(
-    pattern = """<div\b[^>]*\bclass\s*=\s*["'][^"']*\bgmail_quote\b[^"']*["'][^>]*>""",
-    options = setOf(RegexOption.IGNORE_CASE),
-)
+private val GMAIL_QUOTE_DIV_REGEX =
+    Regex(
+        pattern = """<div\b[^>]*\bclass\s*=\s*["'][^"']*\bgmail_quote\b[^"']*["'][^>]*>""",
+        options = setOf(RegexOption.IGNORE_CASE),
+    )
 
-private val GMAIL_QUOTE_BLOCKQUOTE_REGEX = Regex(
-    pattern = """<blockquote\b[^>]*\bclass\s*=\s*["'][^"']*\bgmail_quote\b[^"']*["'][^>]*>""",
-    options = setOf(RegexOption.IGNORE_CASE),
-)
+private val GMAIL_QUOTE_BLOCKQUOTE_REGEX =
+    Regex(
+        pattern = """<blockquote\b[^>]*\bclass\s*=\s*["'][^"']*\bgmail_quote\b[^"']*["'][^>]*>""",
+        options = setOf(RegexOption.IGNORE_CASE),
+    )
 
-private val APPLE_MAIL_QUOTE_REGEX = Regex(
-    pattern = """<blockquote\b[^>]*\btype\s*=\s*["']?cite["']?[^>]*>""",
-    options = setOf(RegexOption.IGNORE_CASE),
-)
+private val APPLE_MAIL_QUOTE_REGEX =
+    Regex(
+        pattern = """<blockquote\b[^>]*\btype\s*=\s*["']?cite["']?[^>]*>""",
+        options = setOf(RegexOption.IGNORE_CASE),
+    )
 
-private val OUTLOOK_QUOTE_REGEX = Regex(
-    pattern = """<div\b[^>]*\bid\s*=\s*["']?(?:divRplyFwdMsg|appendonsend)["']?[^>]*>""",
-    options = setOf(RegexOption.IGNORE_CASE),
-)
+private val OUTLOOK_QUOTE_REGEX =
+    Regex(
+        pattern = """<div\b[^>]*\bid\s*=\s*["']?(?:divRplyFwdMsg|appendonsend)["']?[^>]*>""",
+        options = setOf(RegexOption.IGNORE_CASE),
+    )
 
-private val QQ_ORIGINAL_QUOTE_REGEX = Regex(
-    pattern = """(?:<div\b[^>]*>\s*)?-{6,}(?:\s|&nbsp;)*(?:原始邮件|Original(?:\s+Message)?)(?:\s|&nbsp;)*-{6,}""",
-    options = setOf(RegexOption.IGNORE_CASE),
-)
+private val QQ_ORIGINAL_QUOTE_REGEX =
+    Regex(
+        pattern = """(?:<div\b[^>]*>\s*)?-{6,}(?:\s|&nbsp;)*(?:原始邮件|Original(?:\s+Message)?)(?:\s|&nbsp;)*-{6,}""",
+        options = setOf(RegexOption.IGNORE_CASE),
+    )
 
-private val QQ_MODERN_ORIGINAL_QUOTE_REGEX = Regex(
-    pattern = """(?:<(?:div|p|blockquote)\b[^>]*>\s*)*(?:<hr\b[^>]*>\s*)?(?:<(?:b|strong|span|font)\b[^>]*>\s*)*(?:原始邮件|Original\s+Message)(?:\s|&nbsp;|<[^>]+>)+(?:发件人|发送人|From)(?:\s|&nbsp;|<[^>]+>)*[：:]""",
-    options = setOf(RegexOption.IGNORE_CASE),
-)
+private val QQ_MODERN_ORIGINAL_QUOTE_REGEX =
+    Regex(
+        pattern = """(?:<(?:div|p|blockquote)\b[^>]*>\s*)*(?:<hr\b[^>]*>\s*)?(?:<(?:b|strong|span|font)\b[^>]*>\s*)*(?:原始邮件|Original\s+Message)(?:\s|&nbsp;|<[^>]+>)+(?:发件人|发送人|From)(?:\s|&nbsp;|<[^>]+>)*[：:]""",
+        options = setOf(RegexOption.IGNORE_CASE),
+    )
 
-private val EN_ON_WROTE_QUOTE_REGEX = Regex(
-    pattern = """(?:<(?:div|p)\b[^>]*>\s*)?On\s+[^<\n]{8,140}\bwrote\s*:""",
-    options = setOf(RegexOption.IGNORE_CASE),
-)
+private val EN_ON_WROTE_QUOTE_REGEX =
+    Regex(
+        pattern = """(?:<(?:div|p)\b[^>]*>\s*)?On\s+[^<\n]{8,140}\bwrote\s*:""",
+        options = setOf(RegexOption.IGNORE_CASE),
+    )
 
-private val ZH_ON_WROTE_QUOTE_REGEX = Regex(
-    pattern = """(?:<(?:div|p)\b[^>]*>\s*)?(?:在\s*[^<\n]{4,140}|[^<\n]{1,120}于\s*\d{4}年[^<\n]{1,80})写道\s*[：:]""",
-    options = setOf(RegexOption.IGNORE_CASE),
-)
+private val ZH_ON_WROTE_QUOTE_REGEX =
+    Regex(
+        pattern = """(?:<(?:div|p)\b[^>]*>\s*)?(?:在\s*[^<\n]{4,140}|[^<\n]{1,120}于\s*\d{4}年[^<\n]{1,80})写道\s*[：:]""",
+        options = setOf(RegexOption.IGNORE_CASE),
+    )
 
-private val CLOSING_BODY_TAG_REGEX = Regex(
-    pattern = """</body\s*>""",
-    options = setOf(RegexOption.IGNORE_CASE),
-)
+private val CLOSING_BODY_TAG_REGEX =
+    Regex(
+        pattern = """</body\s*>""",
+        options = setOf(RegexOption.IGNORE_CASE),
+    )
 
-private val STRIP_NON_VISIBLE_HTML_REGEX = Regex(
-    pattern = """<(?:style|head|script)\b[^>]*>[\s\S]*?</(?:style|head|script)>|<!--[\s\S]*?-->|<[^>]+>|&nbsp;""",
-    options = setOf(RegexOption.IGNORE_CASE),
-)
+private val STRIP_NON_VISIBLE_HTML_REGEX =
+    Regex(
+        pattern = """<(?:style|head|script)\b[^>]*>[\s\S]*?</(?:style|head|script)>|<!--[\s\S]*?-->|<[^>]+>|&nbsp;""",
+        options = setOf(RegexOption.IGNORE_CASE),
+    )
 
-private fun hasVisibleContentBefore(html: String, index: Int): Boolean {
+private fun hasVisibleContentBefore(
+    html: String,
+    index: Int,
+): Boolean {
     if (index <= 0) return false
     val prefix = html.substring(0, index)
     return STRIP_NON_VISIBLE_HTML_REGEX.replace(prefix, "").isNotBlank()
 }
 
-private val QUOTE_START_REGEXES = arrayOf(
-    GMAIL_QUOTE_DIV_REGEX,
-    GMAIL_QUOTE_BLOCKQUOTE_REGEX,
-    APPLE_MAIL_QUOTE_REGEX,
-    OUTLOOK_QUOTE_REGEX,
-    QQ_ORIGINAL_QUOTE_REGEX,
-    QQ_MODERN_ORIGINAL_QUOTE_REGEX,
-    EN_ON_WROTE_QUOTE_REGEX,
-    ZH_ON_WROTE_QUOTE_REGEX,
-)
+private val QUOTE_START_REGEXES =
+    arrayOf(
+        GMAIL_QUOTE_DIV_REGEX,
+        GMAIL_QUOTE_BLOCKQUOTE_REGEX,
+        APPLE_MAIL_QUOTE_REGEX,
+        OUTLOOK_QUOTE_REGEX,
+        QQ_ORIGINAL_QUOTE_REGEX,
+        QQ_MODERN_ORIGINAL_QUOTE_REGEX,
+        EN_ON_WROTE_QUOTE_REGEX,
+        ZH_ON_WROTE_QUOTE_REGEX,
+    )
 
 internal fun collapseQuotedReplies(bodyHtml: String): String {
     if (bodyHtml.contains("class=\"om-quote\"", ignoreCase = true)) {
@@ -2257,668 +2382,671 @@ internal fun buildStyledHtmlDocument(
 ): String {
     val isCleanMode = renderMode == HtmlRenderMode.CLEAN
     val csp = HtmlSafetyPolicy.buildCspHeader(allowRemoteImages)
-    val sanitizedBodyHtml = if (isCleanMode) {
-        stripColorSchemeMeta(collapseQuotedReplies(stripClientPreheadersAndZeroWidth(bodyHtml)))
-    } else {
-        stripColorSchemeMeta(bodyHtml)
-    }
-    val hideBlockedRemoteImagesCss = if (!allowRemoteImages) {
-        """
-        img[src^="http://" i], img[src^="https://" i], img[src^="//"] {
-          display: none !important;
+    val sanitizedBodyHtml =
+        if (isCleanMode) {
+            stripColorSchemeMeta(collapseQuotedReplies(stripClientPreheadersAndZeroWidth(bodyHtml)))
+        } else {
+            stripColorSchemeMeta(bodyHtml)
         }
-        """.trimIndent()
-    } else {
-        ""
-    }
+    val hideBlockedRemoteImagesCss =
+        if (!allowRemoteImages) {
+            """
+            img[src^="http://" i], img[src^="https://" i], img[src^="//"] {
+              display: none !important;
+            }
+            """.trimIndent()
+        } else {
+            ""
+        }
 
     val colorSchemeMeta = if (palette.isDark) "dark" else "light"
 
     val baseBgHex = if (!isCleanMode && !palette.isDark) "#ffffff" else palette.surfaceHex
     val baseFgHex = if (!isCleanMode && !palette.isDark) "#1c1b1f" else palette.onSurfaceHex
 
-    val harmonizedOverrideBlock = if (isCleanMode) {
-        """
-        <style id="om-md3-theme">
-          :root {
-            --om-surface: ${palette.surfaceHex};
-            --om-surface-container-low: ${palette.surfaceContainerLowHex};
-            --om-on-surface: ${palette.onSurfaceHex};
-            --om-on-surface-variant: ${palette.onSurfaceVariantHex};
-            --om-primary: ${palette.primaryHex};
-            --om-on-primary: ${palette.onPrimaryHex};
-            --om-primary-container: ${palette.primaryContainerHex};
-            --om-on-primary-container: ${palette.onPrimaryContainerHex};
-            --om-outline-variant: ${palette.outlineVariantHex};
-          }
-          html {
-            margin: 0 !important;
-            padding: 0 !important;
-            width: 100% !important;
-            max-width: 100% !important;
-            height: auto !important;
-            min-height: 0 !important;
-            box-sizing: border-box !important;
-            background-color: ${palette.surfaceHex} !important;
-            color: ${palette.onSurfaceHex} !important;
-          }
-          body {
-            margin: 0 !important;
-            padding: 12px 0 !important;
-            width: 100% !important;
-            max-width: 100% !important;
-            height: auto !important;
-            min-height: 0 !important;
-            box-sizing: border-box !important;
-            background-color: ${palette.surfaceHex} !important;
-            color: ${palette.onSurfaceHex} !important;
-            font-size: 15px;
-            line-height: 1.65;
-          }
-          #puremail-body-root {
-            display: flow-root !important;
-            width: 100% !important;
-            max-width: 100% !important;
-            height: auto !important;
-            min-height: 0 !important;
-          }
-          #puremail-body-root,
-          #puremail-body-root * {
-            font-family: -apple-system, 'Roboto', system-ui, sans-serif !important;
-          }
-          #puremail-body-root pre,
-          #puremail-body-root code,
-          #puremail-body-root pre *,
-          #puremail-body-root code *,
-          #puremail-body-root kbd,
-          #puremail-body-root samp,
-          #puremail-body-root .om-mono,
-          #puremail-body-root .om-mono * {
-            font-family: ui-monospace, 'Roboto Mono', SFMono-Regular, Menlo, Consolas, monospace !important;
-          }
-          #puremail-body-root span.om-mono {
-            background-color: ${palette.surfaceContainerLowHex} !important;
-            border-radius: 6px !important;
-            padding: 1px 5px !important;
-            font-size: 13px !important;
-          }
-          #puremail-body-root > :first-child {
-            margin-top: 0 !important;
-          }
-          table, thead, tbody, tfoot, tr, td, th,
-          div, section, article, header, footer, main, center,
-          span, p, font, h1, h2, h3, h4, h5, h6, li, ul, ol {
-            background-color: transparent !important;
-            background-image: none !important;
-            color: inherit !important;
-            border-color: ${palette.outlineVariantHex} !important;
-            box-shadow: none !important;
-          }
-          div:not(.om-callout-card):not(.om-table-scroll),
-          section:not(.om-callout-card),
-          center:not(.om-callout-card) {
-            border: none !important;
-          }
-          h1 {
-            font-size: 21px !important;
-            font-weight: 700 !important;
-            line-height: 1.28 !important;
-            letter-spacing: -0.02em !important;
-            margin: 18px 0 8px 0 !important;
-          }
-          h2 {
-            font-size: 18px !important;
-            font-weight: 600 !important;
-            line-height: 1.35 !important;
-            letter-spacing: -0.012em !important;
-            margin: 16px 0 6px 0 !important;
-          }
-          h3, h4, h5, h6 {
-            font-size: 16px !important;
-            font-weight: 600 !important;
-            line-height: 1.4 !important;
-            margin: 12px 0 4px 0 !important;
-          }
-          p {
-            margin: 0 0 12px 0;
-          }
-          table.om-layout-table,
-          table.om-layout-table > thead,
-          table.om-layout-table > tbody,
-          table.om-layout-table > tfoot,
-          table.om-layout-table > tr,
-          table.om-layout-table > thead > tr,
-          table.om-layout-table > tbody > tr,
-          table.om-layout-table > tfoot > tr,
-          table.om-layout-table > tr > td,
-          table.om-layout-table > thead > tr > td,
-          table.om-layout-table > tbody > tr > td,
-          table.om-layout-table > tfoot > tr > td,
-          table.om-layout-table > tr > th,
-          table.om-layout-table > thead > tr > th,
-          table.om-layout-table > tbody > tr > th,
-          table.om-layout-table > tfoot > tr > th {
-            display: block !important;
-            width: 100% !important;
-            max-width: 100% !important;
-            padding: 0 !important;
-            margin: 0 !important;
-            border: none !important;
-          }
-          table.om-layout-table > tbody > tr + tr > td:not(:empty),
-          table.om-layout-table > tr + tr > td:not(:empty) {
-            margin-top: 6px !important;
-          }
-          table.om-layout-table > tbody > tr > td + td:not(:empty),
-          table.om-layout-table > tr > td + td:not(:empty) {
-            margin-top: 4px !important;
-          }
-          table.om-layout-table > tbody > tr.om-kv-inline-row,
-          table.om-layout-table > tr.om-kv-inline-row,
-          table.om-layout-table tr.om-kv-inline-row {
-            display: flex !important;
-            flex-direction: row !important;
-            justify-content: space-between !important;
-            align-items: baseline !important;
-            gap: 12px !important;
-            width: 100% !important;
-            padding: 6px 0 !important;
-          }
-          table.om-layout-table > tbody > tr.om-kv-inline-row > td.om-kv-inline-key,
-          table.om-layout-table > tr.om-kv-inline-row > td.om-kv-inline-key,
-          table.om-layout-table tr.om-kv-inline-row > td.om-kv-inline-key {
-            display: block !important;
-            width: auto !important;
-            max-width: none !important;
-            flex: 1 1 auto !important;
-            text-align: left !important;
-            margin-top: 0 !important;
-          }
-          table.om-layout-table > tbody > tr.om-kv-inline-row > td.om-kv-inline-val,
-          table.om-layout-table > tr.om-kv-inline-row > td.om-kv-inline-val,
-          table.om-layout-table tr.om-kv-inline-row > td.om-kv-inline-val {
-            display: block !important;
-            width: auto !important;
-            max-width: none !important;
-            flex: 0 0 auto !important;
-            text-align: right !important;
-            margin-top: 0 !important;
-            white-space: nowrap !important;
-            font-variant-numeric: tabular-nums !important;
-          }
-          table.om-layout-table tr.om-kv-inline-row > td:not(.om-kv-inline-key):not(.om-kv-inline-val),
-          table.om-layout-table tr.om-kv-inline-row > th:not(.om-kv-inline-key):not(.om-kv-inline-val) {
-            display: none !important;
-          }
-          #puremail-body-root .om-muted {
-            color: ${palette.onSurfaceVariantHex} !important;
-          }
-          #puremail-body-root .om-callout-card {
-            display: block !important;
-            background-color: ${palette.surfaceContainerLowHex} !important;
-            border: 0.5px solid ${palette.outlineVariantHex} !important;
-            border-radius: 14px !important;
-            padding: 14px 16px !important;
-            margin: 14px 0 !important;
-          }
-          table.om-data-table {
-            display: table !important;
-            width: 100% !important;
-            border-collapse: separate !important;
-            border-spacing: 0 !important;
-            margin: 14px 0 !important;
-            background-color: ${palette.surfaceContainerLowHex} !important;
-            border: 0.5px solid ${palette.outlineVariantHex} !important;
-            border-radius: 14px !important;
-            overflow: hidden !important;
-            font-variant-numeric: tabular-nums !important;
-          }
-          table.om-data-table th,
-          table.om-data-table td {
-            padding: 9px 12px !important;
-            border-top: none !important;
-            border-left: none !important;
-            border-right: none !important;
-            border-bottom: 0.5px solid ${palette.outlineVariantHex} !important;
-            text-align: left !important;
-            vertical-align: top !important;
-            font-size: 14px !important;
-            line-height: 1.45 !important;
-          }
-          table.om-data-table th,
-          table.om-data-table thead td {
-            background-color: ${palette.surfaceContainerLowHex} !important;
-            color: ${palette.onSurfaceVariantHex} !important;
-            font-weight: 600 !important;
-            font-size: 12.5px !important;
-          }
-          table.om-data-table tr:last-child td {
-            border-bottom: none !important;
-          }
-          #puremail-body-root .om-table-scroll {
-            display: block !important;
-            width: 100% !important;
-            max-width: 100% !important;
-            overflow-x: auto !important;
-            -webkit-overflow-scrolling: touch !important;
-            margin: 14px 0 !important;
-            background-color: ${palette.surfaceContainerLowHex} !important;
-            border: 0.5px solid ${palette.outlineVariantHex} !important;
-            border-radius: 14px !important;
-          }
-          #puremail-body-root .om-table-scroll > table.om-data-table {
-            display: table !important;
-            width: max-content !important;
-            min-width: 100% !important;
-            max-width: none !important;
-            margin: 0 !important;
-            border: none !important;
-            border-radius: 0 !important;
-            overflow: visible !important;
-          }
-          #puremail-body-root .om-table-scroll > table.om-data-table th,
-          #puremail-body-root .om-table-scroll > table.om-data-table td {
-            min-width: 96px !important;
-            max-width: 220px !important;
-            font-size: 13px !important;
-            line-height: 1.45 !important;
-            word-break: normal !important;
-            overflow-wrap: break-word !important;
-          }
-          table.om-kv-table {
-            display: table !important;
-            width: 100% !important;
-            border-collapse: separate !important;
-            border-spacing: 0 !important;
-            margin: 14px 0 !important;
-            background-color: ${palette.surfaceContainerLowHex} !important;
-            border: 0.5px solid ${palette.outlineVariantHex} !important;
-            border-radius: 14px !important;
-            overflow: hidden !important;
-            font-variant-numeric: tabular-nums !important;
-          }
-          table.om-kv-table td,
-          table.om-kv-table th {
-            padding: 10px 14px !important;
-            border: none !important;
-            border-bottom: 0.5px solid ${palette.outlineVariantHex} !important;
-            vertical-align: top !important;
-            font-size: 14px !important;
-            line-height: 1.45 !important;
-          }
-          table.om-kv-table tr:last-child td,
-          table.om-kv-table tr:last-child th {
-            border-bottom: none !important;
-          }
-          table.om-kv-table td:first-child,
-          table.om-kv-table th:first-child {
-            color: ${palette.onSurfaceVariantHex} !important;
-            width: 38% !important;
-            text-align: left !important;
-            font-weight: 500 !important;
-          }
-          table.om-kv-table td:last-child,
-          table.om-kv-table th:last-child {
-            color: ${palette.onSurfaceHex} !important;
-            text-align: right !important;
-            font-weight: 500 !important;
-          }
-          #puremail-body-root a[href]:not(.om-cta-btn),
-          #puremail-body-root a[href]:not(.om-cta-btn) * {
-            color: ${palette.primaryHex} !important;
-            -webkit-text-fill-color: ${palette.primaryHex} !important;
-            text-decoration: underline !important;
-            text-underline-offset: 2px !important;
-            text-decoration-thickness: 1px !important;
-          }
-          a {
-            color: ${palette.primaryHex} !important;
-            text-decoration: underline;
-            text-underline-offset: 2px;
-            text-decoration-thickness: 1px;
-            overflow-wrap: anywhere;
-            word-break: break-word;
-          }
-          #puremail-body-root a.om-cta-btn,
-          a.om-cta-btn {
-            display: inline-block !important;
-            background-color: ${palette.primaryHex} !important;
-            color: ${palette.onPrimaryHex} !important;
-            -webkit-text-fill-color: ${palette.onPrimaryHex} !important;
-            border: none !important;
-            border-radius: 12px !important;
-            padding: 10px 20px !important;
-            font-size: 14.5px !important;
-            font-weight: 600 !important;
-            line-height: 1.3 !important;
-            text-decoration: none !important;
-            margin: 8px 0 !important;
-          }
-          #puremail-body-root a.om-cta-btn *,
-          a.om-cta-btn * {
-            color: ${palette.onPrimaryHex} !important;
-            -webkit-text-fill-color: ${palette.onPrimaryHex} !important;
-            font-weight: 600 !important;
-            text-decoration: none !important;
-          }
-          .om-cta-wrap {
-            padding: 6px 0 !important;
-            border: none !important;
-            background: transparent !important;
-          }
-          .om-footer-row {
-            margin: 4px 0 !important;
-          }
-          details:not(.om-quote):not(.om-footer-collapse) {
-            margin: 10px 0 !important;
-            padding: 10px 14px !important;
-            background-color: ${palette.surfaceContainerLowHex} !important;
-            border: 0.5px solid ${palette.outlineVariantHex} !important;
-            border-radius: 12px !important;
-          }
-          details:not(.om-quote):not(.om-footer-collapse) > summary {
-            font-weight: 600 !important;
-            font-size: 14.5px !important;
-            line-height: 1.4 !important;
-            color: ${palette.onSurfaceHex} !important;
-            cursor: pointer !important;
-            list-style: none !important;
-            display: flex !important;
-            align-items: center !important;
-            gap: 8px !important;
-            user-select: none;
-            -webkit-tap-highlight-color: transparent;
-          }
-          details:not(.om-quote):not(.om-footer-collapse) > summary::-webkit-details-marker {
-            display: none;
-          }
-          details:not(.om-quote):not(.om-footer-collapse) > summary::before {
-            content: "▸";
-            display: inline-block;
-            font-size: 12px;
-            color: ${palette.onSurfaceVariantHex};
-            transition: transform 0.15s ease;
-          }
-          details:not(.om-quote):not(.om-footer-collapse)[open] > summary::before {
-            transform: rotate(90deg);
-          }
-          details:not(.om-quote):not(.om-footer-collapse)[open] > summary {
-            margin-bottom: 8px !important;
-          }
-          blockquote {
-            margin: 12px 0 !important;
-            padding: 10px 14px !important;
-            background-color: ${palette.surfaceContainerLowHex} !important;
-            border-left: 3px solid ${palette.primaryHex} !important;
-            border-radius: 0 10px 10px 0 !important;
-            color: ${palette.onSurfaceVariantHex} !important;
-            opacity: 1 !important;
-          }
-          pre {
-            margin: 10px 0 !important;
-            padding: 12px 14px !important;
-            background-color: ${palette.surfaceContainerLowHex} !important;
-            color: ${palette.onSurfaceHex} !important;
-            border-radius: 10px !important;
-            border: 0.5px solid ${palette.outlineVariantHex} !important;
-            font-size: 13px !important;
-            line-height: 1.5 !important;
-            overflow-x: auto !important;
-            white-space: pre-wrap !important;
-            overflow-wrap: break-word !important;
-            word-break: break-word !important;
-          }
-          code {
-            background-color: ${palette.surfaceContainerLowHex} !important;
-            color: ${palette.onSurfaceHex} !important;
-            font-size: 13px !important;
-            border-radius: 6px !important;
-            padding: 2px 5px !important;
-          }
-          pre code {
-            background-color: transparent !important;
-            padding: 0 !important;
-            border-radius: 0 !important;
-            white-space: pre-wrap !important;
-          }
-          #puremail-body-root hr,
-          hr {
-            border: none !important;
-            border-top: 1px solid ${palette.outlineVariantHex} !important;
-            background: transparent !important;
-            background-color: transparent !important;
-            height: 0 !important;
-            margin: 14px 0 !important;
-          }
-          summary.om-quote-btn,
-          summary.om-footer-btn {
-            background-color: ${palette.surfaceContainerLowHex} !important;
-            color: ${palette.onSurfaceVariantHex} !important;
-            border: 0.5px solid ${palette.outlineVariantHex} !important;
-          }
-          details.om-footer-collapse {
-            margin-top: 16px !important;
-          }
-          details.om-footer-collapse[open] {
-            color: ${palette.onSurfaceVariantHex} !important;
-            font-size: 13px !important;
-          }
-          img {
-            max-width: 100% !important;
-            height: auto !important;
-            border-radius: 10px !important;
-          }
-          img.om-inline-icon {
-            display: inline-block !important;
-            vertical-align: middle !important;
-            border-radius: 4px !important;
-            margin: 0 3px !important;
-          }
-          #puremail-body-root .om-hidden,
-          .om-hidden {
-            display: none !important;
-            height: 0 !important;
-            margin: 0 !important;
-            padding: 0 !important;
-          }
-          $hideBlockedRemoteImagesCss
-        </style>
-        """.trimIndent()
-    } else if (palette.isDark) {
-        """
-        <style id="om-original-dark">
-          :root {
-            color-scheme: dark;
-            --om-surface: ${palette.surfaceHex};
-            --om-on-surface: ${palette.onSurfaceHex};
-            --om-primary: ${palette.primaryHex};
-            --om-outline-variant: ${palette.outlineVariantHex};
-          }
-          html, body {
-            background-color: ${palette.surfaceHex} !important;
-            color: ${palette.onSurfaceHex} !important;
-          }
-          a[href]:not([style*="background"]) {
-            color: ${palette.primaryHex};
-          }
-          $hideBlockedRemoteImagesCss
-        </style>
-        """.trimIndent()
-    } else {
-        ""
-    }
+    val harmonizedOverrideBlock =
+        if (isCleanMode) {
+            """
+            <style id="om-md3-theme">
+              :root {
+                --om-surface: ${palette.surfaceHex};
+                --om-surface-container-low: ${palette.surfaceContainerLowHex};
+                --om-on-surface: ${palette.onSurfaceHex};
+                --om-on-surface-variant: ${palette.onSurfaceVariantHex};
+                --om-primary: ${palette.primaryHex};
+                --om-on-primary: ${palette.onPrimaryHex};
+                --om-primary-container: ${palette.primaryContainerHex};
+                --om-on-primary-container: ${palette.onPrimaryContainerHex};
+                --om-outline-variant: ${palette.outlineVariantHex};
+              }
+              html {
+                margin: 0 !important;
+                padding: 0 !important;
+                width: 100% !important;
+                max-width: 100% !important;
+                height: auto !important;
+                min-height: 0 !important;
+                box-sizing: border-box !important;
+                background-color: ${palette.surfaceHex} !important;
+                color: ${palette.onSurfaceHex} !important;
+              }
+              body {
+                margin: 0 !important;
+                padding: 12px 0 !important;
+                width: 100% !important;
+                max-width: 100% !important;
+                height: auto !important;
+                min-height: 0 !important;
+                box-sizing: border-box !important;
+                background-color: ${palette.surfaceHex} !important;
+                color: ${palette.onSurfaceHex} !important;
+                font-size: 15px;
+                line-height: 1.65;
+              }
+              #puremail-body-root {
+                display: flow-root !important;
+                width: 100% !important;
+                max-width: 100% !important;
+                height: auto !important;
+                min-height: 0 !important;
+              }
+              #puremail-body-root,
+              #puremail-body-root * {
+                font-family: -apple-system, 'Roboto', system-ui, sans-serif !important;
+              }
+              #puremail-body-root pre,
+              #puremail-body-root code,
+              #puremail-body-root pre *,
+              #puremail-body-root code *,
+              #puremail-body-root kbd,
+              #puremail-body-root samp,
+              #puremail-body-root .om-mono,
+              #puremail-body-root .om-mono * {
+                font-family: ui-monospace, 'Roboto Mono', SFMono-Regular, Menlo, Consolas, monospace !important;
+              }
+              #puremail-body-root span.om-mono {
+                background-color: ${palette.surfaceContainerLowHex} !important;
+                border-radius: 6px !important;
+                padding: 1px 5px !important;
+                font-size: 13px !important;
+              }
+              #puremail-body-root > :first-child {
+                margin-top: 0 !important;
+              }
+              table, thead, tbody, tfoot, tr, td, th,
+              div, section, article, header, footer, main, center,
+              span, p, font, h1, h2, h3, h4, h5, h6, li, ul, ol {
+                background-color: transparent !important;
+                background-image: none !important;
+                color: inherit !important;
+                border-color: ${palette.outlineVariantHex} !important;
+                box-shadow: none !important;
+              }
+              div:not(.om-callout-card):not(.om-table-scroll),
+              section:not(.om-callout-card),
+              center:not(.om-callout-card) {
+                border: none !important;
+              }
+              h1 {
+                font-size: 21px !important;
+                font-weight: 700 !important;
+                line-height: 1.28 !important;
+                letter-spacing: -0.02em !important;
+                margin: 18px 0 8px 0 !important;
+              }
+              h2 {
+                font-size: 18px !important;
+                font-weight: 600 !important;
+                line-height: 1.35 !important;
+                letter-spacing: -0.012em !important;
+                margin: 16px 0 6px 0 !important;
+              }
+              h3, h4, h5, h6 {
+                font-size: 16px !important;
+                font-weight: 600 !important;
+                line-height: 1.4 !important;
+                margin: 12px 0 4px 0 !important;
+              }
+              p {
+                margin: 0 0 12px 0;
+              }
+              table.om-layout-table,
+              table.om-layout-table > thead,
+              table.om-layout-table > tbody,
+              table.om-layout-table > tfoot,
+              table.om-layout-table > tr,
+              table.om-layout-table > thead > tr,
+              table.om-layout-table > tbody > tr,
+              table.om-layout-table > tfoot > tr,
+              table.om-layout-table > tr > td,
+              table.om-layout-table > thead > tr > td,
+              table.om-layout-table > tbody > tr > td,
+              table.om-layout-table > tfoot > tr > td,
+              table.om-layout-table > tr > th,
+              table.om-layout-table > thead > tr > th,
+              table.om-layout-table > tbody > tr > th,
+              table.om-layout-table > tfoot > tr > th {
+                display: block !important;
+                width: 100% !important;
+                max-width: 100% !important;
+                padding: 0 !important;
+                margin: 0 !important;
+                border: none !important;
+              }
+              table.om-layout-table > tbody > tr + tr > td:not(:empty),
+              table.om-layout-table > tr + tr > td:not(:empty) {
+                margin-top: 6px !important;
+              }
+              table.om-layout-table > tbody > tr > td + td:not(:empty),
+              table.om-layout-table > tr > td + td:not(:empty) {
+                margin-top: 4px !important;
+              }
+              table.om-layout-table > tbody > tr.om-kv-inline-row,
+              table.om-layout-table > tr.om-kv-inline-row,
+              table.om-layout-table tr.om-kv-inline-row {
+                display: flex !important;
+                flex-direction: row !important;
+                justify-content: space-between !important;
+                align-items: baseline !important;
+                gap: 12px !important;
+                width: 100% !important;
+                padding: 6px 0 !important;
+              }
+              table.om-layout-table > tbody > tr.om-kv-inline-row > td.om-kv-inline-key,
+              table.om-layout-table > tr.om-kv-inline-row > td.om-kv-inline-key,
+              table.om-layout-table tr.om-kv-inline-row > td.om-kv-inline-key {
+                display: block !important;
+                width: auto !important;
+                max-width: none !important;
+                flex: 1 1 auto !important;
+                text-align: left !important;
+                margin-top: 0 !important;
+              }
+              table.om-layout-table > tbody > tr.om-kv-inline-row > td.om-kv-inline-val,
+              table.om-layout-table > tr.om-kv-inline-row > td.om-kv-inline-val,
+              table.om-layout-table tr.om-kv-inline-row > td.om-kv-inline-val {
+                display: block !important;
+                width: auto !important;
+                max-width: none !important;
+                flex: 0 0 auto !important;
+                text-align: right !important;
+                margin-top: 0 !important;
+                white-space: nowrap !important;
+                font-variant-numeric: tabular-nums !important;
+              }
+              table.om-layout-table tr.om-kv-inline-row > td:not(.om-kv-inline-key):not(.om-kv-inline-val),
+              table.om-layout-table tr.om-kv-inline-row > th:not(.om-kv-inline-key):not(.om-kv-inline-val) {
+                display: none !important;
+              }
+              #puremail-body-root .om-muted {
+                color: ${palette.onSurfaceVariantHex} !important;
+              }
+              #puremail-body-root .om-callout-card {
+                display: block !important;
+                background-color: ${palette.surfaceContainerLowHex} !important;
+                border: 0.5px solid ${palette.outlineVariantHex} !important;
+                border-radius: 14px !important;
+                padding: 14px 16px !important;
+                margin: 14px 0 !important;
+              }
+              table.om-data-table {
+                display: table !important;
+                width: 100% !important;
+                border-collapse: separate !important;
+                border-spacing: 0 !important;
+                margin: 14px 0 !important;
+                background-color: ${palette.surfaceContainerLowHex} !important;
+                border: 0.5px solid ${palette.outlineVariantHex} !important;
+                border-radius: 14px !important;
+                overflow: hidden !important;
+                font-variant-numeric: tabular-nums !important;
+              }
+              table.om-data-table th,
+              table.om-data-table td {
+                padding: 9px 12px !important;
+                border-top: none !important;
+                border-left: none !important;
+                border-right: none !important;
+                border-bottom: 0.5px solid ${palette.outlineVariantHex} !important;
+                text-align: left !important;
+                vertical-align: top !important;
+                font-size: 14px !important;
+                line-height: 1.45 !important;
+              }
+              table.om-data-table th,
+              table.om-data-table thead td {
+                background-color: ${palette.surfaceContainerLowHex} !important;
+                color: ${palette.onSurfaceVariantHex} !important;
+                font-weight: 600 !important;
+                font-size: 12.5px !important;
+              }
+              table.om-data-table tr:last-child td {
+                border-bottom: none !important;
+              }
+              #puremail-body-root .om-table-scroll {
+                display: block !important;
+                width: 100% !important;
+                max-width: 100% !important;
+                overflow-x: auto !important;
+                -webkit-overflow-scrolling: touch !important;
+                margin: 14px 0 !important;
+                background-color: ${palette.surfaceContainerLowHex} !important;
+                border: 0.5px solid ${palette.outlineVariantHex} !important;
+                border-radius: 14px !important;
+              }
+              #puremail-body-root .om-table-scroll > table.om-data-table {
+                display: table !important;
+                width: max-content !important;
+                min-width: 100% !important;
+                max-width: none !important;
+                margin: 0 !important;
+                border: none !important;
+                border-radius: 0 !important;
+                overflow: visible !important;
+              }
+              #puremail-body-root .om-table-scroll > table.om-data-table th,
+              #puremail-body-root .om-table-scroll > table.om-data-table td {
+                min-width: 96px !important;
+                max-width: 220px !important;
+                font-size: 13px !important;
+                line-height: 1.45 !important;
+                word-break: normal !important;
+                overflow-wrap: break-word !important;
+              }
+              table.om-kv-table {
+                display: table !important;
+                width: 100% !important;
+                border-collapse: separate !important;
+                border-spacing: 0 !important;
+                margin: 14px 0 !important;
+                background-color: ${palette.surfaceContainerLowHex} !important;
+                border: 0.5px solid ${palette.outlineVariantHex} !important;
+                border-radius: 14px !important;
+                overflow: hidden !important;
+                font-variant-numeric: tabular-nums !important;
+              }
+              table.om-kv-table td,
+              table.om-kv-table th {
+                padding: 10px 14px !important;
+                border: none !important;
+                border-bottom: 0.5px solid ${palette.outlineVariantHex} !important;
+                vertical-align: top !important;
+                font-size: 14px !important;
+                line-height: 1.45 !important;
+              }
+              table.om-kv-table tr:last-child td,
+              table.om-kv-table tr:last-child th {
+                border-bottom: none !important;
+              }
+              table.om-kv-table td:first-child,
+              table.om-kv-table th:first-child {
+                color: ${palette.onSurfaceVariantHex} !important;
+                width: 38% !important;
+                text-align: left !important;
+                font-weight: 500 !important;
+              }
+              table.om-kv-table td:last-child,
+              table.om-kv-table th:last-child {
+                color: ${palette.onSurfaceHex} !important;
+                text-align: right !important;
+                font-weight: 500 !important;
+              }
+              #puremail-body-root a[href]:not(.om-cta-btn),
+              #puremail-body-root a[href]:not(.om-cta-btn) * {
+                color: ${palette.primaryHex} !important;
+                -webkit-text-fill-color: ${palette.primaryHex} !important;
+                text-decoration: underline !important;
+                text-underline-offset: 2px !important;
+                text-decoration-thickness: 1px !important;
+              }
+              a {
+                color: ${palette.primaryHex} !important;
+                text-decoration: underline;
+                text-underline-offset: 2px;
+                text-decoration-thickness: 1px;
+                overflow-wrap: anywhere;
+                word-break: break-word;
+              }
+              #puremail-body-root a.om-cta-btn,
+              a.om-cta-btn {
+                display: inline-block !important;
+                background-color: ${palette.primaryHex} !important;
+                color: ${palette.onPrimaryHex} !important;
+                -webkit-text-fill-color: ${palette.onPrimaryHex} !important;
+                border: none !important;
+                border-radius: 12px !important;
+                padding: 10px 20px !important;
+                font-size: 14.5px !important;
+                font-weight: 600 !important;
+                line-height: 1.3 !important;
+                text-decoration: none !important;
+                margin: 8px 0 !important;
+              }
+              #puremail-body-root a.om-cta-btn *,
+              a.om-cta-btn * {
+                color: ${palette.onPrimaryHex} !important;
+                -webkit-text-fill-color: ${palette.onPrimaryHex} !important;
+                font-weight: 600 !important;
+                text-decoration: none !important;
+              }
+              .om-cta-wrap {
+                padding: 6px 0 !important;
+                border: none !important;
+                background: transparent !important;
+              }
+              .om-footer-row {
+                margin: 4px 0 !important;
+              }
+              details:not(.om-quote):not(.om-footer-collapse) {
+                margin: 10px 0 !important;
+                padding: 10px 14px !important;
+                background-color: ${palette.surfaceContainerLowHex} !important;
+                border: 0.5px solid ${palette.outlineVariantHex} !important;
+                border-radius: 12px !important;
+              }
+              details:not(.om-quote):not(.om-footer-collapse) > summary {
+                font-weight: 600 !important;
+                font-size: 14.5px !important;
+                line-height: 1.4 !important;
+                color: ${palette.onSurfaceHex} !important;
+                cursor: pointer !important;
+                list-style: none !important;
+                display: flex !important;
+                align-items: center !important;
+                gap: 8px !important;
+                user-select: none;
+                -webkit-tap-highlight-color: transparent;
+              }
+              details:not(.om-quote):not(.om-footer-collapse) > summary::-webkit-details-marker {
+                display: none;
+              }
+              details:not(.om-quote):not(.om-footer-collapse) > summary::before {
+                content: "▸";
+                display: inline-block;
+                font-size: 12px;
+                color: ${palette.onSurfaceVariantHex};
+                transition: transform 0.15s ease;
+              }
+              details:not(.om-quote):not(.om-footer-collapse)[open] > summary::before {
+                transform: rotate(90deg);
+              }
+              details:not(.om-quote):not(.om-footer-collapse)[open] > summary {
+                margin-bottom: 8px !important;
+              }
+              blockquote {
+                margin: 12px 0 !important;
+                padding: 10px 14px !important;
+                background-color: ${palette.surfaceContainerLowHex} !important;
+                border-left: 3px solid ${palette.primaryHex} !important;
+                border-radius: 0 10px 10px 0 !important;
+                color: ${palette.onSurfaceVariantHex} !important;
+                opacity: 1 !important;
+              }
+              pre {
+                margin: 10px 0 !important;
+                padding: 12px 14px !important;
+                background-color: ${palette.surfaceContainerLowHex} !important;
+                color: ${palette.onSurfaceHex} !important;
+                border-radius: 10px !important;
+                border: 0.5px solid ${palette.outlineVariantHex} !important;
+                font-size: 13px !important;
+                line-height: 1.5 !important;
+                overflow-x: auto !important;
+                white-space: pre-wrap !important;
+                overflow-wrap: break-word !important;
+                word-break: break-word !important;
+              }
+              code {
+                background-color: ${palette.surfaceContainerLowHex} !important;
+                color: ${palette.onSurfaceHex} !important;
+                font-size: 13px !important;
+                border-radius: 6px !important;
+                padding: 2px 5px !important;
+              }
+              pre code {
+                background-color: transparent !important;
+                padding: 0 !important;
+                border-radius: 0 !important;
+                white-space: pre-wrap !important;
+              }
+              #puremail-body-root hr,
+              hr {
+                border: none !important;
+                border-top: 1px solid ${palette.outlineVariantHex} !important;
+                background: transparent !important;
+                background-color: transparent !important;
+                height: 0 !important;
+                margin: 14px 0 !important;
+              }
+              summary.om-quote-btn,
+              summary.om-footer-btn {
+                background-color: ${palette.surfaceContainerLowHex} !important;
+                color: ${palette.onSurfaceVariantHex} !important;
+                border: 0.5px solid ${palette.outlineVariantHex} !important;
+              }
+              details.om-footer-collapse {
+                margin-top: 16px !important;
+              }
+              details.om-footer-collapse[open] {
+                color: ${palette.onSurfaceVariantHex} !important;
+                font-size: 13px !important;
+              }
+              img {
+                max-width: 100% !important;
+                height: auto !important;
+                border-radius: 10px !important;
+              }
+              img.om-inline-icon {
+                display: inline-block !important;
+                vertical-align: middle !important;
+                border-radius: 4px !important;
+                margin: 0 3px !important;
+              }
+              #puremail-body-root .om-hidden,
+              .om-hidden {
+                display: none !important;
+                height: 0 !important;
+                margin: 0 !important;
+                padding: 0 !important;
+              }
+              $hideBlockedRemoteImagesCss
+            </style>
+            """.trimIndent()
+        } else if (palette.isDark) {
+            """
+            <style id="om-original-dark">
+              :root {
+                color-scheme: dark;
+                --om-surface: ${palette.surfaceHex};
+                --om-on-surface: ${palette.onSurfaceHex};
+                --om-primary: ${palette.primaryHex};
+                --om-outline-variant: ${palette.outlineVariantHex};
+              }
+              html, body {
+                background-color: ${palette.surfaceHex} !important;
+                color: ${palette.onSurfaceHex} !important;
+              }
+              a[href]:not([style*="background"]) {
+                color: ${palette.primaryHex};
+              }
+              $hideBlockedRemoteImagesCss
+            </style>
+            """.trimIndent()
+        } else {
+            ""
+        }
 
     val modeAttr = if (isCleanMode) "clean" else "original"
     val darkAttr = if (palette.isDark) "1" else "0"
     val remoteImagesAttr = if (allowRemoteImages) "1" else "0"
 
     return """
-    <!DOCTYPE html>
-    <html>
-    <head>
-      <meta http-equiv="Content-Security-Policy" content="$csp" />
-      <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0" />
-      <meta name="color-scheme" content="$colorSchemeMeta" />
-      <style>
-        *, *::before, *::after {
-          box-sizing: border-box !important;
-          max-width: 100% !important;
-        }
-        html {
-          width: 100% !important;
-          max-width: 100% !important;
-          height: auto !important;
-          min-height: 0 !important;
-          overflow-x: auto !important;
-          -webkit-overflow-scrolling: touch;
-          margin: 0 !important;
-          padding: 0 !important;
-          background-color: $baseBgHex;
-        }
-        body {
-          width: 100% !important;
-          max-width: 100% !important;
-          height: auto !important;
-          min-height: 0 !important;
-          overflow-x: auto !important;
-          -webkit-overflow-scrolling: touch;
-          margin: 0 !important;
-          padding: ${if (!isCleanMode) "14px 16px" else "12px 0"} !important;
-          background-color: $baseBgHex;
-          color: $baseFgHex;
-          font-family: -apple-system, 'Roboto', system-ui, sans-serif;
-          font-size: 15.5px;
-          line-height: 1.62;
-          overflow-wrap: break-word;
-          word-break: normal;
-          box-sizing: border-box !important;
-        }
-        #puremail-body-root {
-          display: flow-root !important;
-          width: 100% !important;
-          height: auto !important;
-          min-height: 0 !important;
-          overflow-x: auto !important;
-          -webkit-overflow-scrolling: touch;
-        }
-        div, section, article, header, footer, main, aside, nav, center, table, tbody, thead, tfoot, tr, td, th {
-          min-width: 0 !important;
-          max-width: 100% !important;
-        }
-        table, tbody, thead, tfoot, tr, td, th {
-          height: auto !important;
-          min-height: 0 !important;
-        }
-        td:empty, th:empty {
-          width: 0 !important;
-          padding: 0 !important;
-        }
-        td, th, div, p, span {
-          white-space: normal;
-        }
-        p {
-          margin: 0 0 0.8em 0;
-        }
-        h1 {
-          font-size: 1.35em;
-          line-height: 1.3;
-        }
-        h2 {
-          font-size: 1.2em;
-        }
-        h3 {
-          font-size: 1.08em;
-        }
-        a {
-          color: #0B57D0;
-          text-decoration: underline;
-          text-underline-offset: 2px;
-          text-decoration-thickness: 1px;
-          overflow-wrap: anywhere;
-          word-break: break-word;
-        }
-        img {
-          max-width: 100% !important;
-          height: auto !important;
-        }
-        table {
-          width: auto !important;
-          max-width: 100% !important;
-          height: auto !important;
-          border-collapse: collapse;
-        }
-        td, th {
-          max-width: 100% !important;
-          min-width: 0 !important;
-          word-break: normal;
-          overflow-wrap: break-word;
-        }
-        hr {
-          border: none;
-          border-top: 1px solid rgba(128,128,128,0.28);
-          margin: 14px 0;
-        }
-        pre, code {
-          white-space: pre-wrap !important;
-          overflow-wrap: anywhere;
-          font-family: monospace;
-          font-size: 0.9em;
-          background: rgba(128,128,128,0.12);
-          border-radius: 6px;
-          padding: 2px 5px;
-        }
-        pre {
-          max-width: 100% !important;
-          padding: 10px 12px;
-          overflow-x: auto !important;
-          white-space: pre-wrap !important;
-          word-break: break-word !important;
-        }
-        pre code {
-          background: none;
-          padding: 0;
-          border-radius: 0;
-        }
-        blockquote {
-          margin: 10px 0;
-          padding: 2px 0 2px 12px;
-          border-left: 3px solid #5F9EE8;
-          opacity: 0.84;
-        }
-        details.om-quote,
-        details.om-footer-collapse {
-          margin-top: 12px;
-        }
-        summary.om-quote-btn,
-        summary.om-footer-btn {
-          display: inline-flex;
-          align-items: center;
-          padding: 2px 10px;
-          border-radius: 12px;
-          background: rgba(128,128,128,0.18);
-          color: inherit;
-          font-size: 13px;
-          line-height: 1.2;
-          letter-spacing: 2px;
-          cursor: pointer;
-          list-style: none;
-          user-select: none;
-          -webkit-tap-highlight-color: transparent;
-        }
-        summary.om-quote-btn::-webkit-details-marker,
-        summary.om-footer-btn::-webkit-details-marker {
-          display: none;
-        }
-        details.om-quote[open] > summary.om-quote-btn,
-        details.om-footer-collapse[open] > summary.om-footer-btn {
-          margin-bottom: 8px;
-        }
-        $hideBlockedRemoteImagesCss
-      </style>
-    </head>
-    <body><div id="puremail-body-root" data-om-mode="$modeAttr" data-om-remote-images="$remoteImagesAttr" data-om-dark="$darkAttr">$sanitizedBodyHtml</div>
-    $harmonizedOverrideBlock
-    </body>
-    </html>
-""".trimIndent()
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <meta http-equiv="Content-Security-Policy" content="$csp" />
+          <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=3.0" />
+          <meta name="color-scheme" content="$colorSchemeMeta" />
+          <style>
+            *, *::before, *::after {
+              box-sizing: border-box !important;
+              max-width: 100% !important;
+            }
+            html {
+              width: 100% !important;
+              max-width: 100% !important;
+              height: auto !important;
+              min-height: 0 !important;
+              overflow-x: auto !important;
+              -webkit-overflow-scrolling: touch;
+              margin: 0 !important;
+              padding: 0 !important;
+              background-color: $baseBgHex;
+            }
+            body {
+              width: 100% !important;
+              max-width: 100% !important;
+              height: auto !important;
+              min-height: 0 !important;
+              overflow-x: auto !important;
+              -webkit-overflow-scrolling: touch;
+              margin: 0 !important;
+              padding: ${if (!isCleanMode) "14px 16px" else "12px 0"} !important;
+              background-color: $baseBgHex;
+              color: $baseFgHex;
+              font-family: -apple-system, 'Roboto', system-ui, sans-serif;
+              font-size: 15.5px;
+              line-height: 1.62;
+              overflow-wrap: break-word;
+              word-break: normal;
+              box-sizing: border-box !important;
+            }
+            #puremail-body-root {
+              display: flow-root !important;
+              width: 100% !important;
+              height: auto !important;
+              min-height: 0 !important;
+              overflow-x: auto !important;
+              -webkit-overflow-scrolling: touch;
+            }
+            div, section, article, header, footer, main, aside, nav, center, table, tbody, thead, tfoot, tr, td, th {
+              min-width: 0 !important;
+              max-width: 100% !important;
+            }
+            table, tbody, thead, tfoot, tr, td, th {
+              height: auto !important;
+              min-height: 0 !important;
+            }
+            td:empty, th:empty {
+              width: 0 !important;
+              padding: 0 !important;
+            }
+            td, th, div, p, span {
+              white-space: normal;
+            }
+            p {
+              margin: 0 0 0.8em 0;
+            }
+            h1 {
+              font-size: 1.35em;
+              line-height: 1.3;
+            }
+            h2 {
+              font-size: 1.2em;
+            }
+            h3 {
+              font-size: 1.08em;
+            }
+            a {
+              color: #0B57D0;
+              text-decoration: underline;
+              text-underline-offset: 2px;
+              text-decoration-thickness: 1px;
+              overflow-wrap: anywhere;
+              word-break: break-word;
+            }
+            img {
+              max-width: 100% !important;
+              height: auto !important;
+            }
+            table {
+              width: auto !important;
+              max-width: 100% !important;
+              height: auto !important;
+              border-collapse: collapse;
+            }
+            td, th {
+              max-width: 100% !important;
+              min-width: 0 !important;
+              word-break: normal;
+              overflow-wrap: break-word;
+            }
+            hr {
+              border: none;
+              border-top: 1px solid rgba(128,128,128,0.28);
+              margin: 14px 0;
+            }
+            pre, code {
+              white-space: pre-wrap !important;
+              overflow-wrap: anywhere;
+              font-family: monospace;
+              font-size: 0.9em;
+              background: rgba(128,128,128,0.12);
+              border-radius: 6px;
+              padding: 2px 5px;
+            }
+            pre {
+              max-width: 100% !important;
+              padding: 10px 12px;
+              overflow-x: auto !important;
+              white-space: pre-wrap !important;
+              word-break: break-word !important;
+            }
+            pre code {
+              background: none;
+              padding: 0;
+              border-radius: 0;
+            }
+            blockquote {
+              margin: 10px 0;
+              padding: 2px 0 2px 12px;
+              border-left: 3px solid #5F9EE8;
+              opacity: 0.84;
+            }
+            details.om-quote,
+            details.om-footer-collapse {
+              margin-top: 12px;
+            }
+            summary.om-quote-btn,
+            summary.om-footer-btn {
+              display: inline-flex;
+              align-items: center;
+              padding: 2px 10px;
+              border-radius: 12px;
+              background: rgba(128,128,128,0.18);
+              color: inherit;
+              font-size: 13px;
+              line-height: 1.2;
+              letter-spacing: 2px;
+              cursor: pointer;
+              list-style: none;
+              user-select: none;
+              -webkit-tap-highlight-color: transparent;
+            }
+            summary.om-quote-btn::-webkit-details-marker,
+            summary.om-footer-btn::-webkit-details-marker {
+              display: none;
+            }
+            details.om-quote[open] > summary.om-quote-btn,
+            details.om-footer-collapse[open] > summary.om-footer-btn {
+              margin-bottom: 8px;
+            }
+            $hideBlockedRemoteImagesCss
+          </style>
+        </head>
+        <body><div id="puremail-body-root" data-om-mode="$modeAttr" data-om-remote-images="$remoteImagesAttr" data-om-dark="$darkAttr">$sanitizedBodyHtml</div>
+        $harmonizedOverrideBlock
+        </body>
+        </html>
+        """.trimIndent()
 }

@@ -6,7 +6,6 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import androidx.core.net.toUri
 import android.os.Build
 import android.os.PersistableBundle
 import androidx.compose.animation.AnimatedVisibility
@@ -16,8 +15,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,8 +30,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
@@ -46,33 +45,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import top.xihale.puremail.ui.icons.Article
-import top.xihale.puremail.ui.icons.DriveFileMove
-import top.xihale.puremail.ui.icons.Forward
-import top.xihale.puremail.ui.icons.Label
-import top.xihale.puremail.ui.icons.Language
-import top.xihale.puremail.ui.icons.Reply
-import top.xihale.puremail.ui.icons.ReplyAll
 import androidx.compose.material.icons.filled.Star
-import top.xihale.puremail.ui.icons.Alarm
-import top.xihale.puremail.ui.icons.AlarmOff
-import top.xihale.puremail.ui.icons.Archive
-import top.xihale.puremail.ui.icons.AttachFile
-import top.xihale.puremail.ui.icons.Code
-import top.xihale.puremail.ui.icons.DeleteOutline
-import top.xihale.puremail.ui.icons.Download
-import top.xihale.puremail.ui.icons.ExpandMore
-import top.xihale.puremail.ui.icons.HideImage
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
-import top.xihale.puremail.ui.icons.MarkEmailUnread
 import androidx.compose.material.icons.outlined.MoreVert
-import top.xihale.puremail.ui.icons.StarOutline
-import top.xihale.puremail.ui.icons.Tune
-import top.xihale.puremail.ui.icons.Unsubscribe
-import top.xihale.puremail.ui.icons.Web
 import androidx.compose.material.icons.rounded.Check
-import top.xihale.puremail.ui.icons.ContentCopy
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -111,22 +88,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import top.xihale.puremail.ui.components.AdaptiveCenteredBox
-import top.xihale.puremail.ui.components.AdaptiveReaderMaxWidth
-import top.xihale.puremail.ui.components.StationeryIconButton
-import top.xihale.puremail.ui.components.StationeryMinTouchTarget
-import top.xihale.puremail.ui.components.formatStreamScopeValue
-import top.xihale.puremail.ui.components.horizontalCutoutPadding
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
-import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -134,14 +104,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Attachment
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.DeliveryMode
-import top.xihale.puremail.feature.inbox.cleanPreviewSnippet
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.RenderedBody
 import top.xihale.puremail.core.StreamRule
@@ -150,6 +123,7 @@ import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.feature.inbox.MoveToMailboxSheet
+import top.xihale.puremail.feature.inbox.cleanPreviewSnippet
 import top.xihale.puremail.feature.inbox.formatFileSize
 import top.xihale.puremail.feature.inbox.formatFullDateTime
 import top.xihale.puremail.feature.inbox.formatSnoozeWakeTime
@@ -159,28 +133,54 @@ import top.xihale.puremail.feature.inbox.primarySenderLabel
 import top.xihale.puremail.feature.remind.RemindSheet
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
+import top.xihale.puremail.ui.components.AdaptiveCenteredBox
+import top.xihale.puremail.ui.components.AdaptiveReaderMaxWidth
 import top.xihale.puremail.ui.components.ErrorState
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
 import top.xihale.puremail.ui.components.PureMailSnackbarHost
-import top.xihale.puremail.ui.components.UndoSnackbarEffect
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
+import top.xihale.puremail.ui.components.StationeryIconButton
 import top.xihale.puremail.ui.components.StationeryInputShape
+import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
 import top.xihale.puremail.ui.components.StationeryTileShape
+import top.xihale.puremail.ui.components.UndoSnackbarEffect
+import top.xihale.puremail.ui.components.displayLabel
+import top.xihale.puremail.ui.components.formatStreamScopeValue
+import top.xihale.puremail.ui.components.horizontalCutoutPadding
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
 import top.xihale.puremail.ui.components.thingsTodayYellowColor
-import top.xihale.puremail.ui.components.displayLabel
+import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
+import top.xihale.puremail.ui.icons.Alarm
+import top.xihale.puremail.ui.icons.AlarmOff
+import top.xihale.puremail.ui.icons.Archive
+import top.xihale.puremail.ui.icons.Article
+import top.xihale.puremail.ui.icons.AttachFile
+import top.xihale.puremail.ui.icons.Code
+import top.xihale.puremail.ui.icons.ContentCopy
+import top.xihale.puremail.ui.icons.DeleteOutline
+import top.xihale.puremail.ui.icons.Download
+import top.xihale.puremail.ui.icons.DriveFileMove
+import top.xihale.puremail.ui.icons.ExpandMore
+import top.xihale.puremail.ui.icons.Forward
+import top.xihale.puremail.ui.icons.HideImage
+import top.xihale.puremail.ui.icons.Label
+import top.xihale.puremail.ui.icons.Language
+import top.xihale.puremail.ui.icons.MarkEmailUnread
+import top.xihale.puremail.ui.icons.Reply
+import top.xihale.puremail.ui.icons.ReplyAll
+import top.xihale.puremail.ui.icons.StarOutline
+import top.xihale.puremail.ui.icons.Tune
+import top.xihale.puremail.ui.icons.Unsubscribe
+import top.xihale.puremail.ui.icons.Web
 import top.xihale.puremail.ui.motion.PureMailMotion
 import top.xihale.puremail.util.ExtractedVerificationCode
 import top.xihale.puremail.util.VerificationCodeExtractor
 import top.xihale.puremail.util.runSuspendCatching
 import java.io.File
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 /**
  * Conversation detail screen aligned with PureMail's Things 3 Paper-on-Tray × M3 Expressive language:
@@ -205,16 +205,18 @@ fun ThreadScreen(
     showUndoSnackbar: Boolean = showBackButton,
     isActivePage: Boolean = true,
     onTriageActionCompleted: ((ThreadTriageAction) -> Unit)? = null,
-    viewModel: ThreadViewModel = viewModel(
-        key = "${threadId}_${mailboxId}",
-        factory = ThreadViewModel.Factory(
-            mailRepository = mailRepository,
-            settingsRepository = settingsRepository,
-            threadId = threadId,
-            mailboxId = mailboxId,
-            initiallyActive = isActivePage,
+    viewModel: ThreadViewModel =
+        viewModel(
+            key = "${threadId}_$mailboxId",
+            factory =
+                ThreadViewModel.Factory(
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    threadId = threadId,
+                    mailboxId = mailboxId,
+                    initiallyActive = isActivePage,
+                ),
         ),
-    ),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val mailboxes by viewModel.mailboxes.collectAsStateWithLifecycle()
@@ -247,7 +249,10 @@ fun ThreadScreen(
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
-                is ThreadEvent.NavigateBack -> onBack()
+                is ThreadEvent.NavigateBack -> {
+                    onBack()
+                }
+
                 is ThreadEvent.ActionCompleted -> {
                     val handler = onTriageActionCompleted
                     if (handler != null) {
@@ -256,45 +261,54 @@ fun ThreadScreen(
                         onBack()
                     }
                 }
+
                 is ThreadEvent.OpenUrl -> {
                     runCatching {
-                        val intent = Intent(Intent.ACTION_VIEW, event.url.toUri())
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        val intent =
+                            Intent(Intent.ACTION_VIEW, event.url.toUri())
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         context.startActivity(intent)
                     }
                 }
+
                 is ThreadEvent.ShowMessage -> {
                     snackbarHostState.showSnackbar(event.message)
                 }
+
                 is ThreadEvent.ShowMessageRes -> {
-                    val text = if (event.categoryArg != null) {
-                        val categoryLabel = resources.getString(
-                            when (event.categoryArg) {
-                                Category.PRIMARY -> R.string.thread_category_primary
-                                Category.TRANSACTIONS -> R.string.thread_category_transactions
-                                Category.UPDATES -> R.string.thread_category_updates
-                                Category.PROMOTIONS -> R.string.thread_category_promotions
-                            },
-                        )
-                        resources.getString(event.resId, categoryLabel)
-                    } else {
-                        resources.getString(event.resId)
-                    }
+                    val text =
+                        if (event.categoryArg != null) {
+                            val categoryLabel =
+                                resources.getString(
+                                    when (event.categoryArg) {
+                                        Category.PRIMARY -> R.string.thread_category_primary
+                                        Category.TRANSACTIONS -> R.string.thread_category_transactions
+                                        Category.UPDATES -> R.string.thread_category_updates
+                                        Category.PROMOTIONS -> R.string.thread_category_promotions
+                                    },
+                                )
+                            resources.getString(event.resId, categoryLabel)
+                        } else {
+                            resources.getString(event.resId)
+                        }
                     snackbarHostState.showSnackbar(text)
                 }
+
                 is ThreadEvent.ShareSourceFile -> {
                     runCatching {
                         val file = File(event.path)
-                        val uri = FileProvider.getUriForFile(
-                            context,
-                            "${context.packageName}.fileprovider",
-                            file,
-                        )
-                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                            type = "message/rfc822"
-                            putExtra(Intent.EXTRA_STREAM, uri)
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        }
+                        val uri =
+                            FileProvider.getUriForFile(
+                                context,
+                                "${context.packageName}.fileprovider",
+                                file,
+                            )
+                        val shareIntent =
+                            Intent(Intent.ACTION_SEND).apply {
+                                type = "message/rfc822"
+                                putExtra(Intent.EXTRA_STREAM, uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
                         context.startActivity(
                             Intent.createChooser(
                                 shareIntent,
@@ -414,37 +428,42 @@ fun ThreadScreen(
                         }
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                ),
-                windowInsets = if (showBackButton) {
-                    TopAppBarDefaults.windowInsets.union(
-                        WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal),
-                    )
-                } else {
-                    TopAppBarDefaults.windowInsets
-                },
+                colors =
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ),
+                windowInsets =
+                    if (showBackButton) {
+                        TopAppBarDefaults.windowInsets.union(
+                            WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal),
+                        )
+                    } else {
+                        TopAppBarDefaults.windowInsets
+                    },
                 scrollBehavior = scrollBehavior,
             )
         },
         modifier = modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
     ) { innerPadding ->
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
         ) {
             when {
                 uiState.isLoading && uiState.emails.isEmpty() -> {
                     FullScreenExpressiveLoading(message = stringResource(R.string.thread_loading_conversation))
                 }
+
                 uiState.emails.isEmpty() -> {
                     ErrorState(
                         title = stringResource(R.string.thread_unavailable_title),
-                        message = uiState.errorMessage?.takeIf { it.isNotBlank() }
-                            ?: uiState.errorMessageRes?.let { stringResource(it) }
-                            ?: stringResource(R.string.thread_unavailable_subtitle),
+                        message =
+                            uiState.errorMessage?.takeIf { it.isNotBlank() }
+                                ?: uiState.errorMessageRes?.let { stringResource(it) }
+                                ?: stringResource(R.string.thread_unavailable_subtitle),
                         retryLabel = stringResource(R.string.thread_retry),
                         onRetry = viewModel::loadThread,
                         secondaryActionLabel = stringResource(R.string.thread_go_back),
@@ -452,21 +471,24 @@ fun ThreadScreen(
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
+
                 else -> {
-                    val displaySubject = uiState.latestEmail?.subject?.takeIf { it.isNotBlank() }
-                        ?: stringResource(R.string.thread_no_subject)
+                    val displaySubject =
+                        uiState.latestEmail?.subject?.takeIf { it.isNotBlank() }
+                            ?: stringResource(R.string.thread_no_subject)
                     AdaptiveCenteredBox(
                         maxWidth = AdaptiveReaderMaxWidth,
                     ) {
                         val listState = rememberLazyListState()
                         LazyColumn(
                             state = listState,
-                            contentPadding = PaddingValues(
-                                start = 0.dp,
-                                end = 0.dp,
-                                top = OpenMailboxSpacing.xs,
-                                bottom = 148.dp,
-                            ),
+                            contentPadding =
+                                PaddingValues(
+                                    start = 0.dp,
+                                    end = 0.dp,
+                                    top = OpenMailboxSpacing.xs,
+                                    bottom = 148.dp,
+                                ),
                             verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                             modifier = Modifier.fillMaxSize(),
                         ) {
@@ -492,8 +514,9 @@ fun ThreadScreen(
                                 val bodyMeta = uiState.bodyMeta[email.id]
                                 val isBodyLoading = email.id in uiState.loadingBodyIds
                                 val bodyError = uiState.bodyErrors[email.id]
-                                val allowRemoteImages = settings.loadRemoteImages ||
-                                    email.id in uiState.remoteImagesAllowedIds
+                                val allowRemoteImages =
+                                    settings.loadRemoteImages ||
+                                        email.id in uiState.remoteImagesAllowedIds
 
                                 MessageCard(
                                     email = email,
@@ -538,11 +561,12 @@ fun ThreadScreen(
                                         val dir = File(context.cacheDir, "eml")
                                         viewModel.exportSource(dir.absolutePath, emailId = email.id)
                                     },
-                                    onEditDraft = if (email.isDraft && onEditDraft != null) {
-                                        { onEditDraft(email.id, email.accountId) }
-                                    } else {
-                                        null
-                                    },
+                                    onEditDraft =
+                                        if (email.isDraft && onEditDraft != null) {
+                                            { onEditDraft(email.id, email.accountId) }
+                                        } else {
+                                            null
+                                        },
                                     onRetryBody = { viewModel.retryBody(email.id) },
                                 )
                             }
@@ -552,22 +576,25 @@ fun ThreadScreen(
                     val latestId = uiState.latestEmail?.id
                     if (latestId != null) {
                         val surfaceColor = MaterialTheme.colorScheme.surface
-                        val toolbarGradient = remember(surfaceColor) {
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Transparent,
-                                    surfaceColor.copy(alpha = 0.92f),
-                                    surfaceColor,
-                                ),
-                            )
-                        }
+                        val toolbarGradient =
+                            remember(surfaceColor) {
+                                Brush.verticalGradient(
+                                    colors =
+                                        listOf(
+                                            Color.Transparent,
+                                            surfaceColor.copy(alpha = 0.92f),
+                                            surfaceColor,
+                                        ),
+                                )
+                            }
                         Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .background(toolbarGradient)
-                                .let { if (showBackButton) it.horizontalCutoutPadding() else it }
-                                .padding(top = 24.dp, bottom = OpenMailboxSpacing.md),
+                            modifier =
+                                Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .background(toolbarGradient)
+                                    .let { if (showBackButton) it.horizontalCutoutPadding() else it }
+                                    .padding(top = 24.dp, bottom = OpenMailboxSpacing.md),
                             contentAlignment = Alignment.BottomCenter,
                         ) {
                             ThreadBottomToolbar(
@@ -593,34 +620,39 @@ fun ThreadScreen(
                 onDismiss = viewModel::dismissSheet,
             )
         }
+
         ThreadSheet.MOVE -> {
             val accountId = uiState.latestEmail?.accountId
-            val destinations = remember(mailboxes, accountId) {
-                mailboxes.filter { mb ->
-                    mb.selectable && (accountId == null || mb.accountId == accountId)
+            val destinations =
+                remember(mailboxes, accountId) {
+                    mailboxes.filter { mb ->
+                        mb.selectable && (accountId == null || mb.accountId == accountId)
+                    }
                 }
-            }
             MoveToMailboxSheet(
                 mailboxes = destinations,
                 onSelectDestination = viewModel::moveThread,
-                onCreateMailboxAndMove = accountId?.let { targetAccountId ->
-                    { name, parentMailboxId ->
-                        viewModel.createMailboxAndMoveThread(
-                            accountId = targetAccountId,
-                            name = name,
-                            parentMailboxId = parentMailboxId,
-                        )
-                    }
-                },
+                onCreateMailboxAndMove =
+                    accountId?.let { targetAccountId ->
+                        { name, parentMailboxId ->
+                            viewModel.createMailboxAndMoveThread(
+                                accountId = targetAccountId,
+                                name = name,
+                                parentMailboxId = parentMailboxId,
+                            )
+                        }
+                    },
                 onDismiss = viewModel::dismissSheet,
             )
         }
+
         ThreadSheet.CATEGORY -> {
             CategoryPickerSheet(
                 onSelect = viewModel::setSenderCategory,
                 onDismiss = viewModel::dismissSheet,
             )
         }
+
         ThreadSheet.DELIVERY_CADENCE -> {
             DeliveryCadenceSheet(
                 accountId = uiState.latestEmail?.accountId,
@@ -632,7 +664,10 @@ fun ThreadScreen(
                 onDismiss = viewModel::dismissSheet,
             )
         }
-        null -> Unit
+
+        null -> {
+            Unit
+        }
     }
 }
 
@@ -647,10 +682,11 @@ private fun ThreadSubjectHeader(
     onClearRemind: () -> Unit,
 ) {
     Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .padding(top = 4.dp, bottom = 4.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(top = 4.dp, bottom = 4.dp),
         verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
     ) {
         Row(
@@ -660,12 +696,13 @@ private fun ThreadSubjectHeader(
         ) {
             Text(
                 text = subject,
-                style = MaterialTheme.typography.headlineSmall.copy(
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = (-0.5).sp,
-                    lineHeight = 28.sp,
-                ),
+                style =
+                    MaterialTheme.typography.headlineSmall.copy(
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = (-0.5).sp,
+                        lineHeight = 28.sp,
+                    ),
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
@@ -676,14 +713,16 @@ private fun ThreadSubjectHeader(
             ) {
                 Icon(
                     imageVector = if (isFlagged) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                    contentDescription = stringResource(
-                        if (isFlagged) R.string.thread_cd_unflag_conversation else R.string.thread_cd_flag_conversation,
-                    ),
-                    tint = if (isFlagged) {
-                        thingsTodayYellowColor()
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
+                    contentDescription =
+                        stringResource(
+                            if (isFlagged) R.string.thread_cd_unflag_conversation else R.string.thread_cd_flag_conversation,
+                        ),
+                    tint =
+                        if (isFlagged) {
+                            thingsTodayYellowColor()
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     modifier = Modifier.size(22.dp),
                 )
             }
@@ -692,14 +731,15 @@ private fun ThreadSubjectHeader(
         if (remindAt != null) {
             val todayLabel = stringResource(R.string.snoozed_today)
             val tomorrowLabel = stringResource(R.string.snoozed_tomorrow)
-            val formattedRemindAt = remember(remindAt, timeFormat, todayLabel, tomorrowLabel) {
-                formatSnoozeWakeTime(
-                    epochMillis = remindAt,
-                    timeFormat = timeFormat,
-                    todayLabel = todayLabel,
-                    tomorrowLabel = tomorrowLabel,
-                )
-            }
+            val formattedRemindAt =
+                remember(remindAt, timeFormat, todayLabel, tomorrowLabel) {
+                    formatSnoozeWakeTime(
+                        epochMillis = remindAt,
+                        timeFormat = timeFormat,
+                        todayLabel = todayLabel,
+                        tomorrowLabel = tomorrowLabel,
+                    )
+                }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
@@ -723,10 +763,11 @@ private fun ThreadSubjectHeader(
                         )
                         Text(
                             text = formattedRemindAt,
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontSize = 12.sp,
-                                fontFeatureSettings = "tnum",
-                            ),
+                            style =
+                                MaterialTheme.typography.labelMedium.copy(
+                                    fontSize = 12.sp,
+                                    fontFeatureSettings = "tnum",
+                                ),
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                         )
                     }
@@ -792,34 +833,39 @@ private fun MessageCard(
     val translateChooserTitle = stringResource(R.string.thread_translate_chooser_title)
     val unknownSender = stringResource(R.string.inbox_unknown_sender)
     val yesterdayLabel = stringResource(R.string.inbox_yesterday)
-    val senderName = remember(email.from, unknownSender) {
-        primarySenderLabel(email.from, unknownLabel = unknownSender)
-    }
+    val senderName =
+        remember(email.from, unknownSender) {
+            primarySenderLabel(email.from, unknownLabel = unknownSender)
+        }
     val senderEmail = remember(email.from) { primarySenderEmail(email.from) }
-    val shortTimestamp = remember(email.receivedAt, timeFormat, yesterdayLabel) {
-        formatThreadTimestamp(
-            email.receivedAt,
-            timeFormat = timeFormat,
-            yesterdayLabel = yesterdayLabel,
-        )
-    }
-    val fullTimestamp = remember(email.receivedAt, timeFormat) {
-        formatFullDateTime(email.receivedAt, timeFormat = timeFormat)
-    }
+    val shortTimestamp =
+        remember(email.receivedAt, timeFormat, yesterdayLabel) {
+            formatThreadTimestamp(
+                email.receivedAt,
+                timeFormat = timeFormat,
+                yesterdayLabel = yesterdayLabel,
+            )
+        }
+    val fullTimestamp =
+        remember(email.receivedAt, timeFormat) {
+            formatFullDateTime(email.receivedAt, timeFormat = timeFormat)
+        }
     var showRecipients by remember { mutableStateOf(false) }
     var showPlainTextFallback by remember(email.id) { mutableStateOf(false) }
     var renderMode by remember(email.id) { mutableStateOf(HtmlRenderMode.CLEAN) }
     var messageMenuExpanded by remember { mutableStateOf(false) }
-    val recipientsChevronRotation = animateFloatAsState(
-        targetValue = if (showRecipients) 180f else 0f,
-        animationSpec = PureMailMotion.noBounceSpatialSpec(),
-        label = "recipientsChevronRotation",
-    )
+    val recipientsChevronRotation =
+        animateFloatAsState(
+            targetValue = if (showRecipients) 180f else 0f,
+            animationSpec = PureMailMotion.noBounceSpatialSpec(),
+            label = "recipientsChevronRotation",
+        )
 
     val html = body?.html
-    val canRenderNatively = bodyMeta?.canRenderNatively ?: remember(email.id, html) {
-        html.isNullOrBlank() || HtmlComplexityClassifier.canRenderNatively(html)
-    }
+    val canRenderNatively =
+        bodyMeta?.canRenderNatively ?: remember(email.id, html) {
+            html.isNullOrBlank() || HtmlComplexityClassifier.canRenderNatively(html)
+        }
     val isWebViewEmail = !html.isNullOrBlank() && !canRenderNatively
     val hasPlainTextOption = isWebViewEmail && !body.text.isNullOrBlank()
     val hasRenderModeOption = isWebViewEmail
@@ -838,14 +884,16 @@ private fun MessageCard(
                 color = thingsSheetItemContainerColor(),
                 border = thingsPaperBorder(),
                 shadowElevation = thingsPaperShadowElevation(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = OpenMailboxSpacing.md),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = OpenMailboxSpacing.md),
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
                 ) {
@@ -922,762 +970,804 @@ private fun MessageCard(
             exit = PureMailMotion.shrinkExit(),
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
             ) {
                 // Header row
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            if (canCollapse) {
-                                onToggleExpand()
-                            } else {
-                                showRecipients = !showRecipients
-                            }
-                        }
-                        .padding(
-                            start = 16.dp,
-                            end = if (hasMenuOptions) 4.dp else 16.dp,
-                            top = 12.dp,
-                            bottom = 12.dp,
-                        ),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
-            ) {
-                AccountAvatar(
-                    name = senderName,
-                    email = senderEmail,
-                    size = 40.dp,
-                    showContactPicture = showContactPicture,
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                if (canCollapse) {
+                                    onToggleExpand()
+                                } else {
+                                    showRecipients = !showRecipients
+                                }
+                            }.padding(
+                                start = 16.dp,
+                                end = if (hasMenuOptions) 4.dp else 16.dp,
+                                top = 12.dp,
+                                bottom = 12.dp,
+                            ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                    AccountAvatar(
+                        name = senderName,
+                        email = senderEmail,
+                        size = 40.dp,
+                        showContactPicture = showContactPicture,
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Row(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                         ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.xs),
+                            ) {
+                                Text(
+                                    text = senderName,
+                                    style =
+                                        MaterialTheme.typography.titleMedium.copy(
+                                            fontSize = 15.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (email.isDraft) {
+                                    Text(
+                                        text = stringResource(R.string.thread_draft_badge),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
                             Text(
-                                text = senderName,
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontSize = 15.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
+                                text = shortTimestamp,
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier =
+                                Modifier
+                                    .clip(MaterialTheme.shapes.extraSmall)
+                                    .clickable { showRecipients = !showRecipients }
+                                    .padding(vertical = 1.dp),
+                        ) {
+                            val meLabel = stringResource(R.string.thread_recipient_me)
+                            Text(
+                                text =
+                                    stringResource(
+                                        R.string.thread_to_recipients,
+                                        recipientsSummary(email.to, meLabel = meLabel),
+                                    ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false),
                             )
-                            if (email.isDraft) {
-                                Text(
-                                    text = stringResource(R.string.thread_draft_badge),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
+                            Icon(
+                                imageVector = Icons.Outlined.ExpandMore,
+                                contentDescription = stringResource(R.string.thread_cd_toggle_recipients),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier =
+                                    Modifier
+                                        .size(16.dp)
+                                        .graphicsLayer { rotationZ = recipientsChevronRotation.value },
+                            )
+                        }
+                    }
+                    if (email.isDraft && onEditDraft != null) {
+                        IconButton(
+                            onClick = onEditDraft,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = stringResource(R.string.thread_cd_edit_draft),
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    if (hasMenuOptions) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (hasMessageActions) {
+                                StationeryIconButton(
+                                    onClick = onReply,
+                                    imageVector = Icons.AutoMirrored.Outlined.Reply,
+                                    contentDescription = stringResource(R.string.thread_reply),
+                                    iconSize = 20.dp,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                        }
-                        Text(
-                            text = shortTimestamp,
-                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        modifier = Modifier
-                            .clip(MaterialTheme.shapes.extraSmall)
-                            .clickable { showRecipients = !showRecipients }
-                            .padding(vertical = 1.dp),
-                    ) {
-                        val meLabel = stringResource(R.string.thread_recipient_me)
-                        Text(
-                            text = stringResource(
-                                R.string.thread_to_recipients,
-                                recipientsSummary(email.to, meLabel = meLabel),
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        Icon(
-                            imageVector = Icons.Outlined.ExpandMore,
-                            contentDescription = stringResource(R.string.thread_cd_toggle_recipients),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .size(16.dp)
-                                .graphicsLayer { rotationZ = recipientsChevronRotation.value },
-                        )
-                    }
-                }
-                if (email.isDraft && onEditDraft != null) {
-                    IconButton(
-                        onClick = onEditDraft,
-                        modifier = Modifier.size(32.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Edit,
-                            contentDescription = stringResource(R.string.thread_cd_edit_draft),
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-                if (hasMenuOptions) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (hasMessageActions) {
-                            StationeryIconButton(
-                                onClick = onReply,
-                                imageVector = Icons.AutoMirrored.Outlined.Reply,
-                                contentDescription = stringResource(R.string.thread_reply),
-                                iconSize = 20.dp,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Box {
-                            StationeryIconButton(
-                                onClick = { messageMenuExpanded = true },
-                                imageVector = Icons.Outlined.MoreVert,
-                                contentDescription = stringResource(
+                            Box {
+                                StationeryIconButton(
+                                    onClick = { messageMenuExpanded = true },
+                                    imageVector = Icons.Outlined.MoreVert,
+                                    contentDescription =
+                                        stringResource(
+                                            if (hasMessageActions) {
+                                                R.string.thread_cd_more_options
+                                            } else {
+                                                R.string.thread_cd_view_options
+                                            },
+                                        ),
+                                    iconSize = 20.dp,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                DropdownMenu(
+                                    expanded = messageMenuExpanded,
+                                    onDismissRequest = { messageMenuExpanded = false },
+                                ) {
                                     if (hasMessageActions) {
-                                        R.string.thread_cd_more_options
-                                    } else {
-                                        R.string.thread_cd_view_options
-                                    },
-                                ),
-                                iconSize = 20.dp,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            DropdownMenu(
-                                expanded = messageMenuExpanded,
-                                onDismissRequest = { messageMenuExpanded = false },
-                            ) {
-                                if (hasMessageActions) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.thread_reply)) },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Outlined.Reply,
-                                                contentDescription = null,
-                                            )
-                                        },
-                                        onClick = {
-                                            messageMenuExpanded = false
-                                            onReply()
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.thread_reply_all)) },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Outlined.ReplyAll,
-                                                contentDescription = null,
-                                            )
-                                        },
-                                        onClick = {
-                                            messageMenuExpanded = false
-                                            onReplyAll()
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.thread_forward)) },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Outlined.Forward,
-                                                contentDescription = null,
-                                            )
-                                        },
-                                        onClick = {
-                                            messageMenuExpanded = false
-                                            onForward()
-                                        },
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.thread_menu_export_source)) },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Download,
-                                                contentDescription = null,
-                                            )
-                                        },
-                                        onClick = {
-                                            messageMenuExpanded = false
-                                            onExportSource()
-                                        },
-                                    )
-                                    if (hasViewMenuOptions) {
-                                        HorizontalDivider()
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.thread_reply)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Outlined.Reply,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                messageMenuExpanded = false
+                                                onReply()
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.thread_reply_all)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Outlined.ReplyAll,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                messageMenuExpanded = false
+                                                onReplyAll()
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.thread_forward)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Outlined.Forward,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                messageMenuExpanded = false
+                                                onForward()
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.thread_menu_export_source)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Download,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                messageMenuExpanded = false
+                                                onExportSource()
+                                            },
+                                        )
+                                        if (hasViewMenuOptions) {
+                                            HorizontalDivider()
+                                        }
+                                    }
+                                    if (hasRenderModeOption) {
+                                        val switchToClean = renderMode == HtmlRenderMode.ORIGINAL
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    stringResource(
+                                                        if (switchToClean) {
+                                                            R.string.thread_view_clean_reader
+                                                        } else {
+                                                            R.string.thread_view_original_html
+                                                        },
+                                                    ),
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector =
+                                                        if (switchToClean) {
+                                                            Icons.AutoMirrored.Outlined.Article
+                                                        } else {
+                                                            Icons.Outlined.Web
+                                                        },
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                messageMenuExpanded = false
+                                                showPlainTextFallback = false
+                                                renderMode =
+                                                    if (switchToClean) {
+                                                        HtmlRenderMode.CLEAN
+                                                    } else {
+                                                        HtmlRenderMode.ORIGINAL
+                                                    }
+                                            },
+                                        )
+                                    }
+                                    if (hasPlainTextOption) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    stringResource(
+                                                        if (showPlainTextFallback) {
+                                                            R.string.thread_view_formatted
+                                                        } else {
+                                                            R.string.thread_view_plain_text
+                                                        },
+                                                    ),
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Code,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                messageMenuExpanded = false
+                                                showPlainTextFallback = !showPlainTextFallback
+                                            },
+                                        )
+                                    }
+                                    if (hasTranslateOption) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.thread_view_translate)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Language,
+                                                    contentDescription = null,
+                                                )
+                                            },
+                                            onClick = {
+                                                messageMenuExpanded = false
+                                                val translationText =
+                                                    MessageTranslationHelper.extractTranslationText(
+                                                        subject = threadSubject,
+                                                        bodyText = body.text,
+                                                        bodyHtml = html,
+                                                    )
+                                                if (translationText.isNotEmpty()) {
+                                                    MessageTranslationHelper.launchExternalTranslation(
+                                                        context = context,
+                                                        text = translationText,
+                                                        chooserTitle = translateChooserTitle,
+                                                    )
+                                                }
+                                            },
+                                        )
                                     }
                                 }
-                                if (hasRenderModeOption) {
-                                    val switchToClean = renderMode == HtmlRenderMode.ORIGINAL
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                stringResource(
-                                                    if (switchToClean) {
-                                                        R.string.thread_view_clean_reader
-                                                    } else {
-                                                        R.string.thread_view_original_html
-                                                    },
-                                                ),
-                                            )
+                            }
+                        }
+                    }
+                }
+
+                // Expandable recipient details (borderless inner tonal well inside paper card)
+                AnimatedVisibility(
+                    visible = showRecipients,
+                    enter = PureMailMotion.expandEnter(),
+                    exit = PureMailMotion.shrinkExit(),
+                ) {
+                    Surface(
+                        shape = StationeryIconBadgeShape,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp)
+                                .padding(bottom = OpenMailboxSpacing.sm),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            HeaderDetailRow(
+                                label = stringResource(R.string.thread_header_from),
+                                value = formatAddressList(email.from),
+                            )
+                            if (email.to.isNotEmpty()) {
+                                HeaderDetailRow(
+                                    label = stringResource(R.string.thread_header_to),
+                                    value = formatAddressList(email.to),
+                                )
+                            }
+                            if (email.cc.isNotEmpty()) {
+                                HeaderDetailRow(
+                                    label = stringResource(R.string.thread_header_cc),
+                                    value = formatAddressList(email.cc),
+                                )
+                            }
+                            if (body != null && body.bcc.isNotEmpty()) {
+                                HeaderDetailRow(
+                                    label = stringResource(R.string.thread_header_bcc),
+                                    value = formatAddressList(body.bcc),
+                                )
+                            }
+                            HeaderDetailRow(
+                                label = stringResource(R.string.thread_header_date),
+                                value = fullTimestamp,
+                                tabular = true,
+                            )
+                            Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(MaterialTheme.shapes.extraSmall)
+                                        .clickable(onClick = onOpenCategory)
+                                        .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.Label,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.thread_categorize_sender),
+                                    style =
+                                        MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Row(
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(onClick = onOpenDeliveryCadence)
+                                        .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Tune,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Text(
+                                    text = stringResource(R.string.thread_menu_delivery_cadence),
+                                    style =
+                                        MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Lightweight inner utility strip (borderless tonal well inside paper card)
+                val showUnsubscribeStrip = body?.unsubscribe != null
+                val showRemoteImagesStrip = body != null && body.hasRemoteContent && !allowRemoteImages
+                if (showUnsubscribeStrip || showRemoteImagesStrip) {
+                    Surface(
+                        shape = StationeryIconBadgeShape,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp)
+                                .padding(bottom = OpenMailboxSpacing.xs)
+                                .heightIn(min = StationeryMinTouchTarget),
+                    ) {
+                        Row(
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 10.dp, end = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = if (showRemoteImagesStrip) Icons.Outlined.HideImage else Icons.Outlined.Unsubscribe,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp),
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text =
+                                    stringResource(
+                                        when {
+                                            showRemoteImagesStrip -> R.string.thread_remote_images_blocked
+                                            isUnsubscribed -> R.string.thread_unsubscribe_requested
+                                            else -> R.string.thread_mailing_list
                                         },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = if (switchToClean) {
-                                                    Icons.AutoMirrored.Outlined.Article
-                                                } else {
-                                                    Icons.Outlined.Web
-                                                },
-                                                contentDescription = null,
-                                            )
-                                        },
-                                        onClick = {
-                                            messageMenuExpanded = false
-                                            showPlainTextFallback = false
-                                            renderMode = if (switchToClean) {
-                                                HtmlRenderMode.CLEAN
+                                    ),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (showRemoteImagesStrip) {
+                                TextButton(
+                                    onClick = onAllowRemoteImages,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.thread_load_remote_images),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    )
+                                }
+                            }
+                            if (showUnsubscribeStrip && !isUnsubscribed) {
+                                TextButton(
+                                    onClick = onUnsubscribe,
+                                    enabled = !isUnsubscribing,
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
+                                ) {
+                                    Text(
+                                        text =
+                                            stringResource(
+                                                if (isUnsubscribing) R.string.thread_working else R.string.thread_unsubscribe,
+                                            ),
+                                        style =
+                                            MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = if (showRemoteImagesStrip) FontWeight.Medium else FontWeight.SemiBold,
+                                            ),
+                                        color =
+                                            if (showRemoteImagesStrip) {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
                                             } else {
-                                                HtmlRenderMode.ORIGINAL
-                                            }
-                                        },
-                                    )
-                                }
-                                if (hasPlainTextOption) {
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                stringResource(
-                                                    if (showPlainTextFallback) {
-                                                        R.string.thread_view_formatted
-                                                    } else {
-                                                        R.string.thread_view_plain_text
-                                                    },
-                                                ),
-                                            )
-                                        },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Code,
-                                                contentDescription = null,
-                                            )
-                                        },
-                                        onClick = {
-                                            messageMenuExpanded = false
-                                            showPlainTextFallback = !showPlainTextFallback
-                                        },
-                                    )
-                                }
-                                if (hasTranslateOption) {
-                                    DropdownMenuItem(
-                                        text = { Text(stringResource(R.string.thread_view_translate)) },
-                                        leadingIcon = {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Language,
-                                                contentDescription = null,
-                                            )
-                                        },
-                                        onClick = {
-                                            messageMenuExpanded = false
-                                            val translationText = MessageTranslationHelper.extractTranslationText(
-                                                subject = threadSubject,
-                                                bodyText = body.text,
-                                                bodyHtml = html,
-                                            )
-                                            if (translationText.isNotEmpty()) {
-                                                MessageTranslationHelper.launchExternalTranslation(
-                                                    context = context,
-                                                    text = translationText,
-                                                    chooserTitle = translateChooserTitle,
-                                                )
-                                            }
-                                        },
+                                                MaterialTheme.colorScheme.primary
+                                            },
                                     )
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            // Expandable recipient details (borderless inner tonal well inside paper card)
-            AnimatedVisibility(
-                visible = showRecipients,
-                enter = PureMailMotion.expandEnter(),
-                exit = PureMailMotion.shrinkExit(),
-            ) {
-                Surface(
-                    shape = StationeryIconBadgeShape,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp)
-                        .padding(bottom = OpenMailboxSpacing.sm),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        HeaderDetailRow(
-                            label = stringResource(R.string.thread_header_from),
-                            value = formatAddressList(email.from),
-                        )
-                        if (email.to.isNotEmpty()) {
-                            HeaderDetailRow(
-                                label = stringResource(R.string.thread_header_to),
-                                value = formatAddressList(email.to),
+                val verificationCode =
+                    if (bodyMeta != null) {
+                        bodyMeta.verificationCode
+                    } else {
+                        remember(email.id, threadSubject, body?.text, body?.html) {
+                            VerificationCodeExtractor.extract(
+                                subject = email.subject?.takeIf { it.isNotBlank() } ?: threadSubject,
+                                text = body?.text,
+                                html = body?.html,
                             )
                         }
-                        if (email.cc.isNotEmpty()) {
-                            HeaderDetailRow(
-                                label = stringResource(R.string.thread_header_cc),
-                                value = formatAddressList(email.cc),
-                            )
-                        }
-                        if (body != null && body.bcc.isNotEmpty()) {
-                            HeaderDetailRow(
-                                label = stringResource(R.string.thread_header_bcc),
-                                value = formatAddressList(body.bcc),
-                            )
-                        }
-                        HeaderDetailRow(
-                            label = stringResource(R.string.thread_header_date),
-                            value = fullTimestamp,
-                            tabular = true,
-                        )
-                        Spacer(modifier = Modifier.height(OpenMailboxSpacing.xs))
-                        Row(
-                            modifier = Modifier
+                    }
+                if (verificationCode != null) {
+                    VerificationCodeBannerCard(
+                        extracted = verificationCode,
+                        hapticsEnabled = hapticsEnabled,
+                        modifier =
+                            Modifier
                                 .fillMaxWidth()
-                                .clip(MaterialTheme.shapes.extraSmall)
-                                .clickable(onClick = onOpenCategory)
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.Label,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = stringResource(R.string.thread_categorize_sender),
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(onClick = onOpenDeliveryCadence)
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Tune,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(16.dp),
-                            )
-                            Text(
-                                text = stringResource(R.string.thread_menu_delivery_cadence),
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Lightweight inner utility strip (borderless tonal well inside paper card)
-            val showUnsubscribeStrip = body?.unsubscribe != null
-            val showRemoteImagesStrip = body != null && body.hasRemoteContent && !allowRemoteImages
-            if (showUnsubscribeStrip || showRemoteImagesStrip) {
-                Surface(
-                    shape = StationeryIconBadgeShape,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp)
-                        .padding(bottom = OpenMailboxSpacing.xs)
-                        .heightIn(min = StationeryMinTouchTarget),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 10.dp, end = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            imageVector = if (showRemoteImagesStrip) Icons.Outlined.HideImage else Icons.Outlined.Unsubscribe,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = stringResource(
-                                when {
-                                    showRemoteImagesStrip -> R.string.thread_remote_images_blocked
-                                    isUnsubscribed -> R.string.thread_unsubscribe_requested
-                                    else -> R.string.thread_mailing_list
-                                },
-                            ),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        if (showRemoteImagesStrip) {
-                            TextButton(
-                                onClick = onAllowRemoteImages,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.thread_load_remote_images),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                )
-                            }
-                        }
-                        if (showUnsubscribeStrip && !isUnsubscribed) {
-                            TextButton(
-                                onClick = onUnsubscribe,
-                                enabled = !isUnsubscribing,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                modifier = Modifier.heightIn(min = StationeryMinTouchTarget),
-                            ) {
-                                Text(
-                                    text = stringResource(
-                                        if (isUnsubscribing) R.string.thread_working else R.string.thread_unsubscribe,
-                                    ),
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = if (showRemoteImagesStrip) FontWeight.Medium else FontWeight.SemiBold,
-                                    ),
-                                    color = if (showRemoteImagesStrip) {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            val verificationCode = if (bodyMeta != null) {
-                bodyMeta.verificationCode
-            } else {
-                remember(email.id, threadSubject, body?.text, body?.html) {
-                    VerificationCodeExtractor.extract(
-                        subject = email.subject?.takeIf { it.isNotBlank() } ?: threadSubject,
-                        text = body?.text,
-                        html = body?.html,
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
                     )
                 }
-            }
-            if (verificationCode != null) {
-                VerificationCodeBannerCard(
-                    extracted = verificationCode,
-                    hapticsEnabled = hapticsEnabled,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
 
-            Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
+                Spacer(modifier = Modifier.height(OpenMailboxSpacing.sm))
 
-            // Message body (full-bleed editorial width, preview-first progressive rendering)
-            val previewText = remember(email.preview) {
-                cleanPreviewSnippet(email.preview).takeIf { it.isNotBlank() }
-            }
-            val bodyStage = when {
-                body != null -> "body"
-                isBodyLoading -> "loading"
-                bodyError != null -> "error"
-                else -> "empty"
-            }
-            Crossfade(
-                targetState = bodyStage,
-                animationSpec = tween(durationMillis = 180),
-                label = "messageBody",
-            ) { stage ->
-                when (stage) {
-                    "loading" -> {
-                        if (previewText != null) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
-                            ) {
-                                SelectionContainer(modifier = Modifier.fillMaxWidth()) {
-                                    Text(
-                                        text = previewText,
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontSize = 15.5.sp,
-                                            lineHeight = 24.sp,
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
+                // Message body (full-bleed editorial width, preview-first progressive rendering)
+                val previewText =
+                    remember(email.preview) {
+                        cleanPreviewSnippet(email.preview).takeIf { it.isNotBlank() }
+                    }
+                val bodyStage =
+                    when {
+                        body != null -> "body"
+                        isBodyLoading -> "loading"
+                        bodyError != null -> "error"
+                        else -> "empty"
+                    }
+                Crossfade(
+                    targetState = bodyStage,
+                    animationSpec = tween(durationMillis = 180),
+                    label = "messageBody",
+                ) { stage ->
+                    when (stage) {
+                        "loading" -> {
+                            if (previewText != null) {
                                 Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    LinearProgressIndicator(
-                                        modifier = Modifier
+                                    modifier =
+                                        Modifier
                                             .fillMaxWidth()
-                                            .height(2.dp),
-                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
-                                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                                    )
+                                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+                                ) {
+                                    SelectionContainer(modifier = Modifier.fillMaxWidth()) {
+                                        Text(
+                                            text = previewText,
+                                            style =
+                                                MaterialTheme.typography.bodyMedium.copy(
+                                                    fontSize = 15.5.sp,
+                                                    lineHeight = 24.sp,
+                                                ),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        LinearProgressIndicator(
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .height(2.dp),
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                        )
+                                        Text(
+                                            text = stringResource(R.string.thread_loading_body),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            } else {
+                                Row(
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = OpenMailboxSpacing.md),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                                ) {
+                                    ExpressiveLoadingIndicator(size = 22.dp)
                                     Text(
                                         text = stringResource(R.string.thread_loading_body),
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
                             }
-                        } else {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = OpenMailboxSpacing.md),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                            ) {
-                                ExpressiveLoadingIndicator(size = 22.dp)
-                                Text(
-                                    text = stringResource(R.string.thread_loading_body),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
                         }
-                    }
-                    "error" -> {
-                        val errorText = stringResource(bodyError ?: R.string.thread_error_load_body)
-                        if (previewText != null) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
-                            ) {
-                                SelectionContainer(modifier = Modifier.fillMaxWidth()) {
-                                    Text(
-                                        text = previewText,
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontSize = 15.5.sp,
-                                            lineHeight = 24.sp,
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
+
+                        "error" -> {
+                            val errorText = stringResource(bodyError ?: R.string.thread_error_load_body)
+                            if (previewText != null) {
+                                Column(
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
+                                ) {
+                                    SelectionContainer(modifier = Modifier.fillMaxWidth()) {
+                                        Text(
+                                            text = previewText,
+                                            style =
+                                                MaterialTheme.typography.bodyMedium.copy(
+                                                    fontSize = 15.5.sp,
+                                                    lineHeight = 24.sp,
+                                                ),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                    }
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                        shape = MaterialTheme.shapes.medium,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) {
+                                        Row(
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                                        ) {
+                                            Text(
+                                                text = errorText.ifBlank { stringResource(R.string.thread_error_load_body) },
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.weight(1f),
+                                            )
+                                            TextButton(
+                                                onClick = onRetryBody,
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                                                modifier = Modifier.height(30.dp),
+                                            ) {
+                                                Text(
+                                                    text = stringResource(R.string.thread_retry),
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
+                            } else {
                                 Surface(
-                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                    color = MaterialTheme.colorScheme.errorContainer,
                                     shape = MaterialTheme.shapes.medium,
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = OpenMailboxSpacing.sm),
                                 ) {
                                     Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                                     ) {
                                         Text(
                                             text = errorText.ifBlank { stringResource(R.string.thread_error_load_body) },
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
                                             modifier = Modifier.weight(1f),
                                         )
                                         TextButton(
                                             onClick = onRetryBody,
                                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                            modifier = Modifier.height(30.dp),
+                                            modifier = Modifier.height(32.dp),
                                         ) {
                                             Text(
                                                 text = stringResource(R.string.thread_retry),
                                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                color = MaterialTheme.colorScheme.primary,
+                                                color = MaterialTheme.colorScheme.onErrorContainer,
                                             )
                                         }
                                     }
                                 }
                             }
-                        } else {
-                            Surface(
-                                color = MaterialTheme.colorScheme.errorContainer,
-                                shape = MaterialTheme.shapes.medium,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = OpenMailboxSpacing.sm),
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                                ) {
-                                    Text(
-                                        text = errorText.ifBlank { stringResource(R.string.thread_error_load_body) },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onErrorContainer,
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                    TextButton(
-                                        onClick = onRetryBody,
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                        modifier = Modifier.height(32.dp),
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.thread_retry),
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = MaterialTheme.colorScheme.onErrorContainer,
-                                        )
-                                    }
-                                }
-                            }
                         }
-                    }
-                    "body" -> {
-                        val loadedBody = body ?: return@Crossfade
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            if (!html.isNullOrBlank()) {
-                                if (canRenderNatively) {
-                                    NativeHtmlBody(html = html)
-                                } else if (showPlainTextFallback && loadedBody.text.isNotBlank()) {
-                                    SelectionContainer(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                                    ) {
-                                        Text(
-                                            text = loadedBody.text,
-                                            style = MaterialTheme.typography.bodyMedium.copy(
-                                                fontSize = 15.5.sp,
-                                                lineHeight = 24.sp,
-                                            ),
-                                            color = MaterialTheme.colorScheme.onSurface,
+
+                        "body" -> {
+                            val loadedBody = body ?: return@Crossfade
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                if (!html.isNullOrBlank()) {
+                                    if (canRenderNatively) {
+                                        NativeHtmlBody(html = html)
+                                    } else if (showPlainTextFallback && loadedBody.text.isNotBlank()) {
+                                        SelectionContainer(
+                                            modifier =
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                        ) {
+                                            Text(
+                                                text = loadedBody.text,
+                                                style =
+                                                    MaterialTheme.typography.bodyMedium.copy(
+                                                        fontSize = 15.5.sp,
+                                                        lineHeight = 24.sp,
+                                                    ),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                        }
+                                    } else {
+                                        HtmlBodyWebView(
+                                            html = html,
+                                            plainText = loadedBody.text,
+                                            allowRemoteImages = allowRemoteImages,
+                                            renderMode = renderMode,
+                                            containerColor = MaterialTheme.colorScheme.surface,
+                                            isParentScrollingProvider = isParentScrollingProvider,
                                         )
                                     }
                                 } else {
-                                    HtmlBodyWebView(
-                                        html = html,
-                                        plainText = loadedBody.text,
-                                        allowRemoteImages = allowRemoteImages,
-                                        renderMode = renderMode,
-                                        containerColor = MaterialTheme.colorScheme.surface,
-                                        isParentScrollingProvider = isParentScrollingProvider,
-                                    )
-                                }
-                            } else {
-                                SelectionContainer(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                                ) {
-                                    Text(
-                                        text = loadedBody.text,
-                                        style = MaterialTheme.typography.bodyMedium.copy(
-                                            fontSize = 15.5.sp,
-                                            lineHeight = 24.sp,
-                                        ),
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                    )
-                                }
-                            }
-
-                            if (!loadedBody.calendar.isNullOrBlank()) {
-                                Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = OpenMailboxSpacing.sm)) {
-                                    CalendarInviteCard(
-                                        icsContent = loadedBody.calendar!!,
-                                        selectedAnswer = inviteAnswer,
-                                        sendingAnswer = sendingInviteAnswer,
-                                        onAnswer = onAnswerInvite,
-                                        onAddToCalendar = onAddToCalendar,
-                                    )
-                                }
-                            }
-
-                            if (loadedBody.attachments.isNotEmpty()) {
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(top = OpenMailboxSpacing.sm),
-                                ) {
-                                    items(
-                                        items = loadedBody.attachments,
-                                        key = { "${email.id}_att_${it.index}" },
-                                        contentType = { "attachment" },
-                                    ) { attachment ->
-                                        AssistChip(
-                                            onClick = { onOpenAttachment(attachment) },
-                                            label = {
-                                                Text(
-                                                    text = "${attachment.filename} · ${formatFileSize(attachment.size)}",
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                            },
-                                            leadingIcon = {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.AttachFile,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(16.dp),
-                                                )
-                                            },
-                                            shape = MaterialTheme.shapes.small,
+                                    SelectionContainer(
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    ) {
+                                        Text(
+                                            text = loadedBody.text,
+                                            style =
+                                                MaterialTheme.typography.bodyMedium.copy(
+                                                    fontSize = 15.5.sp,
+                                                    lineHeight = 24.sp,
+                                                ),
+                                            color = MaterialTheme.colorScheme.onSurface,
                                         )
+                                    }
+                                }
+
+                                if (!loadedBody.calendar.isNullOrBlank()) {
+                                    Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = OpenMailboxSpacing.sm)) {
+                                        CalendarInviteCard(
+                                            icsContent = loadedBody.calendar!!,
+                                            selectedAnswer = inviteAnswer,
+                                            sendingAnswer = sendingInviteAnswer,
+                                            onAnswer = onAnswerInvite,
+                                            onAddToCalendar = onAddToCalendar,
+                                        )
+                                    }
+                                }
+
+                                if (loadedBody.attachments.isNotEmpty()) {
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                                        modifier =
+                                            Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = OpenMailboxSpacing.sm),
+                                    ) {
+                                        items(
+                                            items = loadedBody.attachments,
+                                            key = { "${email.id}_att_${it.index}" },
+                                            contentType = { "attachment" },
+                                        ) { attachment ->
+                                            AssistChip(
+                                                onClick = { onOpenAttachment(attachment) },
+                                                label = {
+                                                    Text(
+                                                        text = "${attachment.filename} · ${formatFileSize(attachment.size)}",
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    )
+                                                },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.Outlined.AttachFile,
+                                                        contentDescription = null,
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                },
+                                                shape = MaterialTheme.shapes.small,
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
-                    }
-                    else -> {
-                        Text(
-                            text = cleanPreviewSnippet(email.preview),
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = 15.5.sp,
-                                lineHeight = 24.sp,
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                        )
+
+                        else -> {
+                            Text(
+                                text = cleanPreviewSnippet(email.preview),
+                                style =
+                                    MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = 15.5.sp,
+                                        lineHeight = 24.sp,
+                                    ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                            )
+                        }
                     }
                 }
             }
         }
-    }
     }
 }
 
@@ -1700,36 +1790,40 @@ private fun VerificationCodeBannerCard(
     }
 
     val hint = extracted.expiryHint?.takeIf { it.isNotBlank() }
-    val labelText = if (hint != null) {
-        stringResource(R.string.thread_verification_code_with_expiry, hint)
-    } else {
-        stringResource(R.string.thread_verification_code)
-    }
+    val labelText =
+        if (hint != null) {
+            stringResource(R.string.thread_verification_code_with_expiry, hint)
+        } else {
+            stringResource(R.string.thread_verification_code)
+        }
 
     val containerColor by animateColorAsState(
-        targetValue = if (copied) {
-            MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f)
-        } else {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-        },
+        targetValue =
+            if (copied) {
+                MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f)
+            } else {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+            },
         animationSpec = PureMailMotion.fastEffectsSpec(),
         label = "otp_banner_container",
     )
     val iconBadgeColor by animateColorAsState(
-        targetValue = if (copied) {
-            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.18f)
-        } else {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-        },
+        targetValue =
+            if (copied) {
+                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.18f)
+            } else {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+            },
         animationSpec = PureMailMotion.fastEffectsSpec(),
         label = "otp_banner_icon_badge",
     )
     val iconTint by animateColorAsState(
-        targetValue = if (copied) {
-            MaterialTheme.colorScheme.tertiary
-        } else {
-            MaterialTheme.colorScheme.primary
-        },
+        targetValue =
+            if (copied) {
+                MaterialTheme.colorScheme.tertiary
+            } else {
+                MaterialTheme.colorScheme.primary
+            },
         animationSpec = PureMailMotion.fastEffectsSpec(),
         label = "otp_banner_icon_tint",
     )
@@ -1737,14 +1831,16 @@ private fun VerificationCodeBannerCard(
     Surface(
         onClick = {
             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-            val clip = ClipData.newPlainText(
-                resources.getString(R.string.thread_verification_code),
-                extracted.code,
-            )
+            val clip =
+                ClipData.newPlainText(
+                    resources.getString(R.string.thread_verification_code),
+                    extracted.code,
+                )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                clip.description.extras = PersistableBundle().apply {
-                    putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
-                }
+                clip.description.extras =
+                    PersistableBundle().apply {
+                        putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                    }
             }
             clipboard?.setPrimaryClip(clip)
             haptics.confirm()
@@ -1755,9 +1851,10 @@ private fun VerificationCodeBannerCard(
         modifier = modifier,
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -1769,9 +1866,10 @@ private fun VerificationCodeBannerCard(
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                        contentDescription = stringResource(
-                            if (copied) R.string.thread_cd_copied_code else R.string.thread_cd_copy_code,
-                        ),
+                        contentDescription =
+                            stringResource(
+                                if (copied) R.string.thread_cd_copied_code else R.string.thread_cd_copy_code,
+                            ),
                         tint = iconTint,
                         modifier = Modifier.size(18.dp),
                     )
@@ -1791,12 +1889,13 @@ private fun VerificationCodeBannerCard(
                 )
                 Text(
                     text = extracted.code,
-                    style = MaterialTheme.typography.headlineSmall.copy(
-                        fontSize = 22.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.sp,
-                    ),
+                    style =
+                        MaterialTheme.typography.headlineSmall.copy(
+                            fontSize = 22.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 2.sp,
+                        ),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1821,25 +1920,28 @@ private fun ThreadBottomToolbar(
     val toolbarBorder = thingsPaperBorder()
     HorizontalFloatingToolbar(
         expanded = true,
-        colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
-            toolbarContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            toolbarContentColor = MaterialTheme.colorScheme.onSurface,
-        ),
-        modifier = if (toolbarBorder != null) {
-            modifier.border(border = toolbarBorder, shape = CircleShape)
-        } else {
-            modifier
-        },
+        colors =
+            FloatingToolbarDefaults.standardFloatingToolbarColors(
+                toolbarContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                toolbarContentColor = MaterialTheme.colorScheme.onSurface,
+            ),
+        modifier =
+            if (toolbarBorder != null) {
+                modifier.border(border = toolbarBorder, shape = CircleShape)
+            } else {
+                modifier
+            },
     ) {
         Box {
             SplitButtonLayout(
                 leadingButton = {
                     SplitButtonDefaults.LeadingButton(
                         onClick = onReply,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
+                        colors =
+                            ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Outlined.Reply,
@@ -1854,10 +1956,11 @@ private fun ThreadBottomToolbar(
                     SplitButtonDefaults.TrailingButton(
                         checked = splitMenuExpanded,
                         onCheckedChange = { splitMenuExpanded = it },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        ),
+                        colors =
+                            ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.KeyboardArrowDown,
@@ -1929,10 +2032,11 @@ private fun CategoryPickerSheet(
 ) {
     StationeryModalBottomSheet(onDismiss = onDismiss) { dismiss ->
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = OpenMailboxSpacing.xl)
-                .padding(bottom = OpenMailboxSpacing.xl),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = OpenMailboxSpacing.xl)
+                    .padding(bottom = OpenMailboxSpacing.xl),
             verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
         ) {
             Text(
@@ -1958,9 +2062,10 @@ private fun CategoryPickerSheet(
                                 tint = MaterialTheme.colorScheme.primary,
                             )
                         },
-                        colors = ListItemDefaults.colors(
-                            containerColor = Color.Transparent,
-                        ),
+                        colors =
+                            ListItemDefaults.colors(
+                                containerColor = Color.Transparent,
+                            ),
                     ) {
                         Text(
                             text = category.displayLabel(),
@@ -1984,55 +2089,60 @@ private fun DeliveryCadenceSheet(
     onReset: (StreamScopeKind) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val scopeSegments = remember {
-        listOf(
-            StreamScopeKind.STREAM to R.string.cadence_scope_stream,
-            StreamScopeKind.SENDER to R.string.cadence_scope_sender,
-            StreamScopeKind.CATEGORY to R.string.cadence_scope_category,
-        )
-    }
+    val scopeSegments =
+        remember {
+            listOf(
+                StreamScopeKind.STREAM to R.string.cadence_scope_stream,
+                StreamScopeKind.SENDER to R.string.cadence_scope_sender,
+                StreamScopeKind.CATEGORY to R.string.cadence_scope_category,
+            )
+        }
 
     var selectedScope by remember { mutableStateOf(StreamScopeKind.STREAM) }
-    val currentScopeValue = remember(selectedScope, threadCategory, accountId) {
-        scopeValueProvider(selectedScope)
-    }
+    val currentScopeValue =
+        remember(selectedScope, threadCategory, accountId) {
+            scopeValueProvider(selectedScope)
+        }
 
-    val matchingRule = remember(streamRules, accountId, selectedScope, currentScopeValue) {
-        if (currentScopeValue.isNullOrBlank()) {
-            null
-        } else {
-            streamRules.firstOrNull {
-                it.accountId == accountId &&
-                    it.scopeKind == selectedScope &&
-                    it.scopeValue.equals(currentScopeValue, ignoreCase = true)
-            } ?: streamRules.firstOrNull {
-                it.accountId == null &&
-                    it.scopeKind == selectedScope &&
-                    it.scopeValue.equals(currentScopeValue, ignoreCase = true)
+    val matchingRule =
+        remember(streamRules, accountId, selectedScope, currentScopeValue) {
+            if (currentScopeValue.isNullOrBlank()) {
+                null
+            } else {
+                streamRules.firstOrNull {
+                    it.accountId == accountId &&
+                        it.scopeKind == selectedScope &&
+                        it.scopeValue.equals(currentScopeValue, ignoreCase = true)
+                } ?: streamRules.firstOrNull {
+                    it.accountId == null &&
+                        it.scopeKind == selectedScope &&
+                        it.scopeValue.equals(currentScopeValue, ignoreCase = true)
+                }
             }
         }
-    }
 
     var selectedMode by remember(selectedScope, matchingRule) {
         mutableStateOf(matchingRule?.deliveryMode ?: DeliveryMode.INSTANT)
     }
 
-    val modeOptions = remember {
-        listOf(
-            Triple(DeliveryMode.INSTANT, R.string.cadence_mode_instant_title, R.string.cadence_mode_instant_desc),
-            Triple(DeliveryMode.BURST_COALESCED, R.string.cadence_mode_burst_title, R.string.cadence_mode_burst_desc),
-            Triple(DeliveryMode.SCHEDULED_DIGEST, R.string.cadence_mode_digest_title, R.string.cadence_mode_digest_desc),
-            Triple(DeliveryMode.SILENT_IN_INBOX, R.string.cadence_mode_silent_title, R.string.cadence_mode_silent_desc),
-        )
-    }
+    val modeOptions =
+        remember {
+            listOf(
+                Triple(DeliveryMode.INSTANT, R.string.cadence_mode_instant_title, R.string.cadence_mode_instant_desc),
+                Triple(DeliveryMode.BURST_COALESCED, R.string.cadence_mode_burst_title, R.string.cadence_mode_burst_desc),
+                Triple(DeliveryMode.SCHEDULED_DIGEST, R.string.cadence_mode_digest_title, R.string.cadence_mode_digest_desc),
+                Triple(DeliveryMode.SILENT_IN_INBOX, R.string.cadence_mode_silent_title, R.string.cadence_mode_silent_desc),
+            )
+        }
 
     StationeryModalBottomSheet(onDismiss = onDismiss) { dismiss ->
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = OpenMailboxSpacing.xl)
-                .padding(bottom = OpenMailboxSpacing.xl),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = OpenMailboxSpacing.xl)
+                    .padding(bottom = OpenMailboxSpacing.xl),
             verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.md),
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -2061,24 +2171,27 @@ private fun DeliveryCadenceSheet(
                     SegmentedButton(
                         selected = isSelected,
                         onClick = { selectedScope = kind },
-                        shape = SegmentedButtonDefaults.itemShape(
-                            index = index,
-                            count = scopeSegments.size,
-                        ),
-                        colors = SegmentedButtonDefaults.colors(
-                            activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                            activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                            inactiveContainerColor = thingsSheetItemContainerColor(),
-                            inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            activeBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
-                            inactiveBorderColor = MaterialTheme.colorScheme.outlineVariant,
-                        ),
+                        shape =
+                            SegmentedButtonDefaults.itemShape(
+                                index = index,
+                                count = scopeSegments.size,
+                            ),
+                        colors =
+                            SegmentedButtonDefaults.colors(
+                                activeContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                activeContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                inactiveContainerColor = thingsSheetItemContainerColor(),
+                                inactiveContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                activeBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                                inactiveBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                            ),
                     ) {
                         Text(
                             text = stringResource(labelRes),
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            ),
+                            style =
+                                MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -2094,18 +2207,20 @@ private fun DeliveryCadenceSheet(
                         onClick = { selectedMode = mode },
                         shape = StationeryInputShape,
                         color = thingsSheetItemContainerColor(),
-                        border = if (isSelected) {
-                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-                        } else {
-                            thingsPaperBorder()
-                        },
+                        border =
+                            if (isSelected) {
+                                BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                            } else {
+                                thingsPaperBorder()
+                            },
                         shadowElevation = thingsPaperShadowElevation(),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
@@ -2119,9 +2234,10 @@ private fun DeliveryCadenceSheet(
                                 ) {
                                     Text(
                                         text = stringResource(titleRes),
-                                        style = MaterialTheme.typography.titleSmall.copy(
-                                            fontWeight = FontWeight.SemiBold,
-                                        ),
+                                        style =
+                                            MaterialTheme.typography.titleSmall.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                            ),
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
                                     if (mode == DeliveryMode.INSTANT) {
@@ -2163,9 +2279,10 @@ private fun DeliveryCadenceSheet(
                     onClick = { dismiss { onSave(selectedScope, selectedMode) } },
                     enabled = !currentScopeValue.isNullOrBlank(),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .height(48.dp),
                 ) {
                     Text(
                         text = stringResource(R.string.cadence_action_save),
@@ -2200,27 +2317,32 @@ private fun HeaderDetailRow(
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontWeight = FontWeight.Medium,
-                lineHeight = 18.sp,
-            ),
+            style =
+                MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = FontWeight.Medium,
+                    lineHeight = 18.sp,
+                ),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.width(52.dp),
         )
         Text(
             text = value,
-            style = MaterialTheme.typography.bodySmall.copy(
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-                fontFeatureSettings = if (tabular) "tnum" else null,
-            ),
+            style =
+                MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    fontFeatureSettings = if (tabular) "tnum" else null,
+                ),
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
         )
     }
 }
 
-private fun recipientsSummary(to: List<Address>, meLabel: String = "me"): String {
+private fun recipientsSummary(
+    to: List<Address>,
+    meLabel: String = "me",
+): String {
     if (to.isEmpty()) return meLabel
     val names = to.map { it.name?.takeIf { n -> n.isNotBlank() } ?: it.email }
     return if (names.size <= 2) names.joinToString(", ") else "${names.first()} +${names.size - 1}"

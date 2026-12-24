@@ -10,7 +10,6 @@ import androidx.core.content.pm.ShortcutManagerCompat
  * Static shortcuts (Compose, Search, Inbox) are declared in `res/xml/shortcuts.xml`.
  */
 object PureMailShortcuts {
-
     private const val TAG = "PureMailShortcuts"
 
     const val ACTION_SHORTCUT_COMPOSE = "top.xihale.puremail.action.SHORTCUT_COMPOSE"
@@ -36,7 +35,10 @@ object PureMailShortcuts {
     /**
      * Reports shortcut usage to the launcher for ranking/prediction without throwing.
      */
-    fun reportShortcutUsed(context: Context, shortcutId: String) {
+    fun reportShortcutUsed(
+        context: Context,
+        shortcutId: String,
+    ) {
         if (shortcutId.isBlank()) return
         runCatching {
             ShortcutManagerCompat.reportShortcutUsed(context.applicationContext, shortcutId)

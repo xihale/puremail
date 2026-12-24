@@ -17,15 +17,20 @@ import javax.crypto.spec.SecretKeySpec
 /**
  * Typed exception raised during `.ombak` encryption or decryption.
  */
-sealed class BackupCryptoException(message: String, cause: Throwable? = null) : Exception(message, cause) {
-    class InvalidPassphrase(cause: Throwable? = null) :
-        BackupCryptoException("Incorrect passphrase or tampered backup file.", cause)
+sealed class BackupCryptoException(
+    message: String,
+    cause: Throwable? = null,
+) : Exception(message, cause) {
+    class InvalidPassphrase(
+        cause: Throwable? = null,
+    ) : BackupCryptoException("Incorrect passphrase or tampered backup file.", cause)
 
-    class CorruptFile(detail: String, cause: Throwable? = null) :
-        BackupCryptoException("Invalid or corrupted backup file: $detail", cause)
+    class CorruptFile(
+        detail: String,
+        cause: Throwable? = null,
+    ) : BackupCryptoException("Invalid or corrupted backup file: $detail", cause)
 
-    class EmptyPassphrase :
-        BackupCryptoException("Passphrase must not be empty.")
+    class EmptyPassphrase : BackupCryptoException("Passphrase must not be empty.")
 }
 
 /**
@@ -39,7 +44,6 @@ sealed class BackupCryptoException(message: String, cause: Throwable? = null) : 
  * bound as GCM Associated Authenticated Data (AAD).
  */
 object BackupCrypto {
-
     private val MAGIC = "OMBAK1".toByteArray(Charsets.US_ASCII)
     const val MAGIC_LENGTH = 6
     private const val SALT_LENGTH = 16
@@ -60,7 +64,10 @@ object BackupCrypto {
      * Returns `true` if the first [MAGIC_LENGTH] bytes of [bytes] (within [length]) match the
      * `.ombak` format magic header (`OMBAK1`).
      */
-    fun hasValidMagic(bytes: ByteArray, length: Int = bytes.size): Boolean {
+    fun hasValidMagic(
+        bytes: ByteArray,
+        length: Int = bytes.size,
+    ): Boolean {
         if (length < MAGIC.size || bytes.size < MAGIC.size) return false
         for (i in MAGIC.indices) {
             if (bytes[i] != MAGIC[i]) return false
@@ -74,7 +81,10 @@ object BackupCrypto {
      *
      * Note: [passphrase] is zeroized in a `finally` block after key derivation.
      */
-    fun encrypt(plaintext: ByteArray, passphrase: CharArray): ByteArray {
+    fun encrypt(
+        plaintext: ByteArray,
+        passphrase: CharArray,
+    ): ByteArray {
         if (passphrase.isEmpty()) {
             throw BackupCryptoException.EmptyPassphrase()
         }
@@ -121,7 +131,10 @@ object BackupCrypto {
      *
      * Note: [passphrase] is zeroized in a `finally` block after key derivation.
      */
-    fun decrypt(archive: ByteArray, passphrase: CharArray): ByteArray {
+    fun decrypt(
+        archive: ByteArray,
+        passphrase: CharArray,
+    ): ByteArray {
         if (passphrase.isEmpty()) {
             Arrays.fill(passphrase, '\u0000')
             throw BackupCryptoException.EmptyPassphrase()
@@ -172,7 +185,10 @@ object BackupCrypto {
         }
     }
 
-    private fun deriveKey(passphrase: CharArray, salt: ByteArray): ByteArray {
+    private fun deriveKey(
+        passphrase: CharArray,
+        salt: ByteArray,
+    ): ByteArray {
         val spec = PBEKeySpec(passphrase, salt, PBKDF2_ITERATIONS, KEY_BITS)
         try {
             val factory = SecretKeyFactory.getInstance(PBKDF2_ALGORITHM)
@@ -193,8 +209,8 @@ object BackupCrypto {
     internal fun gzipDecompress(
         data: ByteArray,
         maxBytes: Int = MAX_DECOMPRESSED_BYTES,
-    ): ByteArray {
-        return GZIPInputStream(ByteArrayInputStream(data)).use { gzip ->
+    ): ByteArray =
+        GZIPInputStream(ByteArrayInputStream(data)).use { gzip ->
             val out = ByteArrayOutputStream()
             val buffer = ByteArray(8192)
             var total = 0
@@ -211,5 +227,4 @@ object BackupCrypto {
             }
             out.toByteArray()
         }
-    }
 }

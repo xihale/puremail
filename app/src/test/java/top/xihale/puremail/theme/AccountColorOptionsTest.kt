@@ -5,7 +5,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AccountColorOptionsTest {
-
     @Test
     fun accountColorOptionsMatchPaletteAndHaveUniqueResources() {
         assertEquals(12, ACCOUNT_COLOR_OPTIONS.size)

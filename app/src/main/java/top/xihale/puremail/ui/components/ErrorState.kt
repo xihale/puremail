@@ -59,17 +59,19 @@ fun ErrorState(
     onSecondaryAction: (() -> Unit)? = null,
 ) {
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = OpenMailboxSpacing.xl, vertical = OpenMailboxSpacing.xxl),
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = OpenMailboxSpacing.xl, vertical = OpenMailboxSpacing.xxl),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
         Box(
-            modifier = Modifier
-                .size(64.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.errorContainer),
+            modifier =
+                Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.errorContainer),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -106,10 +108,11 @@ fun ErrorState(
             onClick = onRetry,
             enabled = !isRetrying,
             shape = CircleShape,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-            ),
+            colors =
+                ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
             contentPadding = PaddingValues(horizontal = OpenMailboxSpacing.xl, vertical = OpenMailboxSpacing.md),
             modifier = Modifier.defaultMinSize(minHeight = 48.dp),
         ) {
@@ -162,14 +165,15 @@ fun InlineErrorBanner(
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(
-                    start = OpenMailboxSpacing.md,
-                    end = OpenMailboxSpacing.xs,
-                    top = OpenMailboxSpacing.xs,
-                    bottom = OpenMailboxSpacing.xs,
-                ),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(
+                        start = OpenMailboxSpacing.md,
+                        end = OpenMailboxSpacing.xs,
+                        top = OpenMailboxSpacing.xs,
+                        bottom = OpenMailboxSpacing.xs,
+                    ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
@@ -190,9 +194,10 @@ fun InlineErrorBanner(
             TextButton(
                 onClick = onRetry,
                 enabled = !isRetrying,
-                colors = ButtonDefaults.textButtonColors(
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                ),
+                colors =
+                    ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ),
                 modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp),
             ) {
                 Text(

@@ -40,7 +40,6 @@ data class UserFacingError(
  * internal prefixes, stack traces, or credentials into primary UI copy.
  */
 object UserFacingErrorMapper {
-
     private const val MAX_DIAGNOSTIC_LENGTH = 160
 
     private val INTERNAL_PREFIX_REGEX =
@@ -58,72 +57,113 @@ object UserFacingErrorMapper {
         error: Throwable,
         @StringRes fallbackRes: Int = R.string.error_unknown,
         fallbackArgs: List<Any> = emptyList(),
-    ): UserFacingError = when (error) {
-        is MailCoreException.Network -> UserFacingError(
-            messageRes = R.string.error_network,
-            diagnosticDetail = sanitizeDiagnostic(error.detail),
-        )
-        is MailCoreException.Auth -> UserFacingError(
-            messageRes = R.string.error_auth,
-            diagnosticDetail = sanitizeDiagnostic(error.cause?.message),
-        )
-        is MailCoreException.Server -> UserFacingError(
-            messageRes = R.string.error_server,
-            diagnosticDetail = sanitizeDiagnostic(error.detail),
-        )
-        is MailCoreException.Storage -> UserFacingError(
-            messageRes = R.string.error_storage,
-            diagnosticDetail = sanitizeDiagnostic(error.detail),
-        )
-        is MailCoreException.NotFound -> UserFacingError(
-            messageRes = R.string.error_not_found,
-            diagnosticDetail = sanitizeDiagnostic(error.cause?.message),
-        )
-        is MailCoreException.InvalidInput -> UserFacingError(
-            messageRes = if (error.detail.contains("attachments exceed", ignoreCase = true)) {
-                R.string.error_attachments_too_large
-            } else {
-                R.string.error_invalid_input
-            },
-            diagnosticDetail = sanitizeDiagnostic(error.detail),
-        )
-        is MailCoreException.Cancelled -> UserFacingError(
-            messageRes = R.string.error_cancelled,
-            diagnosticDetail = null,
-        )
-        is MailCoreException.AccountExists -> UserFacingError(
-            messageRes = R.string.error_account_exists,
-            diagnosticDetail = null,
-        )
-        is BackupCryptoException.InvalidPassphrase -> UserFacingError(
-            messageRes = R.string.backup_error_invalid_passphrase,
-            diagnosticDetail = null,
-        )
-        is BackupCryptoException.EmptyPassphrase -> UserFacingError(
-            messageRes = R.string.backup_error_empty_passphrase,
-            diagnosticDetail = null,
-        )
-        is BackupCryptoException.CorruptFile -> UserFacingError(
-            messageRes = R.string.backup_error_corrupt_file,
-            diagnosticDetail = sanitizeDiagnostic(error.message),
-        )
-        is IOException -> UserFacingError(
-            messageRes = R.string.error_io,
-            diagnosticDetail = sanitizeDiagnostic(error.message),
-        )
-        else -> UserFacingError(
-            messageRes = fallbackRes,
-            formatArgs = fallbackArgs,
-            diagnosticDetail = sanitizeDiagnostic(error.message),
-        )
-    }
+    ): UserFacingError =
+        when (error) {
+            is MailCoreException.Network -> {
+                UserFacingError(
+                    messageRes = R.string.error_network,
+                    diagnosticDetail = sanitizeDiagnostic(error.detail),
+                )
+            }
+
+            is MailCoreException.Auth -> {
+                UserFacingError(
+                    messageRes = R.string.error_auth,
+                    diagnosticDetail = sanitizeDiagnostic(error.cause?.message),
+                )
+            }
+
+            is MailCoreException.Server -> {
+                UserFacingError(
+                    messageRes = R.string.error_server,
+                    diagnosticDetail = sanitizeDiagnostic(error.detail),
+                )
+            }
+
+            is MailCoreException.Storage -> {
+                UserFacingError(
+                    messageRes = R.string.error_storage,
+                    diagnosticDetail = sanitizeDiagnostic(error.detail),
+                )
+            }
+
+            is MailCoreException.NotFound -> {
+                UserFacingError(
+                    messageRes = R.string.error_not_found,
+                    diagnosticDetail = sanitizeDiagnostic(error.cause?.message),
+                )
+            }
+
+            is MailCoreException.InvalidInput -> {
+                UserFacingError(
+                    messageRes =
+                        if (error.detail.contains("attachments exceed", ignoreCase = true)) {
+                            R.string.error_attachments_too_large
+                        } else {
+                            R.string.error_invalid_input
+                        },
+                    diagnosticDetail = sanitizeDiagnostic(error.detail),
+                )
+            }
+
+            is MailCoreException.Cancelled -> {
+                UserFacingError(
+                    messageRes = R.string.error_cancelled,
+                    diagnosticDetail = null,
+                )
+            }
+
+            is MailCoreException.AccountExists -> {
+                UserFacingError(
+                    messageRes = R.string.error_account_exists,
+                    diagnosticDetail = null,
+                )
+            }
+
+            is BackupCryptoException.InvalidPassphrase -> {
+                UserFacingError(
+                    messageRes = R.string.backup_error_invalid_passphrase,
+                    diagnosticDetail = null,
+                )
+            }
+
+            is BackupCryptoException.EmptyPassphrase -> {
+                UserFacingError(
+                    messageRes = R.string.backup_error_empty_passphrase,
+                    diagnosticDetail = null,
+                )
+            }
+
+            is BackupCryptoException.CorruptFile -> {
+                UserFacingError(
+                    messageRes = R.string.backup_error_corrupt_file,
+                    diagnosticDetail = sanitizeDiagnostic(error.message),
+                )
+            }
+
+            is IOException -> {
+                UserFacingError(
+                    messageRes = R.string.error_io,
+                    diagnosticDetail = sanitizeDiagnostic(error.message),
+                )
+            }
+
+            else -> {
+                UserFacingError(
+                    messageRes = fallbackRes,
+                    formatArgs = fallbackArgs,
+                    diagnosticDetail = sanitizeDiagnostic(error.message),
+                )
+            }
+        }
 
     fun mapSyncFailure(status: SyncStatus.Failed): UserFacingError {
-        val messageRes = when (status.kind) {
-            SyncErrorKind.NETWORK -> R.string.error_network
-            SyncErrorKind.AUTH -> R.string.error_auth
-            SyncErrorKind.SERVER -> R.string.error_server
-        }
+        val messageRes =
+            when (status.kind) {
+                SyncErrorKind.NETWORK -> R.string.error_network
+                SyncErrorKind.AUTH -> R.string.error_auth
+                SyncErrorKind.SERVER -> R.string.error_server
+            }
         return UserFacingError(
             messageRes = messageRes,
             diagnosticDetail = sanitizeDiagnostic(status.message),
@@ -143,59 +183,99 @@ object UserFacingErrorMapper {
             )
         }
         val normalized = rawError.trim().lowercase(Locale.ROOT)
-        val messageRes = when {
-            normalized.contains("send interrupted") -> R.string.outbox_error_send_interrupted
-            normalized.startsWith("network:") -> R.string.error_network
-            normalized.startsWith("authentication failed") -> R.string.error_auth
-            normalized.startsWith("invalid input:") -> {
-                if (normalized.contains("attachments exceed")) {
+        val messageRes =
+            when {
+                normalized.contains("send interrupted") -> {
+                    R.string.outbox_error_send_interrupted
+                }
+
+                normalized.startsWith("network:") -> {
+                    R.string.error_network
+                }
+
+                normalized.startsWith("authentication failed") -> {
+                    R.string.error_auth
+                }
+
+                normalized.startsWith("invalid input:") -> {
+                    if (normalized.contains("attachments exceed")) {
+                        R.string.error_attachments_too_large
+                    } else {
+                        R.string.error_invalid_input
+                    }
+                }
+
+                normalized.startsWith("server:") -> {
+                    R.string.error_server
+                }
+
+                normalized.startsWith("storage:") -> {
+                    R.string.error_storage
+                }
+
+                normalized == "not found" || normalized.startsWith("not found:") -> {
+                    R.string.error_not_found
+                }
+
+                normalized == "cancelled" || normalized == "canceled" -> {
+                    R.string.error_cancelled
+                }
+
+                normalized.contains("attachments exceed") ||
+                    normalized.contains("message too large") ||
+                    normalized.contains("size limit") -> {
                     R.string.error_attachments_too_large
-                } else {
-                    R.string.error_invalid_input
+                }
+
+                normalized.contains("auth") ||
+                    normalized.contains("unauthorized") ||
+                    normalized.contains("credential") ||
+                    normalized.contains("login failed") ||
+                    normalized.contains("token expired") ||
+                    normalized.contains("535 ") -> {
+                    R.string.error_auth
+                }
+
+                normalized.contains("timeout") ||
+                    normalized.contains("timed out") ||
+                    normalized.contains("connection") ||
+                    normalized.contains("network") ||
+                    normalized.contains("dns") ||
+                    normalized.contains("offline") ||
+                    normalized.contains("unreachable") ||
+                    normalized.contains("tls") ||
+                    normalized.contains("ssl") ||
+                    normalized.contains("socket") ||
+                    normalized.contains("broken pipe") -> {
+                    R.string.error_network
+                }
+
+                normalized.contains("sqlite") ||
+                    normalized.contains("storage") ||
+                    normalized.contains("disk full") ||
+                    normalized.contains("no space") -> {
+                    R.string.error_storage
+                }
+
+                normalized.contains("smtp") ||
+                    normalized.contains("server") ||
+                    normalized.contains("rejected") ||
+                    normalized.contains("unavailable") ||
+                    normalized.contains("550 ") ||
+                    normalized.contains("552 ") ||
+                    normalized.contains("553 ") ||
+                    normalized.contains("554 ") ||
+                    normalized.contains("421 ") ||
+                    normalized.contains("450 ") ||
+                    normalized.contains("451 ") ||
+                    normalized.contains("452 ") -> {
+                    R.string.error_server
+                }
+
+                else -> {
+                    R.string.outbox_error_send_failed
                 }
             }
-            normalized.startsWith("server:") -> R.string.error_server
-            normalized.startsWith("storage:") -> R.string.error_storage
-            normalized == "not found" || normalized.startsWith("not found:") -> R.string.error_not_found
-            normalized == "cancelled" || normalized == "canceled" -> R.string.error_cancelled
-            normalized.contains("attachments exceed") ||
-                normalized.contains("message too large") ||
-                normalized.contains("size limit") -> R.string.error_attachments_too_large
-            normalized.contains("auth") ||
-                normalized.contains("unauthorized") ||
-                normalized.contains("credential") ||
-                normalized.contains("login failed") ||
-                normalized.contains("token expired") ||
-                normalized.contains("535 ") -> R.string.error_auth
-            normalized.contains("timeout") ||
-                normalized.contains("timed out") ||
-                normalized.contains("connection") ||
-                normalized.contains("network") ||
-                normalized.contains("dns") ||
-                normalized.contains("offline") ||
-                normalized.contains("unreachable") ||
-                normalized.contains("tls") ||
-                normalized.contains("ssl") ||
-                normalized.contains("socket") ||
-                normalized.contains("broken pipe") -> R.string.error_network
-            normalized.contains("sqlite") ||
-                normalized.contains("storage") ||
-                normalized.contains("disk full") ||
-                normalized.contains("no space") -> R.string.error_storage
-            normalized.contains("smtp") ||
-                normalized.contains("server") ||
-                normalized.contains("rejected") ||
-                normalized.contains("unavailable") ||
-                normalized.contains("550 ") ||
-                normalized.contains("552 ") ||
-                normalized.contains("553 ") ||
-                normalized.contains("554 ") ||
-                normalized.contains("421 ") ||
-                normalized.contains("450 ") ||
-                normalized.contains("451 ") ||
-                normalized.contains("452 ") -> R.string.error_server
-            else -> R.string.outbox_error_send_failed
-        }
         return UserFacingError(
             messageRes = messageRes,
             diagnosticDetail = diagnostic,
@@ -209,16 +289,19 @@ object UserFacingErrorMapper {
      */
     fun sanitizeDiagnostic(raw: String?): String? {
         if (raw.isNullOrBlank()) return null
-        val firstLine = raw.lineSequence()
-            .map { it.trim() }
-            .firstOrNull { it.isNotEmpty() }
-            ?: return null
+        val firstLine =
+            raw
+                .lineSequence()
+                .map { it.trim() }
+                .firstOrNull { it.isNotEmpty() }
+                ?: return null
         val withoutPrefix = INTERNAL_PREFIX_REGEX.replaceFirst(firstLine, "").trim()
         if (withoutPrefix.isEmpty()) return null
         val withoutBearer = BEARER_TOKEN_REGEX.replace(withoutPrefix, "Bearer [redacted]")
-        val redacted = SENSITIVE_KEY_VALUE_REGEX.replace(withoutBearer) { match ->
-            "${match.groupValues[1]}${match.groupValues[2]}[redacted]"
-        }
+        val redacted =
+            SENSITIVE_KEY_VALUE_REGEX.replace(withoutBearer) { match ->
+                "${match.groupValues[1]}${match.groupValues[2]}[redacted]"
+            }
         return if (redacted.length > MAX_DIAGNOSTIC_LENGTH) {
             redacted.take(MAX_DIAGNOSTIC_LENGTH).trimEnd() + "…"
         } else {

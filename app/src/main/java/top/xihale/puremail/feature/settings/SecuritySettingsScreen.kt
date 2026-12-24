@@ -16,9 +16,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import top.xihale.puremail.ui.icons.Fingerprint
-import top.xihale.puremail.ui.icons.Timer
-import top.xihale.puremail.ui.icons.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -50,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.launch
 import top.xihale.puremail.PureMailApp
 import top.xihale.puremail.R
 import top.xihale.puremail.data.MailRepository
@@ -64,7 +62,9 @@ import top.xihale.puremail.ui.components.SectionSwitchItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
 import top.xihale.puremail.ui.components.rememberOnResumeState
 import top.xihale.puremail.ui.components.thingsDialogContainerColor
-import kotlinx.coroutines.launch
+import top.xihale.puremail.ui.icons.Fingerprint
+import top.xihale.puremail.ui.icons.Timer
+import top.xihale.puremail.ui.icons.VisibilityOff
 
 /**
  * Security & Privacy settings screen:
@@ -79,18 +79,20 @@ fun SecuritySettingsScreen(
     settingsRepository: SettingsRepository,
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
-    viewModel: SettingsViewModel = viewModel(
-        factory = SettingsViewModel.factory(mailRepository, settingsRepository),
-    ),
+    viewModel: SettingsViewModel =
+        viewModel(
+            factory = SettingsViewModel.factory(mailRepository, settingsRepository),
+        ),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val settings = state.settings
     val context = LocalContext.current
     val resources = LocalResources.current
     val activity = remember(context) { context.findFragmentActivity() }
-    val appLockManager = remember(context) {
-        (context.applicationContext as? PureMailApp)?.container?.appLockManager ?: AppLockManager()
-    }
+    val appLockManager =
+        remember(context) {
+            (context.applicationContext as? PureMailApp)?.container?.appLockManager ?: AppLockManager()
+        }
     val canAuthenticate by rememberOnResumeState(context, appLockManager) {
         appLockManager.canAuthenticate(context)
     }
@@ -113,9 +115,10 @@ fun SecuritySettingsScreen(
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
@@ -127,10 +130,11 @@ fun SecuritySettingsScreen(
         },
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState()),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState()),
         ) {
             SectionHeader(stringResource(R.string.security_section_app_lock))
             SectionCard(
@@ -138,84 +142,94 @@ fun SecuritySettingsScreen(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
-                    0 -> SectionSwitchItem(
-                        title = stringResource(R.string.security_require_auth_title),
-                        subtitle = if (canAuthenticate) {
-                            stringResource(R.string.security_require_auth_subtitle)
-                        } else {
-                            stringResource(R.string.security_require_auth_unavailable)
-                        },
-                        icon = Icons.Rounded.Fingerprint,
-                        checked = settings.appLockEnabled,
-                        enabled = canAuthenticate || settings.appLockEnabled,
-                        onCheckedChange = { enable ->
-                            when (
-                                resolveAppLockToggleDecision(
-                                    requestedEnabled = enable,
-                                    canAuthenticate = canAuthenticate,
-                                    hasFragmentActivity = activity != null,
-                                )
-                            ) {
-                                AppLockToggleDecision.AUTHENTICATE_TO_ENABLE -> {
-                                    BiometricAuthenticator.authenticate(
-                                        activity = activity!!,
-                                        title = resources.getString(R.string.security_enable_lock_prompt_title),
-                                        subtitle = resources.getString(R.string.security_enable_lock_prompt_subtitle),
-                                        onSuccess = {
-                                            appLockManager.unlock()
-                                            viewModel.setAppLockEnabled(true)
-                                        },
-                                        onError = { msg ->
-                                            scope.launch {
-                                                snackbarHostState.showSnackbar(msg)
-                                            }
-                                        },
+                    0 -> {
+                        SectionSwitchItem(
+                            title = stringResource(R.string.security_require_auth_title),
+                            subtitle =
+                                if (canAuthenticate) {
+                                    stringResource(R.string.security_require_auth_subtitle)
+                                } else {
+                                    stringResource(R.string.security_require_auth_unavailable)
+                                },
+                            icon = Icons.Rounded.Fingerprint,
+                            checked = settings.appLockEnabled,
+                            enabled = canAuthenticate || settings.appLockEnabled,
+                            onCheckedChange = { enable ->
+                                when (
+                                    resolveAppLockToggleDecision(
+                                        requestedEnabled = enable,
+                                        canAuthenticate = canAuthenticate,
+                                        hasFragmentActivity = activity != null,
                                     )
-                                }
-                                AppLockToggleDecision.AUTHENTICATE_TO_DISABLE -> {
-                                    BiometricAuthenticator.authenticate(
-                                        activity = activity!!,
-                                        title = resources.getString(R.string.security_disable_lock_prompt_title),
-                                        subtitle = resources.getString(R.string.security_disable_lock_prompt_subtitle),
-                                        onSuccess = {
-                                            viewModel.setAppLockEnabled(false)
-                                            appLockManager.unlock()
-                                        },
-                                        onError = { msg ->
-                                            scope.launch {
-                                                snackbarHostState.showSnackbar(msg)
-                                            }
-                                        },
-                                    )
-                                }
-                                AppLockToggleDecision.DISABLE_WITHOUT_AUTH -> {
-                                    viewModel.setAppLockEnabled(false)
-                                    appLockManager.unlock()
-                                }
-                                AppLockToggleDecision.SHOW_BIOMETRIC_UNAVAILABLE -> {
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar(
-                                            resources.getString(R.string.security_no_biometric_snackbar),
+                                ) {
+                                    AppLockToggleDecision.AUTHENTICATE_TO_ENABLE -> {
+                                        BiometricAuthenticator.authenticate(
+                                            activity = activity!!,
+                                            title = resources.getString(R.string.security_enable_lock_prompt_title),
+                                            subtitle = resources.getString(R.string.security_enable_lock_prompt_subtitle),
+                                            onSuccess = {
+                                                appLockManager.unlock()
+                                                viewModel.setAppLockEnabled(true)
+                                            },
+                                            onError = { msg ->
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar(msg)
+                                                }
+                                            },
                                         )
                                     }
-                                }
-                                AppLockToggleDecision.SHOW_AUTH_START_FAILED -> {
-                                    scope.launch {
-                                        snackbarHostState.showSnackbar(
-                                            resources.getString(R.string.security_biometric_start_failed),
+
+                                    AppLockToggleDecision.AUTHENTICATE_TO_DISABLE -> {
+                                        BiometricAuthenticator.authenticate(
+                                            activity = activity!!,
+                                            title = resources.getString(R.string.security_disable_lock_prompt_title),
+                                            subtitle = resources.getString(R.string.security_disable_lock_prompt_subtitle),
+                                            onSuccess = {
+                                                viewModel.setAppLockEnabled(false)
+                                                appLockManager.unlock()
+                                            },
+                                            onError = { msg ->
+                                                scope.launch {
+                                                    snackbarHostState.showSnackbar(msg)
+                                                }
+                                            },
                                         )
                                     }
+
+                                    AppLockToggleDecision.DISABLE_WITHOUT_AUTH -> {
+                                        viewModel.setAppLockEnabled(false)
+                                        appLockManager.unlock()
+                                    }
+
+                                    AppLockToggleDecision.SHOW_BIOMETRIC_UNAVAILABLE -> {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                resources.getString(R.string.security_no_biometric_snackbar),
+                                            )
+                                        }
+                                    }
+
+                                    AppLockToggleDecision.SHOW_AUTH_START_FAILED -> {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                resources.getString(R.string.security_biometric_start_failed),
+                                            )
+                                        }
+                                    }
                                 }
-                            }
-                        },
-                    )
-                    else -> SectionItem(
-                        title = stringResource(R.string.security_auto_lock_timeout_title),
-                        subtitle = lockTimeoutLabel(settings.appLockTimeoutSeconds),
-                        icon = Icons.Rounded.Timer,
-                        enabled = settings.appLockEnabled,
-                        onClick = { showTimeoutDialog = true },
-                    )
+                            },
+                        )
+                    }
+
+                    else -> {
+                        SectionItem(
+                            title = stringResource(R.string.security_auto_lock_timeout_title),
+                            subtitle = lockTimeoutLabel(settings.appLockTimeoutSeconds),
+                            icon = Icons.Rounded.Timer,
+                            enabled = settings.appLockEnabled,
+                            onClick = { showTimeoutDialog = true },
+                        )
+                    }
                 }
             }
 
@@ -253,10 +267,11 @@ private fun LockTimeoutPickerDialog(
             Column {
                 AppLockManager.TIMEOUT_OPTIONS_SECONDS.forEach { seconds ->
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelect(seconds) }
-                            .padding(vertical = 8.dp),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(seconds) }
+                                .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         RadioButton(
@@ -282,19 +297,21 @@ private fun LockTimeoutPickerDialog(
 }
 
 @Composable
-private fun lockTimeoutLabel(seconds: Int): String = when (seconds) {
-    0 -> stringResource(R.string.security_timeout_immediately)
-    60 -> stringResource(R.string.security_timeout_1_min)
-    300 -> stringResource(R.string.security_timeout_5_min)
-    900 -> stringResource(R.string.security_timeout_15_min)
-    else -> stringResource(R.string.security_timeout_seconds, seconds)
-}
+private fun lockTimeoutLabel(seconds: Int): String =
+    when (seconds) {
+        0 -> stringResource(R.string.security_timeout_immediately)
+        60 -> stringResource(R.string.security_timeout_1_min)
+        300 -> stringResource(R.string.security_timeout_5_min)
+        900 -> stringResource(R.string.security_timeout_15_min)
+        else -> stringResource(R.string.security_timeout_seconds, seconds)
+    }
 
-private tailrec fun Context.findFragmentActivity(): FragmentActivity? = when (this) {
-    is FragmentActivity -> this
-    is ContextWrapper -> baseContext.findFragmentActivity()
-    else -> null
-}
+private tailrec fun Context.findFragmentActivity(): FragmentActivity? =
+    when (this) {
+        is FragmentActivity -> this
+        is ContextWrapper -> baseContext.findFragmentActivity()
+        else -> null
+    }
 
 internal enum class AppLockToggleDecision {
     AUTHENTICATE_TO_ENABLE,
@@ -308,13 +325,25 @@ internal fun resolveAppLockToggleDecision(
     requestedEnabled: Boolean,
     canAuthenticate: Boolean,
     hasFragmentActivity: Boolean,
-): AppLockToggleDecision = when {
-    requestedEnabled -> when {
-        !canAuthenticate -> AppLockToggleDecision.SHOW_BIOMETRIC_UNAVAILABLE
-        hasFragmentActivity -> AppLockToggleDecision.AUTHENTICATE_TO_ENABLE
-        else -> AppLockToggleDecision.SHOW_AUTH_START_FAILED
+): AppLockToggleDecision =
+    when {
+        requestedEnabled -> {
+            when {
+                !canAuthenticate -> AppLockToggleDecision.SHOW_BIOMETRIC_UNAVAILABLE
+                hasFragmentActivity -> AppLockToggleDecision.AUTHENTICATE_TO_ENABLE
+                else -> AppLockToggleDecision.SHOW_AUTH_START_FAILED
+            }
+        }
+
+        !canAuthenticate -> {
+            AppLockToggleDecision.DISABLE_WITHOUT_AUTH
+        }
+
+        hasFragmentActivity -> {
+            AppLockToggleDecision.AUTHENTICATE_TO_DISABLE
+        }
+
+        else -> {
+            AppLockToggleDecision.SHOW_AUTH_START_FAILED
+        }
     }
-    !canAuthenticate -> AppLockToggleDecision.DISABLE_WITHOUT_AUTH
-    hasFragmentActivity -> AppLockToggleDecision.AUTHENTICATE_TO_DISABLE
-    else -> AppLockToggleDecision.SHOW_AUTH_START_FAILED
-}

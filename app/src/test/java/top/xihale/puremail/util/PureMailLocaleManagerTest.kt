@@ -7,7 +7,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PureMailLocaleManagerTest {
-
     @Test
     fun `isSupported requires API 33 or higher`() {
         assertFalse(PureMailLocaleManager.isSupported(Build.VERSION_CODES.S_V2))

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
 
     <!-- ==================== Core, Categories & Notifications ==================== -->
 <string name="app_name">PureMail</string>
@@ -348,7 +348,6 @@
     <string name="inbox_remote_unread_sync_action">Sync</string>
     <string name="inbox_sync_banner_auth_required">Sign-in required · Reconnect to sync</string>
     <string name="inbox_sync_banner_reconnect">Reconnect</string>
-    <string name="inbox_sync_banner_error_detail">Sync error · %1$s</string>
     <string name="inbox_sync_banner_offline">Offline · Showing cached mail</string>
     <string name="inbox_select_conversation">Select a conversation to read</string>
     <string name="inbox_clear_filters">Clear filters</string>
@@ -387,7 +386,7 @@
     <string name="drawer_unified_inbox">Unified Inbox</string>
     <string name="drawer_snoozed">Snoozed</string>
     <string name="snoozed_title">Snoozed</string>
-    <string name="snoozed_scheduled_count">%1$d scheduled</string>
+    <string name="snoozed_scheduled_count" tools:ignore="PluralsCandidate">%1$d scheduled</string>
     <string name="snoozed_section_later_today">Later today</string>
     <string name="snoozed_section_tomorrow">Tomorrow</string>
     <string name="snoozed_section_this_week">This week</string>
@@ -445,7 +444,6 @@
     <string name="remind_title">Remind me</string>
     <string name="remind_pick_date_time">Pick date &amp; time</string>
     <string name="remind_custom">Custom</string>
-    <string name="remind_clear">Clear reminder</string>
     <string name="remind_next">Next</string>
     <string name="remind_cancel">Cancel</string>
     <string name="remind_select_time">Select time</string>
@@ -491,7 +489,6 @@
     <string name="thread_unavailable_subtitle">This conversation may have been moved or deleted.</string>
     <string name="thread_cd_unflag_conversation">Unflag conversation</string>
     <string name="thread_cd_flag_conversation">Flag conversation</string>
-    <string name="thread_remind_chip">Remind · %1$s</string>
     <string name="thread_to_recipients">to %1$s</string>
     <string name="thread_recipient_me">me</string>
     <string name="thread_cd_toggle_recipients">Toggle recipient details</string>
@@ -630,7 +627,7 @@
     <string name="help_diag_debug_logging_title">Debug logging</string>
     <string name="help_diag_debug_logging_subtitle">Record redacted sync and network events</string>
     <string name="help_diag_preview_logs_title">Preview logs</string>
-    <string name="help_diag_preview_logs_subtitle">%1$d redacted events · %2$s</string>
+    <string name="help_diag_preview_logs_subtitle" tools:ignore="PluralsCandidate">%1$d redacted events · %2$s</string>
     <string name="help_diag_export_logs_title">Export logs</string>
     <string name="help_diag_export_logs_subtitle">Share sanitized .txt bundle (credentials stripped)</string>
     <string name="help_diag_export_button">Export</string>
@@ -1078,10 +1075,8 @@
     <!-- Virtual burst bundles & Unified Digest Reader -->
     <string name="burst_cd_more_options">More bundle actions</string>
     <string name="burst_action_mark_all_read">Mark all read</string>
-    <string name="burst_action_archive">Archive</string>
     <string name="burst_action_archive_bundle">Archive bundle</string>
     <string name="burst_action_unbundle">Unbundle</string>
-    <string name="burst_action_cadence">Cadence</string>
     <string name="burst_action_delivery_cadence">Cadence</string>
     <string name="burst_digest_empty_title">All caught up</string>
     <string name="burst_digest_empty_subtitle">No messages left</string>

@@ -1,14 +1,44 @@
 package top.xihale.puremail.core
 
-sealed class MailCoreException(message: String, cause: Throwable? = null) : Exception(message, cause) {
-    class Network(val detail: String, cause: Throwable? = null) : MailCoreException("network: $detail", cause)
-    class Auth(cause: Throwable? = null) : MailCoreException("authentication failed", cause)
-    class Server(val detail: String, cause: Throwable? = null) : MailCoreException("server: $detail", cause)
-    class Storage(val detail: String, cause: Throwable? = null) : MailCoreException("storage: $detail", cause)
-    class NotFound(cause: Throwable? = null) : MailCoreException("not found", cause)
-    class InvalidInput(val detail: String, cause: Throwable? = null) : MailCoreException("invalid input: $detail", cause)
-    class Cancelled(cause: Throwable? = null) : MailCoreException("cancelled", cause)
-    class AccountExists(cause: Throwable? = null) : MailCoreException("account already added", cause)
+sealed class MailCoreException(
+    message: String,
+    cause: Throwable? = null,
+) : Exception(message, cause) {
+    class Network(
+        val detail: String,
+        cause: Throwable? = null,
+    ) : MailCoreException("network: $detail", cause)
+
+    class Auth(
+        cause: Throwable? = null,
+    ) : MailCoreException("authentication failed", cause)
+
+    class Server(
+        val detail: String,
+        cause: Throwable? = null,
+    ) : MailCoreException("server: $detail", cause)
+
+    class Storage(
+        val detail: String,
+        cause: Throwable? = null,
+    ) : MailCoreException("storage: $detail", cause)
+
+    class NotFound(
+        cause: Throwable? = null,
+    ) : MailCoreException("not found", cause)
+
+    class InvalidInput(
+        val detail: String,
+        cause: Throwable? = null,
+    ) : MailCoreException("invalid input: $detail", cause)
+
+    class Cancelled(
+        cause: Throwable? = null,
+    ) : MailCoreException("cancelled", cause)
+
+    class AccountExists(
+        cause: Throwable? = null,
+    ) : MailCoreException("account already added", cause)
 }
 
 enum class Security {
@@ -98,8 +128,7 @@ data class BypassSignals(
     val humanCorrespondent: Boolean = false,
     val userRepliedOrStarred: Boolean = false,
 ) {
-    fun any(): Boolean =
-        otpCode || securityAlert || hasCalendar || humanCorrespondent || userRepliedOrStarred
+    fun any(): Boolean = otpCode || securityAlert || hasCalendar || humanCorrespondent || userRepliedOrStarred
 }
 
 data class EmailSummary(
@@ -238,26 +267,30 @@ data class BurstBundleConfig(
      * Order-independent canonical fingerprint used to key L1 inbox page caches so unbundling
      * a stream or changing stream cadence never serves a stale [InboxListPage].
      */
-    fun cacheFingerprint(): String = buildString {
-        append(windowMs.toLong())
-        append('|')
-        append(minThreads)
-        append('|')
-        if (unbundledBundleIds.isNotEmpty()) {
-            unbundledBundleIds.sorted().joinTo(this, separator = "\u001F")
+    fun cacheFingerprint(): String =
+        buildString {
+            append(windowMs.toLong())
+            append('|')
+            append(minThreads)
+            append('|')
+            if (unbundledBundleIds.isNotEmpty()) {
+                unbundledBundleIds.sorted().joinTo(this, separator = "\u001F")
+            }
+            append('|')
+            if (instantStreamKeys.isNotEmpty()) {
+                instantStreamKeys.sorted().joinTo(this, separator = "\u001F")
+            }
         }
-        append('|')
-        if (instantStreamKeys.isNotEmpty()) {
-            instantStreamKeys.sorted().joinTo(this, separator = "\u001F")
-        }
-    }
 
     companion object {
         const val DEFAULT_WINDOW_MS: Double = 30.0 * 60.0 * 1000.0
         const val DEFAULT_MIN_THREADS: Int = 3
 
-        fun streamUnbundleKey(accountId: String, mailboxId: String, streamKey: String): String =
-            "burst:$accountId:$mailboxId:$streamKey"
+        fun streamUnbundleKey(
+            accountId: String,
+            mailboxId: String,
+            streamKey: String,
+        ): String = "burst:$accountId:$mailboxId:$streamKey"
     }
 }
 
@@ -316,7 +349,10 @@ data class Unsubscribe(
 
 sealed class UnsubscribeOutcome {
     data object Done : UnsubscribeOutcome()
-    data class OpenInBrowser(val url: String) : UnsubscribeOutcome()
+
+    data class OpenInBrowser(
+        val url: String,
+    ) : UnsubscribeOutcome()
 }
 
 data class RenderedBody(
@@ -366,10 +402,16 @@ enum class Keyword {
 }
 
 sealed class Destination {
-    data class Mailbox(val mailboxId: String) : Destination()
+    data class Mailbox(
+        val mailboxId: String,
+    ) : Destination()
+
     data object Inbox : Destination()
+
     data object Archive : Destination()
+
     data object Junk : Destination()
+
     data object Trash : Destination()
 }
 
@@ -420,7 +462,11 @@ data class ThreadRelocation(
 
 sealed class ThreadScope {
     data object Unified : ThreadScope()
-    data class Mailbox(val mailboxId: String) : ThreadScope()
+
+    data class Mailbox(
+        val mailboxId: String,
+    ) : ThreadScope()
+
     data object Snoozed : ThreadScope()
 }
 
@@ -442,9 +488,17 @@ enum class SyncErrorKind {
 }
 
 sealed class SyncStatus {
-    data class Idle(val lastSyncedAt: Double? = null) : SyncStatus()
+    data class Idle(
+        val lastSyncedAt: Double? = null,
+    ) : SyncStatus()
+
     data object Syncing : SyncStatus()
-    data class Failed(val kind: SyncErrorKind, val message: String) : SyncStatus()
+
+    data class Failed(
+        val kind: SyncErrorKind,
+        val message: String,
+    ) : SyncStatus()
+
     data object Offline : SyncStatus()
 }
 
@@ -474,11 +528,26 @@ data class OutboxMessage(
 )
 
 sealed class CoreEvent {
-    data class MailboxesChanged(val mailboxIds: List<String>) : CoreEvent()
+    data class MailboxesChanged(
+        val mailboxIds: List<String>,
+    ) : CoreEvent()
+
     data object AccountsChanged : CoreEvent()
-    data class SyncState(val accountId: String, val status: SyncStatus) : CoreEvent()
-    data class AuthRequired(val accountId: String) : CoreEvent()
-    data class OpFailed(val accountId: String, val message: String) : CoreEvent()
+
+    data class SyncState(
+        val accountId: String,
+        val status: SyncStatus,
+    ) : CoreEvent()
+
+    data class AuthRequired(
+        val accountId: String,
+    ) : CoreEvent()
+
+    data class OpFailed(
+        val accountId: String,
+        val message: String,
+    ) : CoreEvent()
+
     data class OutboxChanged(
         val accountId: String? = null,
         val failedCount: Int = 0,
@@ -487,7 +556,18 @@ sealed class CoreEvent {
         val failedRecipient: String? = null,
         val errorMessage: String? = null,
     ) : CoreEvent()
-    data class SecretChanged(val accountId: String, val secret: String) : CoreEvent()
-    data class NewMail(val accountId: String) : CoreEvent()
-    data class DraftSaved(val accountId: String, val emailId: String) : CoreEvent()
+
+    data class SecretChanged(
+        val accountId: String,
+        val secret: String,
+    ) : CoreEvent()
+
+    data class NewMail(
+        val accountId: String,
+    ) : CoreEvent()
+
+    data class DraftSaved(
+        val accountId: String,
+        val emailId: String,
+    ) : CoreEvent()
 }

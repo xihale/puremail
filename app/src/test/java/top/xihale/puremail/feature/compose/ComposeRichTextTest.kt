@@ -13,7 +13,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ComposeRichTextTest {
-
     @Test
     fun bold_wrapsSelectionAndTogglesOffCleanly() {
         val initial = TextFieldValue("Hello world", TextRange(6, 11))
@@ -68,10 +67,11 @@ class ComposeRichTextTest {
 
     @Test
     fun outputTransformation_hidesDelimitersAndStylesBoldItalic() {
-        val transformation = ComposeMarkdownOutputTransformation(
-            linkColor = Color.Blue,
-            markerColor = Color.Gray,
-        )
+        val transformation =
+            ComposeMarkdownOutputTransformation(
+                linkColor = Color.Blue,
+                markerColor = Color.Gray,
+            )
         val raw = "Hi **bold** and *italic*!"
         val result = transformation.computeOutput(raw)
 
@@ -86,10 +86,11 @@ class ComposeRichTextTest {
 
     @Test
     fun outputTransformation_appliesToTextFieldBuffer() {
-        val transformation = ComposeMarkdownOutputTransformation(
-            linkColor = Color.Blue,
-            markerColor = Color.Gray,
-        )
+        val transformation =
+            ComposeMarkdownOutputTransformation(
+                linkColor = Color.Blue,
+                markerColor = Color.Gray,
+            )
         val raw = "Hi **bold** and *italic*!\n- item"
         val buffer = TextFieldState(raw).toTextFieldBuffer()
 
@@ -122,10 +123,11 @@ class ComposeRichTextTest {
 
     @Test
     fun cjkItalicAndBoldItalic_applySyntheticSkewTransformAndVisualBullets() {
-        val transformation = ComposeMarkdownOutputTransformation(
-            linkColor = Color.Blue,
-            markerColor = Color.Gray,
-        )
+        val transformation =
+            ComposeMarkdownOutputTransformation(
+                linkColor = Color.Blue,
+                markerColor = Color.Gray,
+            )
         val raw = "*中文斜体* 和 ***粗斜体***\n- 第一条"
         val result = transformation.computeOutput(raw)
 
@@ -171,11 +173,12 @@ class ComposeRichTextTest {
         assertTrue(ComposeRichText.activeFormats(afterBoldToo).isBold)
         assertTrue(ComposeRichText.activeFormats(afterBoldToo).isItalic)
 
-        val linked = ComposeRichText.insertLinkWithDetails(
-            value = TextFieldValue("Check out ", TextRange(10)),
-            label = "PureMail",
-            url = "puremail.app",
-        )
+        val linked =
+            ComposeRichText.insertLinkWithDetails(
+                value = TextFieldValue("Check out ", TextRange(10)),
+                label = "PureMail",
+                url = "puremail.app",
+            )
         assertEquals("Check out [PureMail](https://puremail.app)", linked.text)
         assertEquals(TextRange(linked.text.length), linked.selection)
     }

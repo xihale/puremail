@@ -8,12 +8,14 @@ internal object MessageTranslationHelper {
     internal const val MAX_TRANSLATION_CHARS = 12_000
     private const val MAX_RAW_HTML_CHARS = 120_000
 
-    private val HTML_HEAD_STYLE_SCRIPT_COMMENT_REGEX = Regex(
-        """(?is)<!--.*?-->|<head\b[^>]*>.*?</head>|<style\b[^>]*>.*?</style>|<script\b[^>]*>.*?</script>""",
-    )
-    private val HTML_BLOCK_TAG_REGEX = Regex(
-        """(?i)</?(?:p|div|br|li|tr|h[1-6]|blockquote|section|article|header|footer|hr)\b[^>]*>""",
-    )
+    private val HTML_HEAD_STYLE_SCRIPT_COMMENT_REGEX =
+        Regex(
+            """(?is)<!--.*?-->|<head\b[^>]*>.*?</head>|<style\b[^>]*>.*?</style>|<script\b[^>]*>.*?</script>""",
+        )
+    private val HTML_BLOCK_TAG_REGEX =
+        Regex(
+            """(?i)</?(?:p|div|br|li|tr|h[1-6]|blockquote|section|article|header|footer|hr)\b[^>]*>""",
+        )
     private val HTML_TAG_REGEX = Regex("""<[^>]+>""")
     private val HTML_NUMERIC_ENTITY_REGEX = Regex("""&#(?:[xX]([0-9a-fA-F]+)|([0-9]+));""")
     private val HORIZONTAL_WHITESPACE_REGEX = Regex("""[ \t\r\u200B\u200C\u200D\uFEFF]+""")
@@ -29,19 +31,21 @@ internal object MessageTranslationHelper {
         bodyText: String?,
         bodyHtml: String?,
     ): String {
-        val rawBody = when {
-            !bodyText.isNullOrBlank() -> bodyText.trim()
-            !bodyHtml.isNullOrBlank() -> stripHtmlForTranslation(bodyHtml)
-            else -> ""
-        }
+        val rawBody =
+            when {
+                !bodyText.isNullOrBlank() -> bodyText.trim()
+                !bodyHtml.isNullOrBlank() -> stripHtmlForTranslation(bodyHtml)
+                else -> ""
+            }
         if (rawBody.isBlank()) return ""
 
         val cleanSubject = subject?.trim().orEmpty()
-        val combined = if (cleanSubject.isNotEmpty() && !rawBody.startsWith(cleanSubject)) {
-            "$cleanSubject\n\n$rawBody"
-        } else {
-            rawBody
-        }
+        val combined =
+            if (cleanSubject.isNotEmpty() && !rawBody.startsWith(cleanSubject)) {
+                "$cleanSubject\n\n$rawBody"
+            } else {
+                rawBody
+            }
         return if (combined.length > MAX_TRANSLATION_CHARS) {
             combined.substring(0, MAX_TRANSLATION_CHARS)
         } else {
@@ -65,29 +69,34 @@ internal object MessageTranslationHelper {
 
         val pm = context.packageManager
 
-        val processTextIntent = Intent(Intent.ACTION_PROCESS_TEXT).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_PROCESS_TEXT, trimmed)
-            putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
-        }
-        val translateIntent = Intent(Intent.ACTION_TRANSLATE).apply {
-            putExtra(Intent.EXTRA_TEXT, trimmed)
-        }
+        val processTextIntent =
+            Intent(Intent.ACTION_PROCESS_TEXT).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_PROCESS_TEXT, trimmed)
+                putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
+            }
+        val translateIntent =
+            Intent(Intent.ACTION_TRANSLATE).apply {
+                putExtra(Intent.EXTRA_TEXT, trimmed)
+            }
 
         val processTextActivities = pm.queryIntentActivities(processTextIntent, 0)
         val translateActivities = pm.queryIntentActivities(translateIntent, 0)
 
         if (processTextActivities.isNotEmpty()) {
-            val processTextPackages = processTextActivities
-                .mapTo(HashSet()) { it.activityInfo.packageName }
-            val extraTranslateIntents = selectUniqueTranslateActivities(
-                translatePackagesAndNames = translateActivities.map {
-                    it.activityInfo.packageName to it.activityInfo.name
-                },
-                existingPackages = processTextPackages,
-            ).map { (pkg, cls) ->
-                Intent(translateIntent).setClassName(pkg, cls)
-            }
+            val processTextPackages =
+                processTextActivities
+                    .mapTo(HashSet()) { it.activityInfo.packageName }
+            val extraTranslateIntents =
+                selectUniqueTranslateActivities(
+                    translatePackagesAndNames =
+                        translateActivities.map {
+                            it.activityInfo.packageName to it.activityInfo.name
+                        },
+                    existingPackages = processTextPackages,
+                ).map { (pkg, cls) ->
+                    Intent(translateIntent).setClassName(pkg, cls)
+                }
             return startChooserSafely(
                 context = context,
                 target = processTextIntent,
@@ -100,10 +109,11 @@ internal object MessageTranslationHelper {
             return startChooserSafely(context, translateIntent, chooserTitle)
         }
 
-        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, trimmed)
-        }
+        val sendIntent =
+            Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, trimmed)
+            }
         return startChooserSafely(context, sendIntent, chooserTitle)
     }
 
@@ -120,27 +130,28 @@ internal object MessageTranslationHelper {
         target: Intent,
         chooserTitle: String,
         extraInitialIntents: List<Intent> = emptyList(),
-    ): Boolean {
-        return try {
-            val chooser = Intent.createChooser(target, chooserTitle).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                if (extraInitialIntents.isNotEmpty()) {
-                    putExtra(Intent.EXTRA_INITIAL_INTENTS, extraInitialIntents.toTypedArray())
+    ): Boolean =
+        try {
+            val chooser =
+                Intent.createChooser(target, chooserTitle).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    if (extraInitialIntents.isNotEmpty()) {
+                        putExtra(Intent.EXTRA_INITIAL_INTENTS, extraInitialIntents.toTypedArray())
+                    }
                 }
-            }
             context.startActivity(chooser)
             true
         } catch (_: ActivityNotFoundException) {
             false
         }
-    }
 
     internal fun stripHtmlForTranslation(rawHtml: String): String {
-        val bounded = if (rawHtml.length > MAX_RAW_HTML_CHARS) {
-            rawHtml.substring(0, MAX_RAW_HTML_CHARS)
-        } else {
-            rawHtml
-        }
+        val bounded =
+            if (rawHtml.length > MAX_RAW_HTML_CHARS) {
+                rawHtml.substring(0, MAX_RAW_HTML_CHARS)
+            } else {
+                rawHtml
+            }
         var cleaned = HTML_HEAD_STYLE_SCRIPT_COMMENT_REGEX.replace(bounded, " ")
         cleaned = HTML_BLOCK_TAG_REGEX.replace(cleaned, "\n")
         cleaned = HTML_TAG_REGEX.replace(cleaned, " ")
@@ -155,13 +166,14 @@ internal object MessageTranslationHelper {
 
     private fun decodeHtmlEntities(input: String): String {
         if (!input.contains('&')) return input
-        val named = input
-            .replace("&nbsp;", " ", ignoreCase = true)
-            .replace("&amp;", "&", ignoreCase = true)
-            .replace("&lt;", "<", ignoreCase = true)
-            .replace("&gt;", ">", ignoreCase = true)
-            .replace("&quot;", "\"", ignoreCase = true)
-            .replace("&apos;", "'", ignoreCase = true)
+        val named =
+            input
+                .replace("&nbsp;", " ", ignoreCase = true)
+                .replace("&amp;", "&", ignoreCase = true)
+                .replace("&lt;", "<", ignoreCase = true)
+                .replace("&gt;", ">", ignoreCase = true)
+                .replace("&quot;", "\"", ignoreCase = true)
+                .replace("&apos;", "'", ignoreCase = true)
         return HTML_NUMERIC_ENTITY_REGEX.replace(named) { match ->
             val hex = match.groupValues[1]
             val dec = match.groupValues[2]

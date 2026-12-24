@@ -1,5 +1,6 @@
 package top.xihale.puremail
 
+import android.annotation.SuppressLint
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,8 +12,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
 
+@SuppressLint("SdCardPath")
 class IncomingIntentUriValidatorTest {
-
     private val pkg = "top.xihale.puremail"
 
     @Test
@@ -243,12 +244,13 @@ class IncomingIntentUriValidatorTest {
         val payload = ByteArray(1024) { (it % 127).toByte() }
         val output = ByteArrayOutputStream()
 
-        val copied = IncomingIntentUriValidator.copyStreamWithLimit(
-            input = ByteArrayInputStream(payload),
-            output = output,
-            maxBytes = 1024L,
-            declaredLength = -1L,
-        )
+        val copied =
+            IncomingIntentUriValidator.copyStreamWithLimit(
+                input = ByteArrayInputStream(payload),
+                output = output,
+                maxBytes = 1024L,
+                declaredLength = -1L,
+            )
 
         assertEquals(1024L, copied)
         assertArrayEquals(payload, output.toByteArray())

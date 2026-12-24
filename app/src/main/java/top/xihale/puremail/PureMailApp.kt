@@ -11,6 +11,13 @@ import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import okio.Path.Companion.toOkioPath
 import top.xihale.puremail.core.MailboxRole
 import top.xihale.puremail.data.AppContainer
@@ -20,21 +27,16 @@ import top.xihale.puremail.data.cache.CacheManager
 import top.xihale.puremail.feature.inbox.ThreadRowDisplayCache
 import top.xihale.puremail.feature.inbox.clearPreviewSnippetCache
 import top.xihale.puremail.feature.thread.clearHtmlWebViewPool
-import java.io.File
 import top.xihale.puremail.system.PureMailShortcuts
 import top.xihale.puremail.system.PureMailSyncTileService
 import top.xihale.puremail.util.runSuspendCatching
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
-class PureMailApp : Application(), Configuration.Provider, SingletonImageLoader.Factory {
-
+class PureMailApp :
+    Application(),
+    Configuration.Provider,
+    SingletonImageLoader.Factory {
     lateinit var container: AppContainer
         private set
 
@@ -51,25 +53,28 @@ class PureMailApp : Application(), Configuration.Provider, SingletonImageLoader.
 
     override fun newImageLoader(context: Context): ImageLoader {
         val imageCacheDir = File(context.cacheDir, CacheManager.DIR_IMAGE_CACHE)
-        return ImageLoader.Builder(context)
+        return ImageLoader
+            .Builder(context)
             .memoryCache {
-                MemoryCache.Builder()
+                MemoryCache
+                    .Builder()
                     .maxSizePercent(context, 0.15)
                     .build()
-            }
-            .diskCache {
-                DiskCache.Builder()
+            }.diskCache {
+                DiskCache
+                    .Builder()
                     .directory(imageCacheDir.toOkioPath())
                     .maxSizeBytes(CacheManager.COIL_DISK_CACHE_MAX_BYTES)
                     .build()
-            }
-            .build()
+            }.build()
     }
 
     override val workManagerConfiguration: Configuration
-        get() = Configuration.Builder()
-            .setMinimumLoggingLevel(if (BuildConfig.DEBUG) Log.DEBUG else Log.ERROR)
-            .build()
+        get() =
+            Configuration
+                .Builder()
+                .setMinimumLoggingLevel(if (BuildConfig.DEBUG) Log.DEBUG else Log.ERROR)
+                .build()
 
     override fun onCreate() {
         super.onCreate()
@@ -77,10 +82,20 @@ class PureMailApp : Application(), Configuration.Provider, SingletonImageLoader.
 
         registerActivityLifecycleCallbacks(
             object : ActivityLifecycleCallbacks {
-                override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+                override fun onActivityCreated(
+                    activity: Activity,
+                    savedInstanceState: Bundle?,
+                ) = Unit
+
                 override fun onActivityResumed(activity: Activity) = Unit
+
                 override fun onActivityPaused(activity: Activity) = Unit
-                override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+
+                override fun onActivitySaveInstanceState(
+                    activity: Activity,
+                    outState: Bundle,
+                ) = Unit
+
                 override fun onActivityDestroyed(activity: Activity) = Unit
 
                 override fun onActivityStarted(activity: Activity) {
@@ -141,8 +156,7 @@ class PureMailApp : Application(), Configuration.Provider, SingletonImageLoader.
                             .asSequence()
                             .filter { it.role == MailboxRole.INBOX }
                             .sumOf { it.unreadCount.coerceAtLeast(0) }
-                    }
-                    .distinctUntilChanged(),
+                    }.distinctUntilChanged(),
                 container.settingsRepository.settings
                     .map { it.appLockEnabled }
                     .distinctUntilChanged(),
@@ -212,18 +226,19 @@ class PureMailApp : Application(), Configuration.Provider, SingletonImageLoader.
         val notificationDigestMinute: Int,
     ) {
         companion object {
-            fun from(settings: UserSettings) = SyncModeKey(
-                setupGuideCompleted = settings.setupGuideCompleted,
-                notificationsEnabled = settings.notificationsEnabled,
-                backgroundSyncEnabled = settings.backgroundSyncEnabled,
-                backgroundSyncIntervalMinutes = settings.backgroundSyncIntervalMinutes,
-                pushEnabled = settings.pushEnabled,
-                pushRelayEnabled = settings.pushRelayEnabled,
-                unifiedPushEndpoint = settings.unifiedPushEndpoint,
-                notificationDigestEnabled = settings.notificationDigestEnabled,
-                notificationDigestHour = settings.notificationDigestHour,
-                notificationDigestMinute = settings.notificationDigestMinute,
-            )
+            fun from(settings: UserSettings) =
+                SyncModeKey(
+                    setupGuideCompleted = settings.setupGuideCompleted,
+                    notificationsEnabled = settings.notificationsEnabled,
+                    backgroundSyncEnabled = settings.backgroundSyncEnabled,
+                    backgroundSyncIntervalMinutes = settings.backgroundSyncIntervalMinutes,
+                    pushEnabled = settings.pushEnabled,
+                    pushRelayEnabled = settings.pushRelayEnabled,
+                    unifiedPushEndpoint = settings.unifiedPushEndpoint,
+                    notificationDigestEnabled = settings.notificationDigestEnabled,
+                    notificationDigestHour = settings.notificationDigestHour,
+                    notificationDigestMinute = settings.notificationDigestMinute,
+                )
         }
     }
 }

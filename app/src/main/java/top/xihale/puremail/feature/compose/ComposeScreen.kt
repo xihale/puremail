@@ -38,19 +38,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import top.xihale.puremail.ui.icons.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.Send
-import top.xihale.puremail.ui.icons.Undo
-import top.xihale.puremail.ui.icons.AttachFile
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
-import top.xihale.puremail.ui.icons.DeleteOutline
-import top.xihale.puremail.ui.icons.ErrorOutline
-import top.xihale.puremail.ui.icons.ExpandLess
-import top.xihale.puremail.ui.icons.ExpandMore
-import top.xihale.puremail.ui.icons.FormatBold
-import top.xihale.puremail.ui.icons.FormatItalic
-import top.xihale.puremail.ui.icons.Link
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -119,9 +109,9 @@ import top.xihale.puremail.feature.inbox.attachmentIconFor
 import top.xihale.puremail.feature.inbox.formatAttachmentChipDisplay
 import top.xihale.puremail.feature.inbox.formatFileSize
 import top.xihale.puremail.theme.OpenMailboxSpacing
+import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.AdaptiveCenteredBox
 import top.xihale.puremail.ui.components.AdaptiveReaderMaxWidth
-import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.ConfirmDialog
 import top.xihale.puremail.ui.components.ExpressiveLoadingIndicator
 import top.xihale.puremail.ui.components.FullScreenExpressiveLoading
@@ -136,6 +126,16 @@ import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import top.xihale.puremail.ui.components.thingsDialogContainerColor
 import top.xihale.puremail.ui.components.thingsPaperBorder
 import top.xihale.puremail.ui.components.thingsPaperShadowElevation
+import top.xihale.puremail.ui.icons.AttachFile
+import top.xihale.puremail.ui.icons.DeleteOutline
+import top.xihale.puremail.ui.icons.ErrorOutline
+import top.xihale.puremail.ui.icons.ExpandLess
+import top.xihale.puremail.ui.icons.ExpandMore
+import top.xihale.puremail.ui.icons.FormatBold
+import top.xihale.puremail.ui.icons.FormatItalic
+import top.xihale.puremail.ui.icons.FormatListBulleted
+import top.xihale.puremail.ui.icons.Link
+import top.xihale.puremail.ui.icons.Undo
 import top.xihale.puremail.ui.motion.PureMailMotion
 import java.io.File
 import java.util.UUID
@@ -177,15 +177,17 @@ fun ComposeScreen(
     onNavigateBack: () -> Unit,
     modifier: Modifier = Modifier,
     initialParams: ComposeInitialParams = ComposeInitialParams(),
-    viewModel: ComposeViewModel = viewModel(
-        factory = ComposeViewModel.factory(
-            mailRepository = mailRepository,
-            settingsRepository = settingsRepository,
-            initialParams = initialParams,
-            attachmentCacheDir = ComposeAttachmentStaging.rootDir(LocalContext.current),
+    viewModel: ComposeViewModel =
+        viewModel(
+            factory =
+                ComposeViewModel.factory(
+                    mailRepository = mailRepository,
+                    settingsRepository = settingsRepository,
+                    initialParams = initialParams,
+                    attachmentCacheDir = ComposeAttachmentStaging.rootDir(LocalContext.current),
+                ),
+            extras = composeViewModelExtras(),
         ),
-        extras = composeViewModelExtras(),
-    ),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val accountAvatars by viewModel.accountAvatars.collectAsStateWithLifecycle()
@@ -204,25 +206,27 @@ fun ComposeScreen(
     var showFromMenu by remember { mutableStateOf(false) }
     var showQuoted by remember { mutableStateOf(false) }
 
-    val documentPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments(),
-    ) { uris: List<Uri> ->
-        if (uris.isEmpty()) return@rememberLauncherForActivityResult
-        scope.launch {
-            val results = withContext(Dispatchers.IO) {
-                uris.map { uri -> copyUriToAttachmentCache(context, uri) }
+    val documentPickerLauncher =
+        rememberLauncherForActivityResult(
+            contract = ActivityResultContracts.OpenMultipleDocuments(),
+        ) { uris: List<Uri> ->
+            if (uris.isEmpty()) return@rememberLauncherForActivityResult
+            scope.launch {
+                val results =
+                    withContext(Dispatchers.IO) {
+                        uris.map { uri -> copyUriToAttachmentCache(context, uri) }
+                    }
+                val added = results.filterIsInstance<AttachmentCopyResult.Added>()
+                val oversizedFilenames = results.filterIsInstance<AttachmentCopyResult.Oversized>().map { it.filename }
+                val unreadableFilenames = results.filterIsInstance<AttachmentCopyResult.Unreadable>().map { it.filename }
+                viewModel.addAttachments(
+                    newAttachments = added.map { it.attachment },
+                    knownSizes = added.associate { it.attachment.path to it.sizeBytes },
+                    oversizedFilenames = oversizedFilenames,
+                    unreadableFilenames = unreadableFilenames,
+                )
             }
-            val added = results.filterIsInstance<AttachmentCopyResult.Added>()
-            val oversizedFilenames = results.filterIsInstance<AttachmentCopyResult.Oversized>().map { it.filename }
-            val unreadableFilenames = results.filterIsInstance<AttachmentCopyResult.Unreadable>().map { it.filename }
-            viewModel.addAttachments(
-                newAttachments = added.map { it.attachment },
-                knownSizes = added.associate { it.attachment.path to it.sizeBytes },
-                oversizedFilenames = oversizedFilenames,
-                unreadableFilenames = unreadableFilenames,
-            )
         }
-    }
 
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
         viewModel.onScreenStop()
@@ -246,7 +250,10 @@ fun ComposeScreen(
                 val result = viewModel.prepareToClose()
                 isClosing = false
                 when (result) {
-                    ComposeCloseResult.ReadyToClose -> onNavigateBack()
+                    ComposeCloseResult.ReadyToClose -> {
+                        onNavigateBack()
+                    }
+
                     is ComposeCloseResult.Blocked -> {
                         closeBlockReason = result.reason
                         invalidRecipientsForDialog = result.invalidRecipients
@@ -259,10 +266,11 @@ fun ComposeScreen(
     // Preserve native predictive back gestures whenever there are no unsaved edits,
     // pending recipient inputs, or active send/save operations.
     BackHandler(
-        enabled = !showDiscardDialog &&
-            !showLinkDialog &&
-            closeBlockReason == null &&
-            (state.isSending || isClosing || state.isSavingDraft || state.shouldConfirmDiscard),
+        enabled =
+            !showDiscardDialog &&
+                !showLinkDialog &&
+                closeBlockReason == null &&
+                (state.isSending || isClosing || state.isSavingDraft || state.shouldConfirmDiscard),
     ) {
         handleClose()
     }
@@ -296,10 +304,11 @@ fun ComposeScreen(
                         singleLine = true,
                         shape = StationeryInputShape,
                         colors = stationeryTextFieldColors(),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Uri,
-                            imeAction = ImeAction.Done,
-                        ),
+                        keyboardOptions =
+                            KeyboardOptions(
+                                keyboardType = KeyboardType.Uri,
+                                imeAction = ImeAction.Done,
+                            ),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -310,8 +319,9 @@ fun ComposeScreen(
                         viewModel.insertLink(linkDraftLabel, linkDraftUrl)
                         showLinkDialog = false
                     },
-                    enabled = linkDraftUrl.trim().length > "https://".length ||
-                        (linkDraftUrl.isNotBlank() && !linkDraftUrl.trim().equals("https://", ignoreCase = true)),
+                    enabled =
+                        linkDraftUrl.trim().length > "https://".length ||
+                            (linkDraftUrl.isNotBlank() && !linkDraftUrl.trim().equals("https://", ignoreCase = true)),
                     shape = CircleShape,
                 ) {
                     Text(stringResource(R.string.compose_link_insert))
@@ -345,14 +355,15 @@ fun ComposeScreen(
 
     when (closeBlockReason) {
         ComposeCloseBlockReason.INVALID_PENDING_RECIPIENT -> {
-            val message = if (invalidRecipientsForDialog.size == 1) {
-                stringResource(
-                    R.string.compose_invalid_recipient_close_message,
-                    invalidRecipientsForDialog.first(),
-                )
-            } else {
-                stringResource(R.string.compose_invalid_recipients_close_message)
-            }
+            val message =
+                if (invalidRecipientsForDialog.size == 1) {
+                    stringResource(
+                        R.string.compose_invalid_recipient_close_message,
+                        invalidRecipientsForDialog.first(),
+                    )
+                } else {
+                    stringResource(R.string.compose_invalid_recipients_close_message)
+                }
             AlertDialog(
                 onDismissRequest = { closeBlockReason = null },
                 shape = MaterialTheme.shapes.extraLarge,
@@ -380,12 +391,16 @@ fun ComposeScreen(
                                     if (!isClosing) {
                                         isClosing = true
                                         scope.launch {
-                                            val result = viewModel.prepareToClose(
-                                                discardInvalidPendingRecipients = true,
-                                            )
+                                            val result =
+                                                viewModel.prepareToClose(
+                                                    discardInvalidPendingRecipients = true,
+                                                )
                                             isClosing = false
                                             when (result) {
-                                                ComposeCloseResult.ReadyToClose -> onNavigateBack()
+                                                ComposeCloseResult.ReadyToClose -> {
+                                                    onNavigateBack()
+                                                }
+
                                                 is ComposeCloseResult.Blocked -> {
                                                     closeBlockReason = result.reason
                                                     invalidRecipientsForDialog = result.invalidRecipients
@@ -423,6 +438,7 @@ fun ComposeScreen(
                 },
             )
         }
+
         ComposeCloseBlockReason.PERSISTENCE_FAILED -> {
             ConfirmDialog(
                 title = stringResource(R.string.compose_save_failed_close_title),
@@ -440,44 +456,52 @@ fun ComposeScreen(
                 },
             )
         }
-        null -> Unit
+
+        null -> {
+            Unit
+        }
     }
 
-    val topTitle = when (state.mode) {
-        ComposeMode.NEW -> stringResource(R.string.compose_title_new)
-        ComposeMode.REPLY -> stringResource(R.string.compose_title_reply)
-        ComposeMode.REPLY_ALL -> stringResource(R.string.compose_title_reply_all)
-        ComposeMode.FORWARD -> stringResource(R.string.compose_title_forward)
-        ComposeMode.EDIT_DRAFT -> stringResource(R.string.compose_title_draft)
-    }
+    val topTitle =
+        when (state.mode) {
+            ComposeMode.NEW -> stringResource(R.string.compose_title_new)
+            ComposeMode.REPLY -> stringResource(R.string.compose_title_reply)
+            ComposeMode.REPLY_ALL -> stringResource(R.string.compose_title_reply_all)
+            ComposeMode.FORWARD -> stringResource(R.string.compose_title_forward)
+            ComposeMode.EDIT_DRAFT -> stringResource(R.string.compose_title_draft)
+        }
 
-    val activeFormats = remember(state.bodyValue) {
-        ComposeRichText.activeFormats(state.bodyValue)
-    }
+    val activeFormats =
+        remember(state.bodyValue) {
+            ComposeRichText.activeFormats(state.bodyValue)
+        }
     val linkColor = MaterialTheme.colorScheme.primary
     val markerColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-    val markdownTransformation = remember(linkColor, markerColor) {
-        ComposeMarkdownOutputTransformation(
-            linkColor = linkColor,
-            markerColor = markerColor,
-        )
-    }
+    val markdownTransformation =
+        remember(linkColor, markerColor) {
+            ComposeMarkdownOutputTransformation(
+                linkColor = linkColor,
+                markerColor = markerColor,
+            )
+        }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .horizontalCutoutPadding()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .horizontalCutoutPadding()
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             TopAppBar(
                 scrollBehavior = scrollBehavior,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                ),
+                colors =
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    ),
                 navigationIcon = {
                     IconButton(
                         onClick = handleClose,
@@ -493,10 +517,11 @@ fun ComposeScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                         Text(
                             text = topTitle,
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontWeight = FontWeight.SemiBold,
-                                letterSpacing = (-0.5).sp,
-                            ),
+                            style =
+                                MaterialTheme.typography.titleLarge.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = (-0.5).sp,
+                                ),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -513,12 +538,13 @@ fun ComposeScreen(
                                         modifier = Modifier.size(13.dp),
                                     )
                                 }
-                                val statusText = when (state.draftSaveStatus) {
-                                    DraftSaveStatus.SAVING -> stringResource(R.string.compose_status_saving)
-                                    DraftSaveStatus.SAVED -> stringResource(R.string.compose_status_saved)
-                                    DraftSaveStatus.SAVED_LOCALLY -> stringResource(R.string.compose_status_saved_locally)
-                                    DraftSaveStatus.IDLE -> ""
-                                }
+                                val statusText =
+                                    when (state.draftSaveStatus) {
+                                        DraftSaveStatus.SAVING -> stringResource(R.string.compose_status_saving)
+                                        DraftSaveStatus.SAVED -> stringResource(R.string.compose_status_saved)
+                                        DraftSaveStatus.SAVED_LOCALLY -> stringResource(R.string.compose_status_saved_locally)
+                                        DraftSaveStatus.IDLE -> ""
+                                    }
                                 Text(
                                     text = statusText,
                                     style = MaterialTheme.typography.labelSmall,
@@ -547,13 +573,15 @@ fun ComposeScreen(
                         enabled = !state.isSubmitting && !state.isLoading,
                         shape = CircleShape,
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                        modifier = Modifier
-                            .padding(end = OpenMailboxSpacing.md)
-                            .height(40.dp),
+                        colors =
+                            ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                        modifier =
+                            Modifier
+                                .padding(end = OpenMailboxSpacing.md)
+                                .height(40.dp),
                     ) {
                         if (state.isSending) {
                             ExpressiveLoadingIndicator(
@@ -563,9 +591,10 @@ fun ComposeScreen(
                         } else {
                             Text(
                                 text = stringResource(R.string.compose_send),
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
+                                style =
+                                    MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Icon(
@@ -589,10 +618,11 @@ fun ComposeScreen(
                 onBulletList = { viewModel.applyFormat(ComposeFormatAction.BULLET_LIST) },
                 onLink = {
                     val bv = state.bodyValue
-                    val sel = bv.text.substring(
-                        bv.selection.min.coerceIn(0, bv.text.length),
-                        bv.selection.max.coerceIn(0, bv.text.length),
-                    )
+                    val sel =
+                        bv.text.substring(
+                            bv.selection.min.coerceIn(0, bv.text.length),
+                            bv.selection.max.coerceIn(0, bv.text.length),
+                        )
                     if (sel.startsWith("http://", ignoreCase = true) || sel.startsWith("https://", ignoreCase = true)) {
                         linkDraftLabel = ""
                         linkDraftUrl = sel
@@ -618,515 +648,554 @@ fun ComposeScreen(
             maxWidth = AdaptiveReaderMaxWidth,
             modifier = Modifier.padding(innerPadding),
         ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = OpenMailboxSpacing.sm),
-        ) {
-            // Local fallback draft recovery banner when opening a blank new compose
-            val recoverableLocalDraft = remember(
-                localFallbackDrafts,
-                state.mode,
-                state.selectedAccountId,
-                state.hasContentOrDraft,
-                dismissedRecoveryBanner,
-            ) {
-                if (dismissedRecoveryBanner || state.mode != ComposeMode.NEW || state.hasContentOrDraft) {
-                    null
-                } else {
-                    localFallbackDrafts.firstOrNull { draft ->
-                        state.selectedAccountId == null || draft.accountId == state.selectedAccountId
-                    } ?: localFallbackDrafts.firstOrNull()
-                }
-            }
-            AnimatedVisibility(
-                visible = recoverableLocalDraft != null,
-                enter = PureMailMotion.expandEnter(),
-                exit = PureMailMotion.shrinkExit(),
-            ) {
-                val draft = recoverableLocalDraft
-                if (draft != null) {
-                    Surface(
-                        shape = StationeryInputShape,
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = OpenMailboxSpacing.sm),
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(
-                                horizontal = OpenMailboxSpacing.md,
-                                vertical = OpenMailboxSpacing.sm,
-                            ),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stringResource(R.string.compose_local_draft_recovery_title),
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = draft.subject.ifBlank {
-                                        draft.body.trim().lineSequence().firstOrNull()?.take(60)
-                                            ?: stringResource(R.string.compose_local_draft_no_subject)
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            TextButton(
-                                onClick = { viewModel.resumeLocalFallbackDraft(draft.id) },
-                            ) {
-                                Text(stringResource(R.string.compose_local_draft_resume))
-                            }
-                            TextButton(
-                                onClick = { viewModel.discardLocalFallbackDraft(draft.id) },
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.compose_discard),
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                            IconButton(
-                                onClick = { dismissedRecoveryBanner = true },
-                                modifier = Modifier.size(24.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = stringResource(R.string.compose_close),
-                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Inline error banner (only when present)
-            val resolvedError = when {
-                state.errorResId != null && state.errorArg != null ->
-                    stringResource(state.errorResId!!, state.errorArg!!)
-                state.errorResId != null ->
-                    stringResource(state.errorResId!!)
-                else -> state.error
-            }
-            AnimatedVisibility(
-                visible = resolvedError != null,
-                enter = PureMailMotion.expandEnter(),
-                exit = PureMailMotion.shrinkExit(),
-            ) {
-                Surface(
-                    shape = StationeryInputShape,
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = OpenMailboxSpacing.sm),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(OpenMailboxSpacing.md),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ErrorOutline,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
-                        Text(
-                            text = resolvedError.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
-                            modifier = Modifier.weight(1f),
-                        )
-                        IconButton(
-                            onClick = viewModel::clearError,
-                            modifier = Modifier.size(24.dp),
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = stringResource(R.string.compose_dismiss_error),
-                                tint = MaterialTheme.colorScheme.onErrorContainer,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 1. Open, unboxed Addressing block (From / To / Cc / Bcc) directly on `surface`
-            val selectedAccount = state.accounts.firstOrNull { it.id == state.selectedAccountId }
             Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier =
+                    Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 20.dp, vertical = OpenMailboxSpacing.sm),
             ) {
-                // From selector row
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 44.dp)
-                        .clip(StationeryIconBadgeShape)
-                        .clickable { showFromMenu = true }
-                        .padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = stringResource(R.string.compose_field_from),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.widthIn(min = ADDRESS_LABEL_MIN_WIDTH),
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Box(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            if (selectedAccount != null) {
-                                AccountAvatar(
-                                    name = selectedAccount.displayName,
-                                    email = selectedAccount.email,
-                                    size = 26.dp,
-                                    avatarUrl = accountAvatars[selectedAccount.id],
-                                    showContactPicture = true,
-                                )
-                            }
-                            Text(
-                                text = state.selectedFrom?.email
-                                    ?: selectedAccount?.email
-                                    ?: stringResource(R.string.compose_no_account),
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false),
-                            )
-                            Icon(
-                                imageVector = Icons.Rounded.ExpandMore,
-                                contentDescription = stringResource(R.string.compose_choose_sender),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
+                // Local fallback draft recovery banner when opening a blank new compose
+                val recoverableLocalDraft =
+                    remember(
+                        localFallbackDrafts,
+                        state.mode,
+                        state.selectedAccountId,
+                        state.hasContentOrDraft,
+                        dismissedRecoveryBanner,
+                    ) {
+                        if (dismissedRecoveryBanner || state.mode != ComposeMode.NEW || state.hasContentOrDraft) {
+                            null
+                        } else {
+                            localFallbackDrafts.firstOrNull { draft ->
+                                state.selectedAccountId == null || draft.accountId == state.selectedAccountId
+                            } ?: localFallbackDrafts.firstOrNull()
                         }
-                        FromIdentityDropdownMenu(
-                            expanded = showFromMenu,
-                            accounts = state.accounts,
-                            accountAvatars = accountAvatars,
-                            selectedAccountId = state.selectedAccountId,
-                            identities = state.availableFromIdentities,
-                            onDismiss = { showFromMenu = false },
-                            onSelectAccount = { id ->
-                                viewModel.selectAccount(id)
-                                showFromMenu = false
-                            },
-                            onSelectIdentity = { addr ->
-                                viewModel.selectFromIdentity(addr)
-                                showFromMenu = false
-                            },
-                        )
                     }
-                }
-
-                // To row + Cc/Bcc expand toggle
-                RecipientChipRow(
-                    label = stringResource(R.string.compose_field_to),
-                    recipients = state.to,
-                    input = state.toInput,
-                    onInputChange = { viewModel.updateRecipientInput(RecipientField.TO, it) },
-                    onCommit = { viewModel.commitRecipientInput(RecipientField.TO) },
-                    onRemove = { viewModel.removeRecipient(RecipientField.TO, it) },
-                    trailingAction = {
-                        Surface(
-                            onClick = { viewModel.setShowCcBcc(!state.showCcBcc) },
-                            shape = CircleShape,
-                            color = if (state.showCcBcc) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainer
-                            },
-                        ) {
-                            Icon(
-                                imageVector = if (state.showCcBcc) {
-                                    Icons.Rounded.ExpandLess
-                                } else {
-                                    Icons.Rounded.ExpandMore
-                                },
-                                contentDescription = if (state.showCcBcc) {
-                                    stringResource(R.string.compose_hide_cc_bcc)
-                                } else {
-                                    stringResource(R.string.compose_show_cc_bcc)
-                                },
-                                tint = if (state.showCcBcc) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier
-                                    .padding(6.dp)
-                                    .size(18.dp),
-                            )
-                        }
-                    },
-                )
-
-                // Collapsible Cc & Bcc rows
                 AnimatedVisibility(
-                    visible = state.showCcBcc,
+                    visible = recoverableLocalDraft != null,
                     enter = PureMailMotion.expandEnter(),
                     exit = PureMailMotion.shrinkExit(),
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        RecipientChipRow(
-                            label = stringResource(R.string.compose_field_cc),
-                            recipients = state.cc,
-                            input = state.ccInput,
-                            onInputChange = { viewModel.updateRecipientInput(RecipientField.CC, it) },
-                            onCommit = { viewModel.commitRecipientInput(RecipientField.CC) },
-                            onRemove = { viewModel.removeRecipient(RecipientField.CC, it) },
-                        )
-                        RecipientChipRow(
-                            label = stringResource(R.string.compose_field_bcc),
-                            recipients = state.bcc,
-                            input = state.bccInput,
-                            onInputChange = { viewModel.updateRecipientInput(RecipientField.BCC, it) },
-                            onCommit = { viewModel.commitRecipientInput(RecipientField.BCC) },
-                            onRemove = { viewModel.removeRecipient(RecipientField.BCC, it) },
-                        )
-                    }
-                }
-            }
-
-            // Autocomplete address suggestions
-            AnimatedVisibility(
-                visible = state.suggestions.isNotEmpty(),
-                enter = PureMailMotion.fadeEnter(),
-                exit = PureMailMotion.fadeExit(),
-            ) {
-                Surface(
-                    shape = StationeryInputShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = thingsPaperBorder(),
-                    shadowElevation = thingsPaperShadowElevation(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp),
-                ) {
-                    Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                        state.suggestions.forEach { address ->
-                            Row(
-                                modifier = Modifier
+                    val draft = recoverableLocalDraft
+                    if (draft != null) {
+                        Surface(
+                            shape = StationeryInputShape,
+                            color = MaterialTheme.colorScheme.secondaryContainer,
+                            modifier =
+                                Modifier
                                     .fillMaxWidth()
-                                    .clickable { viewModel.selectSuggestion(address) }
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    .padding(bottom = OpenMailboxSpacing.sm),
+                        ) {
+                            Row(
+                                modifier =
+                                    Modifier.padding(
+                                        horizontal = OpenMailboxSpacing.md,
+                                        vertical = OpenMailboxSpacing.sm,
+                                    ),
                                 verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    if (!address.name.isNullOrBlank()) {
-                                        Text(
-                                            text = address.name.orEmpty(),
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                        )
-                                    }
                                     Text(
-                                        text = address.email,
+                                        text = stringResource(R.string.compose_local_draft_recovery_title),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text =
+                                            draft.subject.ifBlank {
+                                                draft.body
+                                                    .trim()
+                                                    .lineSequence()
+                                                    .firstOrNull()
+                                                    ?.take(60)
+                                                    ?: stringResource(R.string.compose_local_draft_no_subject)
+                                            },
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { viewModel.resumeLocalFallbackDraft(draft.id) },
+                                ) {
+                                    Text(stringResource(R.string.compose_local_draft_resume))
+                                }
+                                TextButton(
+                                    onClick = { viewModel.discardLocalFallbackDraft(draft.id) },
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.compose_discard),
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { dismissedRecoveryBanner = true },
+                                    modifier = Modifier.size(24.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = stringResource(R.string.compose_close),
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.size(16.dp),
                                     )
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(20.dp))
+                // Inline error banner (only when present)
+                val resolvedError =
+                    when {
+                        state.errorResId != null && state.errorArg != null -> {
+                            stringResource(state.errorResId!!, state.errorArg!!)
+                        }
 
-            // 2. Open, unconstrained Subject + Body writing canvas directly on `surface`
-            val subjectFieldState = rememberSyncedTextFieldState(state.subject, viewModel::updateSubject)
-            Box(modifier = Modifier.fillMaxWidth()) {
-                if (state.subject.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.compose_field_subject),
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = (-0.3).sp,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
-                    )
-                }
-                BasicTextField(
-                    state = subjectFieldState,
-                    textStyle = MaterialTheme.typography.titleLarge.copy(
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        letterSpacing = (-0.3).sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                    lineLimits = TextFieldLineLimits.SingleLine,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+                        state.errorResId != null -> {
+                            stringResource(state.errorResId!!)
+                        }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            val bodyFieldState = rememberSyncedTextFieldState(state.bodyValue, viewModel::updateBodyValue)
-            Box(modifier = Modifier.fillMaxWidth()) {
-                if (state.bodyValue.text.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.compose_body_placeholder),
-                        style = MaterialTheme.typography.bodyLarge.copy(
-                            fontSize = 16.sp,
-                            lineHeight = 25.sp,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.50f),
-                    )
-                }
-                BasicTextField(
-                    state = bodyFieldState,
-                    outputTransformation = markdownTransformation,
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(
-                        fontSize = 16.sp,
-                        lineHeight = 25.sp,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 300.dp),
-                )
-            }
-
-            // Inline attachment summary & type-specific attachment chips
-            if (state.attachments.isNotEmpty()) {
-                val formattedTotal = remember(state.totalAttachmentBytes) {
-                    formatFileSize(state.totalAttachmentBytes.toDouble())
-                }
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = pluralStringResource(
-                            id = R.plurals.compose_attachments_summary,
-                            count = state.attachments.size,
-                            state.attachments.size,
-                            formattedTotal,
-                        ),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (state.isAttachmentsOverLimit) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        state.attachments.forEach { attachment ->
-                            ComposeAttachmentChip(
-                                attachment = attachment,
-                                sizeBytes = state.attachmentSizes[attachment.path],
-                                onRemove = { viewModel.removeAttachment(attachment.path) },
-                            )
+                        else -> {
+                            state.error
                         }
                     }
-                }
-            }
-
-            // Muted inline signature block
-            if (state.signature.isNotBlank() || state.includeSentFromFooter) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                AnimatedVisibility(
+                    visible = resolvedError != null,
+                    enter = PureMailMotion.expandEnter(),
+                    exit = PureMailMotion.shrinkExit(),
                 ) {
-                    if (state.signature.isNotBlank()) {
-                        Text(
-                            text = state.signature,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                        )
-                    }
-                    if (state.includeSentFromFooter) {
-                        Text(
-                            text = stringResource(R.string.compose_sent_from_footer),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                        )
-                    }
-                }
-            }
-
-            // Collapsible quoted / forwarded text block
-            if (!state.quotedText.isNullOrBlank()) {
-                Surface(
-                    shape = StationeryIconBadgeShape,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 12.dp)
-                        .clip(StationeryIconBadgeShape)
-                        .clickable { showQuoted = !showQuoted },
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
+                    Surface(
+                        shape = StationeryInputShape,
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = OpenMailboxSpacing.sm),
+                    ) {
                         Row(
+                            modifier = Modifier.padding(OpenMailboxSpacing.md),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Text(
-                                text = if (showQuoted) {
-                                    stringResource(R.string.compose_hide_quoted)
-                                } else {
-                                    stringResource(R.string.compose_show_quoted)
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
                             Icon(
-                                imageVector = if (showQuoted) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                imageVector = Icons.Rounded.ErrorOutline,
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = MaterialTheme.colorScheme.onErrorContainer,
                                 modifier = Modifier.size(18.dp),
                             )
-                        }
-                        AnimatedVisibility(
-                            visible = showQuoted,
-                            enter = PureMailMotion.expandEnter(),
-                            exit = PureMailMotion.shrinkExit(),
-                        ) {
+                            Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
                             Text(
-                                text = state.quotedText.orEmpty(),
+                                text = resolvedError.orEmpty(),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(top = OpenMailboxSpacing.sm),
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f),
+                            )
+                            IconButton(
+                                onClick = viewModel::clearError,
+                                modifier = Modifier.size(24.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = stringResource(R.string.compose_dismiss_error),
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 1. Open, unboxed Addressing block (From / To / Cc / Bcc) directly on `surface`
+                val selectedAccount = state.accounts.firstOrNull { it.id == state.selectedAccountId }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    // From selector row
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 44.dp)
+                                .clip(StationeryIconBadgeShape)
+                                .clickable { showFromMenu = true }
+                                .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.compose_field_from),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.widthIn(min = ADDRESS_LABEL_MIN_WIDTH),
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Box(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (selectedAccount != null) {
+                                    AccountAvatar(
+                                        name = selectedAccount.displayName,
+                                        email = selectedAccount.email,
+                                        size = 26.dp,
+                                        avatarUrl = accountAvatars[selectedAccount.id],
+                                        showContactPicture = true,
+                                    )
+                                }
+                                Text(
+                                    text =
+                                        state.selectedFrom?.email
+                                            ?: selectedAccount?.email
+                                            ?: stringResource(R.string.compose_no_account),
+                                    style =
+                                        MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = FontWeight.Medium,
+                                        ),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                Icon(
+                                    imageVector = Icons.Rounded.ExpandMore,
+                                    contentDescription = stringResource(R.string.compose_choose_sender),
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            FromIdentityDropdownMenu(
+                                expanded = showFromMenu,
+                                accounts = state.accounts,
+                                accountAvatars = accountAvatars,
+                                selectedAccountId = state.selectedAccountId,
+                                identities = state.availableFromIdentities,
+                                onDismiss = { showFromMenu = false },
+                                onSelectAccount = { id ->
+                                    viewModel.selectAccount(id)
+                                    showFromMenu = false
+                                },
+                                onSelectIdentity = { addr ->
+                                    viewModel.selectFromIdentity(addr)
+                                    showFromMenu = false
+                                },
+                            )
+                        }
+                    }
+
+                    // To row + Cc/Bcc expand toggle
+                    RecipientChipRow(
+                        label = stringResource(R.string.compose_field_to),
+                        recipients = state.to,
+                        input = state.toInput,
+                        onInputChange = { viewModel.updateRecipientInput(RecipientField.TO, it) },
+                        onCommit = { viewModel.commitRecipientInput(RecipientField.TO) },
+                        onRemove = { viewModel.removeRecipient(RecipientField.TO, it) },
+                        trailingAction = {
+                            Surface(
+                                onClick = { viewModel.setShowCcBcc(!state.showCcBcc) },
+                                shape = CircleShape,
+                                color =
+                                    if (state.showCcBcc) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainer
+                                    },
+                            ) {
+                                Icon(
+                                    imageVector =
+                                        if (state.showCcBcc) {
+                                            Icons.Rounded.ExpandLess
+                                        } else {
+                                            Icons.Rounded.ExpandMore
+                                        },
+                                    contentDescription =
+                                        if (state.showCcBcc) {
+                                            stringResource(R.string.compose_hide_cc_bcc)
+                                        } else {
+                                            stringResource(R.string.compose_show_cc_bcc)
+                                        },
+                                    tint =
+                                        if (state.showCcBcc) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    modifier =
+                                        Modifier
+                                            .padding(6.dp)
+                                            .size(18.dp),
+                                )
+                            }
+                        },
+                    )
+
+                    // Collapsible Cc & Bcc rows
+                    AnimatedVisibility(
+                        visible = state.showCcBcc,
+                        enter = PureMailMotion.expandEnter(),
+                        exit = PureMailMotion.shrinkExit(),
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            RecipientChipRow(
+                                label = stringResource(R.string.compose_field_cc),
+                                recipients = state.cc,
+                                input = state.ccInput,
+                                onInputChange = { viewModel.updateRecipientInput(RecipientField.CC, it) },
+                                onCommit = { viewModel.commitRecipientInput(RecipientField.CC) },
+                                onRemove = { viewModel.removeRecipient(RecipientField.CC, it) },
+                            )
+                            RecipientChipRow(
+                                label = stringResource(R.string.compose_field_bcc),
+                                recipients = state.bcc,
+                                input = state.bccInput,
+                                onInputChange = { viewModel.updateRecipientInput(RecipientField.BCC, it) },
+                                onCommit = { viewModel.commitRecipientInput(RecipientField.BCC) },
+                                onRemove = { viewModel.removeRecipient(RecipientField.BCC, it) },
                             )
                         }
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(OpenMailboxSpacing.xl))
-        }
+                // Autocomplete address suggestions
+                AnimatedVisibility(
+                    visible = state.suggestions.isNotEmpty(),
+                    enter = PureMailMotion.fadeEnter(),
+                    exit = PureMailMotion.fadeExit(),
+                ) {
+                    Surface(
+                        shape = StationeryInputShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = thingsPaperBorder(),
+                        shadowElevation = thingsPaperShadowElevation(),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                    ) {
+                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
+                            state.suggestions.forEach { address ->
+                                Row(
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .clickable { viewModel.selectSuggestion(address) }
+                                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        if (!address.name.isNullOrBlank()) {
+                                            Text(
+                                                text = address.name.orEmpty(),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                        }
+                                        Text(
+                                            text = address.email,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                // 2. Open, unconstrained Subject + Body writing canvas directly on `surface`
+                val subjectFieldState = rememberSyncedTextFieldState(state.subject, viewModel::updateSubject)
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    if (state.subject.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.compose_field_subject),
+                            style =
+                                MaterialTheme.typography.titleLarge.copy(
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = (-0.3).sp,
+                                ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                        )
+                    }
+                    BasicTextField(
+                        state = subjectFieldState,
+                        textStyle =
+                            MaterialTheme.typography.titleLarge.copy(
+                                fontSize = 22.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = (-0.3).sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                        lineLimits = TextFieldLineLimits.SingleLine,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                val bodyFieldState = rememberSyncedTextFieldState(state.bodyValue, viewModel::updateBodyValue)
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    if (state.bodyValue.text.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.compose_body_placeholder),
+                            style =
+                                MaterialTheme.typography.bodyLarge.copy(
+                                    fontSize = 16.sp,
+                                    lineHeight = 25.sp,
+                                ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.50f),
+                        )
+                    }
+                    BasicTextField(
+                        state = bodyFieldState,
+                        outputTransformation = markdownTransformation,
+                        textStyle =
+                            MaterialTheme.typography.bodyLarge.copy(
+                                fontSize = 16.sp,
+                                lineHeight = 25.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 300.dp),
+                    )
+                }
+
+                // Inline attachment summary & type-specific attachment chips
+                if (state.attachments.isNotEmpty()) {
+                    val formattedTotal =
+                        remember(state.totalAttachmentBytes) {
+                            formatFileSize(state.totalAttachmentBytes.toDouble())
+                        }
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text =
+                                pluralStringResource(
+                                    id = R.plurals.compose_attachments_summary,
+                                    count = state.attachments.size,
+                                    state.attachments.size,
+                                    formattedTotal,
+                                ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color =
+                                if (state.isAttachmentsOverLimit) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                        )
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            state.attachments.forEach { attachment ->
+                                ComposeAttachmentChip(
+                                    attachment = attachment,
+                                    sizeBytes = state.attachmentSizes[attachment.path],
+                                    onRemove = { viewModel.removeAttachment(attachment.path) },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Muted inline signature block
+                if (state.signature.isNotBlank() || state.includeSentFromFooter) {
+                    Column(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        if (state.signature.isNotBlank()) {
+                            Text(
+                                text = state.signature,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                            )
+                        }
+                        if (state.includeSentFromFooter) {
+                            Text(
+                                text = stringResource(R.string.compose_sent_from_footer),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                            )
+                        }
+                    }
+                }
+
+                // Collapsible quoted / forwarded text block
+                if (!state.quotedText.isNullOrBlank()) {
+                    Surface(
+                        shape = StationeryIconBadgeShape,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp)
+                                .clip(StationeryIconBadgeShape)
+                                .clickable { showQuoted = !showQuoted },
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text(
+                                    text =
+                                        if (showQuoted) {
+                                            stringResource(R.string.compose_hide_quoted)
+                                        } else {
+                                            stringResource(R.string.compose_show_quoted)
+                                        },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Icon(
+                                    imageVector = if (showQuoted) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                            AnimatedVisibility(
+                                visible = showQuoted,
+                                enter = PureMailMotion.expandEnter(),
+                                exit = PureMailMotion.shrinkExit(),
+                            ) {
+                                Text(
+                                    text = state.quotedText.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(top = OpenMailboxSpacing.sm),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(OpenMailboxSpacing.xl))
+            }
         }
     }
 }
@@ -1212,10 +1281,11 @@ private fun RecipientChipRow(
     val interactionSource = remember { MutableInteractionSource() }
     val keyboardController = LocalSoftwareKeyboardController.current
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 44.dp)
-            .padding(vertical = 4.dp),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 44.dp)
+                .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -1226,15 +1296,16 @@ private fun RecipientChipRow(
         )
         Spacer(modifier = Modifier.width(12.dp))
         FlowRow(
-            modifier = Modifier
-                .weight(1f)
-                .clickable(
-                    interactionSource = interactionSource,
-                    indication = null,
-                ) {
-                    focusRequester.requestFocus()
-                    keyboardController?.show()
-                },
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                    ) {
+                        focusRequester.requestFocus()
+                        keyboardController?.show()
+                    },
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -1266,15 +1337,17 @@ private fun RecipientChipRow(
                 }
             }
             val inputFieldState = rememberSyncedTextFieldState(input, onInputChange)
-            val inputKeyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Email,
-                imeAction = ImeAction.Next,
-            )
+            val inputKeyboardOptions =
+                KeyboardOptions(
+                    keyboardType = KeyboardType.Email,
+                    imeAction = ImeAction.Next,
+                )
             Box(
-                modifier = Modifier
-                    .then(if (recipients.isEmpty()) Modifier.weight(1f) else Modifier)
-                    .widthIn(min = 120.dp)
-                    .padding(vertical = 6.dp),
+                modifier =
+                    Modifier
+                        .then(if (recipients.isEmpty()) Modifier.weight(1f) else Modifier)
+                        .widthIn(min = 120.dp)
+                        .padding(vertical = 6.dp),
             ) {
                 if (input.isEmpty() && recipients.isEmpty()) {
                     Text(
@@ -1285,9 +1358,10 @@ private fun RecipientChipRow(
                 }
                 BasicTextField(
                     state = inputFieldState,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        color = MaterialTheme.colorScheme.onSurface,
-                    ),
+                    textStyle =
+                        MaterialTheme.typography.bodyMedium.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
+                        ),
                     cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                     keyboardOptions = inputKeyboardOptions,
                     onKeyboardAction = { performDefaultAction ->
@@ -1297,9 +1371,10 @@ private fun RecipientChipRow(
                         }
                     },
                     lineLimits = TextFieldLineLimits.SingleLine,
-                    modifier = Modifier
-                        .then(if (recipients.isEmpty()) Modifier.fillMaxWidth() else Modifier)
-                        .focusRequester(focusRequester),
+                    modifier =
+                        Modifier
+                            .then(if (recipients.isEmpty()) Modifier.fillMaxWidth() else Modifier)
+                            .focusRequester(focusRequester),
                 )
             }
         }
@@ -1318,19 +1393,22 @@ private fun ComposeAttachmentChip(
     modifier: Modifier = Modifier,
 ) {
     val fallbackTitle = stringResource(R.string.inbox_attachment_badge)
-    val display = remember(attachment.filename, attachment.mimeType, fallbackTitle) {
-        formatAttachmentChipDisplay(
-            filename = attachment.filename,
-            mimeType = attachment.mimeType,
-            fallbackTitle = fallbackTitle,
-        )
-    }
-    val icon = remember(attachment.filename, attachment.mimeType) {
-        attachmentIconFor(attachment.filename, attachment.mimeType)
-    }
-    val formattedSize = remember(sizeBytes) {
-        sizeBytes?.takeIf { it >= 0L }?.let { formatFileSize(it.toDouble()) }
-    }
+    val display =
+        remember(attachment.filename, attachment.mimeType, fallbackTitle) {
+            formatAttachmentChipDisplay(
+                filename = attachment.filename,
+                mimeType = attachment.mimeType,
+                fallbackTitle = fallbackTitle,
+            )
+        }
+    val icon =
+        remember(attachment.filename, attachment.mimeType) {
+            attachmentIconFor(attachment.filename, attachment.mimeType)
+        }
+    val formattedSize =
+        remember(sizeBytes) {
+            sizeBytes?.takeIf { it >= 0L }?.let { formatFileSize(it.toDouble()) }
+        }
 
     Surface(
         onClick = onRemove,
@@ -1363,11 +1441,12 @@ private fun ComposeAttachmentChip(
                 ) {
                     Text(
                         text = display.typeTag,
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.4.sp,
-                        ),
+                        style =
+                            MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.4.sp,
+                            ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp),
                     )
@@ -1411,19 +1490,21 @@ private fun ComposeAccessoryBar(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 12.dp, vertical = 2.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .imePadding()
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(
-                modifier = Modifier
-                    .clip(MaterialTheme.shapes.extraSmall)
-                    .clickable(enabled = enabled, onClick = onAttach)
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                modifier =
+                    Modifier
+                        .clip(MaterialTheme.shapes.extraSmall)
+                        .clickable(enabled = enabled, onClick = onAttach)
+                        .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
@@ -1435,9 +1516,10 @@ private fun ComposeAccessoryBar(
                 )
                 Text(
                     text = stringResource(R.string.inbox_attachment_badge),
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontWeight = FontWeight.Medium,
-                    ),
+                    style =
+                        MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.Medium,
+                        ),
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
@@ -1501,10 +1583,11 @@ private fun FormatToggleButton(
     content: @Composable () -> Unit,
 ) {
     Box(
-        modifier = Modifier
-            .sizeIn(minWidth = StationeryMinTouchTarget, minHeight = StationeryMinTouchTarget)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(role = Role.Button, onClick = onClick),
+        modifier =
+            Modifier
+                .sizeIn(minWidth = StationeryMinTouchTarget, minHeight = StationeryMinTouchTarget)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Surface(
@@ -1526,49 +1609,58 @@ internal sealed interface AttachmentCopyResult {
         val sizeBytes: Long,
     ) : AttachmentCopyResult
 
-    data class Oversized(val filename: String) : AttachmentCopyResult
+    data class Oversized(
+        val filename: String,
+    ) : AttachmentCopyResult
 
-    data class Unreadable(val filename: String) : AttachmentCopyResult
+    data class Unreadable(
+        val filename: String,
+    ) : AttachmentCopyResult
 }
 
 private class AttachmentTooLargeException : Exception()
 
 private fun sanitizeAttachmentFilename(raw: String?): String {
-    val cleaned = raw
-        ?.substringAfterLast('/')
-        ?.substringAfterLast('\\')
-        ?.trim()
-        ?.filterNot { it.code < 0x20 }
+    val cleaned =
+        raw
+            ?.substringAfterLast('/')
+            ?.substringAfterLast('\\')
+            ?.trim()
+            ?.filterNot { it.code < 0x20 }
     return cleaned?.takeIf { it.isNotBlank() && it != "." && it != ".." } ?: "attachment"
 }
 
-private fun copyUriToAttachmentCache(context: Context, uri: Uri): AttachmentCopyResult {
+private fun copyUriToAttachmentCache(
+    context: Context,
+    uri: Uri,
+): AttachmentCopyResult {
     val resolver = context.contentResolver
     val mimeType = resolver.getType(uri) ?: "application/octet-stream"
     var rawFilename: String? = null
     var declaredSize: Long? = null
     runCatching {
-        resolver.query(
-            uri,
-            arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
-            null,
-            null,
-            null,
-        )?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
-                    rawFilename = cursor.getString(nameIdx)
-                }
-                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
-                    val size = cursor.getLong(sizeIdx)
-                    if (size >= 0L) {
-                        declaredSize = size
+        resolver
+            .query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                        rawFilename = cursor.getString(nameIdx)
+                    }
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                        val size = cursor.getLong(sizeIdx)
+                        if (size >= 0L) {
+                            declaredSize = size
+                        }
                     }
                 }
             }
-        }
     }
     val filename = sanitizeAttachmentFilename(rawFilename)
     if (declaredSize != null && declaredSize!! > MAX_COMPOSE_ATTACHMENT_BYTES) {
@@ -1599,11 +1691,12 @@ private fun copyUriToAttachmentCache(context: Context, uri: Uri): AttachmentCopy
             }
         }
         AttachmentCopyResult.Added(
-            attachment = OutgoingAttachment(
-                path = dest.absolutePath,
-                filename = filename,
-                mimeType = mimeType,
-            ),
+            attachment =
+                OutgoingAttachment(
+                    path = dest.absolutePath,
+                    filename = filename,
+                    mimeType = mimeType,
+                ),
             sizeBytes = total,
         )
     } catch (_: AttachmentTooLargeException) {

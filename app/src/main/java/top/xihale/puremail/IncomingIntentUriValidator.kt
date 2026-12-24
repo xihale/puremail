@@ -20,10 +20,12 @@ internal class IncomingUriTooLargeException : IOException("Incoming URI stream e
  * queries metadata or copies stream contents into local temp files.
  */
 internal object IncomingIntentUriValidator {
-
     private const val COPY_BUFFER_BYTES = 16 * 1024
 
-    fun isAllowedUri(context: Context, uri: Uri): Boolean =
+    fun isAllowedUri(
+        context: Context,
+        uri: Uri,
+    ): Boolean =
         isAllowedUriParts(
             scheme = uri.scheme,
             authority = uri.authority,
@@ -58,19 +60,23 @@ internal object IncomingIntentUriValidator {
         return true
     }
 
-    fun isAllowedFileDescriptor(context: Context, pfd: ParcelFileDescriptor): Boolean {
+    fun isAllowedFileDescriptor(
+        context: Context,
+        pfd: ParcelFileDescriptor,
+    ): Boolean {
         val fileUid = runCatching { Os.fstat(pfd.fileDescriptor).st_uid }.getOrNull() ?: return false
         val processUid = Os.getuid()
         val procFdPath = "/proc/self/fd/${pfd.fd}"
-        val resolvedPaths = buildList {
-            runCatching { File(procFdPath).canonicalPath }.getOrNull()?.let(::add)
-            runCatching { Os.readlink(procFdPath) }.getOrNull()?.let { target ->
-                add(target)
-                if (target.startsWith("/")) {
-                    runCatching { File(target).canonicalPath }.getOrNull()?.let(::add)
+        val resolvedPaths =
+            buildList {
+                runCatching { File(procFdPath).canonicalPath }.getOrNull()?.let(::add)
+                runCatching { Os.readlink(procFdPath) }.getOrNull()?.let { target ->
+                    add(target)
+                    if (target.startsWith("/")) {
+                        runCatching { File(target).canonicalPath }.getOrNull()?.let(::add)
+                    }
                 }
             }
-        }
         return isAllowedDescriptorMetadata(
             resolvedPaths = resolvedPaths,
             fileUid = fileUid,
@@ -84,12 +90,13 @@ internal object IncomingIntentUriValidator {
         fileUid: Int,
         processUid: Int,
         privateDirs: List<String>,
-    ): Boolean = isAllowedDescriptorMetadata(
-        resolvedPaths = listOfNotNull(resolvedPath),
-        fileUid = fileUid,
-        processUid = processUid,
-        privateDirs = privateDirs,
-    )
+    ): Boolean =
+        isAllowedDescriptorMetadata(
+            resolvedPaths = listOfNotNull(resolvedPath),
+            fileUid = fileUid,
+            processUid = processUid,
+            privateDirs = privateDirs,
+        )
 
     fun isAllowedDescriptorMetadata(
         resolvedPaths: List<String>,
@@ -182,25 +189,34 @@ internal object IncomingIntentUriValidator {
         return withoutUser.trim().lowercase().takeIf { it.isNotBlank() }
     }
 
-    private fun resolveProviderPackageName(context: Context, authority: String): String? = runCatching {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.packageManager.resolveContentProvider(
-                authority,
-                PackageManager.ComponentInfoFlags.of(0L),
-            )?.packageName
-        } else {
-            @Suppress("DEPRECATION")
-            context.packageManager.resolveContentProvider(authority, 0)?.packageName
-        }
-    }.getOrNull()
+    private fun resolveProviderPackageName(
+        context: Context,
+        authority: String,
+    ): String? =
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager
+                    .resolveContentProvider(
+                        authority,
+                        PackageManager.ComponentInfoFlags.of(0L),
+                    )?.packageName
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.resolveContentProvider(authority, 0)?.packageName
+            }
+        }.getOrNull()
 
-    private fun collectPrivateDirectories(context: Context): List<String> = buildList {
-        context.applicationInfo?.dataDir?.let(::add)
-        context.applicationInfo?.deviceProtectedDataDir?.let(::add)
-        context.filesDir?.parentFile?.path?.let(::add)
-        context.cacheDir?.path?.let(::add)
-        context.noBackupFilesDir?.path?.let(::add)
-    }.distinct()
+    private fun collectPrivateDirectories(context: Context): List<String> =
+        buildList {
+            context.applicationInfo?.dataDir?.let(::add)
+            context.applicationInfo?.deviceProtectedDataDir?.let(::add)
+            context.filesDir
+                ?.parentFile
+                ?.path
+                ?.let(::add)
+            context.cacheDir?.path?.let(::add)
+            context.noBackupFilesDir?.path?.let(::add)
+        }.distinct()
 
     private fun normalizeDirectoryPath(rawDir: String): String? {
         val trimmed = rawDir.trim().takeIf { it.isNotBlank() } ?: return null
@@ -208,15 +224,19 @@ internal object IncomingIntentUriValidator {
         return canonical.trimEnd('/').takeIf { it.isNotBlank() }
     }
 
-    private fun isPathWithinAnyDirectory(rawPath: String, normalizedDirs: List<String>): Boolean {
+    private fun isPathWithinAnyDirectory(
+        rawPath: String,
+        normalizedDirs: List<String>,
+    ): Boolean {
         val trimmed = rawPath.trim()
         if (!trimmed.startsWith("/")) {
             return false
         }
-        val candidates = buildSet {
-            add(trimmed.trimEnd('/'))
-            runCatching { File(trimmed).canonicalPath.trimEnd('/') }.getOrNull()?.let(::add)
-        }
+        val candidates =
+            buildSet {
+                add(trimmed.trimEnd('/'))
+                runCatching { File(trimmed).canonicalPath.trimEnd('/') }.getOrNull()?.let(::add)
+            }
         return candidates.any { candidate ->
             normalizedDirs.any { dir ->
                 candidate == dir || candidate.startsWith("$dir/")

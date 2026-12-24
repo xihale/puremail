@@ -25,11 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
-import top.xihale.puremail.ui.icons.Badge
 import androidx.compose.material.icons.rounded.Check
-import top.xihale.puremail.ui.icons.DeleteOutline
-import top.xihale.puremail.ui.icons.Dns
-import top.xihale.puremail.ui.icons.ErrorOutline
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
@@ -85,6 +81,10 @@ import top.xihale.puremail.ui.components.SectionItem
 import top.xihale.puremail.ui.components.SettingsSubpageTopBar
 import top.xihale.puremail.ui.components.StationeryMinTouchTarget
 import top.xihale.puremail.ui.components.StationeryTextField
+import top.xihale.puremail.ui.icons.Badge
+import top.xihale.puremail.ui.icons.DeleteOutline
+import top.xihale.puremail.ui.icons.Dns
+import top.xihale.puremail.ui.icons.ErrorOutline
 
 /**
  * Accounts list settings screen showing all connected accounts, default badge,
@@ -99,9 +99,10 @@ fun AccountsSettingsScreen(
     onOpenAccountDetail: (accountId: String) -> Unit,
     onAddAccount: () -> Unit,
     modifier: Modifier = Modifier,
-    viewModel: SettingsViewModel = viewModel(
-        factory = SettingsViewModel.factory(mailRepository, settingsRepository),
-    ),
+    viewModel: SettingsViewModel =
+        viewModel(
+            factory = SettingsViewModel.factory(mailRepository, settingsRepository),
+        ),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val accountAvatars by viewModel.accountAvatars.collectAsStateWithLifecycle()
@@ -109,9 +110,10 @@ fun AccountsSettingsScreen(
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
 
     Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         topBar = {
             SettingsSubpageTopBar(
@@ -122,10 +124,11 @@ fun AccountsSettingsScreen(
         },
     ) { innerPadding ->
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState()),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState()),
         ) {
             if (state.accounts.isEmpty()) {
                 EmptyState(
@@ -143,14 +146,16 @@ fun AccountsSettingsScreen(
                 ) { index ->
                     val account = state.accounts[index]
                     val needsAuth = account.id in state.authRequiredAccountIds
-                    val isDefault = state.settings.defaultAccountId == account.id ||
-                        (state.settings.defaultAccountId == null && index == 0)
+                    val isDefault =
+                        state.settings.defaultAccountId == account.id ||
+                            (state.settings.defaultAccountId == null && index == 0)
 
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onOpenAccountDetail(account.id) }
-                            .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenAccountDetail(account.id) }
+                                .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.md),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         AccountAvatar(
@@ -206,10 +211,11 @@ fun AccountsSettingsScreen(
                 Button(
                     onClick = onAddAccount,
                     shape = CircleShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = OpenMailboxSpacing.lg)
-                        .height(50.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = OpenMailboxSpacing.lg)
+                            .height(50.dp),
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(OpenMailboxSpacing.sm))
@@ -239,9 +245,10 @@ fun AccountDetailSettingsScreen(
     reauthCallbackUrl: String? = null,
     onReauthStarted: (accountId: String) -> Unit = {},
     onReauthCallbackConsumed: () -> Unit = {},
-    viewModel: SettingsViewModel = viewModel(
-        factory = SettingsViewModel.factory(mailRepository, settingsRepository),
-    ),
+    viewModel: SettingsViewModel =
+        viewModel(
+            factory = SettingsViewModel.factory(mailRepository, settingsRepository),
+        ),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val accountAvatars by viewModel.accountAvatars.collectAsStateWithLifecycle()
@@ -291,15 +298,17 @@ fun AccountDetailSettingsScreen(
     )
 
     Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
         containerColor = MaterialTheme.colorScheme.surface,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             SettingsSubpageTopBar(
-                title = account?.displayName?.ifBlank { account.email }
-                    ?: stringResource(R.string.account_default_title),
+                title =
+                    account?.displayName?.ifBlank { account.email }
+                        ?: stringResource(R.string.account_default_title),
                 onNavigateBack = onNavigateBack,
                 scrollBehavior = scrollBehavior,
             )
@@ -317,26 +326,29 @@ fun AccountDetailSettingsScreen(
 
         val needsAuth = account.id in state.authRequiredAccountIds
         val isDefault = state.settings.defaultAccountId == account.id
-        val authLabel = when (account.authentication) {
-            Authentication.GOOGLE -> stringResource(R.string.account_auth_type_google)
-            Authentication.MICROSOFT -> stringResource(R.string.account_auth_type_microsoft)
-            Authentication.PASSWORD -> stringResource(R.string.account_auth_type_password)
-            Authentication.SERVER -> stringResource(R.string.account_auth_type_server)
-        }
+        val authLabel =
+            when (account.authentication) {
+                Authentication.GOOGLE -> stringResource(R.string.account_auth_type_google)
+                Authentication.MICROSOFT -> stringResource(R.string.account_auth_type_microsoft)
+                Authentication.PASSWORD -> stringResource(R.string.account_auth_type_password)
+                Authentication.SERVER -> stringResource(R.string.account_auth_type_server)
+            }
 
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState()),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState()),
         ) {
             if (needsAuth) {
                 Surface(
                     shape = MaterialTheme.shapes.medium,
                     color = MaterialTheme.colorScheme.errorContainer,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.sm),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = OpenMailboxSpacing.lg, vertical = OpenMailboxSpacing.sm),
                 ) {
                     Row(
                         modifier = Modifier.padding(OpenMailboxSpacing.lg),
@@ -384,9 +396,10 @@ fun AccountDetailSettingsScreen(
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = OpenMailboxSpacing.lg),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = OpenMailboxSpacing.lg),
             ) {
                 Column(
                     modifier = Modifier.padding(OpenMailboxSpacing.lg),
@@ -457,34 +470,35 @@ fun AccountDetailSettingsScreen(
                             val selected = option.color.toArgb() == currentColor.toArgb()
                             val colorName = stringResource(option.labelRes)
                             Box(
-                                modifier = Modifier
-                                    .size(StationeryMinTouchTarget)
-                                    .clip(CircleShape)
-                                    .selectable(
-                                        selected = selected,
-                                        role = Role.RadioButton,
-                                        onClick = {
-                                            viewModel.setAccountColor(
-                                                account.id,
-                                                option.color.toArgb().toLong() and 0xFFFFFFFFL,
-                                            )
-                                        },
-                                    )
-                                    .semantics { contentDescription = colorName },
+                                modifier =
+                                    Modifier
+                                        .size(StationeryMinTouchTarget)
+                                        .clip(CircleShape)
+                                        .selectable(
+                                            selected = selected,
+                                            role = Role.RadioButton,
+                                            onClick = {
+                                                viewModel.setAccountColor(
+                                                    account.id,
+                                                    option.color.toArgb().toLong() and 0xFFFFFFFFL,
+                                                )
+                                            },
+                                        ).semantics { contentDescription = colorName },
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(option.color)
-                                        .then(
-                                            if (selected) {
-                                                Modifier.border(2.5.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                            } else {
-                                                Modifier
-                                            },
-                                        ),
+                                    modifier =
+                                        Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(option.color)
+                                            .then(
+                                                if (selected) {
+                                                    Modifier.border(2.5.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                                } else {
+                                                    Modifier
+                                                },
+                                            ),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     if (selected) {
@@ -508,35 +522,51 @@ fun AccountDetailSettingsScreen(
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
                 when (index) {
-                    0 -> SectionItem(
-                        title = stringResource(R.string.account_identity_title),
-                        subtitle = state.settings.signatures[account.id]?.take(40)?.ifBlank { null }
-                            ?: stringResource(R.string.account_identity_subtitle),
-                        icon = Icons.Rounded.Badge,
-                        onClick = { onOpenIdentity(account.id) },
-                    )
-                    1 -> SectionItem(
-                        title = stringResource(R.string.account_servers_title),
-                        subtitle = "${account.imap.host} · ${account.smtp.host}",
-                        icon = Icons.Rounded.Dns,
-                        onClick = { onOpenServers(account.id) },
-                    )
-                    else -> SectionItem(
-                        title = if (isDefault) {
-                            stringResource(R.string.account_default_sending_title)
-                        } else {
-                            stringResource(R.string.account_set_default_title)
-                        },
-                        subtitle = if (isDefault) {
-                            stringResource(R.string.account_default_sending_subtitle)
-                        } else {
-                            stringResource(R.string.account_set_default_subtitle)
-                        },
-                        icon = Icons.Rounded.Star,
-                        onClick = if (isDefault) null else {
-                            { viewModel.setDefaultAccountId(account.id) }
-                        },
-                    )
+                    0 -> {
+                        SectionItem(
+                            title = stringResource(R.string.account_identity_title),
+                            subtitle =
+                                state.settings.signatures[account.id]
+                                    ?.take(40)
+                                    ?.ifBlank { null }
+                                    ?: stringResource(R.string.account_identity_subtitle),
+                            icon = Icons.Rounded.Badge,
+                            onClick = { onOpenIdentity(account.id) },
+                        )
+                    }
+
+                    1 -> {
+                        SectionItem(
+                            title = stringResource(R.string.account_servers_title),
+                            subtitle = "${account.imap.host} · ${account.smtp.host}",
+                            icon = Icons.Rounded.Dns,
+                            onClick = { onOpenServers(account.id) },
+                        )
+                    }
+
+                    else -> {
+                        SectionItem(
+                            title =
+                                if (isDefault) {
+                                    stringResource(R.string.account_default_sending_title)
+                                } else {
+                                    stringResource(R.string.account_set_default_title)
+                                },
+                            subtitle =
+                                if (isDefault) {
+                                    stringResource(R.string.account_default_sending_subtitle)
+                                } else {
+                                    stringResource(R.string.account_set_default_subtitle)
+                                },
+                            icon = Icons.Rounded.Star,
+                            onClick =
+                                if (isDefault) {
+                                    null
+                                } else {
+                                    { viewModel.setDefaultAccountId(account.id) }
+                                },
+                        )
+                    }
                 }
             }
 
@@ -546,14 +576,16 @@ fun AccountDetailSettingsScreen(
                 onClick = { showRemoveDialog = true },
                 enabled = !state.isBusy,
                 shape = CircleShape,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = OpenMailboxSpacing.lg)
-                    .height(50.dp),
+                colors =
+                    ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer,
+                        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                    ),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = OpenMailboxSpacing.lg)
+                        .height(50.dp),
             ) {
                 if (state.isBusy) {
                     ExpressiveLoadingIndicator(

@@ -43,33 +43,47 @@ class PureMailHaptics internal constructor(
     }
 
     internal companion object {
-        fun resolveHapticConstant(type: PureMailHapticType, sdkInt: Int): Int = when (type) {
-            PureMailHapticType.CONFIRM -> if (sdkInt >= Build.VERSION_CODES.R) {
-                HapticFeedbackConstants.CONFIRM
-            } else {
-                HapticFeedbackConstants.CONTEXT_CLICK
-            }
+        fun resolveHapticConstant(
+            type: PureMailHapticType,
+            sdkInt: Int,
+        ): Int =
+            when (type) {
+                PureMailHapticType.CONFIRM -> {
+                    if (sdkInt >= Build.VERSION_CODES.R) {
+                        HapticFeedbackConstants.CONFIRM
+                    } else {
+                        HapticFeedbackConstants.CONTEXT_CLICK
+                    }
+                }
 
-            PureMailHapticType.REJECT -> if (sdkInt >= Build.VERSION_CODES.R) {
-                HapticFeedbackConstants.REJECT
-            } else {
-                HapticFeedbackConstants.LONG_PRESS
-            }
+                PureMailHapticType.REJECT -> {
+                    if (sdkInt >= Build.VERSION_CODES.R) {
+                        HapticFeedbackConstants.REJECT
+                    } else {
+                        HapticFeedbackConstants.LONG_PRESS
+                    }
+                }
 
-            PureMailHapticType.SEGMENT_TICK -> if (sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                HapticFeedbackConstants.SEGMENT_TICK
-            } else {
-                HapticFeedbackConstants.CLOCK_TICK
-            }
+                PureMailHapticType.SEGMENT_TICK -> {
+                    if (sdkInt >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        HapticFeedbackConstants.SEGMENT_TICK
+                    } else {
+                        HapticFeedbackConstants.CLOCK_TICK
+                    }
+                }
 
-            PureMailHapticType.GESTURE_START -> if (sdkInt >= Build.VERSION_CODES.R) {
-                HapticFeedbackConstants.GESTURE_START
-            } else {
-                HapticFeedbackConstants.CLOCK_TICK
-            }
+                PureMailHapticType.GESTURE_START -> {
+                    if (sdkInt >= Build.VERSION_CODES.R) {
+                        HapticFeedbackConstants.GESTURE_START
+                    } else {
+                        HapticFeedbackConstants.CLOCK_TICK
+                    }
+                }
 
-            PureMailHapticType.LONG_PRESS -> HapticFeedbackConstants.LONG_PRESS
-        }
+                PureMailHapticType.LONG_PRESS -> {
+                    HapticFeedbackConstants.LONG_PRESS
+                }
+            }
     }
 }
 

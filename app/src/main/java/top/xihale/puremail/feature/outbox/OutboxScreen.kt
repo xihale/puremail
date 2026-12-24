@@ -18,9 +18,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
@@ -90,9 +90,10 @@ fun OutboxScreen(
     onOpenCompose: (accountId: String?) -> Unit,
     onEditDraft: (Draft) -> Unit,
     modifier: Modifier = Modifier,
-    viewModel: OutboxViewModel = viewModel(
-        factory = OutboxViewModel.Factory(mailRepository, settingsRepository),
-    ),
+    viewModel: OutboxViewModel =
+        viewModel(
+            factory = OutboxViewModel.Factory(mailRepository, settingsRepository),
+        ),
 ) {
     val messages by viewModel.outboxMessages.collectAsStateWithLifecycle()
     val accounts by viewModel.accounts.collectAsStateWithLifecycle()
@@ -138,17 +139,19 @@ fun OutboxScreen(
     }
 
     Scaffold(
-        modifier = modifier
-            .fillMaxSize()
-            .horizontalCutoutPadding(),
+        modifier =
+            modifier
+                .fillMaxSize()
+                .horizontalCutoutPadding(),
         containerColor = MaterialTheme.colorScheme.surface,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    scrolledContainerColor = MaterialTheme.colorScheme.surface,
-                ),
+                colors =
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        scrolledContainerColor = MaterialTheme.colorScheme.surface,
+                    ),
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -170,9 +173,10 @@ fun OutboxScreen(
                         if (messages.isNotEmpty()) {
                             Text(
                                 text = messages.size.toString(),
-                                style = MaterialTheme.typography.titleMedium.copy(
-                                    fontFeatureSettings = "tnum",
-                                ),
+                                style =
+                                    MaterialTheme.typography.titleMedium.copy(
+                                        fontFeatureSettings = "tnum",
+                                    ),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -189,9 +193,10 @@ fun OutboxScreen(
                         ) {
                             Text(
                                 text = stringResource(R.string.outbox_retry_all),
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
+                                style =
+                                    MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
@@ -208,10 +213,11 @@ fun OutboxScreen(
                 shape = CircleShape,
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
-                elevation = FloatingActionButtonDefaults.elevation(
-                    defaultElevation = 4.dp,
-                    pressedElevation = 6.dp,
-                ),
+                elevation =
+                    FloatingActionButtonDefaults.elevation(
+                        defaultElevation = 4.dp,
+                        pressedElevation = 6.dp,
+                    ),
                 modifier = Modifier.size(56.dp),
             ) {
                 Icon(
@@ -223,9 +229,10 @@ fun OutboxScreen(
         },
     ) { innerPadding ->
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
         ) {
             if (messages.isEmpty()) {
                 EmptyState(
@@ -239,12 +246,13 @@ fun OutboxScreen(
                 val showAccountEmail = accounts.size > 1
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        start = OpenMailboxSpacing.lg,
-                        end = OpenMailboxSpacing.lg,
-                        top = OpenMailboxSpacing.sm,
-                        bottom = 96.dp,
-                    ),
+                    contentPadding =
+                        PaddingValues(
+                            start = OpenMailboxSpacing.lg,
+                            end = OpenMailboxSpacing.lg,
+                            top = OpenMailboxSpacing.sm,
+                            bottom = 96.dp,
+                        ),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     items(
@@ -252,19 +260,20 @@ fun OutboxScreen(
                         key = { it.id },
                     ) { message ->
                         val isBusy = message.id in busyOpIds
-                        val formattedTime = remember(
-                            message.createdAt,
-                            settings.timeFormat,
-                            is24HourSystem,
-                            yesterdayLabel,
-                        ) {
-                            formatThreadTimestamp(
-                                epochMillis = message.createdAt.toDouble(),
-                                timeFormat = settings.timeFormat,
-                                is24HourSystem = is24HourSystem,
-                                yesterdayLabel = yesterdayLabel,
-                            )
-                        }
+                        val formattedTime =
+                            remember(
+                                message.createdAt,
+                                settings.timeFormat,
+                                is24HourSystem,
+                                yesterdayLabel,
+                            ) {
+                                formatThreadTimestamp(
+                                    epochMillis = message.createdAt.toDouble(),
+                                    timeFormat = settings.timeFormat,
+                                    is24HourSystem = is24HourSystem,
+                                    yesterdayLabel = yesterdayLabel,
+                                )
+                            }
                         OutboxMessageCard(
                             message = message,
                             accountEmail = if (showAccountEmail) accountById[message.accountId]?.email else null,
@@ -276,9 +285,11 @@ fun OutboxScreen(
                             },
                             onEdit = {
                                 haptics.segmentTick()
-                                val attachmentDir = File(context.cacheDir, "outbox_edit_attachments").apply {
-                                    mkdirs()
-                                }.absolutePath
+                                val attachmentDir =
+                                    File(context.cacheDir, "outbox_edit_attachments")
+                                        .apply {
+                                            mkdirs()
+                                        }.absolutePath
                                 viewModel.edit(
                                     opId = message.id,
                                     attachmentDir = attachmentDir,
@@ -310,9 +321,10 @@ private fun OutboxMessageCard(
     val isFailed = message.status == OutboxStatus.FAILED
     val isSending = message.status == OutboxStatus.SENDING
     val actionsEnabled = !isBusy && !message.inFlight
-    val recipientsText = remember(message.recipients) {
-        message.recipients.joinToString(", ")
-    }
+    val recipientsText =
+        remember(message.recipients) {
+            message.recipients.joinToString(", ")
+        }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -322,9 +334,10 @@ private fun OutboxMessageCard(
         shadowElevation = thingsPaperShadowElevation(),
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(
@@ -346,12 +359,14 @@ private fun OutboxMessageCard(
                             )
                             Text(
                                 text = stringResource(R.string.outbox_status_failed),
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
+                                style =
+                                    MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
                                 color = MaterialTheme.colorScheme.error,
                             )
                         }
+
                         OutboxStatus.SENDING -> {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(14.dp),
@@ -360,12 +375,14 @@ private fun OutboxMessageCard(
                             )
                             Text(
                                 text = stringResource(R.string.outbox_status_sending),
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.Medium,
-                                ),
+                                style =
+                                    MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.Medium,
+                                    ),
                                 color = MaterialTheme.colorScheme.primary,
                             )
                         }
+
                         OutboxStatus.QUEUED -> {
                             Icon(
                                 imageVector = Icons.Outlined.Schedule,
@@ -375,9 +392,10 @@ private fun OutboxMessageCard(
                             )
                             Text(
                                 text = stringResource(R.string.outbox_status_queued),
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.Medium,
-                                ),
+                                style =
+                                    MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.Medium,
+                                    ),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
@@ -386,19 +404,21 @@ private fun OutboxMessageCard(
 
                 Text(
                     text = formattedTime,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontFeatureSettings = "tnum",
-                    ),
+                    style =
+                        MaterialTheme.typography.labelMedium.copy(
+                            fontFeatureSettings = "tnum",
+                        ),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = stringResource(
-                        R.string.outbox_to_prefix,
-                        recipientsText.ifBlank { stringResource(R.string.outbox_unknown_recipient) },
-                    ),
+                    text =
+                        stringResource(
+                            R.string.outbox_to_prefix,
+                            recipientsText.ifBlank { stringResource(R.string.outbox_unknown_recipient) },
+                        ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -406,9 +426,10 @@ private fun OutboxMessageCard(
                 )
                 Text(
                     text = message.subject.ifBlank { stringResource(R.string.outbox_no_subject) },
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontWeight = FontWeight.SemiBold,
-                    ),
+                    style =
+                        MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -425,9 +446,10 @@ private fun OutboxMessageCard(
             }
 
             if (isFailed) {
-                val mappedError = remember(message.lastError) {
-                    UserFacingErrorMapper.mapOutboxError(message.lastError)
-                }
+                val mappedError =
+                    remember(message.lastError) {
+                        UserFacingErrorMapper.mapOutboxError(message.lastError)
+                    }
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer,
                     shape = StationeryIconBadgeShape,
@@ -472,10 +494,11 @@ private fun OutboxMessageCard(
                     onClick = onEdit,
                     enabled = actionsEnabled && !isSending,
                     shape = CircleShape,
-                    colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                        contentColor = MaterialTheme.colorScheme.onSurface,
-                    ),
+                    colors =
+                        ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            contentColor = MaterialTheme.colorScheme.onSurface,
+                        ),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                     modifier = Modifier.height(36.dp),
                 ) {
@@ -495,9 +518,10 @@ private fun OutboxMessageCard(
                     onClick = onCancel,
                     enabled = actionsEnabled && !isSending,
                     shape = CircleShape,
-                    colors = ButtonDefaults.textButtonColors(
-                        contentColor = MaterialTheme.colorScheme.error,
-                    ),
+                    colors =
+                        ButtonDefaults.textButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error,
+                        ),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                     modifier = Modifier.height(36.dp),
                 ) {

@@ -28,7 +28,14 @@ class NotificationRouter internal constructor(
     private val settingsRepository: SettingsRepository,
     private val hasNotificationPermission: () -> Boolean,
     private val postRoutedMessage: (NewMessage, Account?, UserSettings, Boolean) -> Boolean,
-    private val postCoalescedStream: (NewMessage, Account?, UserSettings, NotificationDecision.CoalesceSummary, List<String>, List<String>) -> Unit,
+    private val postCoalescedStream: (
+        NewMessage,
+        Account?,
+        UserSettings,
+        NotificationDecision.CoalesceSummary,
+        List<String>,
+        List<String>,
+    ) -> Unit,
     private val scheduleDigest: (UserSettings) -> Unit,
     private val nowMsProvider: () -> Long = { System.currentTimeMillis() },
 ) {
@@ -85,9 +92,10 @@ class NotificationRouter internal constructor(
             }
 
             withContext(NonCancellable) {
-                val accounts = mailRepository.accounts.value.ifEmpty {
-                    mailRepository.gateway.listAccounts()
-                }
+                val accounts =
+                    mailRepository.accounts.value.ifEmpty {
+                        mailRepository.gateway.listAccounts()
+                    }
                 val accountsById = accounts.associateBy { it.id }
                 val streamRules = mailRepository.listStreamRules(accountId = null)
                 val acknowledgedIds = mutableListOf<String>()
@@ -95,25 +103,30 @@ class NotificationRouter internal constructor(
 
                 for (message in pending) {
                     val nowMs = nowMsProvider()
-                    val currentHour = Calendar.getInstance().apply { timeInMillis = nowMs }
-                        .get(Calendar.HOUR_OF_DAY)
+                    val currentHour =
+                        Calendar
+                            .getInstance()
+                            .apply { timeInMillis = nowMs }
+                            .get(Calendar.HOUR_OF_DAY)
                     val msgAccountId = message.email.accountId
                     val streamKey = NotificationPolicy.canonicalStreamKey(message)
-                    val existingState = if (!streamKey.isNullOrBlank()) {
-                        mailRepository.streamNotificationState(msgAccountId, streamKey)
-                    } else {
-                        null
-                    }
+                    val existingState =
+                        if (!streamKey.isNullOrBlank()) {
+                            mailRepository.streamNotificationState(msgAccountId, streamKey)
+                        } else {
+                            null
+                        }
 
-                    val decision = NotificationPolicy.decideNotification(
-                        message = message,
-                        settings = settings,
-                        streamState = existingState,
-                        nowMs = nowMs,
-                        currentHour = currentHour,
-                        sdkInt = Build.VERSION.SDK_INT,
-                        streamRules = streamRules,
-                    )
+                    val decision =
+                        NotificationPolicy.decideNotification(
+                            message = message,
+                            settings = settings,
+                            streamState = existingState,
+                            nowMs = nowMs,
+                            currentHour = currentHour,
+                            sdkInt = Build.VERSION.SDK_INT,
+                            streamRules = streamRules,
+                        )
 
                     when (decision) {
                         is NotificationDecision.PromotedLiveUpdate -> {
@@ -124,6 +137,7 @@ class NotificationRouter internal constructor(
                                 decision.silent,
                             )
                         }
+
                         is NotificationDecision.ImmediateAlert -> {
                             postRoutedMessage(
                                 message,
@@ -132,42 +146,49 @@ class NotificationRouter internal constructor(
                                 decision.silent,
                             )
                         }
+
                         is NotificationDecision.CoalesceSummary -> {
-                            val stateStreamKey = decision.streamKey.ifBlank {
-                                NotificationPolicy.senderEmailFor(message.email) ?: message.email.threadId
-                            }
+                            val stateStreamKey =
+                                decision.streamKey.ifBlank {
+                                    NotificationPolicy.senderEmailFor(message.email) ?: message.email.threadId
+                                }
                             val subject = message.email.subject?.takeIf { it.isNotBlank() } ?: "(No subject)"
-                            val recentLines = updateRecentSubjects(
-                                existing = existingState?.recentSubjects.orEmpty(),
-                                subject = subject,
-                                reset = decision.isInitialAlert,
-                            )
-                            val burstEmailIds = updateBurstEmailIds(
-                                existing = existingState?.burstEmailIds.orEmpty(),
-                                emailId = message.email.id,
-                                reset = decision.isInitialAlert,
-                            )
-                            val updatedState = StreamNotificationState(
-                                accountId = msgAccountId,
-                                streamKey = stateStreamKey,
-                                windowStartedAt = decision.windowStartedAtMs,
-                                lastAlertedAt = if (decision.isInitialAlert) {
-                                    nowMs
-                                } else {
-                                    existingState?.lastAlertedAt?.takeIf { it > 0L } ?: nowMs
-                                },
-                                burstCount = decision.burstCount,
-                                summaryNotificationId = decision.summaryNotificationId,
-                                recentSubjects = recentLines,
-                                burstEmailIds = burstEmailIds,
-                            )
+                            val recentLines =
+                                updateRecentSubjects(
+                                    existing = existingState?.recentSubjects.orEmpty(),
+                                    subject = subject,
+                                    reset = decision.isInitialAlert,
+                                )
+                            val burstEmailIds =
+                                updateBurstEmailIds(
+                                    existing = existingState?.burstEmailIds.orEmpty(),
+                                    emailId = message.email.id,
+                                    reset = decision.isInitialAlert,
+                                )
+                            val updatedState =
+                                StreamNotificationState(
+                                    accountId = msgAccountId,
+                                    streamKey = stateStreamKey,
+                                    windowStartedAt = decision.windowStartedAtMs,
+                                    lastAlertedAt =
+                                        if (decision.isInitialAlert) {
+                                            nowMs
+                                        } else {
+                                            existingState?.lastAlertedAt?.takeIf { it > 0L } ?: nowMs
+                                        },
+                                    burstCount = decision.burstCount,
+                                    summaryNotificationId = decision.summaryNotificationId,
+                                    recentSubjects = recentLines,
+                                    burstEmailIds = burstEmailIds,
+                                )
                             mailRepository.upsertStreamNotificationState(updatedState)
-                            val recentThreadIds = recordRecentThreadId(
-                                accountId = msgAccountId,
-                                streamKey = stateStreamKey,
-                                threadId = message.email.threadId,
-                                reset = decision.isInitialAlert,
-                            )
+                            val recentThreadIds =
+                                recordRecentThreadId(
+                                    accountId = msgAccountId,
+                                    streamKey = stateStreamKey,
+                                    threadId = message.email.threadId,
+                                    reset = decision.isInitialAlert,
+                                )
                             postCoalescedStream(
                                 message,
                                 accountsById[msgAccountId],
@@ -177,6 +198,7 @@ class NotificationRouter internal constructor(
                                 recentThreadIds,
                             )
                         }
+
                         is NotificationDecision.EnqueueDigest -> {
                             mailRepository.enqueueDigestItem(
                                 accountId = msgAccountId,
@@ -189,6 +211,7 @@ class NotificationRouter internal constructor(
                             )
                             scheduledAnyDigest = true
                         }
+
                         is NotificationDecision.SuppressSilent -> {
                             Log.d(
                                 TAG,
@@ -218,11 +241,12 @@ class NotificationRouter internal constructor(
         reset: Boolean,
     ): List<String> {
         val key = accountId to streamKey
-        val deque = if (reset) {
-            ArrayDeque<String>().also { recentBurstThreadIds[key] = it }
-        } else {
-            recentBurstThreadIds.getOrPut(key) { ArrayDeque() }
-        }
+        val deque =
+            if (reset) {
+                ArrayDeque<String>().also { recentBurstThreadIds[key] = it }
+            } else {
+                recentBurstThreadIds.getOrPut(key) { ArrayDeque() }
+            }
         val normalized = threadId.trim()
         if (normalized.isNotEmpty()) {
             deque.remove(normalized)
@@ -249,20 +273,22 @@ class NotificationRouter internal constructor(
             existing: List<String>,
             subject: String,
             reset: Boolean,
-        ): List<String> = if (reset) {
-            listOf(subject)
-        } else {
-            (listOf(subject) + existing).take(MAX_RECENT_SUBJECTS)
-        }
+        ): List<String> =
+            if (reset) {
+                listOf(subject)
+            } else {
+                (listOf(subject) + existing).take(MAX_RECENT_SUBJECTS)
+            }
 
         internal fun updateBurstEmailIds(
             existing: List<String>,
             emailId: String,
             reset: Boolean,
-        ): List<String> = if (reset) {
-            listOf(emailId)
-        } else {
-            (existing + emailId).distinct()
-        }
+        ): List<String> =
+            if (reset) {
+                listOf(emailId)
+            } else {
+                (existing + emailId).distinct()
+            }
     }
 }

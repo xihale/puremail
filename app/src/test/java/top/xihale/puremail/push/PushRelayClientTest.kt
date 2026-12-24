@@ -1,5 +1,6 @@
 package top.xihale.puremail.push
 
+import android.annotation.SuppressLint
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,7 +23,6 @@ import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 
 class PushRelayClientTest {
-
     @Test
     fun `validateServerUrl accepts HTTPS and allows local dev HTTP only when debug flag is enabled`() {
         assertEquals(
@@ -55,6 +55,7 @@ class PushRelayClientTest {
         assertNull(PushRelayClient.validateServerUrl("http://[::1]:8080", allowLocalHttp = false))
     }
 
+    @SuppressLint("AuthLeak")
     @Test
     fun `validateServerUrl rejects insecure remote HTTP, userinfo, and malformed URLs`() {
         assertNull(PushRelayClient.validateServerUrl(""))
@@ -68,31 +69,33 @@ class PushRelayClientTest {
     }
 
     @Test
-    fun `testConnection, syncAccounts, clearAccounts, and cleanupOldServer return INVALID_URL for bad URL`() = runTest {
-        val client = PushRelayClient()
+    fun `testConnection, syncAccounts, clearAccounts, and cleanupOldServer return INVALID_URL for bad URL`() =
+        runTest {
+            val client = PushRelayClient()
 
-        val r1 = client.testConnection("http://insecure.example.com", "tok")
-        assertTrue(r1 is PushRelayResult.Failure)
-        assertEquals(PushRelayResult.FailureReason.INVALID_URL, (r1 as PushRelayResult.Failure).reason)
+            val r1 = client.testConnection("http://insecure.example.com", "tok")
+            assertTrue(r1 is PushRelayResult.Failure)
+            assertEquals(PushRelayResult.FailureReason.INVALID_URL, (r1 as PushRelayResult.Failure).reason)
 
-        val r2 = client.syncAccounts("http://insecure.example.com", "tok", emptyList())
-        assertTrue(r2 is PushRelayResult.Failure)
-        assertEquals(PushRelayResult.FailureReason.INVALID_URL, (r2 as PushRelayResult.Failure).reason)
+            val r2 = client.syncAccounts("http://insecure.example.com", "tok", emptyList())
+            assertTrue(r2 is PushRelayResult.Failure)
+            assertEquals(PushRelayResult.FailureReason.INVALID_URL, (r2 as PushRelayResult.Failure).reason)
 
-        val r3 = client.clearAccounts("http://insecure.example.com", "tok")
-        assertTrue(r3 is PushRelayResult.Failure)
-        assertEquals(PushRelayResult.FailureReason.INVALID_URL, (r3 as PushRelayResult.Failure).reason)
+            val r3 = client.clearAccounts("http://insecure.example.com", "tok")
+            assertTrue(r3 is PushRelayResult.Failure)
+            assertEquals(PushRelayResult.FailureReason.INVALID_URL, (r3 as PushRelayResult.Failure).reason)
 
-        val cleanup = client.cleanupOldServer(
-            oldServerUrl = "http://insecure.example.com",
-            oldToken = "tok",
-            unifiedPushEndpoint = "https://ntfy.sh/up_test",
-        )
-        assertFalse(cleanup.isSuccess)
-        assertFalse(cleanup.accountsCleared)
-        assertFalse(cleanup.deviceUnregistered)
-        assertEquals(PushRelayResult.FailureReason.INVALID_URL, cleanup.failure?.reason)
-    }
+            val cleanup =
+                client.cleanupOldServer(
+                    oldServerUrl = "http://insecure.example.com",
+                    oldToken = "tok",
+                    unifiedPushEndpoint = "https://ntfy.sh/up_test",
+                )
+            assertFalse(cleanup.isSuccess)
+            assertFalse(cleanup.accountsCleared)
+            assertFalse(cleanup.deviceUnregistered)
+            assertEquals(PushRelayResult.FailureReason.INVALID_URL, cleanup.failure?.reason)
+        }
 
     @Test
     fun `readBoundedUtf8 caps oversized responses at maxBytes`() {
@@ -118,30 +121,33 @@ class PushRelayClientTest {
 
     @Test
     fun `buildAccountPayloads defaults to empty when no accounts are opted in and filters strictly by opt-in`() {
-        val pwdAcc1 = Account(
-            id = "acc-1",
-            email = "me@qq.com",
-            displayName = "QQ",
-            username = "me@qq.com",
-            imap = ServerEndpoint("imap.qq.com", 993, Security.TLS),
-            smtp = ServerEndpoint("smtp.qq.com", 465, Security.TLS),
-            color = 0xFF109BE6L,
-            authentication = Authentication.PASSWORD,
-        )
+        val pwdAcc1 =
+            Account(
+                id = "acc-1",
+                email = "me@qq.com",
+                displayName = "QQ",
+                username = "me@qq.com",
+                imap = ServerEndpoint("imap.qq.com", 993, Security.TLS),
+                smtp = ServerEndpoint("smtp.qq.com", 465, Security.TLS),
+                color = 0xFF109BE6L,
+                authentication = Authentication.PASSWORD,
+            )
         val pwdAcc2 = pwdAcc1.copy(id = "acc-4", email = "notopted@example.com")
-        val oauthAcc = pwdAcc1.copy(
-            id = "acc-2",
-            email = "me@gmail.com",
-            authentication = Authentication.GOOGLE,
-        )
+        val oauthAcc =
+            pwdAcc1.copy(
+                id = "acc-2",
+                email = "me@gmail.com",
+                authentication = Authentication.GOOGLE,
+            )
         val missingSecretAcc = pwdAcc1.copy(id = "acc-3", email = "nosecret@example.com")
-        val secrets = InMemorySecretStore(
-            mapOf(
-                "acc-1" to "app-pass-123",
-                "acc-2" to "oauth-tok",
-                "acc-4" to "other-pass-456",
-            ),
-        )
+        val secrets =
+            InMemorySecretStore(
+                mapOf(
+                    "acc-1" to "app-pass-123",
+                    "acc-2" to "oauth-tok",
+                    "acc-4" to "other-pass-456",
+                ),
+            )
         val allAccounts = listOf(pwdAcc1, pwdAcc2, oauthAcc, missingSecretAcc)
 
         // Default UserSettings has empty pushRelayAccountIds -> nothing uploaded.
@@ -149,11 +155,12 @@ class PushRelayClientTest {
         assertTrue(PushRelayClient.buildAccountPayloads(allAccounts, secrets, emptySet()).isEmpty())
 
         // Opting in acc-1, acc-2 (OAuth), and acc-3 (missing secret) only produces acc-1.
-        val payloads = PushRelayClient.buildAccountPayloads(
-            accounts = allAccounts,
-            secretStore = secrets,
-            optedInAccountIds = setOf("acc-1", "acc-2", "acc-3"),
-        )
+        val payloads =
+            PushRelayClient.buildAccountPayloads(
+                accounts = allAccounts,
+                secretStore = secrets,
+                optedInAccountIds = setOf("acc-1", "acc-2", "acc-3"),
+            )
 
         assertEquals(1, payloads.size)
         assertEquals("acc-1", payloads[0].id)
@@ -165,15 +172,16 @@ class PushRelayClientTest {
 
     @Test
     fun `PushRelayAccountPayload toString redacts password`() {
-        val payload = PushRelayAccountPayload(
-            id = "acc-1",
-            email = "me@example.com",
-            imapHost = "imap.example.com",
-            imapPort = 993,
-            imapTls = "tls",
-            username = "me@example.com",
-            password = "super-secret-password-999",
-        )
+        val payload =
+            PushRelayAccountPayload(
+                id = "acc-1",
+                email = "me@example.com",
+                imapHost = "imap.example.com",
+                imapPort = 993,
+                imapTls = "tls",
+                username = "me@example.com",
+                password = "super-secret-password-999",
+            )
 
         val rendered = payload.toString()
         assertFalse(rendered.contains("super-secret-password-999"))
@@ -190,12 +198,13 @@ class PushRelayClientTest {
         val aadAcc2 = AndroidKeystoreSecretStore.buildAad("puremail_master_key", "acc-2")
 
         // Strict AAD-bound encryption
-        val encoded = AndroidKeystoreSecretStore.encryptEntry(
-            plaintext = "secret-for-acc-1",
-            secretKey = key,
-            aad = aadAcc1,
-            base64Encode = encode,
-        )
+        val encoded =
+            AndroidKeystoreSecretStore.encryptEntry(
+                plaintext = "secret-for-acc-1",
+                secretKey = key,
+                aad = aadAcc1,
+                base64Encode = encode,
+            )
         assertTrue(encoded.startsWith(AndroidKeystoreSecretStore.AAD_PREFIX))
         assertEquals(
             "secret-for-acc-1",
@@ -217,10 +226,11 @@ class PushRelayClientTest {
         legacyCipher.init(Cipher.ENCRYPT_MODE, key)
         val iv = legacyCipher.iv
         val ct = legacyCipher.doFinal("legacy-secret".toByteArray(Charsets.UTF_8))
-        val legacyPayload = ByteArray(iv.size + ct.size).apply {
-            System.arraycopy(iv, 0, this, 0, iv.size)
-            System.arraycopy(ct, 0, this, iv.size, ct.size)
-        }
+        val legacyPayload =
+            ByteArray(iv.size + ct.size).apply {
+                System.arraycopy(iv, 0, this, 0, iv.size)
+                System.arraycopy(ct, 0, this, iv.size, ct.size)
+            }
         val legacyEncoded = encode(legacyPayload)
         assertNull(AndroidKeystoreSecretStore.decryptEntry(legacyEncoded, key, aadAcc1, decode))
         val migratedPlaintext = AndroidKeystoreSecretStore.decryptLegacyEntry(legacyEncoded, key, decode)

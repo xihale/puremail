@@ -15,57 +15,61 @@ import top.xihale.puremail.core.SendingSignals
 import top.xihale.puremail.data.UserSettings
 
 class NotificationHelperTest {
-
     private fun sampleMessage(
         id: String = "101",
         category: Category = Category.PRIMARY,
         subject: String = "Hello",
-    ): NewMessage = NewMessage(
-        mailboxId = "mb-1",
-        category = category,
-        email = EmailSummary(
-            id = id,
-            threadId = "th-$id",
-            accountId = "acc-1",
-            from = listOf(Address(name = "Sender", email = "sender@example.com")),
-            to = emptyList(),
-            cc = emptyList(),
-            replyTo = emptyList(),
-            subject = subject,
-            preview = "Preview text",
-            receivedAt = 1_700_000_000_000.0,
-        ),
-        signals = SendingSignals(automated = true),
-    )
+    ): NewMessage =
+        NewMessage(
+            mailboxId = "mb-1",
+            category = category,
+            email =
+                EmailSummary(
+                    id = id,
+                    threadId = "th-$id",
+                    accountId = "acc-1",
+                    from = listOf(Address(name = "Sender", email = "sender@example.com")),
+                    to = emptyList(),
+                    cc = emptyList(),
+                    replyTo = emptyList(),
+                    subject = subject,
+                    preview = "Preview text",
+                    receivedAt = 1_700_000_000_000.0,
+                ),
+            signals = SendingSignals(automated = true),
+        )
 
     @Test
     fun buildMessageAlertConfig_usesGroupAlertChildrenAndOnlyAlertOnce() {
         val primaryMsg = sampleMessage(category = Category.PRIMARY)
         val settings = UserSettings(silentNotificationCategories = setOf(Category.PROMOTIONS))
 
-        val audible = NotificationHelper.buildMessageAlertConfig(
-            message = primaryMsg,
-            settings = settings,
-            silent = false,
-        )
+        val audible =
+            NotificationHelper.buildMessageAlertConfig(
+                message = primaryMsg,
+                settings = settings,
+                silent = false,
+            )
         assertEquals(NotificationCompat.GROUP_ALERT_CHILDREN, audible.groupAlertBehavior)
         assertTrue(audible.onlyAlertOnce)
         assertFalse(audible.silent)
 
-        val quiet = NotificationHelper.buildMessageAlertConfig(
-            message = primaryMsg,
-            settings = settings,
-            silent = true,
-        )
+        val quiet =
+            NotificationHelper.buildMessageAlertConfig(
+                message = primaryMsg,
+                settings = settings,
+                silent = true,
+            )
         assertEquals(NotificationCompat.GROUP_ALERT_CHILDREN, quiet.groupAlertBehavior)
         assertTrue(quiet.onlyAlertOnce)
         assertTrue(quiet.silent)
 
-        val categorySilenced = NotificationHelper.buildMessageAlertConfig(
-            message = sampleMessage(category = Category.PROMOTIONS),
-            settings = settings,
-            silent = false,
-        )
+        val categorySilenced =
+            NotificationHelper.buildMessageAlertConfig(
+                message = sampleMessage(category = Category.PROMOTIONS),
+                settings = settings,
+                silent = false,
+            )
         assertEquals(NotificationCompat.GROUP_ALERT_CHILDREN, categorySilenced.groupAlertBehavior)
         assertTrue(categorySilenced.silent)
     }
@@ -73,40 +77,45 @@ class NotificationHelperTest {
     @Test
     fun buildCoalescedStreamConfig_alertsOnInitialBurstAndSilencesFollowUps() {
         val msg = sampleMessage(category = Category.UPDATES, subject = "CI #1")
-        val settings = UserSettings(
-            notificationShowQuickActions = true,
-            silentNotificationCategories = emptySet(),
-        )
+        val settings =
+            UserSettings(
+                notificationShowQuickActions = true,
+                silentNotificationCategories = emptySet(),
+            )
         val summaryId = NotificationPolicy.streamSummaryNotificationId("acc-1", "list:ci.example.com")
 
-        val initial = NotificationHelper.buildCoalescedStreamConfig(
-            message = msg,
-            settings = settings,
-            decision = NotificationDecision.CoalesceSummary(
-                streamKey = "list:ci.example.com",
-                summaryNotificationId = summaryId,
-                burstCount = 1,
-                windowStartedAtMs = 10_000L,
-                isInitialAlert = true,
-                silent = false,
-            ),
-        )
+        val initial =
+            NotificationHelper.buildCoalescedStreamConfig(
+                message = msg,
+                settings = settings,
+                decision =
+                    NotificationDecision.CoalesceSummary(
+                        streamKey = "list:ci.example.com",
+                        summaryNotificationId = summaryId,
+                        burstCount = 1,
+                        windowStartedAtMs = 10_000L,
+                        isInitialAlert = true,
+                        silent = false,
+                    ),
+            )
         assertEquals(NotificationCompat.GROUP_ALERT_CHILDREN, initial.groupAlertBehavior)
         assertTrue(initial.onlyAlertOnce)
         assertFalse(initial.silent)
 
-        val followUp = NotificationHelper.buildCoalescedStreamConfig(
-            message = msg,
-            settings = settings,
-            decision = NotificationDecision.CoalesceSummary(
-                streamKey = "list:ci.example.com",
-                summaryNotificationId = summaryId,
-                burstCount = 2,
-                windowStartedAtMs = 10_000L,
-                isInitialAlert = false,
-                silent = true,
-            ),
-        )
+        val followUp =
+            NotificationHelper.buildCoalescedStreamConfig(
+                message = msg,
+                settings = settings,
+                decision =
+                    NotificationDecision.CoalesceSummary(
+                        streamKey = "list:ci.example.com",
+                        summaryNotificationId = summaryId,
+                        burstCount = 2,
+                        windowStartedAtMs = 10_000L,
+                        isInitialAlert = false,
+                        silent = true,
+                    ),
+            )
         assertEquals(NotificationCompat.GROUP_ALERT_CHILDREN, followUp.groupAlertBehavior)
         assertTrue(followUp.onlyAlertOnce)
         assertTrue(followUp.silent)
@@ -119,18 +128,20 @@ class NotificationHelperTest {
         val seenCodes = HashSet<Int>()
 
         for (summaryId in NotificationPolicy.STREAM_DIGEST_ID_RANGE.first until (NotificationPolicy.STREAM_DIGEST_ID_RANGE.first + 100)) {
-            val config = NotificationHelper.buildCoalescedStreamConfig(
-                message = msg,
-                settings = settings,
-                decision = NotificationDecision.CoalesceSummary(
-                    streamKey = "stream:$summaryId",
-                    summaryNotificationId = summaryId,
-                    burstCount = 2,
-                    windowStartedAtMs = 1_000L,
-                    isInitialAlert = false,
-                    silent = true,
-                ),
-            )
+            val config =
+                NotificationHelper.buildCoalescedStreamConfig(
+                    message = msg,
+                    settings = settings,
+                    decision =
+                        NotificationDecision.CoalesceSummary(
+                            streamKey = "stream:$summaryId",
+                            summaryNotificationId = summaryId,
+                            burstCount = 2,
+                            windowStartedAtMs = 1_000L,
+                            isInitialAlert = false,
+                            silent = true,
+                        ),
+                )
             assertEquals(
                 NotificationPolicy.pendingIntentRequestCode(summaryId, NotificationPolicy.ACTION_SLOT_OPEN),
                 config.openRequestCode,
@@ -159,29 +170,32 @@ class NotificationHelperTest {
     fun buildCoalescedStreamConfig_omitsQuickActionsWhenDisabled() {
         val msg = sampleMessage(category = Category.UPDATES)
         val summaryId = NotificationPolicy.STREAM_DIGEST_ID_RANGE.first + 42
-        val decision = NotificationDecision.CoalesceSummary(
-            streamKey = "list:ci.example.com",
-            summaryNotificationId = summaryId,
-            burstCount = 2,
-            windowStartedAtMs = 1_000L,
-            isInitialAlert = false,
-            silent = true,
-        )
+        val decision =
+            NotificationDecision.CoalesceSummary(
+                streamKey = "list:ci.example.com",
+                summaryNotificationId = summaryId,
+                burstCount = 2,
+                windowStartedAtMs = 1_000L,
+                isInitialAlert = false,
+                silent = true,
+            )
 
-        val disabled = NotificationHelper.buildCoalescedStreamConfig(
-            message = msg,
-            settings = UserSettings(notificationShowQuickActions = false),
-            decision = decision,
-        )
+        val disabled =
+            NotificationHelper.buildCoalescedStreamConfig(
+                message = msg,
+                settings = UserSettings(notificationShowQuickActions = false),
+                decision = decision,
+            )
         assertFalse(disabled.includeQuickActions)
         assertNull(disabled.moveToDigestRequestCode)
         assertNull(disabled.silenceStreamRequestCode)
 
-        val enabled = NotificationHelper.buildCoalescedStreamConfig(
-            message = msg,
-            settings = UserSettings(notificationShowQuickActions = true),
-            decision = decision,
-        )
+        val enabled =
+            NotificationHelper.buildCoalescedStreamConfig(
+                message = msg,
+                settings = UserSettings(notificationShowQuickActions = true),
+                decision = decision,
+            )
         assertTrue(enabled.includeQuickActions)
         assertNotNull(enabled.moveToDigestRequestCode)
         assertNotNull(enabled.silenceStreamRequestCode)
@@ -191,13 +205,14 @@ class NotificationHelperTest {
     fun resolveCancellationTargets_includesEmailLiveUpdateAndStreamDigestIds() {
         val validStreamId = NotificationPolicy.STREAM_DIGEST_ID_RANGE.first + 17
         val outOfRangeStreamId = 999
-        val targets = NotificationHelper.resolveCancellationTargets(
-            emailIds = listOf("email-1", "email-2"),
-            streamNotificationIds = listOf(validStreamId, outOfRangeStreamId),
-            activeOtpEmailId = "email-1",
-            activePickupEmailId = "email-3",
-            activeScheduleEmailId = "email-2",
-        )
+        val targets =
+            NotificationHelper.resolveCancellationTargets(
+                emailIds = listOf("email-1", "email-2"),
+                streamNotificationIds = listOf(validStreamId, outOfRangeStreamId),
+                activeOtpEmailId = "email-1",
+                activePickupEmailId = "email-3",
+                activeScheduleEmailId = "email-2",
+            )
 
         assertTrue(NotificationHelper.notificationIdForEmail("email-1") in targets)
         assertTrue(NotificationHelper.notificationIdForEmail("email-2") in targets)

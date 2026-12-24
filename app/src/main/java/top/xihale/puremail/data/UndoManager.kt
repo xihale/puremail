@@ -46,39 +46,43 @@ class UndoManager(
         onCommit: (suspend () -> Unit)? = null,
         onUndo: suspend () -> Unit,
     ): UndoEntry {
-        val entry = UndoEntry(
-            id = idGenerator.getAndIncrement(),
-            message = message,
-            actionLabel = actionLabel,
-            holdMs = holdMs,
-            showProgress = showProgress,
-        )
+        val entry =
+            UndoEntry(
+                id = idGenerator.getAndIncrement(),
+                message = message,
+                actionLabel = actionLabel,
+                holdMs = holdMs,
+                showProgress = showProgress,
+            )
 
-        val previousCommit = mutex.withLock {
-            // Commit any previously active entry before replacing it.
-            val prev = pendingCommit
-            timerJob?.cancel()
-            pendingUndo = onUndo
-            pendingCommit = onCommit
-            _activeEntry.value = entry
+        val previousCommit =
+            mutex.withLock {
+                // Commit any previously active entry before replacing it.
+                val prev = pendingCommit
+                timerJob?.cancel()
+                pendingUndo = onUndo
+                pendingCommit = onCommit
+                _activeEntry.value = entry
 
-            timerJob = scope.launch {
-                delay(holdMs)
-                val commitAction = mutex.withLock {
-                    if (_activeEntry.value?.id == entry.id) {
-                        val action = pendingCommit
-                        clearInternal()
-                        action
-                    } else {
-                        null
+                timerJob =
+                    scope.launch {
+                        delay(holdMs)
+                        val commitAction =
+                            mutex.withLock {
+                                if (_activeEntry.value?.id == entry.id) {
+                                    val action = pendingCommit
+                                    clearInternal()
+                                    action
+                                } else {
+                                    null
+                                }
+                            }
+                        if (commitAction != null) {
+                            runSuspendCatching { commitAction() }
+                        }
                     }
-                }
-                if (commitAction != null) {
-                    runSuspendCatching { commitAction() }
-                }
+                prev
             }
-            prev
-        }
 
         if (previousCommit != null) {
             scope.launch { runSuspendCatching { previousCommit() } }
@@ -87,23 +91,25 @@ class UndoManager(
     }
 
     suspend fun undo(): Boolean {
-        val undoAction = mutex.withLock {
-            val action = pendingUndo ?: return false
-            timerJob?.cancel()
-            clearInternal()
-            action
-        }
+        val undoAction =
+            mutex.withLock {
+                val action = pendingUndo ?: return false
+                timerJob?.cancel()
+                clearInternal()
+                action
+            }
         undoAction()
         return true
     }
 
     suspend fun commitNow() {
-        val commitAction = mutex.withLock {
-            val action = pendingCommit
-            timerJob?.cancel()
-            clearInternal()
-            action
-        }
+        val commitAction =
+            mutex.withLock {
+                val action = pendingCommit
+                timerJob?.cancel()
+                clearInternal()
+                action
+            }
         if (commitAction != null) {
             commitAction()
         }
@@ -111,12 +117,13 @@ class UndoManager(
 
     fun dismiss() {
         scope.launch {
-            val commitAction = mutex.withLock {
-                val action = pendingCommit
-                timerJob?.cancel()
-                clearInternal()
-                action
-            }
+            val commitAction =
+                mutex.withLock {
+                    val action = pendingCommit
+                    timerJob?.cancel()
+                    clearInternal()
+                    action
+                }
             if (commitAction != null) {
                 runSuspendCatching { commitAction() }
             }

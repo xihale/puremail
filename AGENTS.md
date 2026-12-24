@@ -24,8 +24,8 @@ engine (`core/`), and an optional self-hosted Go push relay (`push-relay/`).
   and NDK 27 (required when running `./tools/build-core-android.sh`).
 - **Go**: `push-relay/go.mod` specifies Go `1.27`.
 - **Pre-commit**: `.pre-commit-config.yaml` pins `gitleaks` `v8.24.2` (matching
-  `.github/workflows/security.yml`) plus local Rust (`rustfmt`, `clippy`) and Go (`gofmt`, `go vet`)
-  format/lint hooks.
+  `.github/workflows/security.yml`) plus local Rust (`rustfmt`, `clippy`), Kotlin (`spotlessCheck`),
+  and Go (`gofmt`, `go vet`) format/lint hooks.
 
 ## Local CI Verification Commands
 
@@ -57,7 +57,14 @@ cargo +1.98.1 test --manifest-path core/Cargo.toml --workspace --exclude mail-ff
 ### Android (repository root)
 
 ```bash
-./gradlew testDebugUnitTest lintDebug
+./gradlew spotlessCheck :app:lintDebug :core-bridge:lintDebug
+./gradlew testDebugUnitTest
+```
+
+To auto-format Kotlin and Gradle Kotlin DSL files before re-running checks:
+
+```bash
+./gradlew spotlessApply
 ```
 
 To build debug and release APKs:
@@ -67,13 +74,19 @@ To build debug and release APKs:
 ```
 
 Notes:
+- `spotlessCheck` enforces ktlint formatting (configured via `.editorconfig`, aligned with
+  `kotlin.code.style=official`) across `app/`, `core-bridge/`, and root Gradle scripts while
+  excluding `core-bridge/src/main/java/uniffi/**`.
+- `:app:lintDebug` and `:core-bridge:lintDebug` run with `abortOnError = true`,
+  `warningsAsErrors = true`, and `checkTestSources = true`, so any new Android Lint warning fails
+  the build.
 - JVM unit tests and debug APK builds use the committed UniFFI Kotlin bindings in
   `core-bridge/src/main/java/uniffi/mail_ffi/mail_ffi.kt` and do not require Android NDK
   cross-compilation (`tools/build-core-android.sh`), because `core-bridge/src/main/jniLibs/` is
   gitignored.
 - Do not invoke `*Release*` Gradle tasks in CI or unsigned environments; `app/build.gradle.kts`
   fails release tasks when signing secrets are not configured.
-- Preserve `core-bridge/lint.xml` (generated UniFFI `NewApi` ignore rule).
+- Preserve `app/lint.xml` and `core-bridge/lint.xml` (generated UniFFI `NewApi` ignore rule).
 - In memory-constrained environments (such as GitHub-hosted runners), override the default heaps
   from `gradle.properties`:
 

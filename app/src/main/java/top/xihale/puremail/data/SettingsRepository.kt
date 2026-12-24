@@ -6,10 +6,6 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import top.xihale.puremail.core.BurstBundleConfig
-import top.xihale.puremail.core.Category
-import top.xihale.puremail.core.ThreadFilter
-import top.xihale.puremail.push.PushTransportMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,6 +19,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import top.xihale.puremail.core.BurstBundleConfig
+import top.xihale.puremail.core.Category
+import top.xihale.puremail.core.ThreadFilter
+import top.xihale.puremail.push.PushTransportMode
 
 enum class ThemePreference {
     SYSTEM,
@@ -99,8 +99,7 @@ data class FilterCriteria(
     val since: Double? = null,
     val accountIds: List<String> = emptyList(),
 ) {
-    fun isEmpty(): Boolean =
-        !unread && !flagged && !toMe && !ccMe && !withAttachment && since == null && accountIds.isEmpty()
+    fun isEmpty(): Boolean = !unread && !flagged && !toMe && !ccMe && !withAttachment && since == null && accountIds.isEmpty()
 
     fun toThreadFilter(keepThreadIds: List<String> = emptyList()): ThreadFilter =
         ThreadFilter(
@@ -204,42 +203,67 @@ interface SettingsRepository {
     suspend fun update(transform: (UserSettings) -> UserSettings)
 
     suspend fun setThemePreference(preference: ThemePreference) = update { it.copy(themePreference = preference) }
+
     suspend fun setDynamicColor(enabled: Boolean) = update { it.copy(dynamicColor = enabled) }
+
     suspend fun setPureDark(enabled: Boolean) = update { it.copy(pureDark = enabled) }
+
     suspend fun setLanguage(language: String) = update { it.copy(language = language) }
+
     suspend fun setTimeFormat(format: TimeFormatPreference) = update { it.copy(timeFormat = format) }
+
     suspend fun setHapticsEnabled(enabled: Boolean) = update { it.copy(hapticsEnabled = enabled) }
+
     suspend fun setReduceMotion(enabled: Boolean) = update { it.copy(reduceMotion = enabled) }
+
     suspend fun setLoadRemoteImages(enabled: Boolean) = update { it.copy(loadRemoteImages = enabled) }
+
     suspend fun setContactPictures(enabled: Boolean) = update { it.copy(contactPictures = enabled) }
+
     suspend fun setSentFromFooter(enabled: Boolean) = update { it.copy(sentFromFooter = enabled) }
+
     suspend fun setDefaultAccountId(accountId: String?) = update { it.copy(defaultAccountId = accountId) }
 
-    suspend fun setSignature(accountId: String, signature: String) = update { current ->
+    suspend fun setSignature(
+        accountId: String,
+        signature: String,
+    ) = update { current ->
         val updated = current.signatures.toMutableMap()
         if (signature.isBlank()) updated.remove(accountId) else updated[accountId] = signature
         current.copy(signatures = updated)
     }
 
-    suspend fun setAccountName(accountId: String, name: String) = update { current ->
+    suspend fun setAccountName(
+        accountId: String,
+        name: String,
+    ) = update { current ->
         val updated = current.accountNames.toMutableMap()
         if (name.isBlank()) updated.remove(accountId) else updated[accountId] = name
         current.copy(accountNames = updated)
     }
 
-    suspend fun setIdentities(accountId: String, identities: List<AccountIdentity>) = update { current ->
+    suspend fun setIdentities(
+        accountId: String,
+        identities: List<AccountIdentity>,
+    ) = update { current ->
         val updated = current.identities.toMutableMap()
         if (identities.isEmpty()) updated.remove(accountId) else updated[accountId] = identities
         current.copy(identities = updated)
     }
 
     suspend fun setNotificationsEnabled(enabled: Boolean) = update { it.copy(notificationsEnabled = enabled) }
+
     suspend fun setBackgroundSyncEnabled(enabled: Boolean) = update { it.copy(backgroundSyncEnabled = enabled) }
-    suspend fun setBackgroundSyncIntervalMinutes(minutes: Int) = update {
-        it.copy(backgroundSyncIntervalMinutes = minutes.coerceIn(1, 60))
-    }
+
+    suspend fun setBackgroundSyncIntervalMinutes(minutes: Int) =
+        update {
+            it.copy(backgroundSyncIntervalMinutes = minutes.coerceIn(1, 60))
+        }
+
     suspend fun setPushEnabled(enabled: Boolean) = update { it.copy(pushEnabled = enabled) }
+
     suspend fun setSetupGuideCompleted(completed: Boolean) = update { it.copy(setupGuideCompleted = completed) }
+
     suspend fun applySetupGuideChoices(
         notificationsEnabled: Boolean,
         backgroundSyncEnabled: Boolean,
@@ -250,36 +274,47 @@ interface SettingsRepository {
             notificationsEnabled = notificationsEnabled,
             backgroundSyncEnabled = backgroundSyncEnabled,
             pushEnabled = pushEnabled,
-            backgroundSyncIntervalMinutes = backgroundSyncIntervalMinutes?.coerceIn(1, 60)
-                ?: it.backgroundSyncIntervalMinutes,
+            backgroundSyncIntervalMinutes =
+                backgroundSyncIntervalMinutes?.coerceIn(1, 60)
+                    ?: it.backgroundSyncIntervalMinutes,
             setupGuideCompleted = true,
         )
     }
 
-    suspend fun setAccountSilenced(accountId: String, silenced: Boolean) = update { current ->
+    suspend fun setAccountSilenced(
+        accountId: String,
+        silenced: Boolean,
+    ) = update { current ->
         val updated = current.silencedAccountIds.toMutableSet()
         if (silenced) updated.add(accountId) else updated.remove(accountId)
         current.copy(silencedAccountIds = updated)
     }
 
-    suspend fun setNotificationCategories(categories: Set<Category>) =
-        update { it.copy(notificationCategories = categories) }
+    suspend fun setNotificationCategories(categories: Set<Category>) = update { it.copy(notificationCategories = categories) }
 
-    suspend fun setNotificationCategorySilent(category: Category, silent: Boolean) = update { current ->
+    suspend fun setNotificationCategorySilent(
+        category: Category,
+        silent: Boolean,
+    ) = update { current ->
         val updated = current.silentNotificationCategories.toMutableSet()
         if (silent) updated.add(category) else updated.remove(category)
         current.copy(silentNotificationCategories = updated)
     }
 
-    suspend fun setNotificationBurstWindowMinutes(minutes: Int) = update {
-        it.copy(notificationBurstWindowMinutes = minutes.coerceIn(1, 120))
-    }
+    suspend fun setNotificationBurstWindowMinutes(minutes: Int) =
+        update {
+            it.copy(notificationBurstWindowMinutes = minutes.coerceIn(1, 120))
+        }
 
-    suspend fun setNotificationDigestEnabled(enabled: Boolean) = update {
-        it.copy(notificationDigestEnabled = enabled)
-    }
+    suspend fun setNotificationDigestEnabled(enabled: Boolean) =
+        update {
+            it.copy(notificationDigestEnabled = enabled)
+        }
 
-    suspend fun setNotificationDigestTime(hour: Int, minute: Int) = update {
+    suspend fun setNotificationDigestTime(
+        hour: Int,
+        minute: Int,
+    ) = update {
         it.copy(
             notificationDigestHour = hour.coerceIn(0, 23),
             notificationDigestMinute = minute.coerceIn(0, 59),
@@ -288,47 +323,62 @@ interface SettingsRepository {
 
     suspend fun setCategoriesEnabled(enabled: Boolean) = update { it.copy(categoriesEnabled = enabled) }
 
-    suspend fun toggleCollapsed(id: String) = update { current ->
-        val updated = current.collapsedIds.toMutableSet()
-        if (!updated.add(id)) updated.remove(id)
-        current.copy(collapsedIds = updated)
-    }
+    suspend fun toggleCollapsed(id: String) =
+        update { current ->
+            val updated = current.collapsedIds.toMutableSet()
+            if (!updated.add(id)) updated.remove(id)
+            current.copy(collapsedIds = updated)
+        }
 
-    suspend fun setFilter(criteria: FilterCriteria, enabled: Boolean = !criteria.isEmpty()) =
-        update { it.copy(filterCriteria = criteria, filterEnabled = enabled && !criteria.isEmpty()) }
+    suspend fun setFilter(
+        criteria: FilterCriteria,
+        enabled: Boolean = !criteria.isEmpty(),
+    ) = update { it.copy(filterCriteria = criteria, filterEnabled = enabled && !criteria.isEmpty()) }
 
-    suspend fun clearFilter() =
-        update { it.copy(filterCriteria = FilterCriteria(), filterEnabled = false) }
+    suspend fun clearFilter() = update { it.copy(filterCriteria = FilterCriteria(), filterEnabled = false) }
 
     suspend fun recordSearchQuery(query: String) {
         val normalized = query.trim()
         if (normalized.isEmpty()) return
         update { current ->
-            val updated = (listOf(normalized) + current.recentSearchQueries.filterNot {
-                it.equals(normalized, ignoreCase = true)
-            }).take(MAX_RECENT_SEARCH_QUERIES)
+            val updated =
+                (
+                    listOf(normalized) +
+                        current.recentSearchQueries.filterNot {
+                            it.equals(normalized, ignoreCase = true)
+                        }
+                ).take(MAX_RECENT_SEARCH_QUERIES)
             current.copy(recentSearchQueries = updated)
         }
     }
 
-    suspend fun removeSearchQuery(query: String) = update { current ->
-        current.copy(recentSearchQueries = current.recentSearchQueries.filterNot { it == query })
-    }
+    suspend fun removeSearchQuery(query: String) =
+        update { current ->
+            current.copy(recentSearchQueries = current.recentSearchQueries.filterNot { it == query })
+        }
 
-    suspend fun clearSearchHistory() = update { current ->
-        if (current.recentSearchQueries.isEmpty()) current else current.copy(recentSearchQueries = emptyList())
-    }
+    suspend fun clearSearchHistory() =
+        update { current ->
+            if (current.recentSearchQueries.isEmpty()) current else current.copy(recentSearchQueries = emptyList())
+        }
 
-    suspend fun setInviteAnswer(emailId: String, answer: String) = update { current ->
+    suspend fun setInviteAnswer(
+        emailId: String,
+        answer: String,
+    ) = update { current ->
         current.copy(inviteAnswers = current.inviteAnswers + (emailId to answer))
     }
 
     suspend fun setSwipeLeft(action: SwipeAction) = update { it.copy(swipeLeft = action) }
+
     suspend fun setSwipeRight(action: SwipeAction) = update { it.copy(swipeRight = action) }
+
     suspend fun setAutoAdvance(behavior: AutoAdvanceBehavior) = update { it.copy(autoAdvance = behavior) }
-    suspend fun setUndoSendDelaySeconds(seconds: Int) = update {
-        it.copy(undoSendDelaySeconds = seconds.coerceIn(0, 30))
-    }
+
+    suspend fun setUndoSendDelaySeconds(seconds: Int) =
+        update {
+            it.copy(undoSendDelaySeconds = seconds.coerceIn(0, 30))
+        }
 
     // Virtual Burst Bundles & Legacy Per-Stream Delivery Cadence (migrated to SQLite StreamRule on boot)
     suspend fun unbundleBurst(
@@ -339,66 +389,73 @@ interface SettingsRepository {
     ) {
         val now = nowMs()
         val effectiveTtlMs = ttlMs.coerceAtLeast(1L)
-        val record = UnbundledStreamRecord(
-            accountId = accountId,
-            mailboxId = mailboxId,
-            streamKey = streamKey,
-            expiresAt = now + effectiveTtlMs,
-        )
-        update { current ->
-            val pruned = pruneUnbundledStreams(
-                records = current.unbundledStreams + (record.key to record),
-                nowMs = now,
-                maxEntries = MAX_UNBUNDLED_STREAMS,
+        val record =
+            UnbundledStreamRecord(
+                accountId = accountId,
+                mailboxId = mailboxId,
+                streamKey = streamKey,
+                expiresAt = now + effectiveTtlMs,
             )
+        update { current ->
+            val pruned =
+                pruneUnbundledStreams(
+                    records = current.unbundledStreams + (record.key to record),
+                    nowMs = now,
+                    maxEntries = MAX_UNBUNDLED_STREAMS,
+                )
             current.copy(unbundledStreams = pruned)
         }
     }
 
-    fun activeUnbundledStreamKeys(): List<String> =
-        settings.value.activeUnbundledStreamKeys(nowMs())
+    fun activeUnbundledStreamKeys(): List<String> = settings.value.activeUnbundledStreamKeys(nowMs())
 
     /**
      * Clears legacy DataStore-backed per-stream cadence overrides after they have been migrated
      * into SQLite `stream_rule`.
      */
-    suspend fun clearLegacyStreamCadences() = update { current ->
-        if (current.streamCadences.isEmpty()) current else current.copy(streamCadences = emptyMap())
-    }
+    suspend fun clearLegacyStreamCadences() =
+        update { current ->
+            if (current.streamCadences.isEmpty()) current else current.copy(streamCadences = emptyMap())
+        }
 
     // Security & Privacy
     suspend fun setAppLockEnabled(enabled: Boolean) = update { it.copy(appLockEnabled = enabled) }
+
     suspend fun setAppLockTimeoutSeconds(seconds: Int) = update { it.copy(appLockTimeoutSeconds = seconds) }
+
     suspend fun setHideAppInRecents(enabled: Boolean) = update { it.copy(hideAppInRecents = enabled) }
 
     // Notification Optimization
-    suspend fun setNotificationPrivacyHideContent(enabled: Boolean) =
-        update { it.copy(notificationPrivacyHideContent = enabled) }
-    suspend fun setNotificationQuietHoursEnabled(enabled: Boolean) =
-        update { it.copy(notificationQuietHoursEnabled = enabled) }
-    suspend fun setQuietHoursStartHour(hour: Int) =
-        update { it.copy(quietHoursStartHour = hour.coerceIn(0, 23)) }
-    suspend fun setQuietHoursEndHour(hour: Int) =
-        update { it.copy(quietHoursEndHour = hour.coerceIn(0, 23)) }
-    suspend fun setNotificationGroupByAccount(enabled: Boolean) =
-        update { it.copy(notificationGroupByAccount = enabled) }
-    suspend fun setNotificationShowQuickActions(enabled: Boolean) =
-        update { it.copy(notificationShowQuickActions = enabled) }
-    suspend fun setLiveUpdatesEnabled(enabled: Boolean) =
-        update { it.copy(liveUpdatesEnabled = enabled) }
+    suspend fun setNotificationPrivacyHideContent(enabled: Boolean) = update { it.copy(notificationPrivacyHideContent = enabled) }
+
+    suspend fun setNotificationQuietHoursEnabled(enabled: Boolean) = update { it.copy(notificationQuietHoursEnabled = enabled) }
+
+    suspend fun setQuietHoursStartHour(hour: Int) = update { it.copy(quietHoursStartHour = hour.coerceIn(0, 23)) }
+
+    suspend fun setQuietHoursEndHour(hour: Int) = update { it.copy(quietHoursEndHour = hour.coerceIn(0, 23)) }
+
+    suspend fun setNotificationGroupByAccount(enabled: Boolean) = update { it.copy(notificationGroupByAccount = enabled) }
+
+    suspend fun setNotificationShowQuickActions(enabled: Boolean) = update { it.copy(notificationShowQuickActions = enabled) }
+
+    suspend fun setLiveUpdatesEnabled(enabled: Boolean) = update { it.copy(liveUpdatesEnabled = enabled) }
 
     // Self-Hosted Push Relay
-    suspend fun setUnifiedPushEndpoint(endpoint: String) =
-        update { it.copy(unifiedPushEndpoint = endpoint.trim()) }
-    suspend fun setUnifiedPushDistributorPackage(packageName: String) =
-        update { it.copy(unifiedPushDistributorPackage = packageName.trim()) }
-    suspend fun setPushRelayAccountOptIn(accountId: String, optedIn: Boolean) = update { current ->
+    suspend fun setUnifiedPushEndpoint(endpoint: String) = update { it.copy(unifiedPushEndpoint = endpoint.trim()) }
+
+    suspend fun setUnifiedPushDistributorPackage(packageName: String) = update { it.copy(unifiedPushDistributorPackage = packageName.trim()) }
+
+    suspend fun setPushRelayAccountOptIn(
+        accountId: String,
+        optedIn: Boolean,
+    ) = update { current ->
         val updated = current.pushRelayAccountIds.toMutableSet()
         if (optedIn) updated.add(accountId) else updated.remove(accountId)
         current.copy(pushRelayAccountIds = updated)
     }
-    suspend fun setPushRelayAccountIds(accountIds: Set<String>) =
-        update { it.copy(pushRelayAccountIds = accountIds) }
+
+    suspend fun setPushRelayAccountIds(accountIds: Set<String>) = update { it.copy(pushRelayAccountIds = accountIds) }
+
     suspend fun updatePushRelayConfig(
         enabled: Boolean,
         url: String,
@@ -416,18 +473,16 @@ interface SettingsRepository {
     }
 
     // Storage & Cache
-    suspend fun setAttachmentCacheLimitMb(limitMb: Int) =
-        update { it.copy(attachmentCacheLimitMb = limitMb.coerceAtLeast(0)) }
-    suspend fun setBodyCacheLimitMb(limitMb: Int) =
-        update { it.copy(bodyCacheLimitMb = limitMb.coerceAtLeast(0)) }
-    suspend fun setBodyCacheRetentionDays(days: Int) =
-        update { it.copy(bodyCacheRetentionDays = days.coerceAtLeast(0)) }
-    suspend fun setBodyPrefetchPolicy(policy: BodyPrefetchPolicy) =
-        update { it.copy(bodyPrefetchPolicy = policy) }
+    suspend fun setAttachmentCacheLimitMb(limitMb: Int) = update { it.copy(attachmentCacheLimitMb = limitMb.coerceAtLeast(0)) }
+
+    suspend fun setBodyCacheLimitMb(limitMb: Int) = update { it.copy(bodyCacheLimitMb = limitMb.coerceAtLeast(0)) }
+
+    suspend fun setBodyCacheRetentionDays(days: Int) = update { it.copy(bodyCacheRetentionDays = days.coerceAtLeast(0)) }
+
+    suspend fun setBodyPrefetchPolicy(policy: BodyPrefetchPolicy) = update { it.copy(bodyPrefetchPolicy = policy) }
 
     // Diagnostics
-    suspend fun setDebugLoggingEnabled(enabled: Boolean) =
-        update { it.copy(debugLoggingEnabled = enabled) }
+    suspend fun setDebugLoggingEnabled(enabled: Boolean) = update { it.copy(debugLoggingEnabled = enabled) }
 
     suspend fun resetAll() = update { UserSettings() }
 
@@ -444,11 +499,12 @@ interface SettingsRepository {
             if (records.isEmpty()) return emptyMap()
             val active = records.values.filter { it.expiresAt > nowMs }
             if (active.isEmpty()) return emptyMap()
-            val bounded = if (active.size > maxEntries) {
-                active.sortedBy { it.expiresAt }.takeLast(maxEntries)
-            } else {
-                active
-            }
+            val bounded =
+                if (active.size > maxEntries) {
+                    active.sortedBy { it.expiresAt }.takeLast(maxEntries)
+                } else {
+                    active
+                }
             return bounded.associateByTo(LinkedHashMap(bounded.size)) { it.key }
         }
     }
@@ -461,13 +517,13 @@ class DataStoreSettingsRepository(
     scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val clock: () -> Long = System::currentTimeMillis,
 ) : SettingsRepository {
-
     private val dataStore = context.applicationContext.settingsDataStore
 
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = false
-    }
+    private val json =
+        Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = false
+        }
 
     private val _settings = MutableStateFlow(UserSettings())
     override val settings: StateFlow<UserSettings> = _settings.asStateFlow()
@@ -483,8 +539,7 @@ class DataStoreSettingsRepository(
             .onEach { persisted ->
                 _settings.value = persisted
                 _isLoaded.value = true
-            }
-            .launchIn(scope)
+            }.launchIn(scope)
     }
 
     override suspend fun update(transform: (UserSettings) -> UserSettings) {
@@ -505,11 +560,12 @@ class DataStoreSettingsRepository(
 
     private fun sanitizeUnbundledStreams(settings: UserSettings): UserSettings {
         if (settings.unbundledStreams.isEmpty()) return settings
-        val pruned = SettingsRepository.pruneUnbundledStreams(
-            records = settings.unbundledStreams,
-            nowMs = clock(),
-            maxEntries = SettingsRepository.MAX_UNBUNDLED_STREAMS,
-        )
+        val pruned =
+            SettingsRepository.pruneUnbundledStreams(
+                records = settings.unbundledStreams,
+                nowMs = clock(),
+                maxEntries = SettingsRepository.MAX_UNBUNDLED_STREAMS,
+            )
         return if (pruned == settings.unbundledStreams) settings else settings.copy(unbundledStreams = pruned)
     }
 
@@ -522,15 +578,17 @@ class InMemorySettingsRepository(
     initial: UserSettings = UserSettings(),
     private val clock: () -> Long = System::currentTimeMillis,
 ) : SettingsRepository {
-    private val _settings = MutableStateFlow(
-        initial.copy(
-            unbundledStreams = SettingsRepository.pruneUnbundledStreams(
-                records = initial.unbundledStreams,
-                nowMs = clock(),
-                maxEntries = SettingsRepository.MAX_UNBUNDLED_STREAMS,
+    private val _settings =
+        MutableStateFlow(
+            initial.copy(
+                unbundledStreams =
+                    SettingsRepository.pruneUnbundledStreams(
+                        records = initial.unbundledStreams,
+                        nowMs = clock(),
+                        maxEntries = SettingsRepository.MAX_UNBUNDLED_STREAMS,
+                    ),
             ),
-        ),
-    )
+        )
     override val settings: StateFlow<UserSettings> = _settings.asStateFlow()
     private val _isLoaded = MutableStateFlow(true)
     override val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
@@ -540,11 +598,12 @@ class InMemorySettingsRepository(
     override suspend fun update(transform: (UserSettings) -> UserSettings) {
         _settings.update { current ->
             val next = transform(current)
-            val pruned = SettingsRepository.pruneUnbundledStreams(
-                records = next.unbundledStreams,
-                nowMs = clock(),
-                maxEntries = SettingsRepository.MAX_UNBUNDLED_STREAMS,
-            )
+            val pruned =
+                SettingsRepository.pruneUnbundledStreams(
+                    records = next.unbundledStreams,
+                    nowMs = clock(),
+                    maxEntries = SettingsRepository.MAX_UNBUNDLED_STREAMS,
+                )
             if (pruned == next.unbundledStreams) next else next.copy(unbundledStreams = pruned)
         }
     }
