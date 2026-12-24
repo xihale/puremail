@@ -77,6 +77,8 @@ import top.xihale.puremail.core.ThreadReminder
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.core.UnsubscribeOutcome
+import top.xihale.puremail.core.resolveInstantStreamKeys
+import top.xihale.puremail.core.resolveInstantStreamRules
 import top.xihale.puremail.data.cache.MemoryMailCache
 import top.xihale.puremail.data.cache.ThreadPageCacheKey
 import top.xihale.puremail.data.diagnostics.DiagnosticCategory
@@ -114,6 +116,16 @@ data class SendFailureAlert(
 )
 
 /**
+ * Draft save notification correlated with its initiating foreground request when available.
+ */
+data class DraftSavedEvent(
+    val accountId: String,
+    val emailId: String,
+    val requestToken: String? = null,
+    val isBackground: Boolean = false,
+)
+
+/**
  * Reactive single source of truth over [MailCoreGateway], [SecretStore],
  * [SettingsRepository], and [UndoManager].
  */
@@ -132,6 +144,9 @@ class MailRepository(
     private val onStreamNotificationsHandled: ((Collection<Int>) -> Unit)? = null,
     private val onSendFailureAlert: ((SendFailureAlert) -> Unit)? = null,
     private val onSendFailuresCleared: (() -> Unit)? = null,
+    private val onAccountsSynced: ((List<Account>) -> Unit)? = null,
+    private val onAccountUpserted: ((Account) -> Unit)? = null,
+    private val onAccountRemoved: ((String) -> Unit)? = null,
     private val diagnosticLogStore: DiagnosticLogStore? = null,
     private val localDraftFallbackStore: LocalDraftFallbackStore = InMemoryLocalDraftFallbackStore(),
 ) {
@@ -195,13 +210,27 @@ class MailRepository(
 
     private val _sendQueuedEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 8)
     val sendQueuedEvents: SharedFlow<Unit> = _sendQueuedEvents.asSharedFlow()
-    private val _draftSavedEvents = MutableSharedFlow<CoreEvent.DraftSaved>(extraBufferCapacity = 32)
-    val draftSavedEvents: SharedFlow<CoreEvent.DraftSaved> = _draftSavedEvents.asSharedFlow()
+    private val _draftSavedEvents = MutableSharedFlow<DraftSavedEvent>(extraBufferCapacity = 32)
+    val draftSavedEvents: SharedFlow<DraftSavedEvent> = _draftSavedEvents.asSharedFlow()
 
     val localFallbackDrafts: StateFlow<List<LocalFallbackDraft>> = localDraftFallbackStore.drafts
 
+    private enum class DraftSaveOrigin {
+        FOREGROUND,
+        BACKGROUND_DRAIN,
+    }
+
+    private data class PendingDraftSave(
+        val accountId: String,
+        val origin: DraftSaveOrigin,
+        val requestToken: String?,
+    )
+
     private val bootMutex = Mutex()
     private val drainLocalDraftsMutex = Mutex()
+    private val draftSaveMutex = Mutex()
+    private val pendingDraftSavesLock = Any()
+    private val pendingDraftSaves = ArrayDeque<PendingDraftSave>()
     private var eventJob: Job? = null
     private var burstSettingsJob: Job? = null
     private var mailboxRefreshJob: Job? = null
@@ -399,6 +428,7 @@ class MailRepository(
             val loadedAccounts = gateway.listAccounts()
             val ordered = applyAccountOrder(loadedAccounts, settingsRepository.settings.value.accountOrder)
             _accounts.value = ordered
+            runCatching { onAccountsSynced?.invoke(ordered) }
 
             if (unlockSecrets) {
                 unlockAllAccounts(ordered)
@@ -580,7 +610,15 @@ class MailRepository(
             }
 
             is CoreEvent.DraftSaved -> {
-                _draftSavedEvents.tryEmit(event)
+                val pending = consumePendingDraftSave(event.accountId)
+                _draftSavedEvents.tryEmit(
+                    DraftSavedEvent(
+                        accountId = event.accountId,
+                        emailId = event.emailId,
+                        requestToken = if (pending?.origin == DraftSaveOrigin.FOREGROUND) pending.requestToken else null,
+                        isBackground = pending?.origin == DraftSaveOrigin.BACKGROUND_DRAIN,
+                    ),
+                )
             }
         }
     }
@@ -697,6 +735,8 @@ class MailRepository(
             _authRequiredAccountIds.update { it - account.id }
             if (refreshAfter) {
                 refreshAccountsAndMailboxes()
+            } else {
+                runCatching { onAccountUpserted?.invoke(account) }
             }
             if (syncPushRelay) {
                 scheduleAutoSyncNewAccountsToPushRelay(listOf(account))
@@ -817,6 +857,13 @@ class MailRepository(
         gateway.renameAccount(accountId, displayName)
         if (refreshAfter) {
             refreshAccountsAndMailboxes()
+        } else {
+            _accounts.value
+                .firstOrNull { it.id == accountId }
+                ?.copy(displayName = displayName)
+                ?.let { updated ->
+                    runCatching { onAccountUpserted?.invoke(updated) }
+                }
         }
     }
 
@@ -836,6 +883,7 @@ class MailRepository(
             gateway.removeAccount(accountId)
             secretStore.deleteAccountSecrets(accountId)
             accountAvatarRepository?.removeAccount(accountId)
+            runCatching { onAccountRemoved?.invoke(accountId) }
             memoryCache.clearAll()
             _authRequiredAccountIds.update { it - accountId }
             _syncStates.update { it - accountId }
@@ -1027,15 +1075,13 @@ class MailRepository(
             }.distinctUntilChanged()
         return combine(mailboxTriggers, configFlow) { _, config -> config }
             .mapLatest { config ->
-                runSuspendCatching {
-                    gateway.getBurstBundle(
-                        accountId = accountId,
-                        mailboxId = mailboxId,
-                        streamKey = streamKey,
-                        bundleId = bundleId,
-                        config = config,
-                    )
-                }.getOrNull()
+                gateway.getBurstBundle(
+                    accountId = accountId,
+                    mailboxId = mailboxId,
+                    streamKey = streamKey,
+                    bundleId = bundleId,
+                    config = config,
+                )
             }.flowOn(ioDispatcher)
     }
 
@@ -1051,13 +1097,11 @@ class MailRepository(
 
             if (mailboxId.isNotBlank()) {
                 val page =
-                    runSuspendCatching {
-                        listThreads(
-                            scope = ThreadScope.Mailbox(mailboxId),
-                            limit = limit,
-                        )
-                    }.getOrNull()
-                page?.threads?.forEach { thread ->
+                    listThreads(
+                        scope = ThreadScope.Mailbox(mailboxId),
+                        limit = limit,
+                    )
+                page.threads.forEach { thread ->
                     if (thread.threadId in memberThreadIds && (accountId.isBlank() || thread.accountId == accountId)) {
                         byThreadId.putIfAbsent(thread.threadId, thread)
                     }
@@ -1066,13 +1110,11 @@ class MailRepository(
 
             if (byThreadId.size < memberThreadIds.size) {
                 val unifiedPage =
-                    runSuspendCatching {
-                        listThreads(
-                            scope = ThreadScope.Unified,
-                            limit = limit,
-                        )
-                    }.getOrNull()
-                unifiedPage?.threads?.forEach { thread ->
+                    listThreads(
+                        scope = ThreadScope.Unified,
+                        limit = limit,
+                    )
+                unifiedPage.threads.forEach { thread ->
                     if (thread.threadId in memberThreadIds && (accountId.isBlank() || thread.accountId == accountId)) {
                         byThreadId.putIfAbsent(thread.threadId, thread)
                     }
@@ -1092,12 +1134,10 @@ class MailRepository(
                 for (otherMailboxId in extraMailboxes) {
                     if (byThreadId.size >= memberThreadIds.size) break
                     val page =
-                        runSuspendCatching {
-                            listThreads(
-                                scope = ThreadScope.Mailbox(otherMailboxId),
-                                limit = limit,
-                            )
-                        }.getOrNull() ?: continue
+                        listThreads(
+                            scope = ThreadScope.Mailbox(otherMailboxId),
+                            limit = limit,
+                        )
                     page.threads.forEach { thread ->
                         if (thread.threadId in memberThreadIds && thread.accountId == accountId) {
                             byThreadId.putIfAbsent(thread.threadId, thread)
@@ -1727,8 +1767,13 @@ class MailRepository(
     suspend fun saveDraft(
         draft: Draft,
         localDraftId: String? = null,
+        requestToken: String? = null,
     ) = withContext(ioDispatcher) {
-        gateway.saveDraft(draft)
+        saveDraftThroughGateway(
+            draft = draft,
+            origin = DraftSaveOrigin.FOREGROUND,
+            requestToken = requestToken,
+        )
         if (localDraftId != null || draft.draftEmailId != null) {
             runSuspendCatching {
                 localDraftFallbackStore.removeMatching(
@@ -1739,6 +1784,53 @@ class MailRepository(
             }
         }
     }
+
+    private suspend fun saveDraftThroughGateway(
+        draft: Draft,
+        origin: DraftSaveOrigin,
+        requestToken: String?,
+    ) {
+        draftSaveMutex.withLock {
+            val pending =
+                PendingDraftSave(
+                    accountId = draft.accountId,
+                    origin = origin,
+                    requestToken = requestToken,
+                )
+            synchronized(pendingDraftSavesLock) {
+                pendingDraftSaves.addLast(pending)
+            }
+            try {
+                gateway.saveDraft(draft)
+            } catch (err: Throwable) {
+                synchronized(pendingDraftSavesLock) {
+                    val idx = pendingDraftSaves.indexOfLast { it === pending }
+                    if (idx >= 0) {
+                        pendingDraftSaves.removeAt(idx)
+                    }
+                }
+                throw err
+            }
+        }
+    }
+
+    private fun consumePendingDraftSave(accountId: String): PendingDraftSave? =
+        synchronized(pendingDraftSavesLock) {
+            val idx = pendingDraftSaves.indexOfFirst { it.accountId == accountId }
+            if (idx >= 0) pendingDraftSaves.removeAt(idx) else null
+        }
+
+    suspend fun localFallbackAttachmentPaths(): Set<String> =
+        withContext(ioDispatcher) {
+            val drafts =
+                runSuspendCatching { localDraftFallbackStore.load() }
+                    .getOrElse { localDraftFallbackStore.drafts.value }
+            drafts
+                .asSequence()
+                .flatMap { draft -> draft.attachments.asSequence().map { it.path } }
+                .filter { it.isNotBlank() }
+                .toSet()
+        }
 
     suspend fun deleteDraft(
         accountId: String,
@@ -1795,7 +1887,14 @@ class MailRepository(
                             ?: continue
                     if (latest.updatedAtMs != entry.updatedAtMs) continue
                     val coreDraft = latest.toCoreDraft()
-                    val result = runSuspendCatching { gateway.saveDraft(coreDraft) }
+                    val result =
+                        runSuspendCatching {
+                            saveDraftThroughGateway(
+                                draft = coreDraft,
+                                origin = DraftSaveOrigin.BACKGROUND_DRAIN,
+                                requestToken = null,
+                            )
+                        }
                     result
                         .onSuccess {
                             runSuspendCatching {
@@ -2064,39 +2163,11 @@ class MailRepository(
         internal fun instantStreamRulesFrom(
             rules: List<StreamRule>,
             accountId: String? = null,
-        ): List<InstantStreamRule> {
-            val streamRules = rules.filter { it.scopeKind == StreamScopeKind.STREAM }
-            if (accountId != null) {
-                val effective = LinkedHashMap<String, DeliveryMode>()
-                for (rule in streamRules) {
-                    if (rule.accountId == null) {
-                        val key = rule.scopeValue.trim()
-                        if (key.isNotEmpty()) effective[key] = rule.deliveryMode
-                    }
-                }
-                for (rule in streamRules) {
-                    if (rule.accountId == accountId) {
-                        val key = rule.scopeValue.trim()
-                        if (key.isNotEmpty()) effective[key] = rule.deliveryMode
-                    }
-                }
-                return effective
-                    .filterValues { it == DeliveryMode.INSTANT }
-                    .keys
-                    .map { key -> InstantStreamRule(accountId = accountId, streamKey = key) }
-            }
-            return streamRules
-                .asSequence()
-                .filter { it.deliveryMode == DeliveryMode.INSTANT }
-                .mapNotNull { rule ->
-                    val key = rule.scopeValue.trim()
-                    if (key.isEmpty()) {
-                        null
-                    } else {
-                        InstantStreamRule(accountId = rule.accountId, streamKey = key)
-                    }
-                }.distinct()
-                .toList()
-        }
+        ): List<InstantStreamRule> = rules.resolveInstantStreamRules(accountId)
+
+        internal fun instantStreamKeysFrom(
+            rules: List<StreamRule>,
+            accountId: String? = null,
+        ): List<String> = rules.resolveInstantStreamKeys(accountId)
     }
 }

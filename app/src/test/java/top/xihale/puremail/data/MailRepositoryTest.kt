@@ -696,6 +696,25 @@ class MailRepositoryTest {
         }
 
     @Test
+    fun `instantStreamKeysFrom resolves account over global precedence across mixed-case stream keys`() {
+        val rules =
+            listOf(
+                StreamRule("1", null, StreamScopeKind.STREAM, "  Stream:Muted  ", DeliveryMode.INSTANT, 1.0),
+                StreamRule("2", "acc-1", StreamScopeKind.STREAM, "stream:muted", DeliveryMode.SILENT_IN_INBOX, 2.0),
+                StreamRule("3", null, StreamScopeKind.STREAM, "Stream:Promoted", DeliveryMode.SCHEDULED_DIGEST, 3.0),
+                StreamRule("4", " acc-1 ", StreamScopeKind.STREAM, "  STREAM:PROMOTED ", DeliveryMode.INSTANT, 4.0),
+                StreamRule("5", null, StreamScopeKind.STREAM, "Stream:GlobalInstant", DeliveryMode.INSTANT, 5.0),
+                StreamRule("6", "acc-2", StreamScopeKind.STREAM, "stream:other-account", DeliveryMode.INSTANT, 6.0),
+                StreamRule("7", "acc-1", StreamScopeKind.SENDER, "alerts@example.com", DeliveryMode.INSTANT, 7.0),
+            )
+
+        assertEquals(
+            listOf("stream:promoted", "stream:globalinstant"),
+            MailRepository.instantStreamKeysFrom(rules, accountId = "acc-1"),
+        )
+    }
+
+    @Test
     fun `SyncState updates syncStates while slow listMailboxes is suspended`() =
         runTest {
             val delegate = FakeMailCoreGateway(seedSampleData = true)

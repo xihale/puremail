@@ -1,7 +1,6 @@
 use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
-use std::sync::{Arc, LazyLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -12,37 +11,12 @@ use lettre::transport::smtp::extension::ClientId;
 use lettre::{AsyncSmtpTransport, AsyncTransport, Tokio1Executor};
 use mail_model::{Credential, Error, Result, Security, ServerEndpoint};
 use rustls::pki_types::ServerName;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
-use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
-
-#[cfg(all(feature = "test-ca", not(debug_assertions)))]
-compile_error!("test-ca cannot be enabled in release builds");
 
 const TIMEOUT: Duration = Duration::from_secs(60);
 const SEND_TIMEOUT: Duration = Duration::from_secs(120);
-
-static TLS_CONNECTOR: LazyLock<TlsConnector> = LazyLock::new(|| {
-    #[allow(unused_mut)]
-    let mut roots = rustls::RootCertStore {
-        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-    };
-    #[cfg(feature = "test-ca")]
-    if let Some(pem) = option_env!("OPENMAILBOX_TEST_CA") {
-        use rustls::pki_types::{CertificateDer, pem::PemObject};
-        for certificate in CertificateDer::pem_slice_iter(pem.as_bytes()).flatten() {
-            let _ = roots.add(certificate);
-        }
-    }
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let config = rustls::ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .expect("aws-lc-rs supports the default protocol versions")
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    TlsConnector::from(Arc::new(config))
-});
 
 #[derive(Debug)]
 struct SmtpTlsStream(TlsStream<TcpStream>);
@@ -123,97 +97,10 @@ async fn connect_proxy_tunnel(
         }
     };
     let via = format!("proxy({}:{})", proxy.host, proxy.port);
-    http_connect_tunnel(&mut stream, &endpoint.host, endpoint.port)
+    proto_transport::http_connect_tunnel(&mut stream, &endpoint.host, endpoint.port)
         .await
         .map_err(|error| with_route(error, endpoint, &via))?;
     Ok(Some((stream, via)))
-}
-
-async fn http_connect_tunnel(stream: &mut TcpStream, host: &str, port: u16) -> Result<()> {
-    if host.is_empty() || host.bytes().any(|b| b <= b' ' || b == 0x7f) {
-        return Err(Error::InvalidInput("invalid proxy target host".into()));
-    }
-    let authority_host = if host.contains(':') && !host.starts_with('[') {
-        format!("[{host}]")
-    } else {
-        host.to_owned()
-    };
-    let request = format!(
-        "CONNECT {authority_host}:{port} HTTP/1.1\r\nHost: {authority_host}:{port}\r\nProxy-Connection: Keep-Alive\r\n\r\n"
-    );
-    stream
-        .write_all(request.as_bytes())
-        .await
-        .map_err(|error| Error::Network(error.to_string()))?;
-    let response = read_until_delimiter(stream, b"\r\n\r\n", 16 * 1024).await?;
-    let status_line = String::from_utf8_lossy(&response)
-        .lines()
-        .next()
-        .unwrap_or_default()
-        .trim_end()
-        .to_owned();
-    let status_code = status_line.split_whitespace().nth(1).unwrap_or_default();
-    if status_code != "200" {
-        return Err(Error::Network(format!(
-            "proxy CONNECT failed: {status_line}"
-        )));
-    }
-    Ok(())
-}
-
-async fn read_until_delimiter(
-    stream: &mut TcpStream,
-    delimiter: &[u8],
-    max_len: usize,
-) -> Result<Vec<u8>> {
-    let mut out = Vec::with_capacity(delimiter.len().max(128));
-    let mut buf = [0u8; 1024];
-    loop {
-        let peeked = stream
-            .peek(&mut buf)
-            .await
-            .map_err(|error| Error::Network(error.to_string()))?;
-        if peeked == 0 {
-            return Err(Error::Network("unexpected EOF".into()));
-        }
-        let search_start = out.len().saturating_sub(delimiter.len().saturating_sub(1));
-        let mut combined_end = None;
-        let overlap = out.len() - search_start;
-        let take_max = peeked.min(max_len.saturating_sub(out.len()));
-        if take_max == 0 {
-            return Err(Error::Network("proxy CONNECT response too large".into()));
-        }
-        if overlap > 0 {
-            let mut probe = Vec::with_capacity(overlap + take_max);
-            probe.extend_from_slice(&out[search_start..]);
-            probe.extend_from_slice(&buf[..take_max]);
-            if let Some(pos) = probe
-                .windows(delimiter.len())
-                .position(|window| window == delimiter)
-            {
-                let consumed = (pos + delimiter.len()).saturating_sub(overlap);
-                combined_end = Some(consumed);
-            }
-        } else if let Some(pos) = buf[..take_max]
-            .windows(delimiter.len())
-            .position(|window| window == delimiter)
-        {
-            combined_end = Some(pos + delimiter.len());
-        }
-        let to_read = combined_end.unwrap_or(take_max);
-        let start = out.len();
-        out.resize(start + to_read, 0);
-        stream
-            .read_exact(&mut out[start..start + to_read])
-            .await
-            .map_err(|error| Error::Network(error.to_string()))?;
-        if combined_end.is_some() {
-            return Ok(out);
-        }
-        if out.len() >= max_len {
-            return Err(Error::Network("proxy CONNECT response too large".into()));
-        }
-    }
 }
 
 async fn connect_proxied_smtp(
@@ -228,7 +115,7 @@ async fn connect_proxied_smtp(
         Security::Tls => {
             let server_name = ServerName::try_from(endpoint.host.clone())
                 .map_err(|error| Error::InvalidInput(error.to_string()))?;
-            let tls_stream = TLS_CONNECTOR
+            let tls_stream = proto_transport::tls_connector()
                 .connect(server_name, stream)
                 .await
                 .map_err(|error| with_route(Error::Network(error.to_string()), endpoint, via))?;
@@ -284,21 +171,15 @@ fn transport(
     }
     .map_err(|error| Error::InvalidInput(error.to_string()))?;
     #[cfg(feature = "test-ca")]
-    let builder = match option_env!("OPENMAILBOX_TEST_CA") {
-        Some(pem) => {
-            use lettre::transport::smtp::client::{Certificate, Tls, TlsParameters};
-            let certificate = Certificate::from_pem(pem.as_bytes())
-                .map_err(|error| Error::InvalidInput(error.to_string()))?;
-            let parameters = TlsParameters::builder(endpoint.host.clone())
-                .add_root_certificate(certificate)
-                .build_rustls()
-                .map_err(|error| Error::InvalidInput(error.to_string()))?;
-            builder.tls(match endpoint.security {
-                Security::Tls => Tls::Wrapper(parameters),
-                Security::StartTls => Tls::Required(parameters),
-            })
-        }
-        None => builder,
+    let builder = if option_env!("OPENMAILBOX_TEST_CA").is_some() {
+        use lettre::transport::smtp::client::Tls;
+        let parameters = build_tls_parameters(&endpoint.host)?;
+        builder.tls(match endpoint.security {
+            Security::Tls => Tls::Wrapper(parameters),
+            Security::StartTls => Tls::Required(parameters),
+        })
+    } else {
+        builder
     };
     let builder = builder.port(endpoint.port).timeout(Some(TIMEOUT));
     Ok(match credential {
@@ -536,45 +417,18 @@ mod security_tests {
     }
 
     #[tokio::test]
-    async fn http_connect_tunnel_sends_connect_and_preserves_tunneled_bytes() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let req = read_until_delimiter(&mut socket, b"\r\n\r\n", 4096)
-                .await
-                .unwrap();
-            let req_text = String::from_utf8_lossy(&req);
-            assert!(
-                req_text.starts_with("CONNECT smtp.example.com:465 HTTP/1.1\r\n"),
-                "unexpected CONNECT request: {req_text}"
-            );
-            socket
-                .write_all(b"HTTP/1.1 200 Connection established\r\n\r\n220 ready\r\n")
-                .await
-                .unwrap();
-        });
-
-        let mut client = TcpStream::connect(addr).await.unwrap();
-        http_connect_tunnel(&mut client, "smtp.example.com", 465)
-            .await
-            .unwrap();
-        let greeting = read_until_delimiter(&mut client, b"\r\n", 1024)
-            .await
-            .unwrap();
-        assert_eq!(greeting, b"220 ready\r\n");
-        server.await.unwrap();
-    }
-
-    #[tokio::test]
     async fn connect_proxy_tunnel_reports_route_on_rejection() {
+        use tokio::io::AsyncWriteExt;
+
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
             let (mut socket, _) = listener.accept().await.unwrap();
-            let _ = read_until_delimiter(&mut socket, b"\r\n\r\n", 4096)
-                .await
-                .unwrap();
+            let _ = proto_transport::read_until_delimiter(&mut socket, b"\r\n\r\n", 4096, || {
+                Error::Network("proxy CONNECT request too large".into())
+            })
+            .await
+            .unwrap();
             socket
                 .write_all(b"HTTP/1.1 403 Forbidden\r\n\r\n")
                 .await

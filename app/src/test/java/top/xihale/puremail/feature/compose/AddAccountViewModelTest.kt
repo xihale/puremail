@@ -1,5 +1,8 @@
 package top.xihale.puremail.feature.compose
 
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -36,6 +39,7 @@ import top.xihale.puremail.feature.accounts.CredentialsDockPrimaryAction
 import top.xihale.puremail.feature.accounts.CredentialsDockSecondaryAction
 import top.xihale.puremail.feature.accounts.EmailProvider
 import top.xihale.puremail.feature.accounts.resolveCredentialsDockActions
+import top.xihale.puremail.navigation.RouteLaunchState
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AddAccountViewModelTest {
@@ -44,10 +48,12 @@ class AddAccountViewModelTest {
     @Before
     fun setUp() {
         Dispatchers.setMain(testDispatcher)
+        RouteLaunchState.pendingOAuthProviderName = null
     }
 
     @After
     fun tearDown() {
+        RouteLaunchState.pendingOAuthProviderName = null
         Dispatchers.resetMain()
     }
 
@@ -505,14 +511,166 @@ class AddAccountViewModelTest {
         )
     }
 
+    @Test
+    fun `Microsoft OAuth tracks pendingOAuthProviderName, preserves displayName on callback, and clears on ViewModel clear`() =
+        runTest(testDispatcher) {
+            var capturedDisplayName: String? = null
+            val gateway =
+                RecordingOAuthGateway(
+                    onAddOAuthAccount = { _, displayName -> capturedDisplayName = displayName },
+                )
+            val repo =
+                MailRepository(
+                    gateway,
+                    InMemorySecretStore(),
+                    InMemorySettingsRepository(),
+                    UndoManager(backgroundScope),
+                    backgroundScope,
+                )
+            repo.boot()
+            advanceUntilIdle()
+
+            val store = ViewModelStore()
+            val vm =
+                ViewModelProvider(
+                    store,
+                    AddAccountViewModel.factory(repo, initialProvider = EmailProvider.MICROSOFT),
+                )[AddAccountViewModel::class.java]
+
+            vm.updateEmail("user@outlook.com")
+            vm.updateDisplayName("Work Outlook")
+            vm.startOAuthSignIn()
+            advanceUntilIdle()
+
+            assertEquals(EmailProvider.MICROSOFT.name, RouteLaunchState.pendingOAuthProviderName)
+            assertNotNull(vm.uiState.value.pendingSignInRequest)
+
+            vm.completeOAuthCallback("top.xihale.puremail:/oauth2redirect?code=ms-code")
+            advanceUntilIdle()
+
+            assertEquals("Work Outlook", capturedDisplayName)
+            assertEquals(EmailProvider.MICROSOFT, vm.uiState.value.provider)
+            assertNotNull(vm.uiState.value.addedAccount)
+
+            store.clear()
+            assertNull(RouteLaunchState.pendingOAuthProviderName)
+        }
+
+    @Test
+    fun `Microsoft OAuth callback failure keeps Microsoft provider and displayName`() =
+        runTest(testDispatcher) {
+            val gateway =
+                FailingOAuthGateway(
+                    callbackError = MailCoreException.Cancelled(),
+                )
+            val repo =
+                MailRepository(
+                    gateway,
+                    InMemorySecretStore(),
+                    InMemorySettingsRepository(),
+                    UndoManager(backgroundScope),
+                    backgroundScope,
+                )
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = AddAccountViewModel(repo, initialProvider = EmailProvider.MICROSOFT)
+            vm.updateDisplayName("My Outlook")
+            vm.completeOAuthCallback("top.xihale.puremail:/oauth2redirect?error=access_denied")
+            advanceUntilIdle()
+
+            val errored = vm.uiState.value
+            assertEquals(EmailProvider.MICROSOFT, errored.provider)
+            assertEquals("My Outlook", errored.displayName)
+            assertTrue(errored.isOAuthError)
+            assertNotNull(errored.error)
+        }
+
+    @Test
+    fun `Custom server OAuth records pendingOAuthProviderName, preserves displayName, and clears on start failure`() =
+        runTest(testDispatcher) {
+            var failBeginServerSignIn = false
+            var capturedDisplayName: String? = null
+            val gateway =
+                ServerOAuthGateway(
+                    probeHandler = { _, _ -> "https://auth.acme.org" },
+                    beginServerSignInError = { if (failBeginServerSignIn) MailCoreException.Server("OAuth unavailable") else null },
+                    onAddOAuthAccount = { _, displayName -> capturedDisplayName = displayName },
+                )
+            val repo =
+                MailRepository(
+                    gateway,
+                    InMemorySecretStore(),
+                    InMemorySettingsRepository(),
+                    UndoManager(backgroundScope),
+                    backgroundScope,
+                )
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm = AddAccountViewModel(repo, initialProvider = EmailProvider.CUSTOM)
+            vm.updateEmail("user@acme.org")
+            vm.updateDisplayName("Acme Custom")
+            vm.discoverServers()
+            advanceUntilIdle()
+
+            vm.startOAuthSignIn()
+            advanceUntilIdle()
+            assertEquals(EmailProvider.CUSTOM.name, RouteLaunchState.pendingOAuthProviderName)
+            assertNotNull(vm.uiState.value.pendingSignInRequest)
+
+            vm.completeOAuthCallback("top.xihale.puremail:/oauth2redirect?code=custom-code")
+            advanceUntilIdle()
+            assertEquals("Acme Custom", capturedDisplayName)
+
+            // Failure clears pendingOAuthProviderName
+            failBeginServerSignIn = true
+            RouteLaunchState.pendingOAuthProviderName = null
+            vm.startOAuthSignIn()
+            advanceUntilIdle()
+            assertNull(RouteLaunchState.pendingOAuthProviderName)
+            assertTrue(vm.uiState.value.isOAuthError)
+        }
+
+    private class RecordingOAuthGateway(
+        private val delegate: FakeMailCoreGateway = FakeMailCoreGateway(seedSampleData = false),
+        private val onAddOAuthAccount: (String, String) -> Unit = { _, _ -> },
+    ) : MailCoreGateway by delegate {
+        override suspend fun addOAuthAccount(
+            callbackUrl: String,
+            displayName: String,
+        ): Account {
+            onAddOAuthAccount(callbackUrl, displayName)
+            return delegate.addOAuthAccount(callbackUrl, displayName)
+        }
+    }
+
     private class ServerOAuthGateway(
         private val delegate: FakeMailCoreGateway = FakeMailCoreGateway(seedSampleData = false),
         private val probeHandler: (String, ServerEndpoint) -> String?,
+        private val beginServerSignInError: () -> Throwable? = { null },
+        private val onAddOAuthAccount: (String, String) -> Unit = { _, _ -> },
     ) : MailCoreGateway by delegate {
         override suspend fun probeOAuth(
             email: String,
             imap: ServerEndpoint,
         ): String? = probeHandler(email, imap)
+
+        override suspend fun beginServerSignIn(
+            email: String,
+            servers: top.xihale.puremail.core.ServerConfig,
+        ): SignInRequest {
+            beginServerSignInError()?.let { throw it }
+            return delegate.beginServerSignIn(email, servers)
+        }
+
+        override suspend fun addOAuthAccount(
+            callbackUrl: String,
+            displayName: String,
+        ): Account {
+            onAddOAuthAccount(callbackUrl, displayName)
+            return delegate.addOAuthAccount(callbackUrl, displayName)
+        }
     }
 
     private class FailingOAuthGateway(

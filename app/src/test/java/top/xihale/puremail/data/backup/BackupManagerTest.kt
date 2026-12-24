@@ -588,4 +588,92 @@ class BackupManagerTest {
                     .error.messageRes,
             )
         }
+
+    @Test
+    fun `restoreSettings preserves device-local appLockEnabled across OVERWRITE, MERGE, and SKIP`() =
+        runTest {
+            val lockedSrcSettings = InMemorySettingsRepository(UserSettings(appLockEnabled = true))
+            val lockedSrcRepo =
+                MailRepository(
+                    FakeMailCoreGateway(seedSampleData = false),
+                    InMemorySecretStore(),
+                    lockedSrcSettings,
+                    UndoManager(backgroundScope),
+                    backgroundScope,
+                )
+            lockedSrcRepo.boot()
+            runCurrent()
+            val lockedBackupBytes =
+                ByteArrayOutputStream().use { out ->
+                    BackupManager(lockedSrcRepo, lockedSrcSettings, InMemorySecretStore()).exportBackup(
+                        out,
+                        "pass",
+                        includeCredentials = false,
+                    )
+                    out.toByteArray()
+                }
+
+            val unlockedSrcSettings = InMemorySettingsRepository(UserSettings(appLockEnabled = false))
+            val unlockedSrcRepo =
+                MailRepository(
+                    FakeMailCoreGateway(seedSampleData = false),
+                    InMemorySecretStore(),
+                    unlockedSrcSettings,
+                    UndoManager(backgroundScope),
+                    backgroundScope,
+                )
+            unlockedSrcRepo.boot()
+            runCurrent()
+            val unlockedBackupBytes =
+                ByteArrayOutputStream().use { out ->
+                    BackupManager(unlockedSrcRepo, unlockedSrcSettings, InMemorySecretStore()).exportBackup(
+                        out,
+                        "pass",
+                        includeCredentials = false,
+                    )
+                    out.toByteArray()
+                }
+
+            // Restoring a locked backup onto an unlocked device never enables appLockEnabled
+            for (policy in listOf(ConflictPolicy.OVERWRITE, ConflictPolicy.MERGE, ConflictPolicy.SKIP)) {
+                val dstSettings = InMemorySettingsRepository(UserSettings(appLockEnabled = false))
+                val dstRepo =
+                    MailRepository(
+                        FakeMailCoreGateway(seedSampleData = false),
+                        InMemorySecretStore(),
+                        dstSettings,
+                        UndoManager(backgroundScope),
+                        backgroundScope,
+                    )
+                dstRepo.boot()
+                runCurrent()
+                BackupManager(dstRepo, dstSettings, InMemorySecretStore()).importBackup(
+                    ByteArrayInputStream(lockedBackupBytes),
+                    "pass",
+                    policy,
+                )
+                assertFalse("Policy $policy must not enable appLockEnabled on unlocked device", dstSettings.settings.value.appLockEnabled)
+            }
+
+            // Restoring an unlocked backup onto a locked device preserves local appLockEnabled = true
+            for (policy in listOf(ConflictPolicy.OVERWRITE, ConflictPolicy.MERGE, ConflictPolicy.SKIP)) {
+                val dstSettings = InMemorySettingsRepository(UserSettings(appLockEnabled = true))
+                val dstRepo =
+                    MailRepository(
+                        FakeMailCoreGateway(seedSampleData = false),
+                        InMemorySecretStore(),
+                        dstSettings,
+                        UndoManager(backgroundScope),
+                        backgroundScope,
+                    )
+                dstRepo.boot()
+                runCurrent()
+                BackupManager(dstRepo, dstSettings, InMemorySecretStore()).importBackup(
+                    ByteArrayInputStream(unlockedBackupBytes),
+                    "pass",
+                    policy,
+                )
+                assertTrue("Policy $policy must preserve local appLockEnabled = true", dstSettings.settings.value.appLockEnabled)
+            }
+        }
 }

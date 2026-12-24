@@ -19,6 +19,7 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -36,6 +37,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import top.xihale.puremail.R
+import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.feature.inbox.resolveUse24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.StationeryInputShape
 import top.xihale.puremail.ui.components.StationeryModalBottomSheet
@@ -59,7 +62,7 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
-private data class RemindPreset(
+internal data class RemindPreset(
     @StringRes val titleRes: Int,
     val subtitle: String,
     val icon: ImageVector,
@@ -68,19 +71,28 @@ private data class RemindPreset(
 
 /**
  * Material 3 Expressive modal bottom sheet for scheduling follow-up reminders
- * with quick presets (Later today, Tomorrow, This weekend, Next week) and custom
- * M3 DatePicker / TimePicker.
+ * with time-aware quick presets (Later today / This evening, Tomorrow, This weekend, Next week)
+ * and custom M3 DatePicker / TimePicker.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RemindSheet(
     hasExistingReminder: Boolean,
+    timeFormat: TimeFormatPreference,
+    is24HourSystem: Boolean,
     onSelectRemindAt: (Double) -> Unit,
     onClearReminder: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberStationerySheetState()
-    val presets = remember { buildRemindPresets() }
+    val use24h = resolveUse24HourClock(timeFormat = timeFormat, is24HourSystem = is24HourSystem)
+    val presets =
+        remember(timeFormat, is24HourSystem) {
+            buildRemindPresets(
+                timeFormat = timeFormat,
+                is24HourSystem = is24HourSystem,
+            )
+        }
 
     var showDatePicker by remember { mutableStateOf(false) }
     var showTimePicker by remember { mutableStateOf(false) }
@@ -158,6 +170,8 @@ fun RemindSheet(
     }
 
     if (showDatePicker) {
+        val today = remember { LocalDate.now() }
+        val selectableDates = remember(today) { createFutureSelectableDates(today) }
         val datePickerState =
             rememberDatePickerState(
                 initialSelectedDateMillis =
@@ -165,11 +179,13 @@ fun RemindSheet(
                         .atStartOfDay(ZoneId.of("UTC"))
                         .toInstant()
                         .toEpochMilli(),
+                selectableDates = selectableDates,
             )
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
                 Button(
+                    enabled = datePickerState.selectedDateMillis != null,
                     onClick = {
                         datePickerState.selectedDateMillis?.let { millis ->
                             pickedDate =
@@ -201,6 +217,13 @@ fun RemindSheet(
             rememberTimePickerState(
                 initialHour = 9,
                 initialMinute = 0,
+                is24Hour = use24h,
+            )
+        val isTimeInFuture =
+            isRemindDateTimeInFuture(
+                pickedDate = pickedDate,
+                hour = timePickerState.hour,
+                minute = timePickerState.minute,
             )
         AlertDialog(
             onDismissRequest = { showTimePicker = false },
@@ -213,22 +236,46 @@ fun RemindSheet(
                 )
             },
             text = {
-                TimePicker(state = timePickerState)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm),
+                ) {
+                    TimePicker(state = timePickerState)
+                    if (!isTimeInFuture) {
+                        Text(
+                            text = stringResource(R.string.remind_past_time_error),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
             },
             confirmButton = {
                 Button(
+                    enabled = isTimeInFuture,
                     onClick = {
-                        val target =
-                            ZonedDateTime
-                                .of(
-                                    pickedDate,
-                                    LocalTime.of(timePickerState.hour, timePickerState.minute),
-                                    ZoneId.systemDefault(),
-                                ).toInstant()
-                                .toEpochMilli()
-                                .toDouble()
-                        showTimePicker = false
-                        sheetState.hide { onSelectRemindAt(target) }
+                        val now = ZonedDateTime.now(ZoneId.systemDefault())
+                        if (
+                            isRemindDateTimeInFuture(
+                                pickedDate = pickedDate,
+                                hour = timePickerState.hour,
+                                minute = timePickerState.minute,
+                                now = now,
+                            )
+                        ) {
+                            val target =
+                                ZonedDateTime
+                                    .of(
+                                        pickedDate,
+                                        LocalTime.of(timePickerState.hour, timePickerState.minute),
+                                        now.zone,
+                                    ).toInstant()
+                                    .toEpochMilli()
+                                    .toDouble()
+                            showTimePicker = false
+                            sheetState.hide { onSelectRemindAt(target) }
+                        }
                     },
                     shape = CircleShape,
                 ) {
@@ -288,11 +335,38 @@ private fun RemindOptionRow(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+internal fun createFutureSelectableDates(today: LocalDate = LocalDate.now()): SelectableDates {
+    val todayStartUtcMillis =
+        today
+            .atStartOfDay(ZoneId.of("UTC"))
+            .toInstant()
+            .toEpochMilli()
+    return object : SelectableDates {
+        override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis >= todayStartUtcMillis
+
+        override fun isSelectableYear(year: Int): Boolean = year >= today.year
+    }
+}
+
+internal fun isRemindDateTimeInFuture(
+    pickedDate: LocalDate,
+    hour: Int,
+    minute: Int,
+    now: ZonedDateTime = ZonedDateTime.now(ZoneId.systemDefault()),
+    zone: ZoneId = now.zone,
+): Boolean {
+    val candidate = ZonedDateTime.of(pickedDate, LocalTime.of(hour, minute), zone)
+    return candidate.isAfter(now)
+}
+
 private class RemindFormatters(
     locale: Locale,
 ) {
-    val timeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", locale)
-    val dayTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, HH:mm", locale)
+    val time24h: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", locale)
+    val time12h: DateTimeFormatter = DateTimeFormatter.ofPattern("h:mm a", locale)
+    val dayTime24h: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, HH:mm", locale)
+    val dayTime12h: DateTimeFormatter = DateTimeFormatter.ofPattern("EEE, h:mm a", locale)
 }
 
 @Volatile
@@ -301,8 +375,7 @@ private var cachedRemindLocale: Locale? = null
 @Volatile
 private var cachedRemindFormatters: RemindFormatters? = null
 
-private fun remindFormattersForDefaultLocale(): RemindFormatters {
-    val locale = Locale.getDefault()
+private fun remindFormattersForLocale(locale: Locale): RemindFormatters {
     val existing = cachedRemindFormatters
     if (existing != null && cachedRemindLocale == locale) {
         return existing
@@ -313,27 +386,52 @@ private fun remindFormattersForDefaultLocale(): RemindFormatters {
     }
 }
 
-private fun buildRemindPresets(): List<RemindPreset> {
-    val formatters = remindFormattersForDefaultLocale()
-    val timeFormatter = formatters.timeFormatter
-    val dayTimeFormatter = formatters.dayTimeFormatter
-    val zone = ZoneId.systemDefault()
-    val now = ZonedDateTime.now(zone)
+internal fun buildRemindPresets(
+    timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
+    is24HourSystem: Boolean = true,
+    now: ZonedDateTime = ZonedDateTime.now(ZoneId.systemDefault()),
+    locale: Locale = Locale.getDefault(),
+): List<RemindPreset> {
+    val formatters = remindFormattersForLocale(locale)
+    val use24h = resolveUse24HourClock(timeFormat = timeFormat, is24HourSystem = is24HourSystem)
+    val timeFormatter = if (use24h) formatters.time24h else formatters.time12h
+    val dayTimeFormatter = if (use24h) formatters.dayTime24h else formatters.dayTime12h
 
-    val laterToday =
-        if (now.hour < 17) {
-            now
-                .plusHours(3)
-                .withMinute(0)
-                .withSecond(0)
-                .withNano(0)
-        } else {
-            now
-                .plusDays(1)
-                .withHour(9)
-                .withMinute(0)
-                .withSecond(0)
-                .withNano(0)
+    val sameDayPreset =
+        when {
+            now.hour < 17 -> {
+                val laterToday =
+                    now
+                        .plusHours(3)
+                        .withMinute(0)
+                        .withSecond(0)
+                        .withNano(0)
+                RemindPreset(
+                    titleRes = R.string.remind_later_today,
+                    subtitle = laterToday.format(timeFormatter),
+                    icon = Icons.Outlined.Schedule,
+                    targetEpochMillis = laterToday.toInstant().toEpochMilli().toDouble(),
+                )
+            }
+
+            now.hour < 21 -> {
+                val thisEvening =
+                    now
+                        .withHour(21)
+                        .withMinute(0)
+                        .withSecond(0)
+                        .withNano(0)
+                RemindPreset(
+                    titleRes = R.string.remind_this_evening,
+                    subtitle = thisEvening.format(timeFormatter),
+                    icon = Icons.Outlined.Schedule,
+                    targetEpochMillis = thisEvening.toInstant().toEpochMilli().toDouble(),
+                )
+            }
+
+            else -> {
+                null
+            }
         }
     val tomorrow =
         now
@@ -357,30 +455,31 @@ private fun buildRemindPresets(): List<RemindPreset> {
             .withSecond(0)
             .withNano(0)
 
-    return listOf(
-        RemindPreset(
-            titleRes = R.string.remind_later_today,
-            subtitle = laterToday.format(timeFormatter),
-            icon = Icons.Outlined.Schedule,
-            targetEpochMillis = laterToday.toInstant().toEpochMilli().toDouble(),
-        ),
-        RemindPreset(
-            titleRes = R.string.remind_tomorrow,
-            subtitle = tomorrow.format(dayTimeFormatter),
-            icon = Icons.Outlined.WbSunny,
-            targetEpochMillis = tomorrow.toInstant().toEpochMilli().toDouble(),
-        ),
-        RemindPreset(
-            titleRes = R.string.remind_this_weekend,
-            subtitle = nextWeekend.format(dayTimeFormatter),
-            icon = Icons.Outlined.Weekend,
-            targetEpochMillis = nextWeekend.toInstant().toEpochMilli().toDouble(),
-        ),
-        RemindPreset(
-            titleRes = R.string.remind_next_week,
-            subtitle = nextWeek.format(dayTimeFormatter),
-            icon = Icons.Outlined.CalendarMonth,
-            targetEpochMillis = nextWeek.toInstant().toEpochMilli().toDouble(),
-        ),
-    )
+    return buildList {
+        sameDayPreset?.let(::add)
+        add(
+            RemindPreset(
+                titleRes = R.string.remind_tomorrow,
+                subtitle = tomorrow.format(dayTimeFormatter),
+                icon = Icons.Outlined.WbSunny,
+                targetEpochMillis = tomorrow.toInstant().toEpochMilli().toDouble(),
+            ),
+        )
+        add(
+            RemindPreset(
+                titleRes = R.string.remind_this_weekend,
+                subtitle = nextWeekend.format(dayTimeFormatter),
+                icon = Icons.Outlined.Weekend,
+                targetEpochMillis = nextWeekend.toInstant().toEpochMilli().toDouble(),
+            ),
+        )
+        add(
+            RemindPreset(
+                titleRes = R.string.remind_next_week,
+                subtitle = nextWeek.format(dayTimeFormatter),
+                icon = Icons.Outlined.CalendarMonth,
+                targetEpochMillis = nextWeek.toInstant().toEpochMilli().toDouble(),
+            ),
+        )
+    }.distinctBy { it.targetEpochMillis }
 }

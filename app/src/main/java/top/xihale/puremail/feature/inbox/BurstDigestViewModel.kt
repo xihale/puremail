@@ -31,6 +31,7 @@ import top.xihale.puremail.util.runSuspendCatching
 
 @Immutable
 data class BurstDigestUiState(
+    val loadState: DigestLoadState = DigestLoadState.Loading,
     val isLoading: Boolean = true,
     val bundle: InboxListItem.BurstBundle? = null,
     val streamLabel: String = "",
@@ -97,15 +98,18 @@ class BurstDigestViewModel(
     private val initialMemberThreadIds: List<String> = emptyList(),
     private val ioDispatcher: CoroutineDispatcher = mailRepository.ioDispatcher,
 ) : ViewModel() {
+    private val retryTriggers = MutableStateFlow(0)
+
     private val _uiState =
         MutableStateFlow(
             BurstDigestUiState(
+                loadState = DigestLoadState.Loading,
                 isLoading = true,
                 bundle = null,
                 streamLabel = initialStreamLabel.ifBlank { streamKey },
                 windowStart = initialWindowStart,
                 windowEnd = initialWindowEnd,
-                hasStreamControls = streamKey.isNotBlank(),
+                hasStreamControls = shouldShowDigestOverflowMenu(streamKey),
                 currentCadence =
                     resolveBurstDigestCadence(
                         accountId = accountId,
@@ -125,29 +129,55 @@ class BurstDigestViewModel(
 
     init {
         viewModelScope.launch {
-            mailRepository
-                .observeBurstBundle(
-                    accountId = accountId,
-                    mailboxId = mailboxId,
-                    streamKey = streamKey,
-                    bundleId = bundleId,
-                    memberThreadIds = initialMemberThreadIds,
-                    fallbackStreamLabel = initialStreamLabel,
-                    fallbackWindowStart = initialWindowStart,
-                    fallbackWindowEnd = initialWindowEnd,
-                ).collect { bundle ->
-                    _uiState.update { current ->
-                        current.copy(
-                            isLoading = false,
-                            bundle = bundle,
-                            streamLabel =
-                                bundle?.streamLabel?.takeIf { it.isNotBlank() }
-                                    ?: initialStreamLabel.ifBlank { streamKey },
-                            windowStart = bundle?.windowStart ?: initialWindowStart,
-                            windowEnd = bundle?.windowEnd ?: initialWindowEnd,
-                        )
+            observeDigestLoadState(
+                mailRepository = mailRepository,
+                accountId = accountId,
+                mailboxId = mailboxId,
+                streamKey = streamKey,
+                bundleId = bundleId,
+                memberThreadIds = initialMemberThreadIds,
+                fallbackStreamLabel = initialStreamLabel,
+                fallbackWindowStart = initialWindowStart,
+                fallbackWindowEnd = initialWindowEnd,
+                retryTriggers = retryTriggers,
+            ).collect { loadState ->
+                when (loadState) {
+                    DigestLoadState.Loading -> {
+                        _uiState.update { current ->
+                            current.copy(
+                                loadState = loadState,
+                                isLoading = true,
+                            )
+                        }
+                    }
+
+                    is DigestLoadState.Error -> {
+                        _uiState.update { current ->
+                            current.copy(
+                                loadState = loadState,
+                                isLoading = false,
+                                bundle = null,
+                            )
+                        }
+                    }
+
+                    is DigestLoadState.Loaded -> {
+                        val bundle = loadState.bundle
+                        _uiState.update { current ->
+                            current.copy(
+                                loadState = loadState,
+                                isLoading = false,
+                                bundle = bundle,
+                                streamLabel =
+                                    bundle?.streamLabel?.takeIf { it.isNotBlank() }
+                                        ?: initialStreamLabel.ifBlank { streamKey },
+                                windowStart = bundle?.windowStart ?: initialWindowStart,
+                                windowEnd = bundle?.windowEnd ?: initialWindowEnd,
+                            )
+                        }
                     }
                 }
+            }
         }
         viewModelScope.launch {
             mailRepository.streamRules.collect { rules ->
@@ -163,6 +193,10 @@ class BurstDigestViewModel(
             }
         }
         refreshStreamRules()
+    }
+
+    fun retryLoad() {
+        retryTriggers.value += 1
     }
 
     fun refreshStreamRules() {

@@ -80,4 +80,64 @@ class LiveUpdateExtractorsTest {
             ),
         )
     }
+
+    @Test
+    fun scheduleExtractorRejectsInvalidCalendarDatesAndHandlesShortFormats() {
+        val tz = TimeZone.getTimeZone("Asia/Shanghai")
+        val febNow =
+            Calendar
+                .getInstance(tz)
+                .apply {
+                    clear()
+                    set(2026, Calendar.FEBRUARY, 28, 12, 0, 0)
+                }.timeInMillis
+
+        // Invalid calendar dates must fail strict validation and return null
+        assertNull(
+            ScheduleExtractor.extract(
+                subject = "Flight CA1234 boarding reminder",
+                text = "Departure at 2026-02-30 14:30",
+                nowMillis = febNow,
+                timeZone = tz,
+            ),
+        )
+        assertNull(
+            ScheduleExtractor.extract(
+                subject = "Flight CA1234 boarding reminder",
+                text = "Departure at 2026-04-31 14:30",
+                nowMillis = febNow,
+                timeZone = tz,
+            ),
+        )
+        assertNull(
+            ScheduleExtractor.extract(
+                subject = "Flight CA1234 boarding reminder",
+                text = "Departure at 2026-13-01 14:30",
+                nowMillis = febNow,
+                timeZone = tz,
+            ),
+        )
+
+        // Month-day and time-only formats resolve relative to nowMillis using 1-indexed months
+        val monthDayEvent =
+            ScheduleExtractor.extract(
+                subject = "高铁 G1234 行程提醒",
+                text = "02月28日 15:30 发车",
+                nowMillis = febNow,
+                timeZone = tz,
+            )
+        assertNotNull(monthDayEvent)
+        assertEquals("G1234", monthDayEvent?.label)
+        assertEquals(febNow + (3 * 60 + 30) * 60_000L, monthDayEvent?.eventTimeMillis)
+
+        val timeOnlyEvent =
+            ScheduleExtractor.extract(
+                subject = "Meeting reminder",
+                text = "Meeting starts at 14:00",
+                nowMillis = febNow,
+                timeZone = tz,
+            )
+        assertNotNull(timeOnlyEvent)
+        assertEquals(febNow + 2 * 60 * 60_000L, timeOnlyEvent?.eventTimeMillis)
+    }
 }

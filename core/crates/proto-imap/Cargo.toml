@@ -8,17 +8,17 @@ repository.workspace = true
 description.workspace = true
 
 [features]
-test-ca = []
+test-ca = ["proto-transport/test-ca"]
 
 [dependencies]
 mail-model.workspace = true
+proto-transport.workspace = true
 serde_json.workspace = true
 async-imap.workspace = true
 chrono.workspace = true
 futures.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
-webpki-roots.workspace = true
 
 [dev-dependencies]
 base64.workspace = true
