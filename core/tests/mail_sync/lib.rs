@@ -1537,7 +1537,7 @@ fn cached_body_reads_do_not_wait_on_store_writer_lock() {
         .set_body_last_accessed_at(email_id, stale_ts)
         .unwrap();
 
-    // Baseline measurement: direct synchronous touch_body_access blocks behind Store::writer.
+    // Baseline measurement: direct synchronous touch_body_access_batch blocks behind Store::writer.
     let baseline_hold = Duration::from_millis(120);
     let baseline_barrier = Arc::new(Barrier::new(2));
     let baseline_store = fixture.engine.store.clone();
@@ -1553,13 +1553,13 @@ fn cached_body_reads_do_not_wait_on_store_writer_lock() {
     fixture
         .engine
         .store
-        .touch_body_access(email_id, now_millis())
+        .touch_body_access_batch(&[(email_id, now_millis())])
         .unwrap();
     let baseline_elapsed = baseline_start.elapsed();
     baseline_holder.join().unwrap();
     assert!(
         baseline_elapsed >= Duration::from_millis(90),
-        "expected baseline synchronous touch_body_access to wait for writer lock, took {baseline_elapsed:?}"
+        "expected baseline synchronous touch_body_access_batch to wait for writer lock, took {baseline_elapsed:?}"
     );
 
     // Reset to stale again for the offloaded Engine::body measurement.
