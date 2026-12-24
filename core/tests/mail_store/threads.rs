@@ -1729,6 +1729,105 @@ fn list_threads_uses_dedicated_category_and_unread_indexes() {
     }
 }
 
+fn explain_query_plan_nodes(
+    store: &Store,
+    scope: ThreadScope,
+    filter: &ThreadFilter,
+    category: Option<Category>,
+    cursor: Option<&str>,
+    limit: u32,
+) -> Vec<(i64, String)> {
+    let (sql, values) = list_threads_query(scope, filter, category, cursor, limit);
+    let connection = store.read();
+    let mut stmt = connection
+        .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+        .unwrap();
+    stmt.query_map(params_from_iter(values.iter()), |row| {
+        Ok((row.get::<_, i64>(1)?, row.get::<_, String>(3)?))
+    })
+    .unwrap()
+    .collect::<rusqlite::Result<Vec<_>>>()
+    .unwrap()
+}
+
+#[test]
+fn list_threads_snoozed_uses_partial_remind_at_index() {
+    let (store, _directory, inbox, _) = setup();
+    seed_large_inbox(&store, inbox, 1_000, 50);
+    let all = ThreadFilter::default();
+
+    // Zero snoozed threads: empty result and indexed plan without outer scan or sort.
+    let empty_page = store
+        .list_threads(ThreadScope::Snoozed, &all, None, None, 50)
+        .unwrap();
+    assert!(empty_page.threads.is_empty());
+    assert!(empty_page.next_cursor.is_none());
+
+    // Snooze 5 threads with non-monotonic remind_at timestamps to verify ordering and pagination.
+    for (email_id, remind_at) in [
+        (100, 50_000),
+        (200, 10_000),
+        (300, 40_000),
+        (400, 20_000),
+        (500, 30_000),
+    ] {
+        store.set_reminder(email_id, remind_at).unwrap();
+    }
+    store
+        .write(|tx| {
+            tx.execute_batch("ANALYZE;").storage()?;
+            Ok(())
+        })
+        .unwrap();
+
+    let page1 = store
+        .list_threads(ThreadScope::Snoozed, &all, None, None, 2)
+        .unwrap();
+    let page1_reminds: Vec<Option<i64>> = page1.threads.iter().map(|t| t.remind_at).collect();
+    assert_eq!(page1_reminds, vec![Some(10_000), Some(20_000)]);
+    let cursor1 = page1.next_cursor.clone().expect("expected next cursor");
+
+    let page2 = store
+        .list_threads(ThreadScope::Snoozed, &all, None, Some(&cursor1), 2)
+        .unwrap();
+    let page2_reminds: Vec<Option<i64>> = page2.threads.iter().map(|t| t.remind_at).collect();
+    assert_eq!(page2_reminds, vec![Some(30_000), Some(40_000)]);
+    let cursor2 = page2.next_cursor.clone().expect("expected second cursor");
+
+    let page3 = store
+        .list_threads(ThreadScope::Snoozed, &all, None, Some(&cursor2), 2)
+        .unwrap();
+    let page3_reminds: Vec<Option<i64>> = page3.threads.iter().map(|t| t.remind_at).collect();
+    assert_eq!(page3_reminds, vec![Some(50_000)]);
+    assert!(page3.next_cursor.is_none());
+
+    for cursor in [None, Some(cursor1.as_str())] {
+        let nodes = explain_query_plan_nodes(&store, ThreadScope::Snoozed, &all, None, cursor, 50);
+        let plan: Vec<String> = nodes.iter().map(|(_, detail)| detail.clone()).collect();
+        let outer_lines: Vec<&str> = nodes
+            .iter()
+            .filter(|(parent, _)| *parent == 0)
+            .map(|(_, detail)| detail.as_str())
+            .collect();
+        assert!(
+            uses_exact_index(&plan, "mailbox_thread_snoozed_by_remind_at"),
+            "snoozed (cursor={cursor:?}) expected mailbox_thread_snoozed_by_remind_at, got: {plan:?}"
+        );
+        assert!(
+            !outer_lines
+                .iter()
+                .any(|line| *line == "SCAN mt" || line.starts_with("SCAN mt ")),
+            "snoozed (cursor={cursor:?}) must not outer-scan mt: {plan:?}"
+        );
+        assert!(
+            !outer_lines
+                .iter()
+                .any(|line| line.contains("USE TEMP B-TREE FOR ORDER BY")),
+            "snoozed (cursor={cursor:?}) must not outer-sort with temp B-tree: {plan:?}"
+        );
+    }
+}
+
 fn explain_inbox_items_query_plan(
     store: &Store,
     scope: ThreadScope,

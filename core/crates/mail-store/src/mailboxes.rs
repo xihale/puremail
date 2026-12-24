@@ -108,6 +108,14 @@ fn mailbox_from_row(row: &Row) -> rusqlite::Result<Mailbox> {
     })
 }
 
+pub(crate) fn list_mailboxes_sql() -> String {
+    format!(
+        "SELECT {MAILBOX_BASE_COLUMNS} FROM mailbox m JOIN account a ON a.id = m.account_id
+         WHERE ?1 IS NULL OR m.account_id = ?1
+         ORDER BY a.created_at, {ROLE_ORDER}, m.remote_name"
+    )
+}
+
 impl Store {
     pub fn replace_mailboxes(
         &self,
@@ -170,13 +178,8 @@ impl Store {
 
     pub fn list_mailboxes(&self, account_id: Option<&str>) -> Result<Vec<Mailbox>> {
         let connection = self.read();
-        let mut statement = connection
-            .prepare_cached(&format!(
-                "SELECT {MAILBOX_BASE_COLUMNS} FROM mailbox m JOIN account a ON a.id = m.account_id
-                 WHERE ?1 IS NULL OR m.account_id = ?1
-                 ORDER BY a.created_at, {ROLE_ORDER}, m.remote_name"
-            ))
-            .storage()?;
+        let sql = list_mailboxes_sql();
+        let mut statement = connection.prepare_cached(&sql).storage()?;
         let mut mailboxes: Vec<Mailbox> = statement
             .query_map([account_id], mailbox_from_row_without_parent)
             .storage()?
