@@ -2452,7 +2452,7 @@ fn benchmark_sequential_vs_batch_mutations_50_and_500_threads() {
         assert_eq!(batch_kw_tx, 1);
         assert_eq!(batch_kw_events, 1);
 
-        assert_eq!(seq_mv_tx, u64::from(count) * 2);
+        assert_eq!(seq_mv_tx, u64::from(count));
         assert_eq!(seq_mv_events, u64::from(count));
         assert_eq!(batch_mv_tx, 1);
         assert_eq!(batch_mv_events, 1);
