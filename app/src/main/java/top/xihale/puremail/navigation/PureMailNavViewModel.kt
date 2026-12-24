@@ -4,7 +4,8 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.createSavedStateHandle
-import androidx.lifecycle.viewmodel.CreationExtras
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 
@@ -56,20 +57,12 @@ internal class PureMailNavViewModel(
         private fun restoreRoutes(savedStateHandle: SavedStateHandle): List<Route>? = savedStateHandle.get<String>(KEY_BACK_STACK)?.let(::decodeRoutes)
 
         fun factory(initialRouteProvider: () -> Route): ViewModelProvider.Factory =
-            object : ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(
-                    modelClass: Class<T>,
-                    extras: CreationExtras,
-                ): T {
-                    require(modelClass.isAssignableFrom(PureMailNavViewModel::class.java)) {
-                        "Unsupported ViewModel class: ${modelClass.name}"
-                    }
-                    val savedStateHandle = extras.createSavedStateHandle()
-                    return PureMailNavViewModel(
-                        savedStateHandle = savedStateHandle,
+            viewModelFactory {
+                initializer {
+                    PureMailNavViewModel(
+                        savedStateHandle = createSavedStateHandle(),
                         initialRoute = initialRouteProvider(),
-                    ) as T
+                    )
                 }
             }
     }

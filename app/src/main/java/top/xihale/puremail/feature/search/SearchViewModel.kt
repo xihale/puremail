@@ -6,6 +6,8 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -376,17 +378,23 @@ class SearchViewModel(
         (listOf(query) + existing.filterNot { it.equals(query, ignoreCase = true) })
             .take(SettingsRepository.MAX_RECENT_SEARCH_QUERIES)
 
-    class Factory(
-        private val mailRepository: MailRepository,
-        private val settingsRepository: SettingsRepository,
-        private val initialMailboxId: String? = null,
-    ) : ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T = SearchViewModel(mailRepository, settingsRepository, initialMailboxId) as T
-    }
+    companion object {
+        private const val TAG = "SearchViewModel"
+        private const val MAILBOX_CHANGE_DEBOUNCE_MS = 80L
 
-    private companion object {
-        const val TAG = "SearchViewModel"
-        const val MAILBOX_CHANGE_DEBOUNCE_MS = 80L
+        fun factory(
+            mailRepository: MailRepository,
+            settingsRepository: SettingsRepository,
+            initialMailboxId: String? = null,
+        ): ViewModelProvider.Factory =
+            viewModelFactory {
+                initializer {
+                    SearchViewModel(
+                        mailRepository = mailRepository,
+                        settingsRepository = settingsRepository,
+                        initialMailboxId = initialMailboxId,
+                    )
+                }
+            }
     }
 }

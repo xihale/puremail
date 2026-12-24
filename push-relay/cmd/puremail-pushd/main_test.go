@@ -32,8 +32,7 @@ func (fakeWatcher) Watch(ctx context.Context, _ imap.AccountSpec, _ imap.WakeupH
 }
 
 func TestMultiUserIsolationAndPersistence(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	statePath := filepath.Join(t.TempDir(), "state.enc")
 	encKey := strings.Repeat("12", 32)
@@ -143,8 +142,7 @@ func TestHardeningRedactionValidationCapsHeadersAndDebounce(t *testing.T) {
 		t.Fatal("expected https:// endpoint to be accepted")
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	provider := &countingProvider{}
 	tokens := parseAuthTokens("alice:tok-alice", "")
@@ -174,7 +172,7 @@ func TestHardeningRedactionValidationCapsHeadersAndDebounce(t *testing.T) {
 	}
 
 	// 3. Per-user device cap (20 max)
-	for i := 0; i < maxDevicesPerUser; i++ {
+	for i := range maxDevicesPerUser {
 		body := fmt.Sprintf(`{"endpoint":"https://up.xeed.ink/dev%02d"}`, i)
 		req = httptest.NewRequest(http.MethodPost, "/v1/devices/register", bytes.NewBufferString(body))
 		req.Header.Set("Authorization", "Bearer tok-alice")
@@ -214,8 +212,7 @@ func TestHardeningRedactionValidationCapsHeadersAndDebounce(t *testing.T) {
 }
 
 func TestSSRFRejectionOnRegisterAndSyncAccounts(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	tokens := parseAuthTokens("alice:tok-alice", "")
 	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
@@ -264,8 +261,7 @@ func TestSSRFRejectionOnRegisterAndSyncAccounts(t *testing.T) {
 }
 
 func TestPersistErrorPropagatedByHandlers(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	// Point store at a non-empty directory so Save always fails on atomic rename.
 	badPath := filepath.Join(t.TempDir(), "state.enc")
@@ -344,8 +340,7 @@ func TestPersistErrorPropagatedByHandlers(t *testing.T) {
 }
 
 func TestLastWakeupPruningOnTTLAndUnregister(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	provider := &countingProvider{}
 	tokens := parseAuthTokens("alice:tok-alice", "")
@@ -411,8 +406,7 @@ func (p *slowProvider) Send(ctx context.Context, _ string, _ relay.WakeupPayload
 }
 
 func TestDispatchWakeupConcurrentFanout(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	provider := &slowProvider{delay: 60 * time.Millisecond}
 	tokens := parseAuthTokens("alice:tok-alice", "")
@@ -420,7 +414,7 @@ func TestDispatchWakeupConcurrentFanout(t *testing.T) {
 	s.wakeupDebounce = 0
 
 	devs := make(map[string]store.DeviceRecord, 6)
-	for i := 0; i < 6; i++ {
+	for i := range 6 {
 		ep := fmt.Sprintf("https://ntfy.example/dev-%d", i)
 		devs[ep] = store.DeviceRecord{Endpoint: ep, Mode: "unified_push"}
 	}
@@ -443,8 +437,7 @@ func TestDispatchWakeupConcurrentFanout(t *testing.T) {
 }
 
 func BenchmarkHealthzAuth(b *testing.B) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := b.Context()
 
 	tokens := parseAuthTokens("alice:tok-alice,bob:tok-bob,carol:tok-carol,dave:tok-dave", "tok-legacy")
 	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
@@ -482,8 +475,7 @@ func TestFailClosedAuthStartupAndMiddleware(t *testing.T) {
 		t.Fatal("expected validateStartupAuth to reject placeholder token")
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	// Default server with empty tokens fails closed (401).
 	sClosed := newRelayServer(ctx, nil, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
@@ -504,8 +496,7 @@ func TestFailClosedAuthStartupAndMiddleware(t *testing.T) {
 }
 
 func TestPersistDropsStaleOutOfOrderSnapshot(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	statePath := filepath.Join(t.TempDir(), "state.enc")
 	encStore, err := store.NewEncryptedStore(statePath, strings.Repeat("34", 32))
@@ -554,7 +545,7 @@ func TestPersistDropsStaleOutOfOrderSnapshot(t *testing.T) {
 	// Concurrent sync + delete race test: final on-disk state must match latest in-memory state.
 	h := s.routes()
 	var wg sync.WaitGroup
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		wg.Add(2)
 		go func(n int) {
 			defer wg.Done()
@@ -641,8 +632,7 @@ func TestValidateListenConfigTLSAndLoopback(t *testing.T) {
 }
 
 func TestSyncAccountsIMAPTLSAllowlistAndInputValidation(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	tokens := parseAuthTokens("alice:tok-alice", "")
 	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
@@ -711,8 +701,7 @@ func TestSyncAccountsIMAPTLSAllowlistAndInputValidation(t *testing.T) {
 }
 
 func TestRateLimitingBodyLimitsAndAccountIDLogRedaction(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	tokens := parseAuthTokens("alice:tok-alice,bob:tok-bob", "")
 	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
@@ -721,7 +710,7 @@ func TestRateLimitingBodyLimitsAndAccountIDLogRedaction(t *testing.T) {
 	h := s.routes()
 
 	// 1. Per-IP rate limit triggers 429 on 3rd request from same IP.
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 		req.RemoteAddr = "203.0.113.10:12345"
 		req.Header.Set("Authorization", "Bearer tok-alice")
@@ -746,7 +735,7 @@ func TestRateLimitingBodyLimitsAndAccountIDLogRedaction(t *testing.T) {
 	// 2. Per-user rate limit triggers 429 even across different IPs.
 	s.ipLimiter = newKeyRateLimiter(100, 100)
 	s.userLimiter = newKeyRateLimiter(0.01, 2)
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 		req.RemoteAddr = fmt.Sprintf("203.0.113.%d:12345", 20+i)
 		req.Header.Set("Authorization", "Bearer tok-bob")
@@ -787,8 +776,7 @@ func TestRateLimitingBodyLimitsAndAccountIDLogRedaction(t *testing.T) {
 }
 
 func TestLoadAndResumeRejectsLegacyV1StateFile(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	statePath := filepath.Join(t.TempDir(), "state.enc")
 	// Write a legacy PMST01-prefixed blob; server startup must fail closed with a clear error.
@@ -807,8 +795,7 @@ func TestLoadAndResumeRejectsLegacyV1StateFile(t *testing.T) {
 }
 
 func TestDeviceZombiePruning(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	s := newRelayServer(ctx, parseAuthTokens("alice:tok-alice", ""), nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
 	now := time.Now().UTC()
@@ -869,8 +856,7 @@ func (w *countingWatcher) Watch(ctx context.Context, _ imap.AccountSpec, _ imap.
 }
 
 func TestSyncAccountsEmailChangeKeepsWatcher(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	watcher := &countingWatcher{}
 	s := newRelayServer(ctx, parseAuthTokens("alice:tok-alice", ""), nil, imap.NewManager(watcher), &countingProvider{})
@@ -923,8 +909,7 @@ func TestSyncAccountsEmailChangeKeepsWatcher(t *testing.T) {
 }
 
 func TestDispatchWakeupAsyncPersistNonBlockingAndCoalesced(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	provider := &countingProvider{}
 	tokens := parseAuthTokens("alice:tok-alice", "")
@@ -946,7 +931,7 @@ func TestDispatchWakeupAsyncPersistNonBlockingAndCoalesced(t *testing.T) {
 
 	// Register 8 devices with zero LastSuccessAt so every delivery triggers a daily health refresh persist.
 	devs := make(map[string]store.DeviceRecord, 8)
-	for i := 0; i < 8; i++ {
+	for i := range 8 {
 		ep := fmt.Sprintf("https://ntfy.example/dev-%d", i)
 		devs[ep] = store.DeviceRecord{Endpoint: ep, Mode: "unified_push", RegisteredAt: time.Now().UTC()}
 	}
@@ -982,8 +967,7 @@ func TestDispatchWakeupAsyncPersistNonBlockingAndCoalesced(t *testing.T) {
 }
 
 func TestConcurrentHTTPMutationsCoalesceSaves(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	tokens := parseAuthTokens("alice:tok-alice", "")
 	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
@@ -1002,7 +986,7 @@ func TestConcurrentHTTPMutationsCoalesceSaves(t *testing.T) {
 	startBarrier := make(chan struct{})
 	var wg sync.WaitGroup
 	errs := make(chan error, workers)
-	for i := 0; i < workers; i++ {
+	for i := range workers {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
@@ -1036,8 +1020,7 @@ func TestConcurrentHTTPMutationsCoalesceSaves(t *testing.T) {
 }
 
 func TestSyncAccountsSkipsUnchangedAndPropagatesCoalescedFailure(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	tokens := parseAuthTokens("alice:tok-alice,bob:tok-bob", "")
 	s := newRelayServer(ctx, tokens, nil, imap.NewManager(fakeWatcher{}), &countingProvider{})
@@ -1057,7 +1040,7 @@ func TestSyncAccountsSkipsUnchangedAndPropagatesCoalescedFailure(t *testing.T) {
 	h := s.routes()
 
 	syncBody := `{"accounts":[{"id":"acc-1","email":"a@ex.com","imap_host":"imap.ex.com","imap_port":993,"imap_tls":"tls","username":"a@ex.com","password":"pw"}]}`
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		req := httptest.NewRequest(http.MethodPost, "/v1/accounts/sync", bytes.NewBufferString(syncBody))
 		req.Header.Set("Authorization", "Bearer tok-alice")
 		rec := httptest.NewRecorder()
@@ -1104,8 +1087,7 @@ func TestSyncAccountsSkipsUnchangedAndPropagatesCoalescedFailure(t *testing.T) {
 }
 
 func TestShutdownPersisterFlushesPendingAsyncUpdatesBeforeClose(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	statePath := filepath.Join(t.TempDir(), "state.enc")
 	encKey := strings.Repeat("55", 32)
@@ -1164,8 +1146,7 @@ func TestShutdownPersisterFlushesPendingAsyncUpdatesBeforeClose(t *testing.T) {
 }
 
 func TestWakeupAndHealthzDoNotBlockDuringStoreSave(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	statePath := filepath.Join(t.TempDir(), "state.enc")
 	encStore, err := store.NewEncryptedStore(statePath, strings.Repeat("66", 32))
@@ -1215,9 +1196,7 @@ func TestWakeupAndHealthzDoNotBlockDuringStoreSave(t *testing.T) {
 	stopSaver := make(chan struct{})
 	saverStarted := make(chan struct{}, 1)
 	var saverWG sync.WaitGroup
-	saverWG.Add(1)
-	go func() {
-		defer saverWG.Done()
+	saverWG.Go(func() {
 		select {
 		case saverStarted <- struct{}{}:
 		default:
@@ -1230,7 +1209,7 @@ func TestWakeupAndHealthzDoNotBlockDuringStoreSave(t *testing.T) {
 				_ = encStore.Save(snapshot)
 			}
 		}
-	}()
+	})
 	<-saverStarted
 
 	// Trigger runPersistLoop via bob's stale device delivery while background disk flushes are active.
@@ -1241,7 +1220,7 @@ func TestWakeupAndHealthzDoNotBlockDuringStoreSave(t *testing.T) {
 	// Healthy wakeups for alice and /healthz checks must complete without stalling on disk fsync.
 	const iterations = 20
 	start := time.Now()
-	for i := 0; i < iterations; i++ {
+	for i := range iterations {
 		if err := s.dispatchWakeup(ctx, "alice", relay.WakeupPayload{AccountID: "acc-alice", Mailbox: "INBOX"}); err != nil {
 			t.Fatalf("alice dispatchWakeup #%d: %v", i, err)
 		}
@@ -1276,8 +1255,7 @@ func BenchmarkHealthyWakeupDuringActiveStoreSave(b *testing.B) {
 	log.SetOutput(io.Discard)
 	defer log.SetOutput(prevLogOut)
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := b.Context()
 
 	statePath := filepath.Join(b.TempDir(), "state.enc")
 	encStore, err := store.NewEncryptedStore(statePath, strings.Repeat("77", 32))
@@ -1313,9 +1291,7 @@ func BenchmarkHealthyWakeupDuringActiveStoreSave(b *testing.B) {
 	stop := make(chan struct{})
 	started := make(chan struct{}, 1)
 	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		select {
 		case started <- struct{}{}:
 		default:
@@ -1328,7 +1304,7 @@ func BenchmarkHealthyWakeupDuringActiveStoreSave(b *testing.B) {
 				_ = encStore.Save(snapshot)
 			}
 		}
-	}()
+	})
 	<-started
 
 	payload := relay.WakeupPayload{AccountID: "acc-1", Mailbox: "INBOX"}
@@ -1343,4 +1319,163 @@ func BenchmarkHealthyWakeupDuringActiveStoreSave(b *testing.B) {
 
 	close(stop)
 	wg.Wait()
+}
+
+type recordingWatcher struct {
+	mu     sync.Mutex
+	starts map[string]time.Time
+	count  atomic.Int32
+}
+
+func newRecordingWatcher() *recordingWatcher {
+	return &recordingWatcher{
+		starts: make(map[string]time.Time),
+	}
+}
+
+func (w *recordingWatcher) Watch(ctx context.Context, spec imap.AccountSpec, _ imap.WakeupHandler) error {
+	w.mu.Lock()
+	w.starts[spec.AccountID] = time.Now()
+	w.mu.Unlock()
+	w.count.Add(1)
+	<-ctx.Done()
+	return nil
+}
+
+func (w *recordingWatcher) snapshot() map[string]time.Time {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := make(map[string]time.Time, len(w.starts))
+	for k, v := range w.starts {
+		out[k] = v
+	}
+	return out
+}
+
+func TestLoadAndResumeStaggersPersistedAccountsWithoutBlockingAndCancelsOnRootCtx(t *testing.T) {
+	statePath := filepath.Join(t.TempDir(), "state.enc")
+	encKey := strings.Repeat("34", 32)
+	encStore, err := store.NewEncryptedStore(statePath, encKey)
+	if err != nil {
+		t.Fatalf("NewEncryptedStore: %v", err)
+	}
+	defer encStore.Close()
+
+	// Seed 2 users with 6 total persisted accounts.
+	persisted := store.PersistentState{
+		Users: map[string]store.UserState{
+			"alice": {
+				Accounts: []store.AccountRecord{
+					{ID: "a1", Email: "a1@ex.com", IMAPHost: "imap.ex.com", IMAPPort: 993, IMAPTLS: "tls", Username: "a1", Password: "pw"},
+					{ID: "a2", Email: "a2@ex.com", IMAPHost: "imap.ex.com", IMAPPort: 993, IMAPTLS: "tls", Username: "a2", Password: "pw"},
+					{ID: "a3", Email: "a3@ex.com", IMAPHost: "imap.ex.com", IMAPPort: 993, IMAPTLS: "tls", Username: "a3", Password: "pw"},
+				},
+			},
+			"bob": {
+				Accounts: []store.AccountRecord{
+					{ID: "b1", Email: "b1@ex.com", IMAPHost: "imap.ex.com", IMAPPort: 993, IMAPTLS: "tls", Username: "b1", Password: "pw"},
+					{ID: "b2", Email: "b2@ex.com", IMAPHost: "imap.ex.com", IMAPPort: 993, IMAPTLS: "tls", Username: "b2", Password: "pw"},
+					{ID: "b3", Email: "b3@ex.com", IMAPHost: "imap.ex.com", IMAPPort: 993, IMAPTLS: "tls", Username: "b3", Password: "pw"},
+				},
+			},
+		},
+	}
+	if err := encStore.Save(persisted); err != nil {
+		t.Fatalf("encStore.Save: %v", err)
+	}
+
+	// 1. Verify loadAndResume returns immediately and spreads Watch starts across bootStaggerWindow.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	rw := newRecordingWatcher()
+	tokens := parseAuthTokens("alice:tok-alice,bob:tok-bob", "")
+	s := newRelayServer(ctx, tokens, encStore, imap.NewManager(rw), &countingProvider{})
+	s.bootStaggerWindow = 180 * time.Millisecond
+	s.randFloat64 = func() float64 { return 0.5 }
+
+	resumeStart := time.Now()
+	if err := s.loadAndResume(); err != nil {
+		t.Fatalf("loadAndResume: %v", err)
+	}
+	resumeReturnElapsed := time.Since(resumeStart)
+	if resumeReturnElapsed > 50*time.Millisecond {
+		t.Fatalf("loadAndResume blocked startup for %v (should return immediately before stagger completes)", resumeReturnElapsed)
+	}
+	if got := s.watchers.ActiveCount("alice") + s.watchers.ActiveCount("bob"); got != 6 {
+		t.Fatalf("expected 6 active watcher registrations immediately, got %d", got)
+	}
+
+	// Wait for all 6 staggered watchers to invoke Watch.
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && rw.count.Load() < 6 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := rw.count.Load(); got != 6 {
+		t.Fatalf("expected all 6 watchers to start within stagger window, got %d", got)
+	}
+
+	starts := rw.snapshot()
+	var earliest, latest time.Time
+	for _, ts := range starts {
+		if earliest.IsZero() || ts.Before(earliest) {
+			earliest = ts
+		}
+		if latest.IsZero() || ts.After(latest) {
+			latest = ts
+		}
+	}
+	spread := latest.Sub(earliest)
+	// With 6 accounts over 180ms (30ms slots, r=0.5), slots are 15, 45, 75, 105, 135, 165ms -> spread ~150ms.
+	if spread < 90*time.Millisecond {
+		t.Fatalf("expected staggered boot start timestamps to spread across window, got spread=%v", spread)
+	}
+	if latest.Sub(resumeStart) > 350*time.Millisecond {
+		t.Fatalf("staggered boot resume exceeded bounded window: %v", latest.Sub(resumeStart))
+	}
+
+	// 2. Verify canceling rootCtx aborts pending staggered starts before Watch is called.
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	rw2 := newRecordingWatcher()
+	s2 := newRelayServer(ctx2, tokens, encStore, imap.NewManager(rw2), &countingProvider{})
+	s2.bootStaggerWindow = 5 * time.Second
+	s2.randFloat64 = func() float64 { return 0.9 } // even slot 0 waits ~750ms
+
+	if err := s2.loadAndResume(); err != nil {
+		t.Fatalf("loadAndResume (cancel test): %v", err)
+	}
+	cancel2()
+	time.Sleep(40 * time.Millisecond)
+	if got := rw2.count.Load(); got != 0 {
+		t.Fatalf("expected 0 watchers to start after rootCtx canceled during boot stagger, got %d", got)
+	}
+}
+
+func TestHandleSyncAccountsStartsImmediatelyWithoutBootStagger(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	rw := newRecordingWatcher()
+	tokens := parseAuthTokens("alice:tok-alice", "")
+	s := newRelayServer(ctx, tokens, nil, imap.NewManager(rw), &countingProvider{})
+	s.bootStaggerWindow = 5 * time.Second
+	h := s.routes()
+
+	syncBody := bytes.NewBufferString(`{"accounts":[{"id":"live-1","email":"a@ex.com","imap_host":"imap.ex.com","imap_port":993,"imap_tls":"tls","username":"a@ex.com","password":"pw"},{"id":"live-2","email":"b@ex.com","imap_host":"imap.ex.com","imap_port":993,"imap_tls":"tls","username":"b@ex.com","password":"pw"}]}`)
+	req := httptest.NewRequest(http.MethodPost, "/v1/accounts/sync", syncBody)
+	req.Header.Set("Authorization", "Bearer tok-alice")
+	rec := httptest.NewRecorder()
+	start := time.Now()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 on live sync, got %d (%s)", rec.Code, rec.Body.String())
+	}
+
+	deadline := time.Now().Add(200 * time.Millisecond)
+	for time.Now().Before(deadline) && rw.count.Load() < 2 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := rw.count.Load(); got != 2 {
+		t.Fatalf("expected live handleSyncAccounts to start both watchers immediately without boot stagger, got %d in %v", got, time.Since(start))
+	}
 }

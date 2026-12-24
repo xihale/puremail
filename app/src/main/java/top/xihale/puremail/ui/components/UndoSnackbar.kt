@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.StateFlow
 import top.xihale.puremail.R
 import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.UndoEntry
+import top.xihale.puremail.feature.inbox.MailboxViewModel
 
 /**
  * Custom [SnackbarVisuals] carrying an optional leading spinner for timed-commit
@@ -64,10 +65,10 @@ fun UndoSnackbarEffect(
     LaunchedEffect(activeUndo?.id) {
         val entry = activeUndo ?: return@LaunchedEffect
         val message =
-            if (entry.message == MailRepository.DEFAULT_SENDING_UNDO_MESSAGE) {
-                resources.getString(R.string.inbox_undo_sending)
-            } else {
-                entry.message
+            when (entry.message) {
+                MailRepository.DEFAULT_SENDING_UNDO_MESSAGE -> resources.getString(R.string.inbox_undo_sending)
+                MailboxViewModel.DEFAULT_UNBUNDLE_UNDO_MESSAGE -> resources.getString(R.string.burst_undo_unbundled)
+                else -> entry.message
             }
         val actionLabel =
             if (entry.actionLabel == "Undo") {

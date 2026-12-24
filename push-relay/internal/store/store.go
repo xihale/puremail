@@ -49,8 +49,8 @@ type DeviceRecord struct {
 	Mode                string    `json:"mode"`
 	WakeupKey           string    `json:"wakeup_key,omitempty"`
 	RegisteredAt        time.Time `json:"registered_at"`
-	LastSuccessAt       time.Time `json:"last_success_at,omitempty"`
-	LastFailureAt       time.Time `json:"last_failure_at,omitempty"`
+	LastSuccessAt       time.Time `json:"last_success_at"`
+	LastFailureAt       time.Time `json:"last_failure_at"`
 	ConsecutiveFailures int       `json:"consecutive_failures,omitempty"`
 }
 

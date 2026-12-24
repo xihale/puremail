@@ -5,6 +5,8 @@ import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -147,15 +149,20 @@ class OutboxViewModel(
         }
     }
 
-    class Factory(
-        private val mailRepository: MailRepository,
-        private val settingsRepository: SettingsRepository,
-    ) : ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST")
-        override fun <T : ViewModel> create(modelClass: Class<T>): T = OutboxViewModel(mailRepository, settingsRepository) as T
-    }
+    companion object {
+        private const val TAG = "OutboxViewModel"
 
-    private companion object {
-        const val TAG = "OutboxViewModel"
+        fun factory(
+            mailRepository: MailRepository,
+            settingsRepository: SettingsRepository,
+        ): ViewModelProvider.Factory =
+            viewModelFactory {
+                initializer {
+                    OutboxViewModel(
+                        mailRepository = mailRepository,
+                        settingsRepository = settingsRepository,
+                    )
+                }
+            }
     }
 }

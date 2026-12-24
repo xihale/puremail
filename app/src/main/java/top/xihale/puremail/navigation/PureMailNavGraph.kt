@@ -802,6 +802,7 @@ fun PureMailRouteContent(
                         onNavigate(Route.Thread(threadId = threadId, mailboxId = mailboxId, queueId = queueId))
                     },
                     onBack = onNavigateBack,
+                    onBundleDissolved = onNavigateBack,
                 )
             }
 
@@ -1074,5 +1075,5 @@ internal fun buildDigestBundleId(
 ): String {
     val scopePart = streamKey.ifBlank { accountId.ifBlank { "digest" } }
     val threadsPart = threadIds.take(6).joinToString(",")
-    return "notif_digest:$scopePart:$threadsPart"
+    return "${MailRepository.NOTIFICATION_DIGEST_BUNDLE_PREFIX}$scopePart:$threadsPart"
 }
