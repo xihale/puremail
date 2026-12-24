@@ -138,8 +138,7 @@ func (w *trackingWatcher) Watch(ctx context.Context, _ AccountSpec, _ WakeupHand
 }
 
 func TestManagerSyncUserCancelsDuplicateAccountID(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	tw := &trackingWatcher{}
 	mgr := NewManager(tw)
@@ -179,8 +178,7 @@ func TestManagerSyncUserCancelsDuplicateAccountID(t *testing.T) {
 }
 
 func TestManagerSyncUserKeepsUnchangedWatchers(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx := t.Context()
 
 	tw := &trackingWatcher{}
 	mgr := NewManager(tw)
