@@ -23,6 +23,8 @@ import top.xihale.puremail.core.BurstBundleConfig
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.ThreadFilter
 import top.xihale.puremail.push.PushTransportMode
+import top.xihale.puremail.util.isValidEmailAddress
+import java.util.Locale
 
 enum class ThemePreference {
     SYSTEM,
@@ -124,6 +126,7 @@ data class UserSettings(
     val hapticsEnabled: Boolean = true,
     val reduceMotion: Boolean = false,
     val loadRemoteImages: Boolean = false,
+    val allowedRemoteImageSenders: Set<String> = emptySet(),
     val contactPictures: Boolean = true,
     val sentFromFooter: Boolean = false,
     val defaultAccountId: String? = null,
@@ -217,6 +220,38 @@ interface SettingsRepository {
     suspend fun setReduceMotion(enabled: Boolean) = update { it.copy(reduceMotion = enabled) }
 
     suspend fun setLoadRemoteImages(enabled: Boolean) = update { it.copy(loadRemoteImages = enabled) }
+
+    suspend fun allowRemoteImageSender(senderEmail: String) {
+        val normalized = normalizeAllowedRemoteImageSender(senderEmail) ?: return
+        update { current ->
+            if (normalized in current.allowedRemoteImageSenders) {
+                current
+            } else {
+                current.copy(allowedRemoteImageSenders = current.allowedRemoteImageSenders + normalized)
+            }
+        }
+    }
+
+    suspend fun removeAllowedRemoteImageSender(senderEmail: String) {
+        val normalized = normalizeAllowedRemoteImageSender(senderEmail) ?: senderEmail.trim().lowercase(Locale.ROOT)
+        if (normalized.isEmpty()) return
+        update { current ->
+            if (normalized !in current.allowedRemoteImageSenders) {
+                current
+            } else {
+                current.copy(allowedRemoteImageSenders = current.allowedRemoteImageSenders - normalized)
+            }
+        }
+    }
+
+    suspend fun clearAllowedRemoteImageSenders() =
+        update { current ->
+            if (current.allowedRemoteImageSenders.isEmpty()) {
+                current
+            } else {
+                current.copy(allowedRemoteImageSenders = emptySet())
+            }
+        }
 
     suspend fun setContactPictures(enabled: Boolean) = update { it.copy(contactPictures = enabled) }
 
@@ -407,6 +442,21 @@ interface SettingsRepository {
         }
     }
 
+    suspend fun rebundleBurst(
+        accountId: String,
+        mailboxId: String,
+        streamKey: String,
+    ) {
+        val targetKey = BurstBundleConfig.streamUnbundleKey(accountId, mailboxId, streamKey)
+        update { current ->
+            if (targetKey !in current.unbundledStreams) {
+                current
+            } else {
+                current.copy(unbundledStreams = current.unbundledStreams - targetKey)
+            }
+        }
+    }
+
     fun activeUnbundledStreamKeys(): List<String> = settings.value.activeUnbundledStreamKeys(nowMs())
 
     /**
@@ -490,6 +540,11 @@ interface SettingsRepository {
         const val MAX_RECENT_SEARCH_QUERIES: Int = 12
         const val MAX_UNBUNDLED_STREAMS: Int = 64
         const val DEFAULT_UNBUNDLE_TTL_MS: Long = 24L * 60L * 60L * 1000L
+
+        fun normalizeAllowedRemoteImageSender(raw: String): String? {
+            val normalized = raw.trim().lowercase(Locale.ROOT)
+            return normalized.takeIf { isValidEmailAddress(it) }
+        }
 
         fun pruneUnbundledStreams(
             records: Map<String, UnbundledStreamRecord>,

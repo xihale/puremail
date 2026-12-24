@@ -754,7 +754,7 @@ mod tests {
         {
             let conn = rusqlite::Connection::open(&db_path).unwrap();
             conn.pragma_update(None, "foreign_keys", "ON").unwrap();
-            let pre_0038_count = crate::MIGRATIONS.len() - 1;
+            let pre_0038_count = 37;
             for (idx, sql) in crate::MIGRATIONS.iter().take(pre_0038_count).enumerate() {
                 conn.execute_batch(sql).unwrap();
                 conn.pragma_update(None, "user_version", (idx + 1) as i64)

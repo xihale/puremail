@@ -443,4 +443,70 @@ class BurstDigestLoadStateTest {
             )
             assertEquals(4, vm.uiState.value.displayItems.size)
         }
+
+    @Test
+    fun `BurstDigestViewModel surfaces Error loadState on failure and recovers via retryLoad`() =
+        runTest(testDispatcher) {
+            val delegate = FakeMailCoreGateway(seedSampleData = false)
+            val (accountId, inboxId) = seedBurstThreads(delegate, count = 3)
+            val shouldFail = AtomicBoolean(true)
+            val failingGateway =
+                object : MailCoreGateway by delegate {
+                    override suspend fun getBurstBundle(
+                        accountId: String,
+                        mailboxId: String,
+                        streamKey: String,
+                        bundleId: String,
+                        config: BurstBundleConfig,
+                    ): InboxListItem.BurstBundle? {
+                        if (shouldFail.get()) {
+                            throw MailCoreException.Network("network: timeout")
+                        }
+                        return delegate.getBurstBundle(accountId, mailboxId, streamKey, bundleId, config)
+                    }
+                }
+            val settings = InMemorySettingsRepository()
+            val repo =
+                MailRepository(
+                    gateway = failingGateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = UndoManager(backgroundScope),
+                    scope = backgroundScope,
+                    ioDispatcher = testDispatcher,
+                )
+            repo.boot()
+            advanceUntilIdle()
+
+            val streamKey = "sender:noreply@builds.example.org"
+            val bundleId = "burst:$accountId:$inboxId:$streamKey:1700000000000"
+            val vm =
+                BurstDigestViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    accountId = accountId,
+                    mailboxId = inboxId,
+                    streamKey = streamKey,
+                    bundleId = bundleId,
+                    ioDispatcher = testDispatcher,
+                )
+            advanceUntilIdle()
+
+            assertFalse(vm.uiState.value.isLoading)
+            val errorState = vm.uiState.value.loadState as DigestLoadState.Error
+            assertEquals(R.string.error_network, errorState.error.messageRes)
+            assertTrue(
+                vm.uiState.value.memberThreads
+                    .isEmpty(),
+            )
+
+            shouldFail.set(false)
+            vm.retryLoad()
+            advanceUntilIdle()
+
+            assertFalse(vm.uiState.value.isLoading)
+            val loadedState = vm.uiState.value.loadState as DigestLoadState.Loaded
+            assertNotNull(loadedState.bundle)
+            assertEquals(3, vm.uiState.value.memberThreads.size)
+        }
 }
