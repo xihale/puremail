@@ -353,7 +353,7 @@ func httpConnect(conn net.Conn, user *url.Userinfo, targetAddr string) (net.Conn
 
 func splitHostPatterns(raw string) []string {
 	var out []string
-	for _, part := range strings.Split(raw, ",") {
+	for part := range strings.SplitSeq(raw, ",") {
 		p := strings.ToLower(strings.TrimSpace(part))
 		p = strings.TrimPrefix(p, "*.")
 		p = strings.TrimPrefix(p, ".")

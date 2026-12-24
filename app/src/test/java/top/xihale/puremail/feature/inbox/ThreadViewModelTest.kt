@@ -747,4 +747,28 @@ class ThreadViewModelTest {
             assertEquals(Category.TRANSACTIONS, vm.uiState.value.threadCategory)
             assertEquals("transactions", vm.scopeValueFor(StreamScopeKind.CATEGORY))
         }
+
+    @Test
+    fun alwaysAllowRemoteImagesFromSenderPersistsNormalizedEmailAndIgnoresInvalid() =
+        runTest {
+            val (settings, repo) = createRepo(backgroundScope)
+            repo.boot()
+
+            val vm = ThreadViewModel(repo, settings, threadId = "201", mailboxId = "1")
+            advanceUntilIdle()
+
+            vm.alwaysAllowRemoteImagesFromSender("")
+            vm.alwaysAllowRemoteImagesFromSender("   ")
+            vm.alwaysAllowRemoteImagesFromSender("not-a-valid-email")
+            advanceUntilIdle()
+            assertTrue(
+                settings.settings.value.allowedRemoteImageSenders
+                    .isEmpty(),
+            )
+
+            vm.alwaysAllowRemoteImagesFromSender("  Digest@GitHub.COM ")
+            vm.alwaysAllowRemoteImagesFromSender("digest@github.com")
+            advanceUntilIdle()
+            assertEquals(setOf("digest@github.com"), settings.settings.value.allowedRemoteImageSenders)
+        }
 }

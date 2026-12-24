@@ -14,7 +14,13 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+)
+
+const (
+	defaultFallbackDelay = 300 * time.Millisecond
+	maxConcurrentDials   = 8
 )
 
 var (
@@ -48,8 +54,7 @@ func SanitizeError(err error) error {
 	if err == nil {
 		return nil
 	}
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
 		inner := SanitizeError(urlErr.Err)
 		if urlErr.Op != "" {
 			return fmt.Errorf("%s: %w", urlErr.Op, inner)
@@ -162,6 +167,9 @@ type SafeDialer struct {
 	Dialer     *net.Dialer
 	Resolver   *net.Resolver
 	PreferIPv4 bool
+
+	// dialFn is an optional test hook overriding dialer.DialContext for validated IP targets.
+	dialFn func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 // ResolveAndValidateHost validates host syntactically, resolves DNS locally via resolver
@@ -227,8 +235,89 @@ func ResolveAndValidateHost(ctx context.Context, resolver *net.Resolver, host st
 	return ordered, nil
 }
 
+// interleaveIPFamilies deduplicates validated IPs while preserving relative order
+// within each address family and interleaving primary and secondary families
+// (RFC 8305 style), honoring preferIPv4 for the initial family.
+func interleaveIPFamilies(ips []netip.Addr, preferIPv4 bool) []netip.Addr {
+	if len(ips) <= 1 {
+		return ips
+	}
+	seen := make(map[netip.Addr]struct{}, len(ips))
+	var v4, v6 []netip.Addr
+	var firstIsV4 bool
+	firstSet := false
+	for _, ip := range ips {
+		if _, ok := seen[ip]; ok {
+			continue
+		}
+		seen[ip] = struct{}{}
+		if !firstSet {
+			firstIsV4 = ip.Is4()
+			firstSet = true
+		}
+		if ip.Is4() {
+			v4 = append(v4, ip)
+		} else {
+			v6 = append(v6, ip)
+		}
+	}
+
+	if len(v4) == 0 {
+		return v6
+	}
+	if len(v6) == 0 {
+		return v4
+	}
+
+	primary, secondary := v6, v4
+	if preferIPv4 || firstIsV4 {
+		primary, secondary = v4, v6
+	}
+
+	out := make([]netip.Addr, 0, len(primary)+len(secondary))
+	maxLen := len(primary)
+	if len(secondary) > maxLen {
+		maxLen = len(secondary)
+	}
+	for i := 0; i < maxLen; i++ {
+		if i < len(primary) {
+			out = append(out, primary[i])
+		}
+		if i < len(secondary) {
+			out = append(out, secondary[i])
+		}
+	}
+	return out
+}
+
+func dialCandidate(
+	ctx context.Context,
+	dialer *net.Dialer,
+	dialFn func(ctx context.Context, network, addr string) (net.Conn, error),
+	ip netip.Addr,
+	port string,
+) (net.Conn, error) {
+	target := net.JoinHostPort(ip.String(), port)
+	dialNet := "tcp"
+	if ip.Is4() {
+		dialNet = "tcp4"
+	} else if ip.Is6() {
+		dialNet = "tcp6"
+	}
+	if dialFn != nil {
+		return dialFn(ctx, dialNet, target)
+	}
+	return dialer.DialContext(ctx, dialNet, target)
+}
+
+type dialResult struct {
+	conn net.Conn
+	err  error
+}
+
 // DialContext resolves addr, rejects any non-public IP (unless AllowPrivateTargets() is true),
-// and dials the validated IP directly.
+// and dials the validated IP directly using staggered Happy Eyeballs failover when multiple
+// addresses are returned.
 func (d SafeDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	dialer := d.Dialer
 	if dialer == nil {
@@ -254,21 +343,114 @@ func (d SafeDialer) DialContext(ctx context.Context, network, addr string) (net.
 		return nil, err
 	}
 
-	var lastErr error
-	for _, ip := range ordered {
-		target := net.JoinHostPort(ip.String(), port)
-		dialNet := "tcp"
-		if ip.Is4() {
-			dialNet = "tcp4"
-		} else if ip.Is6() {
-			dialNet = "tcp6"
-		}
-		conn, err := dialer.DialContext(ctx, dialNet, target)
-		if err == nil {
-			return conn, nil
-		}
-		lastErr = err
+	candidates := interleaveIPFamilies(ordered, d.PreferIPv4)
+	if len(candidates) == 0 {
+		return nil, fmt.Errorf("dial %s: no usable addresses", addr)
 	}
+	if len(candidates) == 1 {
+		return dialCandidate(ctx, dialer, d.dialFn, candidates[0], port)
+	}
+
+	fallbackDelay := dialer.FallbackDelay
+	if fallbackDelay <= 0 {
+		fallbackDelay = defaultFallbackDelay
+	}
+
+	var dialCtx context.Context
+	var cancel context.CancelFunc
+	if dialer.Timeout > 0 {
+		dialCtx, cancel = context.WithTimeout(ctx, dialer.Timeout)
+	} else {
+		dialCtx, cancel = context.WithCancel(ctx)
+	}
+
+	results := make(chan dialResult)
+	done := make(chan struct{})
+	var wg sync.WaitGroup
+	var closeOnce sync.Once
+	defer func() {
+		cancel()
+		closeOnce.Do(func() {
+			close(done)
+		})
+		wg.Wait()
+	}()
+
+	nextIdx := 0
+	inFlight := 0
+	completed := 0
+	var lastErr error
+
+	launchNext := func() {
+		ip := candidates[nextIdx]
+		nextIdx++
+		inFlight++
+		wg.Add(1)
+		go func(targetIP netip.Addr) {
+			defer wg.Done()
+			conn, err := dialCandidate(dialCtx, dialer, d.dialFn, targetIP, port)
+			if err == nil {
+				select {
+				case results <- dialResult{conn: conn}:
+					return
+				case <-done:
+					_ = conn.Close()
+					return
+				}
+			}
+			select {
+			case results <- dialResult{err: err}:
+			case <-done:
+			}
+		}(ip)
+	}
+
+	var timer *time.Timer
+	var timerC <-chan time.Time
+	stopTimer := func() {
+		if timer != nil {
+			timer.Stop()
+			timer = nil
+			timerC = nil
+		}
+	}
+	resetTimer := func() {
+		stopTimer()
+		if nextIdx < len(candidates) && inFlight < maxConcurrentDials {
+			timer = time.NewTimer(fallbackDelay)
+			timerC = timer.C
+		}
+	}
+	defer stopTimer()
+
+	launchNext()
+	resetTimer()
+
+	for completed < len(candidates) {
+		select {
+		case res := <-results:
+			inFlight--
+			completed++
+			if res.err == nil {
+				return res.conn, nil
+			}
+			lastErr = res.err
+			if nextIdx < len(candidates) && inFlight < maxConcurrentDials {
+				launchNext()
+				resetTimer()
+			}
+		case <-timerC:
+			timer = nil
+			timerC = nil
+			if nextIdx < len(candidates) && inFlight < maxConcurrentDials {
+				launchNext()
+				resetTimer()
+			}
+		case <-dialCtx.Done():
+			return nil, fmt.Errorf("dial %s: %w", addr, dialCtx.Err())
+		}
+	}
+
 	if lastErr == nil {
 		lastErr = fmt.Errorf("dial %s: no usable addresses", addr)
 	}
