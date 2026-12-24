@@ -387,6 +387,13 @@ class ThreadViewModel(
         _uiState.update { it.copy(remoteImagesAllowedIds = it.remoteImagesAllowedIds + emailId) }
     }
 
+    fun alwaysAllowRemoteImagesFromSender(senderEmail: String) {
+        val normalized = SettingsRepository.normalizeAllowedRemoteImageSender(senderEmail) ?: return
+        viewModelScope.launch {
+            settingsRepository.allowRemoteImageSender(normalized)
+        }
+    }
+
     private fun emitError(
         err: Throwable,
         @StringRes fallbackResId: Int,
