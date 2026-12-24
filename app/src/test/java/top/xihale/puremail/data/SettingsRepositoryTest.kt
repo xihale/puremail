@@ -250,6 +250,44 @@ class SettingsRepositoryTest {
         }
 
     @Test
+    fun `rebundleBurst removes only matching UnbundledStreamRecord`() =
+        runTest {
+            val repo = InMemorySettingsRepository(clock = { 1_000_000L })
+            repo.unbundleBurst(
+                accountId = "acc-1",
+                mailboxId = "mb-1",
+                streamKey = "list:builds.example.org",
+            )
+            repo.unbundleBurst(
+                accountId = "acc-1",
+                mailboxId = "mb-1",
+                streamKey = "list:alerts.example.org",
+            )
+            assertEquals(2, repo.activeUnbundledStreamKeys().size)
+
+            repo.rebundleBurst(
+                accountId = "acc-1",
+                mailboxId = "mb-1",
+                streamKey = "list:builds.example.org",
+            )
+            assertEquals(
+                listOf("burst:acc-1:mb-1:list:alerts.example.org"),
+                repo.activeUnbundledStreamKeys(),
+            )
+
+            // Re-bundling an already absent key is a safe no-op.
+            repo.rebundleBurst(
+                accountId = "acc-1",
+                mailboxId = "mb-1",
+                streamKey = "list:builds.example.org",
+            )
+            assertEquals(
+                listOf("burst:acc-1:mb-1:list:alerts.example.org"),
+                repo.activeUnbundledStreamKeys(),
+            )
+        }
+
+    @Test
     fun `legacy unbundledBundleIds JSON decodes cleanly without crashing`() {
         val json =
             kotlinx.serialization.json.Json {
