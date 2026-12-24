@@ -1114,17 +1114,6 @@ impl ImapConnection {
         .await
         {
             Err(error)
-                if include_bodystructure
-                    && matches!(
-                        &error,
-                        Error::Network(message) | Error::Server(message)
-                            if message.contains("during parsing")
-                    ) =>
-            {
-                hosts_without_bodystructure().insert(self.host.clone());
-                return Err(error);
-            }
-            Err(error)
                 if partial_fetch
                     && matches!(
                         &error,
@@ -1133,6 +1122,17 @@ impl ImapConnection {
                     ) =>
             {
                 hosts_without_partial_fetch().insert(self.host.clone());
+                return Err(error);
+            }
+            Err(error)
+                if include_bodystructure
+                    && matches!(
+                        &error,
+                        Error::Network(message) | Error::Server(message)
+                            if message.contains("during parsing")
+                    ) =>
+            {
+                hosts_without_bodystructure().insert(self.host.clone());
                 return Err(error);
             }
             result => result?,
@@ -1201,11 +1201,12 @@ impl ImapConnection {
     }
 
     async fn fetch_whole_texts(&mut self, summaries: &mut [FetchedSummary]) -> Result<()> {
-        fetch_whole_texts_on_session(
+        fetch_whole_texts_with_mode(
             &mut self.session,
             &mut self.poisoned,
             summaries,
             WHOLE_TEXT_PREVIEW_MAX_SIZE as usize,
+            false,
         )
         .await
     }
@@ -1244,14 +1245,35 @@ impl ImapConnection {
     }
 
     pub async fn fetch_raw_with_timeout(&mut self, uid: u32, timeout: Duration) -> Result<Vec<u8>> {
-        fetch_raw_on_session(
+        let hosts_without_partial_fetch = || {
+            HOSTS_WITHOUT_PARTIAL_FETCH
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+        };
+        let partial_fetch = !hosts_without_partial_fetch().contains(&self.host);
+        match fetch_raw_with_mode(
             &mut self.session,
             &mut self.poisoned,
             uid,
             MAX_RAW_MESSAGE_BYTES,
             timeout,
+            partial_fetch,
         )
         .await
+        {
+            Err(error)
+                if partial_fetch
+                    && matches!(
+                        &error,
+                        Error::Network(message) | Error::Server(message)
+                            if message.contains("during parsing")
+                    ) =>
+            {
+                hosts_without_partial_fetch().insert(self.host.clone());
+                Err(error)
+            }
+            result => result,
+        }
     }
 
     pub async fn fetch_body_structure(&mut self, uid: u32) -> Result<Option<Vec<BodyPart>>> {
@@ -1296,15 +1318,36 @@ impl ImapConnection {
         section: &str,
         timeout: Duration,
     ) -> Result<Vec<u8>> {
-        fetch_section_on_session(
+        let hosts_without_partial_fetch = || {
+            HOSTS_WITHOUT_PARTIAL_FETCH
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+        };
+        let partial_fetch = !hosts_without_partial_fetch().contains(&self.host);
+        match fetch_section_with_mode(
             &mut self.session,
             &mut self.poisoned,
             uid,
             section,
             MAX_RAW_MESSAGE_BYTES,
             timeout,
+            partial_fetch,
         )
         .await
+        {
+            Err(error)
+                if partial_fetch
+                    && matches!(
+                        &error,
+                        Error::Network(message) | Error::Server(message)
+                            if message.contains("during parsing")
+                    ) =>
+            {
+                hosts_without_partial_fetch().insert(self.host.clone());
+                Err(error)
+            }
+            result => result,
+        }
     }
 
     pub async fn store_flags(&mut self, uids: &[u32], add: bool, flags: &[&str]) -> Result<()> {
@@ -1801,8 +1844,26 @@ async fn fetch_raw_on_session<T>(
 where
     T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
 {
+    fetch_raw_with_mode(session, poisoned, uid, max_bytes, timeout, true).await
+}
+
+async fn fetch_raw_with_mode<T>(
+    session: &mut async_imap::Session<T>,
+    poisoned: &mut bool,
+    uid: u32,
+    max_bytes: usize,
+    timeout: Duration,
+    use_partial: bool,
+) -> Result<Vec<u8>>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
+{
     let limit = max_bytes.saturating_add(1);
-    let query = format!("(UID BODY.PEEK[]<0.{limit}>)");
+    let query = if use_partial {
+        format!("(UID BODY.PEEK[]<0.{limit}>)")
+    } else {
+        "(UID BODY.PEEK[])".to_owned()
+    };
     let fetches: Vec<Fetch> = timed_on(poisoned, timeout, async {
         session
             .uid_fetch(uid.to_string(), &query)
@@ -1858,10 +1919,29 @@ async fn fetch_section_on_session<T>(
 where
     T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
 {
+    fetch_section_with_mode(session, poisoned, uid, section, max_bytes, timeout, true).await
+}
+
+async fn fetch_section_with_mode<T>(
+    session: &mut async_imap::Session<T>,
+    poisoned: &mut bool,
+    uid: u32,
+    section: &str,
+    max_bytes: usize,
+    timeout: Duration,
+    use_partial: bool,
+) -> Result<Vec<u8>>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
+{
     let section_parts = validate_section(section)?;
     let section_path = SectionPath::Part(section_parts, None);
     let limit = max_bytes.saturating_add(1);
-    let query = format!("(UID BODY.PEEK[{section}]<0.{limit}>)");
+    let query = if use_partial {
+        format!("(UID BODY.PEEK[{section}]<0.{limit}>)")
+    } else {
+        format!("(UID BODY.PEEK[{section}])")
+    };
     let fetches: Vec<Fetch> = timed_on(poisoned, timeout, async {
         session
             .uid_fetch(uid.to_string(), &query)
@@ -1947,11 +2027,25 @@ where
     }
 }
 
+#[cfg(test)]
 async fn fetch_whole_texts_on_session<T>(
     session: &mut async_imap::Session<T>,
     poisoned: &mut bool,
     summaries: &mut [FetchedSummary],
     max_bytes: usize,
+) -> Result<()>
+where
+    T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
+{
+    fetch_whole_texts_with_mode(session, poisoned, summaries, max_bytes, true).await
+}
+
+async fn fetch_whole_texts_with_mode<T>(
+    session: &mut async_imap::Session<T>,
+    poisoned: &mut bool,
+    summaries: &mut [FetchedSummary],
+    max_bytes: usize,
+    use_partial: bool,
 ) -> Result<()>
 where
     T: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + std::fmt::Debug + Send,
@@ -1965,7 +2059,11 @@ where
         return Ok(());
     }
     let set = uid_set(&small);
-    let query = format!("(UID BODY.PEEK[TEXT]<0.{max_bytes}>)");
+    let query = if use_partial {
+        format!("(UID BODY.PEEK[TEXT]<0.{max_bytes}>)")
+    } else {
+        "(UID BODY.PEEK[TEXT])".to_owned()
+    };
     let fetches: Vec<Fetch> = timed_on(poisoned, NETWORK_TIMEOUT, async {
         session.uid_fetch(&set, &query).await?.try_collect().await
     })

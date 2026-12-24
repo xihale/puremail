@@ -45,6 +45,46 @@ jobs:
       - name: Run tests
         run: cargo test --workspace --locked
 
+  core-integration:
+    name: Rust Core GreenMail Integration Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CARGO_INCREMENTAL: "0"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust toolchain
+        working-directory: core
+        run: rustup show active-toolchain
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: "core -> target"
+
+      - name: Validate Compose configuration
+        run: docker compose config -q
+
+      - name: Start GreenMail test server
+        run: tools/mail-server/mail-server.sh start
+
+      - name: Run GreenMail integration tests
+        working-directory: core
+        run: |
+          export OPENMAILBOX_TEST_CA="$(cat ../tools/mail-server/.certificates/ca.pem)"
+          cargo test -p mail-sync --test greenmail --features test-ca --locked -- --ignored
+
+      - name: Print GreenMail logs on failure
+        if: failure()
+        run: docker logs openmailbox-mail || true
+
+      - name: Stop GreenMail test server
+        if: always()
+        run: tools/mail-server/mail-server.sh stop
+
   android:
     name: Android Unit Tests, Debug Build & Lint
     runs-on: ubuntu-latest
@@ -121,12 +161,13 @@ jobs:
     name: CI Gate
     runs-on: ubuntu-latest
     if: always()
-    needs: [core, android, push-relay, push-relay-docker]
+    needs: [core, core-integration, android, push-relay, push-relay-docker]
 
     steps:
       - name: Verify all CI jobs succeeded
         env:
           CORE_RESULT: ${{ needs.core.result }}
+          CORE_INTEGRATION_RESULT: ${{ needs.core-integration.result }}
           ANDROID_RESULT: ${{ needs.android.result }}
           PUSH_RELAY_RESULT: ${{ needs.push-relay.result }}
           PUSH_RELAY_DOCKER_RESULT: ${{ needs.push-relay-docker.result }}
@@ -134,6 +175,7 @@ jobs:
           failed=0
           for pair in \
             "core:${CORE_RESULT}" \
+            "core-integration:${CORE_INTEGRATION_RESULT}" \
             "android:${ANDROID_RESULT}" \
             "push-relay:${PUSH_RELAY_RESULT}" \
             "push-relay-docker:${PUSH_RELAY_DOCKER_RESULT}"
