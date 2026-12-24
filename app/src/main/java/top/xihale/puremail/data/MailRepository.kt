@@ -1336,6 +1336,18 @@ class MailRepository(
             gateway.emptyMailbox(mailboxId)
         }
 
+    suspend fun moveEmails(
+        emailIds: List<String>,
+        fromMailboxId: String,
+        destination: Destination,
+        holdMs: Int = 0,
+    ): Relocation =
+        withContext(ioDispatcher) {
+            val relocation = gateway.moveEmails(emailIds, fromMailboxId, destination, holdMs)
+            notifyEmailsHandled(relocation.emailIds)
+            relocation
+        }
+
     suspend fun moveEmailsWithUndo(
         emailIds: List<String>,
         fromMailboxId: String,

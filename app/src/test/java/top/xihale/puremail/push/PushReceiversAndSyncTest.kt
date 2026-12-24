@@ -15,11 +15,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.DeliveryMode
+import top.xihale.puremail.core.Destination
 import top.xihale.puremail.core.DigestItem
 import top.xihale.puremail.core.Draft
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.FakeMailCoreGateway
 import top.xihale.puremail.core.NewMessage
+import top.xihale.puremail.core.StreamNotificationState
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.data.InMemorySecretStore
@@ -739,5 +741,70 @@ class PushReceiversAndSyncTest {
                         fallbackStreamLabel = "Daily Digest",
                     ).first()
             assertNull(emptyBundle)
+        }
+
+    @Test
+    fun digestSchedulingGates_requireBothMasterAndDigestToggles() {
+        val bothOn = UserSettings(notificationsEnabled = true, notificationDigestEnabled = true)
+        val digestOff = UserSettings(notificationsEnabled = true, notificationDigestEnabled = false)
+        val masterOff = UserSettings(notificationsEnabled = false, notificationDigestEnabled = true)
+
+        assertTrue(DigestWorker.shouldKeepDigestScheduled(bothOn))
+        assertFalse(DigestWorker.shouldKeepDigestScheduled(digestOff))
+        assertFalse(DigestWorker.shouldKeepDigestScheduled(masterOff))
+
+        assertTrue(SyncScheduler.shouldScheduleDigest(bothOn))
+        assertFalse(SyncScheduler.shouldScheduleDigest(digestOff))
+        assertFalse(SyncScheduler.shouldScheduleDigest(masterOff))
+    }
+
+    @Test
+    fun mailRepositoryMoveEmails_archivesWithoutUndoAndClearsStaleStreamSummary() =
+        runBlocking {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository()
+            val scope = CoroutineScope(SupervisorJob())
+            val undoManager = UndoManager(scope)
+            val handledEmails = mutableListOf<List<String>>()
+            val clearedStreamIds = mutableListOf<List<Int>>()
+            val repo =
+                MailRepository(
+                    gateway = gateway,
+                    secretStore = InMemorySecretStore(),
+                    settingsRepository = settings,
+                    undoManager = undoManager,
+                    scope = scope,
+                    onEmailsHandled = { handledEmails.add(it.toList()) },
+                    onStreamNotificationsHandled = { clearedStreamIds.add(it.toList()) },
+                )
+            repo.boot()
+
+            val inboxThread = repo.listThreads(scope = ThreadScope.Unified, limit = 10).threads.first()
+            val threadEmails = repo.threadEmails(inboxThread.threadId, inboxThread.mailboxId)
+            val targetEmail = threadEmails.first()
+            val summaryId = NotificationPolicy.streamSummaryNotificationId(targetEmail.accountId, "list:ci.example.org")
+
+            gateway.upsertStreamNotificationState(
+                StreamNotificationState(
+                    accountId = targetEmail.accountId,
+                    streamKey = "list:ci.example.org",
+                    burstCount = 1,
+                    windowStartedAt = 1_000L,
+                    lastAlertedAt = 1_000L,
+                    summaryNotificationId = summaryId,
+                    recentSubjects = listOf(targetEmail.subject.orEmpty()),
+                    burstEmailIds = listOf(targetEmail.id),
+                ),
+            )
+
+            repo.moveEmails(
+                emailIds = listOf(targetEmail.id),
+                fromMailboxId = inboxThread.mailboxId,
+                destination = Destination.Archive,
+            )
+
+            assertEquals(listOf(listOf(targetEmail.id)), handledEmails)
+            assertEquals(listOf(listOf(summaryId)), clearedStreamIds)
+            assertEquals(null, undoManager.activeEntry.value)
         }
 }
