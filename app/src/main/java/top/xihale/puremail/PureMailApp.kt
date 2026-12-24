@@ -181,6 +181,12 @@ class PureMailApp :
             // so WM-Schedulers and Room DB opening never contend with first-frame rendering.
             delay(1_500L)
             runSuspendCatching { container.notificationHelper.ensureChannels() }
+            launch {
+                container.mailRepository.isBooted.first { it }
+                runSuspendCatching {
+                    container.notificationHelper.syncAccountChannels(container.mailRepository.accounts.value)
+                }
+            }
 
             container.settingsRepository.isLoaded.first { it }
             launch {

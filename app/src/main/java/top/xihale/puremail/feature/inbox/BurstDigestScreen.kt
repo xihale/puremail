@@ -75,6 +75,7 @@ import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.TimeFormatPreference
 import top.xihale.puremail.feature.thread.ThreadNavQueue
 import top.xihale.puremail.feature.thread.ThreadQueueItem
+import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.segmentedItemShape
 import top.xihale.puremail.ui.components.EmptyState
@@ -265,12 +266,14 @@ fun BurstDigestScreen(
         }
     }
     val yesterdayLabel = stringResource(R.string.inbox_yesterday)
+    val is24HourSystem = LocalIs24HourClock.current
     val windowText =
-        remember(windowStart, windowEnd, settings.timeFormat, yesterdayLabel) {
+        remember(windowStart, windowEnd, settings.timeFormat, is24HourSystem, yesterdayLabel) {
             formatTimeWindow(
                 windowStartMillis = windowStart,
                 windowEndMillis = windowEnd,
                 timeFormat = settings.timeFormat,
+                is24HourSystem = is24HourSystem,
                 yesterdayLabel = yesterdayLabel,
             )
         }
@@ -711,11 +714,13 @@ private fun DigestThreadRow(
 ) {
     val isUnread = thread.unreadCount > 0
     val yesterdayLabel = stringResource(R.string.inbox_yesterday)
+    val is24HourSystem = LocalIs24HourClock.current
     val timestamp =
-        remember(thread.lastReceivedAt, timeFormat, yesterdayLabel) {
+        remember(thread.lastReceivedAt, timeFormat, is24HourSystem, yesterdayLabel) {
             formatThreadTimestamp(
                 epochMillis = thread.lastReceivedAt,
                 timeFormat = timeFormat,
+                is24HourSystem = is24HourSystem,
                 yesterdayLabel = yesterdayLabel,
             )
         }
