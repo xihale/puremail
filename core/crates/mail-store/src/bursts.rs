@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use mail_model::{
-    BurstStreamSummary, BypassSignals, DEFAULT_BURST_THRESHOLD, DEFAULT_BURST_WINDOW_MINUTES,
-    MAX_BURST_WINDOW_MINUTES, MIN_BURST_WINDOW_MINUTES, Result, is_burst_bypass_subject,
+    BurstStreamSummary, DEFAULT_BURST_THRESHOLD, DEFAULT_BURST_WINDOW_MINUTES,
+    MAX_BURST_WINDOW_MINUTES, MIN_BURST_WINDOW_MINUTES, Result, is_burst_bypass_subject_or_preview,
     now_millis,
 };
 use rusqlite::{params, params_from_iter};
@@ -10,11 +10,9 @@ use rusqlite::{params, params_from_iter};
 use crate::{StorageResult, Store, placeholders};
 
 const SQLITE_IN_CHUNK_SIZE: usize = 500;
-const _: () =
-    assert!((BypassSignals::HAS_CALENDAR_BIT | BypassSignals::USER_REPLIED_OR_STARRED_BIT) == 20);
 
 const BURST_CANDIDATES_SQL: &str =
-    "SELECT e.stream_key, e.list_id, e.thread_id, e.received_at, e.subject
+    "SELECT e.stream_key, e.list_id, e.thread_id, e.received_at, e.subject, e.preview
      FROM email e
      JOIN email_mailbox em ON em.email_id = e.id
      JOIN mailbox m ON m.id = em.mailbox_id
@@ -28,7 +26,7 @@ const BURST_CANDIDATES_SQL: &str =
        AND COALESCE(e.category, 0) != 0
        AND COALESCE(mt.category, 0) != 0
        AND mt.is_flagged = 0
-       AND (mt.bypass_signals & 20) = 0
+       AND COALESCE(mt.bypass_signals, 0) = 0
        AND COALESCE(em.is_flagged, e.is_flagged) = 0
        AND COALESCE(em.is_answered, e.is_answered) = 0
        AND e.has_calendar = 0
@@ -37,7 +35,7 @@ const BURST_CANDIDATES_SQL: &str =
 fn burst_thread_check_sql(thread_count: usize) -> String {
     let id_list = placeholders(thread_count);
     format!(
-        "SELECT e.thread_id, e.subject,
+        "SELECT e.thread_id, e.subject, e.preview,
                 (eb.calendar IS NOT NULL
                  OR lower(COALESCE(eb.attachments_json, '')) LIKE '%text/calendar%')
          FROM email e
@@ -74,8 +72,8 @@ impl Store {
         let connection = self.read();
 
         // Fetch candidate emails in the sliding window scoped strictly to (account_id, mailbox_id),
-        // probing aggregated mailbox_thread state to exclude Primary, answered, flagged, or
-        // header/calendar-flagged threads without scanning the mailbox per candidate.
+        // probing aggregated mailbox_thread state to exclude Primary, persisted bypass signals,
+        // answered, flagged, or header/calendar-flagged threads without scanning the mailbox per candidate.
         let mut statement = connection.prepare_cached(BURST_CANDIDATES_SQL).storage()?;
 
         struct CandidateRow {
@@ -84,6 +82,7 @@ impl Store {
             thread_id: i64,
             received_at: i64,
             subject: Option<String>,
+            preview: Option<String>,
         }
 
         let rows: Vec<CandidateRow> = statement
@@ -94,6 +93,7 @@ impl Store {
                     thread_id: row.get(2)?,
                     received_at: row.get(3)?,
                     subject: row.get(4)?,
+                    preview: row.get(5)?,
                 })
             })
             .storage()?
@@ -104,13 +104,13 @@ impl Store {
             return Ok(Vec::new());
         }
 
-        // Batch-check ALL subjects and cached calendar bodies/attachments in any candidate thread
-        // (in this mailbox) so a thread containing an OTP, security alert, or text/calendar invite
-        // is completely excluded from burst grouping.
+        // Batch-check ALL subjects, previews, and cached calendar bodies/attachments in any
+        // candidate thread (in this mailbox) so a thread containing an OTP, security alert, or
+        // text/calendar invite is completely excluded from burst grouping.
         let candidate_threads: HashSet<i64> = rows.iter().map(|row| row.thread_id).collect();
         let mut bypassed_threads: HashSet<i64> = HashSet::new();
         for row in &rows {
-            if is_burst_bypass_subject(row.subject.as_deref()) {
+            if is_burst_bypass_subject_or_preview(row.subject.as_deref(), row.preview.as_deref()) {
                 bypassed_threads.insert(row.thread_id);
             }
         }
@@ -129,14 +129,17 @@ impl Store {
                         Ok((
                             row.get::<_, i64>(0)?,
                             row.get::<_, Option<String>>(1)?,
-                            row.get::<_, i64>(2)?,
+                            row.get::<_, Option<String>>(2)?,
+                            row.get::<_, i64>(3)?,
                         ))
                     },
                 )
                 .storage()?;
             for entry in checked {
-                let (thread_id, subject, has_calendar_body) = entry.storage()?;
-                if has_calendar_body != 0 || is_burst_bypass_subject(subject.as_deref()) {
+                let (thread_id, subject, preview, has_calendar_body) = entry.storage()?;
+                if has_calendar_body != 0
+                    || is_burst_bypass_subject_or_preview(subject.as_deref(), preview.as_deref())
+                {
                     bypassed_threads.insert(thread_id);
                 }
             }

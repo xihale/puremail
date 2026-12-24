@@ -83,3 +83,46 @@ fun List<StreamRule>.resolveInstantStreamKeys(accountId: String? = null): List<S
         effectiveMode == DeliveryMode.INSTANT
     }
 }
+
+/**
+ * Resolves account-scoped [InstantStreamRule] entries for [StreamScopeKind.STREAM] rules whose
+ * effective delivery mode is [DeliveryMode.INSTANT].
+ *
+ * When [accountId] is non-null, global rules provide defaults and rules scoped to [accountId]
+ * override them; the returned entries are attributed to [accountId]. When [accountId] is `null`,
+ * each matching rule keeps its own account scope (or `null` for global rules).
+ */
+fun List<StreamRule>.resolveInstantStreamRules(accountId: String? = null): List<InstantStreamRule> {
+    val streamRules = filter { it.scopeKind == StreamScopeKind.STREAM }
+    if (accountId != null) {
+        val effective = LinkedHashMap<String, DeliveryMode>()
+        for (rule in streamRules) {
+            if (rule.accountId == null) {
+                val key = rule.scopeValue.trim()
+                if (key.isNotEmpty()) effective[key] = rule.deliveryMode
+            }
+        }
+        for (rule in streamRules) {
+            if (rule.accountId == accountId) {
+                val key = rule.scopeValue.trim()
+                if (key.isNotEmpty()) effective[key] = rule.deliveryMode
+            }
+        }
+        return effective
+            .filterValues { it == DeliveryMode.INSTANT }
+            .keys
+            .map { key -> InstantStreamRule(accountId = accountId, streamKey = key) }
+    }
+    return streamRules
+        .asSequence()
+        .filter { it.deliveryMode == DeliveryMode.INSTANT }
+        .mapNotNull { rule ->
+            val key = rule.scopeValue.trim()
+            if (key.isEmpty()) {
+                null
+            } else {
+                InstantStreamRule(accountId = rule.accountId, streamKey = key)
+            }
+        }.distinct()
+        .toList()
+}

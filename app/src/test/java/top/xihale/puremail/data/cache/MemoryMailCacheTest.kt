@@ -8,6 +8,7 @@ import org.junit.Test
 import top.xihale.puremail.core.BurstBundleConfig
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.InboxListPage
+import top.xihale.puremail.core.InstantStreamRule
 import top.xihale.puremail.core.RenderedBody
 import top.xihale.puremail.core.ThreadFilter
 import top.xihale.puremail.core.ThreadScope
@@ -124,6 +125,38 @@ class MemoryMailCacheTest {
                 unbundledBundleIds = listOf("burst:acc-1:1:list:a", "burst:acc-1:1:list:b"),
             )
         assertEquals(reorderedConfig.cacheFingerprint(), sameOrderInsensitive.cacheFingerprint())
+
+        val accAInstant =
+            BurstBundleConfig(
+                instantStreamRules = listOf(InstantStreamRule(accountId = "acc-a", streamKey = "list:ci")),
+            )
+        val accBInstant =
+            BurstBundleConfig(
+                instantStreamRules = listOf(InstantStreamRule(accountId = "acc-b", streamKey = "list:ci")),
+            )
+        val globalInstant =
+            BurstBundleConfig(
+                instantStreamRules = listOf(InstantStreamRule(accountId = null, streamKey = "list:ci")),
+            )
+        val reorderedInstantA =
+            BurstBundleConfig(
+                instantStreamRules =
+                    listOf(
+                        InstantStreamRule(accountId = "acc-b", streamKey = "list:ci"),
+                        InstantStreamRule(accountId = "acc-a", streamKey = "list:ci"),
+                    ),
+            )
+        val reorderedInstantB =
+            BurstBundleConfig(
+                instantStreamRules =
+                    listOf(
+                        InstantStreamRule(accountId = "acc-a", streamKey = "list:ci"),
+                        InstantStreamRule(accountId = "acc-b", streamKey = "list:ci"),
+                    ),
+            )
+        assertTrue(accAInstant.cacheFingerprint() != accBInstant.cacheFingerprint())
+        assertTrue(accAInstant.cacheFingerprint() != globalInstant.cacheFingerprint())
+        assertEquals(reorderedInstantA.cacheFingerprint(), reorderedInstantB.cacheFingerprint())
 
         val keyDefault =
             ThreadPageCacheKey(

@@ -4512,7 +4512,7 @@ data class BurstBundleConfig (
     , 
     var `unbundledBundleIds`: List<kotlin.String>
     , 
-    var `instantStreamKeys`: List<kotlin.String>
+    var `instantStreamRules`: List<InstantStreamRule>
     
 ){
     
@@ -4532,7 +4532,7 @@ public object FfiConverterTypeBurstBundleConfig: FfiConverterRustBuffer<BurstBun
             FfiConverterDouble.read(buf),
             FfiConverterUInt.read(buf),
             FfiConverterSequenceString.read(buf),
-            FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceTypeInstantStreamRule.read(buf),
         )
     }
 
@@ -4540,14 +4540,14 @@ public object FfiConverterTypeBurstBundleConfig: FfiConverterRustBuffer<BurstBun
             FfiConverterDouble.allocationSize(value.`windowMs`) +
             FfiConverterUInt.allocationSize(value.`minThreads`) +
             FfiConverterSequenceString.allocationSize(value.`unbundledBundleIds`) +
-            FfiConverterSequenceString.allocationSize(value.`instantStreamKeys`)
+            FfiConverterSequenceTypeInstantStreamRule.allocationSize(value.`instantStreamRules`)
     )
 
     override fun write(value: BurstBundleConfig, buf: ByteBuffer) {
             FfiConverterDouble.write(value.`windowMs`, buf)
             FfiConverterUInt.write(value.`minThreads`, buf)
             FfiConverterSequenceString.write(value.`unbundledBundleIds`, buf)
-            FfiConverterSequenceString.write(value.`instantStreamKeys`, buf)
+            FfiConverterSequenceTypeInstantStreamRule.write(value.`instantStreamRules`, buf)
     }
 }
 
@@ -5024,6 +5024,44 @@ public object FfiConverterTypeInboxListPage: FfiConverterRustBuffer<InboxListPag
             FfiConverterSequenceTypeInboxListItem.write(value.`items`, buf)
             FfiConverterOptionalString.write(value.`nextCursor`, buf)
             FfiConverterUInt.write(value.`rawThreadCount`, buf)
+    }
+}
+
+
+
+data class InstantStreamRule (
+    var `accountId`: kotlin.String?
+    , 
+    var `streamKey`: kotlin.String
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeInstantStreamRule: FfiConverterRustBuffer<InstantStreamRule> {
+    override fun read(buf: ByteBuffer): InstantStreamRule {
+        return InstantStreamRule(
+            FfiConverterOptionalString.read(buf),
+            FfiConverterString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: InstantStreamRule) = (
+            FfiConverterOptionalString.allocationSize(value.`accountId`) +
+            FfiConverterString.allocationSize(value.`streamKey`)
+    )
+
+    override fun write(value: InstantStreamRule, buf: ByteBuffer) {
+            FfiConverterOptionalString.write(value.`accountId`, buf)
+            FfiConverterString.write(value.`streamKey`, buf)
     }
 }
 
@@ -8149,6 +8187,34 @@ public object FfiConverterSequenceTypeEmailSummary: FfiConverterRustBuffer<List<
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeEmailSummary.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceTypeInstantStreamRule: FfiConverterRustBuffer<List<InstantStreamRule>> {
+    override fun read(buf: ByteBuffer): List<InstantStreamRule> {
+        val len = buf.getInt()
+        return List<InstantStreamRule>(len) {
+            FfiConverterTypeInstantStreamRule.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<InstantStreamRule>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeInstantStreamRule.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<InstantStreamRule>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeInstantStreamRule.write(it, buf)
         }
     }
 }

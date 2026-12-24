@@ -50,6 +50,7 @@ import top.xihale.puremail.core.EmailMove
 import top.xihale.puremail.core.EmailSummary
 import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.core.InboxListPage
+import top.xihale.puremail.core.InstantStreamRule
 import top.xihale.puremail.core.Keyword
 import top.xihale.puremail.core.MailCoreGateway
 import top.xihale.puremail.core.Mailbox
@@ -77,6 +78,7 @@ import top.xihale.puremail.core.ThreadScope
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.core.UnsubscribeOutcome
 import top.xihale.puremail.core.resolveInstantStreamKeys
+import top.xihale.puremail.core.resolveInstantStreamRules
 import top.xihale.puremail.data.cache.MemoryMailCache
 import top.xihale.puremail.data.cache.ThreadPageCacheKey
 import top.xihale.puremail.data.diagnostics.DiagnosticCategory
@@ -969,10 +971,10 @@ class MailRepository(
         settings: UserSettings,
         accountId: String? = null,
     ): BurstBundleConfig {
-        val instantStreams = instantStreamKeysFrom(_streamRules.value, accountId)
+        val instantRules = instantStreamRulesFrom(_streamRules.value, accountId)
         return BurstBundleConfig(
             unbundledBundleIds = settings.activeUnbundledStreamKeys(settingsRepository.nowMs()),
-            instantStreamKeys = instantStreams,
+            instantStreamRules = instantRules,
         )
     }
 
@@ -981,7 +983,7 @@ class MailRepository(
         mailboxId: String,
         streamKey: String,
         bundleId: String,
-        burstConfig: BurstBundleConfig = defaultBurstBundleConfig(),
+        burstConfig: BurstBundleConfig = defaultBurstBundleConfig(accountId),
     ): InboxListItem.BurstBundle? =
         withContext(ioDispatcher) {
             gateway.getBurstBundle(
@@ -1069,7 +1071,7 @@ class MailRepository(
                 .onStart { emit(Unit) }
         val configFlow =
             combine(settingsRepository.settings, _streamRules) { settings, _ ->
-                burstBundleConfigFrom(settings)
+                burstBundleConfigFrom(settings, accountId)
             }.distinctUntilChanged()
         return combine(mailboxTriggers, configFlow) { _, config -> config }
             .mapLatest { config ->
@@ -2157,6 +2159,11 @@ class MailRepository(
                 }
             }
         }
+
+        internal fun instantStreamRulesFrom(
+            rules: List<StreamRule>,
+            accountId: String? = null,
+        ): List<InstantStreamRule> = rules.resolveInstantStreamRules(accountId)
 
         internal fun instantStreamKeysFrom(
             rules: List<StreamRule>,

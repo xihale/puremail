@@ -175,6 +175,65 @@ class FakeMailCoreGatewayTest {
             assertEquals(8, unbundled.rawThreadCount)
             assertEquals(8, unbundled.items.size)
             assertTrue(unbundled.items.all { it is InboxListItem.SingleThread })
+
+            // Canonical timestamp-free streamUnbundleKey must also suppress getBurstBundle
+            val canonicalKey =
+                BurstBundleConfig.streamUnbundleKey(
+                    accountId = inbox.accountId,
+                    mailboxId = inbox.id,
+                    streamKey = bundle.streamKey,
+                )
+            assertEquals(
+                null,
+                gateway.getBurstBundle(
+                    accountId = inbox.accountId,
+                    mailboxId = inbox.id,
+                    streamKey = bundle.streamKey,
+                    bundleId = bundle.bundleId,
+                    config = BurstBundleConfig(unbundledBundleIds = listOf(canonicalKey)),
+                ),
+            )
+
+            // Account-scoped InstantStreamRule suppresses only the matching account
+            assertEquals(
+                null,
+                gateway.getBurstBundle(
+                    accountId = inbox.accountId,
+                    mailboxId = inbox.id,
+                    streamKey = bundle.streamKey,
+                    bundleId = bundle.bundleId,
+                    config =
+                        BurstBundleConfig(
+                            instantStreamRules =
+                                listOf(
+                                    InstantStreamRule(
+                                        accountId = inbox.accountId,
+                                        streamKey = bundle.streamKey,
+                                    ),
+                                ),
+                        ),
+                ),
+            )
+            assertEquals(
+                bundle.bundleId,
+                gateway
+                    .getBurstBundle(
+                        accountId = inbox.accountId,
+                        mailboxId = inbox.id,
+                        streamKey = bundle.streamKey,
+                        bundleId = bundle.bundleId,
+                        config =
+                            BurstBundleConfig(
+                                instantStreamRules =
+                                    listOf(
+                                        InstantStreamRule(
+                                            accountId = "other-account",
+                                            streamKey = bundle.streamKey,
+                                        ),
+                                    ),
+                            ),
+                    )?.bundleId,
+            )
         }
 
     @Test
