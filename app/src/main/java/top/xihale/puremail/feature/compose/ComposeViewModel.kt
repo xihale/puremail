@@ -678,6 +678,7 @@ class ComposeViewModel(
                                         email = refEmail,
                                         originalText = extractPlainBodyText(refBody),
                                         timeFormat = settings.timeFormat,
+                                        is24HourSystem = is24HourSystem,
                                     )
                             }
 
@@ -698,6 +699,7 @@ class ComposeViewModel(
                                         email = refEmail,
                                         originalText = extractPlainBodyText(refBody),
                                         timeFormat = settings.timeFormat,
+                                        is24HourSystem = is24HourSystem,
                                     )
                             }
 
@@ -2899,6 +2901,7 @@ private fun buildQuotedBlock(
     email: EmailSummary,
     originalText: String,
     timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
+    is24HourSystem: Boolean,
 ): String {
     val sender =
         email.from.firstOrNull()?.let { addr ->
@@ -2906,7 +2909,7 @@ private fun buildQuotedBlock(
         } ?: "Unknown sender"
     val attribution =
         if (email.receivedAt > 0.0 && email.receivedAt.isFinite()) {
-            val date = formatFullDateTime(email.receivedAt, timeFormat = timeFormat)
+            val date = formatFullDateTime(email.receivedAt, timeFormat = timeFormat, is24HourSystem = is24HourSystem)
             "On $date, $sender wrote:"
         } else {
             "On earlier message, $sender wrote:"
