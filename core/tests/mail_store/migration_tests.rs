@@ -105,7 +105,7 @@ fn migration_0022_creates_perf_indexes_and_has_local_uids_works() {
         .unwrap()
         .unwrap()
         .id;
-    assert!(!store.has_local_uids(inbox).unwrap());
+    assert_eq!(store.local_uid_count(inbox).unwrap(), 0);
     store
         .insert_messages(
             "alice",
@@ -122,7 +122,7 @@ fn migration_0022_creates_perf_indexes_and_has_local_uids_works() {
             }],
         )
         .unwrap();
-    assert!(store.has_local_uids(inbox).unwrap());
+    assert_eq!(store.local_uid_count(inbox).unwrap(), 1);
 
     let conn = store.read();
     for expected_index in [
