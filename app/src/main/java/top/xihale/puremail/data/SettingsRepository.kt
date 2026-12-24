@@ -59,6 +59,12 @@ enum class BodyPrefetchPolicy {
     OFF,
 }
 
+@Serializable
+enum class NotificationTriageAction {
+    ARCHIVE,
+    DELETE,
+}
+
 /**
  * Legacy per-stream cadence enum retained solely for backward-compatible DataStore
  * deserialization and one-time migration into SQLite [top.xihale.puremail.core.StreamRule].
@@ -159,6 +165,7 @@ data class UserSettings(
     val quietHoursEndHour: Int = 7,
     val notificationGroupByAccount: Boolean = true,
     val notificationShowQuickActions: Boolean = true,
+    val notificationPrimaryAction: NotificationTriageAction = NotificationTriageAction.ARCHIVE,
     val liveUpdatesEnabled: Boolean = true,
     val notificationBurstWindowMinutes: Int = 15,
     val notificationDigestEnabled: Boolean = false,
@@ -437,6 +444,8 @@ interface SettingsRepository {
     suspend fun setNotificationGroupByAccount(enabled: Boolean) = update { it.copy(notificationGroupByAccount = enabled) }
 
     suspend fun setNotificationShowQuickActions(enabled: Boolean) = update { it.copy(notificationShowQuickActions = enabled) }
+
+    suspend fun setNotificationPrimaryAction(action: NotificationTriageAction) = update { it.copy(notificationPrimaryAction = action) }
 
     suspend fun setLiveUpdatesEnabled(enabled: Boolean) = update { it.copy(liveUpdatesEnabled = enabled) }
 

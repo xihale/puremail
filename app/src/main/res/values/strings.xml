@@ -46,6 +46,7 @@
     <!-- Notification Actions & Content -->
     <string name="action_mark_read">Mark read</string>
     <string name="action_archive">Archive</string>
+    <string name="action_delete">Delete</string>
     <string name="action_reply">Reply</string>
     <string name="inline_reply_hint">Write a reply…</string>
     <string name="no_subject">(No subject)</string>
@@ -715,6 +716,11 @@
     <string name="settings_notifications_group_subtitle">Bundle notifications separately for each email account</string>
     <string name="settings_notifications_quick_actions_title">Quick actions</string>
     <string name="settings_notifications_quick_actions_subtitle">Reply, read, archive</string>
+    <string name="settings_notifications_quick_actions_subtitle_delete">Reply, read, delete</string>
+    <string name="settings_notifications_triage_action_title">Default triage action</string>
+    <string name="settings_notifications_triage_action_dialog">Default triage action</string>
+    <string name="settings_notifications_triage_action_archive_subtitle">Move message to Archive from notifications</string>
+    <string name="settings_notifications_triage_action_delete_subtitle">Move message to Trash from notifications</string>
     <string name="settings_notifications_live_updates_title">Live updates</string>
     <string name="settings_notifications_live_updates_subtitle">Show OTP codes in the status bar chip</string>
     <string name="settings_notifications_live_updates_subtitle_permission">Tap to allow promoted notifications in system settings</string>

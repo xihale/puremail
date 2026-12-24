@@ -46,6 +46,7 @@
     <!-- Notification Actions & Content -->
     <string name="action_mark_read">标为已读</string>
     <string name="action_archive">归档</string>
+    <string name="action_delete">删除</string>
     <string name="action_reply">回复</string>
     <string name="inline_reply_hint">输入回复内容…</string>
     <string name="no_subject">（无主题）</string>
@@ -715,6 +716,11 @@
     <string name="settings_notifications_group_subtitle">为每个邮箱账号单独聚合通知</string>
     <string name="settings_notifications_quick_actions_title">快捷操作</string>
     <string name="settings_notifications_quick_actions_subtitle">回复、已读、归档</string>
+    <string name="settings_notifications_quick_actions_subtitle_delete">回复、已读、删除</string>
+    <string name="settings_notifications_triage_action_title">默认快捷处理</string>
+    <string name="settings_notifications_triage_action_dialog">默认快捷处理</string>
+    <string name="settings_notifications_triage_action_archive_subtitle">在通知中将邮件移至归档</string>
+    <string name="settings_notifications_triage_action_delete_subtitle">在通知中将邮件移至废纸篓</string>
     <string name="settings_notifications_live_updates_title">实况通知（超级岛）</string>
     <string name="settings_notifications_live_updates_subtitle">在状态栏胶囊显示验证码</string>
     <string name="settings_notifications_live_updates_subtitle_permission">开启系统“实时通知/推广通知”权限后生效</string>
