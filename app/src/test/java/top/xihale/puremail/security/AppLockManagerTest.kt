@@ -1,5 +1,6 @@
 package top.xihale.puremail.security
 
+import androidx.biometric.BiometricPrompt
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -240,5 +241,30 @@ class AppLockManagerTest {
         manager.onAppForegrounded(enabled = true, timeoutSeconds = 60)
         assertTrue(manager.isLocked.value)
         assertTrue(manager.hasUnlockedOnce.value)
+    }
+
+    @Test
+    fun overlayModeShowsGuidedRecoveryWhenDeviceCredentialsUnavailable() {
+        assertEquals(
+            AppLockOverlayMode.BIOMETRIC_UNLOCK,
+            resolveAppLockOverlayMode(canAuthenticate = true),
+        )
+        assertEquals(
+            AppLockOverlayMode.SCREEN_LOCK_RECOVERY,
+            resolveAppLockOverlayMode(canAuthenticate = false),
+        )
+    }
+
+    @Test
+    fun biometricAuthenticatorFiltersBenignCancellationErrorsOnly() {
+        assertTrue(BiometricAuthenticator.isBenignCancellationError(BiometricPrompt.ERROR_USER_CANCELED))
+        assertTrue(BiometricAuthenticator.isBenignCancellationError(BiometricPrompt.ERROR_CANCELED))
+        assertTrue(BiometricAuthenticator.isBenignCancellationError(BiometricPrompt.ERROR_NEGATIVE_BUTTON))
+
+        assertFalse(BiometricAuthenticator.isBenignCancellationError(BiometricPrompt.ERROR_LOCKOUT))
+        assertFalse(BiometricAuthenticator.isBenignCancellationError(BiometricPrompt.ERROR_LOCKOUT_PERMANENT))
+        assertFalse(BiometricAuthenticator.isBenignCancellationError(BiometricPrompt.ERROR_HW_UNAVAILABLE))
+        assertFalse(BiometricAuthenticator.isBenignCancellationError(BiometricPrompt.ERROR_NO_BIOMETRICS))
+        assertFalse(BiometricAuthenticator.isBenignCancellationError(BiometricPrompt.ERROR_NO_DEVICE_CREDENTIAL))
     }
 }

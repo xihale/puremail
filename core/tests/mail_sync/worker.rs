@@ -3626,3 +3626,339 @@ async fn bench_remote_search_30_mailboxes_filtering_and_global_budget() {
     assert!(optimized_search_calls < baseline_search_calls);
     assert_eq!(optimized_search_calls, 3);
 }
+
+#[test]
+fn drain_operations_offloads_outbox_failures_and_counts_under_write_lock_contention() {
+    use std::sync::mpsc as std_mpsc;
+    use std::time::Instant;
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(16)
+        .enable_all()
+        .build()
+        .unwrap();
+
+    let store = crate::test_support::store();
+    let account = crate::test_support::account("alice");
+    store.insert_account(&account).unwrap();
+
+    // 1. Unreadable send operation (triggers immediate fail_operation + emit_outbox_failed_raw).
+    let unreadable_id = store
+        .enqueue_operation("alice", "send", "{not valid json", &[], 0)
+        .unwrap();
+
+    // 2. Legacy send operation (subject: None, raw in operation_blob) with invalid envelope_from
+    //    so proto_smtp::send returns terminal Error::InvalidInput without network I/O.
+    let legacy_payload = serde_json::to_string(&Operation::Send {
+        raw: String::new(),
+        envelope_from: "not-an-address".into(),
+        recipients: vec!["dave@example.com".into()],
+        subject: None,
+        state: operations::SendState::Queued,
+    })
+    .unwrap();
+    let legacy_send_id = store
+        .enqueue_operation_with_blob(
+            "alice",
+            "send",
+            &legacy_payload,
+            b"From: alice@example.com\r\nTo: dave@example.com\r\nSubject: Legacy Failed Send\r\n\r\nbody\r\n",
+            &[],
+            0,
+        )
+        .unwrap();
+
+    let events = Events::default();
+    let (event_tx, event_rx) = std_mpsc::channel();
+    events.set_sink(Arc::new(move |event| {
+        let _ = event_tx.send(event);
+    }));
+
+    let make_worker = || {
+        let (_tx, rx) = mpsc::unbounded_channel();
+        Worker::new(
+            account.clone(),
+            Arc::new(RwLock::new(Some("secret".into()))),
+            Arc::new(RwLock::new(None)),
+            TokenCache::default(),
+            store.clone(),
+            events.clone(),
+            rx,
+            Arc::new(Semaphore::new(crate::BACKGROUND_BLOCKING_PERMITS)),
+        )
+    };
+
+    // Hold SQLite's writer lock on a dedicated OS thread while two concurrent drain_operations
+    // tasks run on a 2-thread Tokio runtime.
+    let (lock_acquired_tx, lock_acquired_rx) = std_mpsc::channel();
+    let (release_lock_tx, release_lock_rx) = std_mpsc::channel();
+    let lock_store = store.clone();
+    let locker = std::thread::spawn(move || {
+        lock_store
+            .write_tx(|_tx| {
+                let _ = lock_acquired_tx.send(());
+                let _ = release_lock_rx.recv();
+                Ok(())
+            })
+            .unwrap();
+    });
+    lock_acquired_rx.recv().unwrap();
+
+    let mut worker1 = make_worker();
+    let mut worker2 = make_worker();
+    runtime.block_on(async {
+        let task1 = tokio::spawn(async move { worker1.drain_operations().await });
+        let task2 = tokio::spawn(async move { worker2.drain_operations().await });
+
+        tokio::task::yield_now().await;
+
+        let probe_start = Instant::now();
+        for _ in 0..5 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let probe_elapsed = probe_start.elapsed();
+
+        let _ = release_lock_tx.send(());
+        task1.await.unwrap().unwrap();
+        task2.await.unwrap().unwrap();
+
+        assert!(
+            probe_elapsed < Duration::from_millis(150),
+            "2-thread Tokio runtime stalled during drain_operations under write lock ({probe_elapsed:?})"
+        );
+    });
+    locker.join().unwrap();
+
+    let mut emitted = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match event_rx.recv_timeout(remaining.min(Duration::from_millis(200))) {
+            Ok(event) => {
+                emitted.push(event);
+                if emitted.iter().any(|e| {
+                    matches!(
+                        e,
+                        CoreEvent::OutboxChanged {
+                            failed_op_id: Some(id),
+                            ..
+                        } if *id == legacy_send_id
+                    )
+                }) {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    let unreadable_event = emitted.iter().find(|event| {
+        matches!(
+            event,
+            CoreEvent::OutboxChanged {
+                failed_op_id: Some(id),
+                ..
+            } if *id == unreadable_id
+        )
+    });
+    assert_eq!(
+        unreadable_event,
+        Some(&CoreEvent::OutboxChanged {
+            account_id: Some("alice".into()),
+            failed_count: 1,
+            failed_op_id: Some(unreadable_id),
+            failed_subject: None,
+            failed_recipient: None,
+            error_message: Some("unreadable operation".into()),
+        }),
+        "missing or mismatched unreadable send failure event in {emitted:?}"
+    );
+
+    // Terminal send failure must emit OpFailed before OutboxChanged with resolved legacy subject.
+    let op_failed_pos = emitted
+        .iter()
+        .position(|event| matches!(event, CoreEvent::OpFailed { account_id, .. } if account_id == "alice"))
+        .expect("expected CoreEvent::OpFailed for terminal send failure");
+    let legacy_failed_pos = emitted
+        .iter()
+        .position(|event| {
+            matches!(
+                event,
+                CoreEvent::OutboxChanged {
+                    failed_op_id: Some(id),
+                    ..
+                } if *id == legacy_send_id
+            )
+        })
+        .expect("expected CoreEvent::OutboxChanged for legacy send failure");
+    assert!(
+        op_failed_pos < legacy_failed_pos,
+        "CoreEvent::OpFailed must precede CoreEvent::OutboxChanged: {emitted:?}"
+    );
+    match &emitted[legacy_failed_pos] {
+        CoreEvent::OutboxChanged {
+            account_id,
+            failed_count,
+            failed_op_id,
+            failed_subject,
+            failed_recipient,
+            error_message,
+        } => {
+            assert_eq!(account_id.as_deref(), Some("alice"));
+            assert_eq!(*failed_count, 2);
+            assert_eq!(*failed_op_id, Some(legacy_send_id));
+            assert_eq!(failed_subject.as_deref(), Some("Legacy Failed Send"));
+            assert_eq!(failed_recipient.as_deref(), Some("dave@example.com"));
+            assert!(error_message.as_deref().is_some_and(|m| !m.is_empty()));
+        }
+        other => panic!("unexpected event: {other:?}"),
+    }
+}
+
+#[test]
+fn emit_pending_saved_drafts_offloads_to_bg_blocking_and_preserves_order() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Instant;
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .max_blocking_threads(16)
+        .enable_all()
+        .build()
+        .unwrap();
+
+    let store = crate::test_support::store();
+    let account = crate::test_support::account("alice");
+    store.insert_account(&account).unwrap();
+    store
+        .replace_mailboxes(
+            "alice",
+            &[
+                RemoteMailbox {
+                    remote_name: "INBOX".into(),
+                    name: "INBOX".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Inbox),
+                    selectable: true,
+                },
+                RemoteMailbox {
+                    remote_name: "Drafts".into(),
+                    name: "Drafts".into(),
+                    depth: 0,
+                    role: Some(MailboxRole::Drafts),
+                    selectable: true,
+                },
+            ],
+        )
+        .unwrap();
+    let drafts = store
+        .mailbox_by_role("alice", MailboxRole::Drafts)
+        .unwrap()
+        .unwrap();
+
+    let now = now_millis();
+    for (uid, mid) in [(10, "draft-1@example.com"), (11, "draft-2@example.com")] {
+        let msg = fetched_message(FetchedSummary {
+            uid,
+            flags: mail_model::Flags::default(),
+            internal_date: Some(now),
+            size: 64,
+            header: format!("Message-ID: <{mid}>\r\nSubject: Draft {uid}\r\n\r\n").into_bytes(),
+            text: Vec::new(),
+            preview: None,
+            has_attachment: Some(false),
+            has_calendar: None,
+        });
+        store.insert_messages("alice", drafts.id, &[msg]).unwrap();
+    }
+    let draft_1_id = store
+        .email_id_by_message_id("alice", drafts.id, "draft-1@example.com")
+        .unwrap()
+        .unwrap();
+    let draft_2_id = store
+        .email_id_by_message_id("alice", drafts.id, "draft-2@example.com")
+        .unwrap()
+        .unwrap();
+
+    let events = Events::default();
+    let (event_tx, event_rx) = std::sync::mpsc::channel();
+    events.set_sink(Arc::new(move |event| {
+        let _ = event_tx.send(event);
+    }));
+
+    let bg_blocking = Arc::new(Semaphore::new(crate::BACKGROUND_BLOCKING_PERMITS));
+    let (_tx, rx) = mpsc::unbounded_channel();
+    let mut worker = Worker::new(
+        account,
+        Arc::new(RwLock::new(Some("secret".into()))),
+        Arc::new(RwLock::new(None)),
+        TokenCache::default(),
+        store.clone(),
+        events,
+        rx,
+        bg_blocking.clone(),
+    );
+    worker.pending_draft_message_ids = vec![
+        "draft-1@example.com".into(),
+        "unresolved@example.com".into(),
+        "draft-2@example.com".into(),
+    ];
+
+    let finished = Arc::new(AtomicBool::new(false));
+    let remaining = runtime.block_on(async {
+        // Saturate all background blocking permits before invoking emit_pending_saved_drafts.
+        let permits = bg_blocking
+            .clone()
+            .acquire_many_owned(crate::BACKGROUND_BLOCKING_PERMITS as u32)
+            .await
+            .unwrap();
+
+        let finished_flag = finished.clone();
+        let handle = tokio::spawn(async move {
+            worker.emit_pending_saved_drafts().await;
+            finished_flag.store(true, Ordering::SeqCst);
+            worker.pending_draft_message_ids
+        });
+
+        let probe_start = Instant::now();
+        for _ in 0..3 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let probe_elapsed = probe_start.elapsed();
+        assert!(
+            probe_elapsed < Duration::from_millis(100),
+            "Tokio worker thread stalled while emit_pending_saved_drafts waited for bg_blocking ({probe_elapsed:?})"
+        );
+        assert!(
+            !finished.load(Ordering::SeqCst),
+            "emit_pending_saved_drafts completed without waiting for bg_blocking permits (ran inline)"
+        );
+
+        drop(permits);
+        handle.await.unwrap()
+    });
+
+    let mut emitted = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while emitted.len() < 2 && Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match event_rx.recv_timeout(remaining.min(Duration::from_millis(200))) {
+            Ok(event) => emitted.push(event),
+            Err(_) => break,
+        }
+    }
+    assert_eq!(remaining, vec!["unresolved@example.com".to_owned()]);
+    assert_eq!(
+        emitted,
+        vec![
+            CoreEvent::DraftSaved {
+                account_id: "alice".into(),
+                email_id: draft_1_id,
+            },
+            CoreEvent::DraftSaved {
+                account_id: "alice".into(),
+                email_id: draft_2_id,
+            },
+        ]
+    );
+}

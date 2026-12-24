@@ -37,6 +37,7 @@ import top.xihale.puremail.data.MailRepository
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.UndoManager
 import top.xihale.puremail.navigation.buildDigestBundleId
+import top.xihale.puremail.push.NotificationDecision
 import top.xihale.puremail.push.NotificationPolicy
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -162,9 +163,22 @@ class BurstDigestActionsTest {
                         ),
                     streamKey = streamKey,
                 )
-            val resolvedMode = NotificationPolicy.resolveDeliveryMode(incoming, repo.streamRules.value)
-            assertEquals(DeliveryMode.SCHEDULED_DIGEST, resolvedMode)
-            assertFalse(NotificationPolicy.shouldNotifyImmediately(resolvedMode))
+            val routingSettings =
+                settings.settings.value.copy(
+                    notificationsEnabled = true,
+                    notificationDigestEnabled = true,
+                    notificationCategories = Category.entries.toSet(),
+                )
+            val digestDecision =
+                NotificationPolicy.decideNotification(
+                    message = incoming,
+                    settings = routingSettings,
+                    streamState = null,
+                    nowMs = 1_700_000_000_000L,
+                    currentHour = 12,
+                    streamRules = repo.streamRules.value,
+                )
+            assertTrue(digestDecision is NotificationDecision.EnqueueDigest)
 
             // Updating to SILENT_IN_INBOX also suppresses immediate alerts.
             BurstDigestActions.saveCadence(
@@ -175,9 +189,16 @@ class BurstDigestActionsTest {
                 onConfirmHaptic = { confirmCount++ },
                 onBundleDissolved = { backCalled = true },
             )
-            val silentMode = NotificationPolicy.resolveDeliveryMode(incoming, repo.streamRules.value)
-            assertEquals(DeliveryMode.SILENT_IN_INBOX, silentMode)
-            assertFalse(NotificationPolicy.shouldNotifyImmediately(silentMode))
+            val silentDecision =
+                NotificationPolicy.decideNotification(
+                    message = incoming,
+                    settings = routingSettings,
+                    streamState = null,
+                    nowMs = 1_700_000_000_000L,
+                    currentHour = 12,
+                    streamRules = repo.streamRules.value,
+                )
+            assertTrue(silentDecision is NotificationDecision.SuppressSilent)
 
             // Updating to INSTANT always invokes onBundleDissolved (single-pane and two-pane).
             BurstDigestActions.saveCadence(

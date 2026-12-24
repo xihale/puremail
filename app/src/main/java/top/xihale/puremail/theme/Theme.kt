@@ -1,6 +1,7 @@
 package top.xihale.puremail.theme
 
 import android.os.Build
+import android.text.format.DateFormat
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
@@ -17,6 +18,7 @@ import top.xihale.puremail.data.ThemePreference
 import top.xihale.puremail.ui.motion.PureMailMotion
 
 val LocalReduceMotion = staticCompositionLocalOf { false }
+val LocalIs24HourClock = staticCompositionLocalOf { true }
 
 /**
  * Root Material 3 Expressive theme for PureMail.
@@ -30,6 +32,7 @@ fun PureMailTheme(
     dynamicColor: Boolean = false,
     pureDark: Boolean = false,
     reduceMotion: Boolean = false,
+    is24HourClock: Boolean? = null,
     content: @Composable () -> Unit,
 ) {
     val darkTheme =
@@ -40,6 +43,8 @@ fun PureMailTheme(
         }
 
     val context = LocalContext.current
+    val resolvedIs24HourClock =
+        is24HourClock ?: remember(context) { DateFormat.is24HourFormat(context) }
     val colorScheme =
         remember(darkTheme, dynamicColor, pureDark, context) {
             val baseScheme =
@@ -88,7 +93,10 @@ fun PureMailTheme(
             }
         }
 
-    CompositionLocalProvider(LocalReduceMotion provides reduceMotion) {
+    CompositionLocalProvider(
+        LocalReduceMotion provides reduceMotion,
+        LocalIs24HourClock provides resolvedIs24HourClock,
+    ) {
         MaterialExpressiveTheme(
             colorScheme = colorScheme,
             typography = OpenMailboxTypography,

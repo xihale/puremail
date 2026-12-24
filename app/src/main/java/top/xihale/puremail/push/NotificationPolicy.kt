@@ -1,6 +1,5 @@
 package top.xihale.puremail.push
 
-import top.xihale.puremail.core.BurstStreamSummary
 import top.xihale.puremail.core.BypassSignals
 import top.xihale.puremail.core.Category
 import top.xihale.puremail.core.DeliveryMode
@@ -76,9 +75,7 @@ sealed class NotificationDecision {
 object NotificationPolicy {
     /** Disjoint notification ID bands by category. */
     val SYSTEM_SERVICE_ID_RANGE: IntRange = 1_000..1_999
-    val GLOBAL_SUMMARY_ID_RANGE: IntRange = 2_000..3_999
     val LIVE_UPDATE_ID_RANGE: IntRange = 4_000..4_999
-    val ACCOUNT_SUMMARY_ID_RANGE: IntRange = 5_000..9_999
     val EMAIL_ID_RANGE: IntRange = 100_000..199_999
     val STREAM_DIGEST_ID_RANGE: IntRange = 200_000..299_999
     val REMINDER_ID_RANGE: IntRange = 300_000..399_999
@@ -91,6 +88,7 @@ object NotificationPolicy {
     const val ACTION_SLOT_COPY_CODE: Int = 4
     const val ACTION_SLOT_STREAM_TO_DIGEST: Int = 5
     const val ACTION_SLOT_STREAM_TO_SILENT: Int = 6
+    const val ACTION_SLOT_DELETE: Int = 7
 
     const val ACCOUNT_GROUP_PREFIX: String = "puremail_acc_"
 
@@ -675,69 +673,6 @@ object NotificationPolicy {
         return findMatch(StreamScopeKind.CATEGORY, normalizedCategory)
     }
 
-    /**
-     * Resolves the effective [DeliveryMode] in strict precedence order:
-     * 1. `stream` (canonical Rust stream key)
-     * 2. `sender` (exact sender email)
-     * 3. `domain` (sender domain)
-     * 4. `category` (email category)
-     * 5. default [DeliveryMode.INSTANT]
-     */
-    fun resolveDeliveryMode(
-        accountId: String,
-        streamKey: String?,
-        senderEmail: String?,
-        category: Category,
-        rules: List<StreamRule>,
-    ): DeliveryMode =
-        resolveDeliveryModeOverride(
-            accountId = accountId,
-            streamKey = streamKey,
-            senderEmail = senderEmail,
-            category = category,
-            rules = rules,
-        ) ?: DeliveryMode.INSTANT
-
-    fun resolveDeliveryMode(
-        message: NewMessage,
-        rules: List<StreamRule>,
-    ): DeliveryMode =
-        resolveDeliveryMode(
-            accountId = message.email.accountId,
-            streamKey = canonicalStreamKey(message),
-            senderEmail = senderEmailFor(message.email),
-            category = message.category,
-            rules = rules,
-        )
-
-    fun shouldNotifyImmediately(mode: DeliveryMode): Boolean =
-        when (mode) {
-            DeliveryMode.INSTANT,
-            DeliveryMode.BURST_COALESCED,
-            -> true
-
-            DeliveryMode.SCHEDULED_DIGEST,
-            DeliveryMode.SILENT_IN_INBOX,
-            -> false
-        }
-
-    fun shouldNotifyMessage(
-        message: NewMessage,
-        settings: UserSettings,
-        rules: List<StreamRule> = emptyList(),
-    ): Boolean {
-        if (!shouldNotifyAccount(message.email.accountId, message.category, settings)) return false
-        val resolvedMode = resolveDeliveryMode(message, rules)
-        val effectiveMode =
-            if (resolvedMode == DeliveryMode.SCHEDULED_DIGEST && !settings.notificationDigestEnabled) {
-                val isAutomatedStream = message.signals.hasAnyAutomatedSignal() || !message.listId.isNullOrBlank()
-                if (isAutomatedStream) DeliveryMode.BURST_COALESCED else DeliveryMode.INSTANT
-            } else {
-                resolvedMode
-            }
-        return shouldNotifyImmediately(effectiveMode)
-    }
-
     fun redactedTitle(appName: String = "PureMail"): String = appName
 
     fun redactedText(count: Int = 1): String =
@@ -754,16 +689,6 @@ object NotificationPolicy {
     fun isMailNotificationGroup(groupKey: String?): Boolean =
         groupKey != null &&
             (groupKey.startsWith(NotificationHelper.GROUP_NEW_MAIL) || groupKey.startsWith(ACCOUNT_GROUP_PREFIX))
-
-    fun summaryNotificationIdForAccount(
-        accountId: String,
-        groupByAccount: Boolean,
-    ): Int =
-        if (groupByAccount) {
-            allocateInBand(accountId, ACCOUNT_SUMMARY_ID_RANGE)
-        } else {
-            NotificationHelper.SUMMARY_NOTIFICATION_ID
-        }
 
     fun notificationIdForEmail(emailId: String): Int = allocateInBand(emailId, EMAIL_ID_RANGE)
 
@@ -788,22 +713,5 @@ object NotificationPolicy {
         val normalizedHour = hour.coerceIn(0, 23)
         val normalizedMinute = minute.coerceIn(0, 59)
         return "%02d:%02d".format(normalizedHour, normalizedMinute)
-    }
-
-    fun streamKeyFor(message: NewMessage): String? = canonicalStreamKey(message)
-
-    fun listIdFor(message: NewMessage): String? = message.listId ?: message.email.listId
-
-    fun matchingActiveBurst(
-        message: NewMessage,
-        activeBursts: List<BurstStreamSummary>,
-    ): BurstStreamSummary? {
-        if (message.category == Category.PRIMARY) return null
-        val key = streamKeyFor(message) ?: return null
-        return activeBursts.firstOrNull { burst ->
-            burst.accountId == message.email.accountId &&
-                burst.mailboxId == message.mailboxId &&
-                burst.streamKey == key
-        }
     }
 }
