@@ -1535,22 +1535,17 @@ impl Engine {
         destination: Destination,
         hold: Duration,
     ) -> Result<Relocation> {
-        let from = self.store.mailbox(from_mailbox_id)?;
-        let target = self.resolve(&from, destination)?;
-        let relocation = Relocation {
-            email_ids: email_ids.to_vec(),
-            target_mailbox_id: target,
-        };
-        if email_ids.is_empty() || target == Some(from.id) {
-            return Ok(relocation);
-        }
-        let sources = self.store.move_emails(email_ids, from.id, target)?;
-        let not_before = now_millis() + hold.as_millis() as i64;
-        operations::enqueue_relocation(&self.store, &from.account_id, sources, target, not_before)?;
-        self.events
-            .mailboxes_changed(std::iter::once(from.id).chain(target));
-        self.dispatch(&from.account_id, Command::DrainOperations);
-        Ok(relocation)
+        let mut relocations = self.move_emails_batch(
+            &[EmailMove {
+                email_ids: email_ids.to_vec(),
+                from_mailbox_id,
+                destination,
+            }],
+            hold,
+        )?;
+        Ok(relocations
+            .pop()
+            .expect("move_emails_batch returns one relocation per input move"))
     }
 
     pub fn move_emails_batch(
@@ -1642,44 +1637,6 @@ impl Engine {
         self.events.mailboxes_changed(std::iter::once(mailbox_id));
         self.dispatch(&account_id, Command::DrainOperations);
         Ok(())
-    }
-
-    fn resolve(&self, from: &Mailbox, destination: Destination) -> Result<Option<i64>> {
-        let by_role = |role| self.store.mailbox_by_role(&from.account_id, role);
-        Ok(match destination {
-            Destination::Mailbox(mailbox_id) => {
-                let target = self.store.mailbox(mailbox_id)?;
-                if target.account_id != from.account_id {
-                    return Err(Error::InvalidInput(
-                        "destination mailbox belongs to a different account".into(),
-                    ));
-                }
-                Some(target.id)
-            }
-            Destination::Inbox => Some(
-                by_role(MailboxRole::Inbox)?
-                    .ok_or_else(|| Error::InvalidInput("no inbox".into()))?
-                    .id,
-            ),
-            Destination::Junk => Some(
-                by_role(MailboxRole::Junk)?
-                    .ok_or_else(|| Error::InvalidInput("no junk mailbox".into()))?
-                    .id,
-            ),
-            Destination::Archive => {
-                let target = match by_role(MailboxRole::Archive)?.or(by_role(MailboxRole::All)?) {
-                    Some(mailbox) => mailbox,
-                    None => self.store.ensure_archive_mailbox(&from.account_id)?,
-                };
-                Some(target.id)
-            }
-            Destination::Trash
-                if matches!(from.role, Some(MailboxRole::Trash | MailboxRole::Junk)) =>
-            {
-                None
-            }
-            Destination::Trash => by_role(MailboxRole::Trash)?.map(|trash| trash.id),
-        })
     }
 
     fn resolve_tx(
