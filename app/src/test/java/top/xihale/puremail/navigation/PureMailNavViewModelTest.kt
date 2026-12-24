@@ -4,6 +4,8 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -30,9 +32,10 @@ class PureMailNavViewModelTest {
         val savedStateHandle = SavedStateHandle()
         val activityStore = ViewModelStore()
         val factory =
-            object : ViewModelProvider.Factory {
-                @Suppress("UNCHECKED_CAST")
-                override fun <T : ViewModel> create(modelClass: Class<T>): T = PureMailNavViewModel(savedStateHandle, initialRoute = Route.Mailbox) as T
+            viewModelFactory {
+                initializer {
+                    PureMailNavViewModel(savedStateHandle, initialRoute = Route.Mailbox)
+                }
             }
 
         val navViewModel = ViewModelProvider(activityStore, factory)[PureMailNavViewModel::class.java]

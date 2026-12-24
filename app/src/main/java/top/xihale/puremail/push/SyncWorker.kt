@@ -67,11 +67,12 @@ class SyncWorker(
                 container.notificationRouter.processPendingNotifications(accountId = targetAccountId)
                 container.mailRepository.surfaceDueReminders()
                 runSuspendCatching { container.cacheManager.pruneOrphanedComposeStaging() }
-                PureMailWidgetUpdater.requestUpdate(applicationContext)
                 Result.success()
             }.getOrElse { err ->
                 Log.w(TAG, "work=$id failed (${err::class.simpleName}), scheduling retry")
                 Result.retry()
+            }.also {
+                PureMailWidgetUpdater.requestUpdate(applicationContext)
             }
         }
     }
@@ -178,19 +179,14 @@ class SyncScheduler(
 
     fun reconcileDigestSchedule(
         settings: UserSettings,
-        hasDigestStreams: Boolean = false,
+        @Suppress("UNUSED_PARAMETER") hasDigestStreams: Boolean = false,
     ) {
-        if (!settings.notificationsEnabled) {
+        if (!shouldScheduleDigest(settings)) {
             DigestAlarmReceiver.cancel(appContext)
             DigestWorker.cancel(appContext)
             return
         }
-        if (settings.notificationDigestEnabled || hasDigestStreams) {
-            DigestAlarmReceiver.scheduleNext(appContext, settings)
-        } else {
-            DigestAlarmReceiver.cancel(appContext)
-            DigestWorker.cancel(appContext)
-        }
+        DigestAlarmReceiver.scheduleNext(appContext, settings)
     }
 
     fun schedulePeriodicSync(
@@ -262,6 +258,8 @@ class SyncScheduler(
         const val WORK_MANAGER_MIN_INTERVAL_MINUTES = 15L
         const val DEFAULT_POLLING_INTERVAL_MINUTES = 30L
         const val PUSH_RELAY_FALLBACK_INTERVAL_MINUTES = 360L
+
+        internal fun shouldScheduleDigest(settings: UserSettings): Boolean = settings.notificationsEnabled && settings.notificationDigestEnabled
 
         fun reconcile(
             context: Context,

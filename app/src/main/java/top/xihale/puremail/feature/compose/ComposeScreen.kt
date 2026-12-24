@@ -108,6 +108,7 @@ import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.feature.inbox.attachmentIconFor
 import top.xihale.puremail.feature.inbox.formatAttachmentChipDisplay
 import top.xihale.puremail.feature.inbox.formatFileSize
+import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.AdaptiveCenteredBox
@@ -185,6 +186,7 @@ fun ComposeScreen(
                     settingsRepository = settingsRepository,
                     initialParams = initialParams,
                     attachmentCacheDir = ComposeAttachmentStaging.rootDir(LocalContext.current),
+                    is24HourSystem = LocalIs24HourClock.current,
                 ),
             extras = composeViewModelExtras(),
         ),
@@ -1143,17 +1145,20 @@ fun ComposeScreen(
                     }
                 }
 
-                // Collapsible quoted / forwarded text block
+                // Collapsible, editable quoted / forwarded text block
                 if (!state.quotedText.isNullOrBlank()) {
+                    val quotedFieldState =
+                        rememberSyncedTextFieldState(
+                            value = state.quotedText.orEmpty(),
+                            onValueChange = viewModel::updateQuotedText,
+                        )
                     Surface(
                         shape = StationeryIconBadgeShape,
-                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
                         modifier =
                             Modifier
                                 .fillMaxWidth()
-                                .padding(top = 12.dp)
-                                .clip(StationeryIconBadgeShape)
-                                .clickable { showQuoted = !showQuoted },
+                                .padding(top = 12.dp),
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Row(
@@ -1161,33 +1166,67 @@ fun ComposeScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 modifier = Modifier.fillMaxWidth(),
                             ) {
-                                Text(
-                                    text =
-                                        if (showQuoted) {
-                                            stringResource(R.string.compose_hide_quoted)
-                                        } else {
-                                            stringResource(R.string.compose_show_quoted)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier =
+                                        Modifier
+                                            .weight(1f)
+                                            .clip(StationeryIconBadgeShape)
+                                            .clickable(role = Role.Button) { showQuoted = !showQuoted }
+                                            .padding(vertical = 2.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = if (showQuoted) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                    Text(
+                                        text =
+                                            if (showQuoted) {
+                                                stringResource(R.string.compose_hide_quoted)
+                                            } else {
+                                                stringResource(R.string.compose_show_quoted)
+                                            },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                if (showQuoted) {
+                                    IconButton(
+                                        onClick = {
+                                            showQuoted = false
+                                            viewModel.clearQuotedText()
                                         },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                                Icon(
-                                    imageVector = if (showQuoted) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp),
-                                )
+                                        modifier = Modifier.size(28.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = stringResource(R.string.compose_remove_quoted),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
                             }
                             AnimatedVisibility(
                                 visible = showQuoted,
                                 enter = PureMailMotion.expandEnter(),
                                 exit = PureMailMotion.shrinkExit(),
                             ) {
-                                Text(
-                                    text = state.quotedText.orEmpty(),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = OpenMailboxSpacing.sm),
+                                BasicTextField(
+                                    state = quotedFieldState,
+                                    textStyle =
+                                        MaterialTheme.typography.bodySmall.copy(
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        ),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    lineLimits = TextFieldLineLimits.MultiLine(),
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = OpenMailboxSpacing.sm),
                                 )
                             }
                         }

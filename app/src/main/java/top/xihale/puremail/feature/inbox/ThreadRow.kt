@@ -30,21 +30,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalMinimumInteractiveComponentSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,13 +61,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import top.xihale.puremail.R
 import top.xihale.puremail.core.Attachment
 import top.xihale.puremail.core.ThreadAttachmentPreview
 import top.xihale.puremail.core.ThreadSummary
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.AccountAvatar
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
@@ -170,71 +165,14 @@ fun ThreadRow(
     onCopyVerificationCode: ((String) -> Unit)? = null,
 ) {
     val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
-    val coroutineScope = rememberCoroutineScope()
-    val currentOnSwipeAction by rememberUpdatedState(onSwipeAction)
-    val currentHaptics by rememberUpdatedState(haptics)
-    val currentSwipeLeftAction by rememberUpdatedState(swipeLeftAction)
-    val currentSwipeRightAction by rememberUpdatedState(swipeRightAction)
-    val dismissState =
-        rememberSwipeToDismissBoxState(
-            positionalThreshold = { totalDistance -> totalDistance * 0.40f },
-        )
 
-    val crossedThreshold by remember(dismissState) {
-        derivedStateOf { dismissState.targetValue != SwipeToDismissBoxValue.Settled }
-    }
-    if (crossedThreshold) {
-        LaunchedEffect(Unit) {
-            haptics.gestureStart()
-        }
-    }
-
-    if (isSelectionMode) {
-        LaunchedEffect(Unit) {
-            val anchorsReady =
-                try {
-                    dismissState.requireOffset()
-                    true
-                } catch (_: IllegalStateException) {
-                    false
-                }
-            if (anchorsReady) {
-                dismissState.snapTo(SwipeToDismissBoxValue.Settled)
-            }
-        }
-    }
-
-    val enableStartToEnd = !isSelectionMode && swipeRightAction != SwipeAction.NONE
-    val enableEndToStart = !isSelectionMode && swipeLeftAction != SwipeAction.NONE
-
-    SwipeToDismissBox(
-        state = dismissState,
-        enableDismissFromStartToEnd = enableStartToEnd,
-        enableDismissFromEndToStart = enableEndToStart,
-        onDismiss = { value ->
-            val action =
-                when (value) {
-                    SwipeToDismissBoxValue.EndToStart -> currentSwipeLeftAction
-                    SwipeToDismissBoxValue.StartToEnd -> currentSwipeRightAction
-                    SwipeToDismissBoxValue.Settled -> SwipeAction.NONE
-                }
-            if (action != SwipeAction.NONE) {
-                if (action == SwipeAction.DELETE || action == SwipeAction.REPORT_SPAM) {
-                    currentHaptics.reject()
-                } else {
-                    currentHaptics.confirm()
-                }
-                currentOnSwipeAction(action)
-            }
-            if (value != SwipeToDismissBoxValue.Settled) {
-                // Reset back to Settled so the row can be restored via Undo
-                // without retaining a stale dismissed state.
-                coroutineScope.launch {
-                    dismissState.reset()
-                }
-            }
-        },
-        backgroundContent = {
+    SwipeableInboxRow(
+        isSelectionMode = isSelectionMode,
+        swipeLeftAction = swipeLeftAction,
+        swipeRightAction = swipeRightAction,
+        haptics = haptics,
+        onSwipeAction = onSwipeAction,
+        backgroundContent = { dismissState ->
             val direction = dismissState.dismissDirection
             if (direction != SwipeToDismissBoxValue.Settled) {
                 SwipeBackground(
@@ -323,11 +261,13 @@ private fun ThreadRowContent(
         }
     val senderName = computed.senderName
     val senderEmail = computed.senderEmail
+    val is24HourSystem = LocalIs24HourClock.current
     val timestamp =
-        remember(thread.lastReceivedAt, timeFormat, yesterdayLabel) {
+        remember(thread.lastReceivedAt, timeFormat, is24HourSystem, yesterdayLabel) {
             formatThreadTimestamp(
                 thread.lastReceivedAt,
                 timeFormat = timeFormat,
+                is24HourSystem = is24HourSystem,
                 yesterdayLabel = yesterdayLabel,
             )
         }

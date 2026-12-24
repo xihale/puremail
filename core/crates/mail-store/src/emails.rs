@@ -87,17 +87,6 @@ pub struct ReplyContext {
 }
 
 impl Store {
-    pub fn has_local_uids(&self, mailbox_id: i64) -> Result<bool> {
-        let connection = self.read();
-        connection
-            .prepare_cached(
-                "SELECT EXISTS(SELECT 1 FROM email_mailbox WHERE mailbox_id = ?1 AND uid IS NOT NULL)",
-            )
-            .storage()?
-            .query_row([mailbox_id], |row| row.get(0))
-            .storage()
-    }
-
     pub fn local_uids(&self, mailbox_id: i64) -> Result<Vec<u32>> {
         let connection = self.read();
         let mut statement = connection
@@ -1781,12 +1770,6 @@ fn fts_query_terms(terms: &[String]) -> String {
         .join(" ")
 }
 
-#[allow(dead_code)]
-fn fts_query(query: &str) -> String {
-    let parsed = ParsedSearchQuery::parse(query);
-    fts_query_terms(&parsed.terms)
-}
-
 fn written_without_spaces(character: char) -> bool {
     matches!(
         character,
@@ -1907,12 +1890,6 @@ impl Store {
                 .storage()?;
             Ok(next != i64::MAX)
         })
-    }
-
-    /// Updates `last_accessed_at` for a cached body at most once per hour to keep
-    /// LRU ordering fresh without causing write amplification on repeated reads.
-    pub fn touch_body_access(&self, email_id: i64, now_ms: i64) -> Result<()> {
-        self.touch_body_access_batch(&[(email_id, now_ms)])
     }
 
     /// Batch-updates `last_accessed_at` for cached bodies in a single transaction,

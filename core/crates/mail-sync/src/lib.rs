@@ -874,15 +874,7 @@ impl Engine {
             }
         };
         if has_handle {
-            let store = self.store.clone();
-            let account_id_owned = account_id.to_owned();
-            let failed_sends =
-                run_blocking(move || store.reset_in_flight_operations(Some(&account_id_owned)))
-                    .await
-                    .unwrap_or_default();
-            for op in failed_sends {
-                emit_outbox_failed_op(&self.store, &self.events, &op);
-            }
+            self.reset_in_flight_and_emit_failed(account_id).await;
             if let Some(handle) = self.accounts().get_mut(account_id) {
                 *handle = self.spawn_worker(
                     account,
@@ -907,6 +899,27 @@ impl Engine {
         );
         self.events.emit(CoreEvent::AccountsChanged);
         Ok(())
+    }
+
+    async fn reset_in_flight_and_emit_failed(&self, account_id: &str) {
+        let store = self.store.clone();
+        let account_id_owned = account_id.to_owned();
+        let (failed_sends, failed_count) = run_blocking(move || {
+            prepare_reset_in_flight_failed_sends(&store, Some(&account_id_owned))
+        })
+        .await
+        .unwrap_or_default();
+        for failure in failed_sends {
+            emit_outbox_failed_raw(
+                &self.events,
+                failure.op_id,
+                failure.account_id,
+                failure.subject,
+                &failure.recipients,
+                failure.error_message,
+                failed_count,
+            );
+        }
     }
 
     pub fn list_accounts(&self) -> Result<Vec<Account>> {
@@ -1321,26 +1334,66 @@ impl Engine {
         add: &[Keyword],
         remove: &[Keyword],
     ) -> Result<()> {
-        let mut by_account: HashMap<String, Vec<i64>> = HashMap::new();
-        for email_id in email_ids {
-            by_account
-                .entry(self.store.account_of_email(*email_id)?)
-                .or_default()
-                .push(*email_id);
+        self.set_keywords_for_emails(email_ids, add, remove)?;
+        Ok(())
+    }
+
+    fn set_keywords_for_emails(
+        &self,
+        email_ids: &[i64],
+        add: &[Keyword],
+        remove: &[Keyword],
+    ) -> Result<Vec<i64>> {
+        if email_ids.is_empty() {
+            return Ok(Vec::new());
         }
-        for (account_id, ids) in by_account {
-            let changed_mailboxes = self.store.set_keywords(&ids, add, remove)?;
+        let mut seen_ids = HashSet::with_capacity(email_ids.len());
+        let mut unique_ids = Vec::with_capacity(email_ids.len());
+        for &email_id in email_ids {
+            if seen_ids.insert(email_id) {
+                unique_ids.push(email_id);
+            }
+        }
+        let accounts = self.store.accounts_of_emails(&unique_ids)?;
+        let mut by_account: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+        for email_id in unique_ids {
+            let account_id = accounts.get(&email_id).ok_or(Error::NotFound)?.clone();
+            by_account.entry(account_id).or_default().push(email_id);
+        }
+        if add.is_empty() && remove.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (changed_mailboxes, changed_email_ids, changed_accounts) =
+            self.store.write_tx(|tx| {
+                let mut changed = BTreeSet::new();
+                let mut changed_ids = Vec::new();
+                let mut changed_accounts = Vec::new();
+                for (account_id, ids) in &by_account {
+                    let (mailboxes, emails) =
+                        tx.set_keywords_returning_changed(ids, add, remove)?;
+                    if emails.is_empty() {
+                        continue;
+                    }
+                    changed.extend(mailboxes);
+                    operations::enqueue_keywords_tx(
+                        tx,
+                        account_id,
+                        emails.clone(),
+                        add.to_vec(),
+                        remove.to_vec(),
+                    )?;
+                    changed_ids.extend(emails);
+                    changed_accounts.push(account_id.clone());
+                }
+                Ok((changed, changed_ids, changed_accounts))
+            })?;
+        if !changed_mailboxes.is_empty() {
             self.events.mailboxes_changed(changed_mailboxes);
-            operations::enqueue_keywords(
-                &self.store,
-                &account_id,
-                ids,
-                add.to_vec(),
-                remove.to_vec(),
-            )?;
+        }
+        for account_id in changed_accounts {
             self.dispatch(&account_id, Command::DrainOperations);
         }
-        Ok(())
+        Ok(changed_email_ids)
     }
 
     pub fn set_reminder(&self, email_id: i64, remind_at: i64) -> Result<()> {
@@ -1440,52 +1493,13 @@ impl Engine {
                 thread_id: key.thread_id,
             })
             .collect();
-        let thread_emails = self.store.threads_email_ids(&refs)?;
-        let mut seen_ids = HashSet::new();
-        let mut all_email_ids = Vec::new();
-        for ids in thread_emails {
-            for email_id in ids {
-                if seen_ids.insert(email_id) {
-                    all_email_ids.push(email_id);
-                }
-            }
-        }
-        if all_email_ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        let accounts = self.store.accounts_of_emails(&all_email_ids)?;
-        let mut by_account: BTreeMap<String, Vec<i64>> = BTreeMap::new();
-        for email_id in all_email_ids {
-            let account_id = accounts.get(&email_id).ok_or(Error::NotFound)?.clone();
-            by_account.entry(account_id).or_default().push(email_id);
-        }
-        let (changed_mailboxes, changed_email_ids) = self.store.write_tx(|tx| {
-            let mut changed = BTreeSet::new();
-            let mut changed_ids = Vec::new();
-            for (account_id, ids) in &by_account {
-                let (mailboxes, emails) = tx.set_keywords_returning_changed(ids, add, remove)?;
-                if emails.is_empty() {
-                    continue;
-                }
-                changed.extend(mailboxes);
-                operations::enqueue_keywords_tx(
-                    tx,
-                    account_id,
-                    emails.clone(),
-                    add.to_vec(),
-                    remove.to_vec(),
-                )?;
-                changed_ids.extend(emails);
-            }
-            Ok((changed, changed_ids))
-        })?;
-        if !changed_mailboxes.is_empty() {
-            self.events.mailboxes_changed(changed_mailboxes);
-        }
-        for account_id in by_account.keys() {
-            self.dispatch(account_id, Command::DrainOperations);
-        }
-        Ok(changed_email_ids)
+        let all_email_ids: Vec<i64> = self
+            .store
+            .threads_email_ids(&refs)?
+            .into_iter()
+            .flatten()
+            .collect();
+        self.set_keywords_for_emails(&all_email_ids, add, remove)
     }
 
     pub fn move_thread(
@@ -1548,22 +1562,17 @@ impl Engine {
         destination: Destination,
         hold: Duration,
     ) -> Result<Relocation> {
-        let from = self.store.mailbox(from_mailbox_id)?;
-        let target = self.resolve(&from, destination)?;
-        let relocation = Relocation {
-            email_ids: email_ids.to_vec(),
-            target_mailbox_id: target,
-        };
-        if email_ids.is_empty() || target == Some(from.id) {
-            return Ok(relocation);
-        }
-        let sources = self.store.move_emails(email_ids, from.id, target)?;
-        let not_before = now_millis() + hold.as_millis() as i64;
-        operations::enqueue_relocation(&self.store, &from.account_id, sources, target, not_before)?;
-        self.events
-            .mailboxes_changed(std::iter::once(from.id).chain(target));
-        self.dispatch(&from.account_id, Command::DrainOperations);
-        Ok(relocation)
+        let mut relocations = self.move_emails_batch(
+            &[EmailMove {
+                email_ids: email_ids.to_vec(),
+                from_mailbox_id,
+                destination,
+            }],
+            hold,
+        )?;
+        Ok(relocations
+            .pop()
+            .expect("move_emails_batch returns one relocation per input move"))
     }
 
     pub fn move_emails_batch(
@@ -1657,44 +1666,6 @@ impl Engine {
         Ok(())
     }
 
-    fn resolve(&self, from: &Mailbox, destination: Destination) -> Result<Option<i64>> {
-        let by_role = |role| self.store.mailbox_by_role(&from.account_id, role);
-        Ok(match destination {
-            Destination::Mailbox(mailbox_id) => {
-                let target = self.store.mailbox(mailbox_id)?;
-                if target.account_id != from.account_id {
-                    return Err(Error::InvalidInput(
-                        "destination mailbox belongs to a different account".into(),
-                    ));
-                }
-                Some(target.id)
-            }
-            Destination::Inbox => Some(
-                by_role(MailboxRole::Inbox)?
-                    .ok_or_else(|| Error::InvalidInput("no inbox".into()))?
-                    .id,
-            ),
-            Destination::Junk => Some(
-                by_role(MailboxRole::Junk)?
-                    .ok_or_else(|| Error::InvalidInput("no junk mailbox".into()))?
-                    .id,
-            ),
-            Destination::Archive => {
-                let target = match by_role(MailboxRole::Archive)?.or(by_role(MailboxRole::All)?) {
-                    Some(mailbox) => mailbox,
-                    None => self.store.ensure_archive_mailbox(&from.account_id)?,
-                };
-                Some(target.id)
-            }
-            Destination::Trash
-                if matches!(from.role, Some(MailboxRole::Trash | MailboxRole::Junk)) =>
-            {
-                None
-            }
-            Destination::Trash => by_role(MailboxRole::Trash)?.map(|trash| trash.id),
-        })
-    }
-
     fn resolve_tx(
         tx: &mut WriteTx<'_>,
         from: &Mailbox,
@@ -1776,7 +1747,11 @@ impl Engine {
         if remember_recipients {
             self.store.record_sent(&recipients, now_millis())?;
         }
-        emit_outbox_changed(&self.store, &self.events, Some(draft.account_id.clone()));
+        emit_outbox_changed(
+            &self.events,
+            Some(draft.account_id.clone()),
+            self.store.failed_send_count(None).unwrap_or(0),
+        );
         self.dispatch(&draft.account_id, Command::DrainOperations);
         Ok(())
     }
@@ -1799,7 +1774,11 @@ impl Engine {
         let Some(account_id) = self.store.retry_outbox_operation(op_id, None)? else {
             return Err(Error::InvalidInput("send is currently in progress".into()));
         };
-        emit_outbox_changed(&self.store, &self.events, Some(account_id.clone()));
+        emit_outbox_changed(
+            &self.events,
+            Some(account_id.clone()),
+            self.store.failed_send_count(None).unwrap_or(0),
+        );
         self.dispatch(&account_id, Command::DrainOperations);
         Ok(())
     }
@@ -1814,7 +1793,11 @@ impl Engine {
         let Some(deleted) = self.store.delete_outbox_operation(op_id)? else {
             return Err(Error::InvalidInput("send is currently in progress".into()));
         };
-        emit_outbox_changed(&self.store, &self.events, Some(deleted.account_id));
+        emit_outbox_changed(
+            &self.events,
+            Some(deleted.account_id),
+            self.store.failed_send_count(None).unwrap_or(0),
+        );
         Ok(())
     }
 
@@ -1829,7 +1812,11 @@ impl Engine {
             return Err(Error::InvalidInput("send is currently in progress".into()));
         };
         let draft = reconstruct_draft_from_outbox(&deleted, raw_blob, attachment_directory)?;
-        emit_outbox_changed(&self.store, &self.events, Some(deleted.account_id));
+        emit_outbox_changed(
+            &self.events,
+            Some(deleted.account_id),
+            self.store.failed_send_count(None).unwrap_or(0),
+        );
         Ok(draft)
     }
 
@@ -2752,41 +2739,15 @@ fn reconstruct_draft_from_outbox(
     })
 }
 
-pub(crate) fn emit_outbox_changed(store: &Store, events: &Events, account_id: Option<String>) {
-    let failed_count = store.failed_send_count(None).unwrap_or(0);
-    events.emit(CoreEvent::OutboxChanged {
-        account_id,
-        failed_count,
-        failed_op_id: None,
-        failed_subject: None,
-        failed_recipient: None,
-        error_message: None,
-    });
-}
-
-pub(crate) fn emit_outbox_failed_raw(
-    store: &Store,
-    events: &Events,
+struct PreparedOutboxFailure {
     op_id: i64,
     account_id: String,
     subject: Option<String>,
-    recipients: &[String],
+    recipients: Vec<String>,
     error_message: String,
-) {
-    let failed_count = store.failed_send_count(None).unwrap_or(1);
-    let subject = subject.filter(|value| !value.is_empty());
-    let recipient = recipients.first().cloned();
-    events.emit(CoreEvent::OutboxChanged {
-        account_id: Some(account_id),
-        failed_count,
-        failed_op_id: Some(op_id),
-        failed_subject: subject,
-        failed_recipient: recipient,
-        error_message: Some(error_message),
-    });
 }
 
-pub(crate) fn emit_outbox_failed_op(store: &Store, events: &Events, op: &OutboxOperation) {
+fn prepare_outbox_failed_op(store: &Store, op: &OutboxOperation) -> PreparedOutboxFailure {
     let (subject, recipients) = match serde_json::from_str::<Operation>(&op.payload) {
         Ok(Operation::Send {
             raw,
@@ -2802,16 +2763,77 @@ pub(crate) fn emit_outbox_failed_op(store: &Store, events: &Events, op: &OutboxO
         }
         _ => (None, Vec::new()),
     };
-    emit_outbox_failed_raw(
-        store,
-        events,
-        op.id,
-        op.account_id.clone(),
+    PreparedOutboxFailure {
+        op_id: op.id,
+        account_id: op.account_id.clone(),
         subject,
-        &recipients,
-        op.last_error
+        recipients,
+        error_message: op
+            .last_error
             .clone()
             .unwrap_or_else(|| "send interrupted while in progress".into()),
+    }
+}
+
+fn prepare_reset_in_flight_failed_sends(
+    store: &Store,
+    account_id: Option<&str>,
+) -> Result<(Vec<PreparedOutboxFailure>, u32)> {
+    let failed_sends = store.reset_in_flight_operations(account_id)?;
+    if failed_sends.is_empty() {
+        return Ok((Vec::new(), 0));
+    }
+    let prepared = failed_sends
+        .iter()
+        .map(|op| prepare_outbox_failed_op(store, op))
+        .collect();
+    let failed_count = store.failed_send_count(None).unwrap_or(1);
+    Ok((prepared, failed_count))
+}
+
+pub(crate) fn emit_outbox_changed(events: &Events, account_id: Option<String>, failed_count: u32) {
+    events.emit(CoreEvent::OutboxChanged {
+        account_id,
+        failed_count,
+        failed_op_id: None,
+        failed_subject: None,
+        failed_recipient: None,
+        error_message: None,
+    });
+}
+
+pub(crate) fn emit_outbox_failed_raw(
+    events: &Events,
+    op_id: i64,
+    account_id: String,
+    subject: Option<String>,
+    recipients: &[String],
+    error_message: String,
+    failed_count: u32,
+) {
+    let subject = subject.filter(|value| !value.is_empty());
+    let recipient = recipients.first().cloned();
+    events.emit(CoreEvent::OutboxChanged {
+        account_id: Some(account_id),
+        failed_count,
+        failed_op_id: Some(op_id),
+        failed_subject: subject,
+        failed_recipient: recipient,
+        error_message: Some(error_message),
+    });
+}
+
+pub(crate) fn emit_outbox_failed_op(store: &Store, events: &Events, op: &OutboxOperation) {
+    let failure = prepare_outbox_failed_op(store, op);
+    let failed_count = store.failed_send_count(None).unwrap_or(1);
+    emit_outbox_failed_raw(
+        events,
+        failure.op_id,
+        failure.account_id,
+        failure.subject,
+        &failure.recipients,
+        failure.error_message,
+        failed_count,
     );
 }
 

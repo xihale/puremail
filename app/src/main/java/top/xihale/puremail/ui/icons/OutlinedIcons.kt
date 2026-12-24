@@ -1627,3 +1627,40 @@ val Icons.Outlined.Weekend: ImageVector
         return _outlined_Weekend!!
     }
 private var _outlined_Weekend: ImageVector? = null
+
+val Icons.Outlined.ZoomOut: ImageVector
+    get() {
+        if (_outlined_ZoomOut != null) return _outlined_ZoomOut!!
+        _outlined_ZoomOut =
+            materialIcon(name = "Outlined.ZoomOut") {
+                materialPath {
+                    moveTo(15.5f, 14.0f)
+                    horizontalLineToRelative(-0.79f)
+                    lineToRelative(-0.28f, -0.27f)
+                    curveTo(15.41f, 12.59f, 16.0f, 11.11f, 16.0f, 9.5f)
+                    curveTo(16.0f, 5.91f, 13.09f, 3.0f, 9.5f, 3.0f)
+                    reflectiveCurveTo(3.0f, 5.91f, 3.0f, 9.5f)
+                    reflectiveCurveTo(5.91f, 16.0f, 9.5f, 16.0f)
+                    curveToRelative(1.61f, 0.0f, 3.09f, -0.59f, 4.23f, -1.57f)
+                    lineToRelative(0.27f, 0.28f)
+                    verticalLineToRelative(0.79f)
+                    lineToRelative(5.0f, 4.99f)
+                    lineTo(20.49f, 19.0f)
+                    lineToRelative(-4.99f, -5.0f)
+                    close()
+                    moveTo(9.5f, 14.0f)
+                    curveTo(7.01f, 14.0f, 5.0f, 11.99f, 5.0f, 9.5f)
+                    reflectiveCurveTo(7.01f, 5.0f, 9.5f, 5.0f)
+                    reflectiveCurveTo(14.0f, 7.01f, 14.0f, 9.5f)
+                    reflectiveCurveTo(11.99f, 14.0f, 9.5f, 14.0f)
+                    close()
+                    moveTo(7.0f, 9.0f)
+                    horizontalLineToRelative(5.0f)
+                    verticalLineToRelative(1.0f)
+                    horizontalLineTo(7.0f)
+                    close()
+                }
+            }
+        return _outlined_ZoomOut!!
+    }
+private var _outlined_ZoomOut: ImageVector? = null

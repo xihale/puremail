@@ -1,8 +1,11 @@
 package top.xihale.puremail.feature.settings
 
 import android.util.Log
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -53,11 +56,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -84,6 +90,7 @@ import top.xihale.puremail.ui.components.StationeryTextField
 import top.xihale.puremail.ui.components.rememberOnResumeState
 import top.xihale.puremail.ui.components.stationeryTextFieldColors
 import top.xihale.puremail.ui.components.thingsDialogContainerColor
+import top.xihale.puremail.ui.components.thingsTodayYellowColor
 import top.xihale.puremail.ui.icons.CloudSync
 import top.xihale.puremail.ui.icons.DeleteOutline
 import top.xihale.puremail.ui.icons.ErrorOutline
@@ -91,6 +98,75 @@ import top.xihale.puremail.ui.icons.Sync
 import top.xihale.puremail.ui.icons.Visibility
 import top.xihale.puremail.ui.icons.VisibilityOff
 import top.xihale.puremail.ui.icons.WarningAmber
+
+private const val UNIFIED_PUSH_DISTRIBUTORS_URL = "https://unifiedpush.org/users/distributors/"
+
+internal sealed interface PushRelayActionResult {
+    val message: String
+
+    data class Success(
+        override val message: String,
+    ) : PushRelayActionResult
+
+    data class PartialWarning(
+        override val message: String,
+        val warningDetail: String,
+        val showInstallGuide: Boolean = false,
+    ) : PushRelayActionResult
+
+    data class Error(
+        override val message: String,
+    ) : PushRelayActionResult
+}
+
+internal sealed interface UnifiedPushRegistrationIssue {
+    data object NoDistributorInstalled : UnifiedPushRegistrationIssue
+
+    data object DistributorRegistrationFailed : UnifiedPushRegistrationIssue
+
+    data class DeviceRegistrationFailed(
+        val failure: PushRelayResult.Failure,
+    ) : UnifiedPushRegistrationIssue
+}
+
+internal enum class PushRelayBackAction {
+    IgnoreBusy,
+    ConfirmDiscard,
+    NavigateBack,
+}
+
+internal fun resolveBackAction(
+    isBusy: Boolean,
+    hasUnsavedChanges: Boolean,
+): PushRelayBackAction =
+    when {
+        isBusy -> PushRelayBackAction.IgnoreBusy
+        hasUnsavedChanges -> PushRelayBackAction.ConfirmDiscard
+        else -> PushRelayBackAction.NavigateBack
+    }
+
+internal fun resolveSaveAndSyncResult(
+    syncResult: PushRelayActionResult,
+    unifiedPushIssue: UnifiedPushRegistrationIssue?,
+    formatIssue: (UnifiedPushRegistrationIssue) -> String,
+): PushRelayActionResult =
+    when (syncResult) {
+        is PushRelayActionResult.Error -> {
+            syncResult
+        }
+
+        is PushRelayActionResult.Success, is PushRelayActionResult.PartialWarning -> {
+            if (unifiedPushIssue != null) {
+                PushRelayActionResult.PartialWarning(
+                    message = syncResult.message,
+                    warningDetail = formatIssue(unifiedPushIssue),
+                    showInstallGuide = unifiedPushIssue is UnifiedPushRegistrationIssue.NoDistributorInstalled,
+                )
+            } else {
+                syncResult
+            }
+        }
+    }
 
 /**
  * Settings screen for configuring a user's self-hosted PureMail Push Relay (`puremail-pushd`).
@@ -111,6 +187,7 @@ fun PushRelaySettingsScreen(
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
+    val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
     val settings by settingsRepository.settings.collectAsStateWithLifecycle()
@@ -139,12 +216,14 @@ fun PushRelaySettingsScreen(
     var tokenLoaded by remember { mutableStateOf(false) }
 
     var showEnableConsentDialog by remember { mutableStateOf(false) }
+    var showClearConfirmDialog by remember { mutableStateOf(false) }
+    var showDiscardDialog by remember { mutableStateOf(false) }
     var pendingCleanupFailure by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     var isTesting by remember { mutableStateOf(false) }
     var isSyncing by remember { mutableStateOf(false) }
     var isClearing by remember { mutableStateOf(false) }
-    var testStatus by remember { mutableStateOf<Pair<Boolean, String>?>(null) }
+    var actionResult by remember { mutableStateOf<PushRelayActionResult?>(null) }
     var healthInfo by remember { mutableStateOf<RelayHealthInfo?>(null) }
 
     LaunchedEffect(Unit) {
@@ -197,6 +276,24 @@ fun PushRelaySettingsScreen(
             }
         }
 
+    fun formatUnifiedPushIssue(issue: UnifiedPushRegistrationIssue): String =
+        when (issue) {
+            UnifiedPushRegistrationIssue.NoDistributorInstalled -> {
+                resources.getString(R.string.settings_push_relay_warning_no_distributor)
+            }
+
+            UnifiedPushRegistrationIssue.DistributorRegistrationFailed -> {
+                resources.getString(R.string.settings_push_relay_warning_distributor_failed)
+            }
+
+            is UnifiedPushRegistrationIssue.DeviceRegistrationFailed -> {
+                resources.getString(
+                    R.string.settings_push_relay_warning_device_failed,
+                    formatFailure(issue.failure),
+                )
+            }
+        }
+
     suspend fun refreshHealth(
         url: String,
         tok: String,
@@ -211,7 +308,7 @@ fun PushRelaySettingsScreen(
         url: String,
         tok: String,
         selectedIds: Set<String>,
-    ): Pair<Boolean, String> {
+    ): PushRelayActionResult {
         val currentAccounts =
             accounts.ifEmpty {
                 withContext(Dispatchers.IO) { mailRepository.gateway.listAccounts() }
@@ -226,11 +323,13 @@ fun PushRelaySettingsScreen(
             return when (clearRes) {
                 is PushRelayResult.Success -> {
                     refreshHealth(url, tok)
-                    true to resources.getString(R.string.settings_push_relay_sync_no_accounts)
+                    PushRelayActionResult.Success(
+                        resources.getString(R.string.settings_push_relay_sync_no_accounts),
+                    )
                 }
 
                 is PushRelayResult.Failure -> {
-                    false to formatFailure(clearRes)
+                    PushRelayActionResult.Error(formatFailure(clearRes))
                 }
             }
         }
@@ -239,11 +338,13 @@ fun PushRelaySettingsScreen(
         return when (res) {
             is PushRelayResult.Success -> {
                 refreshHealth(url, tok)
-                true to resources.getQuantityString(R.plurals.settings_push_relay_sync_success, payloads.size, payloads.size)
+                PushRelayActionResult.Success(
+                    resources.getQuantityString(R.plurals.settings_push_relay_sync_success, payloads.size, payloads.size),
+                )
             }
 
             is PushRelayResult.Failure -> {
-                false to formatFailure(res)
+                PushRelayActionResult.Error(formatFailure(res))
             }
         }
     }
@@ -264,6 +365,21 @@ fun PushRelaySettingsScreen(
     val canTestCurrentInput = tokenLoaded && !isBusy && validatedCurrentUrl != null
     val canClearSavedServer = tokenLoaded && !isBusy && isSavedUrlValid
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
+    val handleNavigateBack: () -> Unit = {
+        when (resolveBackAction(isBusy = isBusy, hasUnsavedChanges = hasUnsavedChanges)) {
+            PushRelayBackAction.IgnoreBusy -> Unit
+            PushRelayBackAction.ConfirmDiscard -> showDiscardDialog = true
+            PushRelayBackAction.NavigateBack -> onNavigateBack()
+        }
+    }
+
+    BackHandler(enabled = isBusy) {
+        // Prevent dismissing active network operations while save/sync/clear is running.
+    }
+    BackHandler(enabled = hasUnsavedChanges && !isBusy) {
+        showDiscardDialog = true
+    }
 
     suspend fun commitSaveLocallyAndSync() {
         val prevEndpoint = settings.unifiedPushEndpoint
@@ -298,12 +414,13 @@ fun PushRelaySettingsScreen(
                 settingsRepository.setUnifiedPushEndpoint("")
             }
             healthInfo = null
-            testStatus = true to resources.getString(R.string.settings_push_relay_saved)
+            actionResult = PushRelayActionResult.Success(resources.getString(R.string.settings_push_relay_saved))
             return
         }
 
         if (validatedCurrentUrl != null) {
             isSyncing = true
+            var unifiedPushIssue: UnifiedPushRegistrationIssue? = null
             if (mode == PushTransportMode.UNIFIED_PUSH) {
                 if (distributors.isNotEmpty()) {
                     // Always re-confirm the live endpoint with the distributor so a stale saved
@@ -317,6 +434,7 @@ fun PushRelaySettingsScreen(
                         settingsRepository.setUnifiedPushDistributorPackage(pkg)
                     } else {
                         Log.w("PushRelaySettings", "Failed to send REGISTER to UnifiedPush distributor")
+                        unifiedPushIssue = UnifiedPushRegistrationIssue.DistributorRegistrationFailed
                     }
                 } else if (prevEndpoint.isNotBlank()) {
                     val wakeupKey =
@@ -337,7 +455,10 @@ fun PushRelaySettingsScreen(
                             "Failed to register saved UnifiedPush endpoint with relay " +
                                 "(reason=${result.reason}, status=${result.statusCode}, detail=${result.detail})",
                         )
+                        unifiedPushIssue = UnifiedPushRegistrationIssue.DeviceRegistrationFailed(result)
                     }
+                } else {
+                    unifiedPushIssue = UnifiedPushRegistrationIssue.NoDistributorInstalled
                 }
             }
             val syncOutcome =
@@ -347,9 +468,14 @@ fun PushRelaySettingsScreen(
                     selectedIds = optedInAccountIds,
                 )
             isSyncing = false
-            testStatus = syncOutcome
+            actionResult =
+                resolveSaveAndSyncResult(
+                    syncResult = syncOutcome,
+                    unifiedPushIssue = unifiedPushIssue,
+                    formatIssue = ::formatUnifiedPushIssue,
+                )
         } else {
-            testStatus = true to resources.getString(R.string.settings_push_relay_saved)
+            actionResult = PushRelayActionResult.Success(resources.getString(R.string.settings_push_relay_saved))
         }
     }
 
@@ -485,58 +611,256 @@ fun PushRelaySettingsScreen(
         )
     }
 
-    testStatus?.let { (ok, message) ->
+    if (showClearConfirmDialog) {
         StationeryDialog(
-            onDismissRequest = { testStatus = null },
+            onDismissRequest = { if (!isBusy) showClearConfirmDialog = false },
             shape = MaterialTheme.shapes.extraLarge,
             containerColor = thingsDialogContainerColor(),
+            properties =
+                DialogProperties(
+                    dismissOnBackPress = !isBusy,
+                    dismissOnClickOutside = !isBusy,
+                ),
             icon = {
                 Icon(
-                    imageVector = if (ok) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                    imageVector = Icons.Rounded.WarningAmber,
                     contentDescription = null,
-                    tint =
-                        if (ok) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.error
-                        },
+                    tint = MaterialTheme.colorScheme.error,
                 )
+            },
+            title = {
+                Text(
+                    text = stringResource(R.string.settings_push_relay_clear_confirm_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+            },
+            text = {
+                Text(stringResource(R.string.settings_push_relay_clear_confirm_body))
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isBusy,
+                    shape = CircleShape,
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError,
+                        ),
+                    onClick = {
+                        showClearConfirmDialog = false
+                        isClearing = true
+                        scope.launch {
+                            val res = relayClient.clearAccounts(savedUrl, savedBearerToken)
+                            isClearing = false
+                            when (res) {
+                                is PushRelayResult.Success -> {
+                                    optedInAccountIds = emptySet()
+                                    settingsRepository.setPushRelayAccountIds(emptySet())
+                                    refreshHealth(savedUrl, savedBearerToken)
+                                    val msg = resources.getString(R.string.settings_push_relay_clear_success)
+                                    actionResult = PushRelayActionResult.Success(msg)
+                                }
+
+                                is PushRelayResult.Failure -> {
+                                    val msg = formatFailure(res)
+                                    actionResult = PushRelayActionResult.Error(msg)
+                                }
+                            }
+                        }
+                    },
+                ) {
+                    Text(stringResource(R.string.settings_push_relay_clear_confirm_action))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isBusy,
+                    shape = CircleShape,
+                    onClick = { showClearConfirmDialog = false },
+                ) {
+                    Text(stringResource(R.string.settings_push_relay_consent_cancel))
+                }
+            },
+        )
+    }
+
+    if (showDiscardDialog) {
+        StationeryDialog(
+            onDismissRequest = { if (!isBusy) showDiscardDialog = false },
+            shape = MaterialTheme.shapes.extraLarge,
+            containerColor = thingsDialogContainerColor(),
+            properties =
+                DialogProperties(
+                    dismissOnBackPress = !isBusy,
+                    dismissOnClickOutside = !isBusy,
+                ),
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.WarningAmber,
+                    contentDescription = null,
+                    tint = thingsTodayYellowColor(),
+                )
+            },
+            title = {
+                Text(
+                    text = stringResource(R.string.settings_push_relay_discard_title),
+                    style = MaterialTheme.typography.headlineSmall,
+                )
+            },
+            text = {
+                Text(stringResource(R.string.settings_push_relay_discard_body))
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isBusy,
+                    shape = CircleShape,
+                    colors =
+                        ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError,
+                        ),
+                    onClick = {
+                        showDiscardDialog = false
+                        onNavigateBack()
+                    },
+                ) {
+                    Text(stringResource(R.string.settings_push_relay_discard_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isBusy,
+                    shape = CircleShape,
+                    onClick = { showDiscardDialog = false },
+                ) {
+                    Text(stringResource(R.string.settings_push_relay_discard_keep))
+                }
+            },
+        )
+    }
+
+    actionResult?.let { result ->
+        val warningAmber = thingsTodayYellowColor()
+        StationeryDialog(
+            onDismissRequest = { if (!isBusy) actionResult = null },
+            shape = MaterialTheme.shapes.extraLarge,
+            containerColor = thingsDialogContainerColor(),
+            properties =
+                DialogProperties(
+                    dismissOnBackPress = !isBusy,
+                    dismissOnClickOutside = !isBusy,
+                ),
+            icon = {
+                when (result) {
+                    is PushRelayActionResult.Success -> {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+
+                    is PushRelayActionResult.PartialWarning -> {
+                        Box(
+                            modifier =
+                                Modifier
+                                    .size(48.dp)
+                                    .background(
+                                        color = warningAmber.copy(alpha = 0.16f),
+                                        shape = CircleShape,
+                                    ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = warningAmber,
+                                modifier = Modifier.size(28.dp),
+                            )
+                        }
+                    }
+
+                    is PushRelayActionResult.Error -> {
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
             },
             title = {
                 Text(
                     text =
                         stringResource(
-                            if (ok) {
-                                R.string.settings_push_relay_result_ok_title
-                            } else {
-                                R.string.settings_push_relay_result_error_title
+                            when (result) {
+                                is PushRelayActionResult.Success -> R.string.settings_push_relay_result_ok_title
+                                is PushRelayActionResult.PartialWarning -> R.string.settings_push_relay_result_warning_title
+                                is PushRelayActionResult.Error -> R.string.settings_push_relay_result_error_title
                             },
                         ),
                     style = MaterialTheme.typography.headlineSmall,
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(text = message)
-                    healthInfo?.takeIf { ok && it.user.isNotBlank() }?.let { info ->
+                Column(verticalArrangement = Arrangement.spacedBy(OpenMailboxSpacing.sm)) {
+                    Text(text = result.message)
+                    if (result is PushRelayActionResult.PartialWarning) {
                         Text(
-                            text =
-                                stringResource(
-                                    R.string.settings_push_relay_health_summary,
-                                    info.user,
-                                    info.registeredDevices,
-                                    info.activeWatchers,
-                                ),
-                            style = MaterialTheme.typography.bodySmall,
+                            text = result.warningDetail,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
+                    val showHealth =
+                        result is PushRelayActionResult.Success || result is PushRelayActionResult.PartialWarning
+                    healthInfo?.takeIf { showHealth && it.user.isNotBlank() }?.let { info ->
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text =
+                                    stringResource(
+                                        R.string.settings_push_relay_health_summary,
+                                        info.user,
+                                        info.registeredDevices,
+                                        info.activeWatchers,
+                                    ),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier =
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
                 }
             },
+            dismissButton =
+                if (result is PushRelayActionResult.PartialWarning && result.showInstallGuide) {
+                    {
+                        TextButton(
+                            enabled = !isBusy,
+                            shape = CircleShape,
+                            onClick = {
+                                runCatching { uriHandler.openUri(UNIFIED_PUSH_DISTRIBUTORS_URL) }
+                                actionResult = null
+                            },
+                        ) {
+                            Text(stringResource(R.string.settings_push_relay_install_guide))
+                        }
+                    }
+                } else {
+                    null
+                },
             confirmButton = {
                 Button(
+                    enabled = !isBusy,
                     shape = CircleShape,
-                    onClick = { testStatus = null },
+                    onClick = { actionResult = null },
                 ) {
                     Text(stringResource(android.R.string.ok))
                 }
@@ -554,7 +878,7 @@ fun PushRelaySettingsScreen(
         topBar = {
             SettingsSubpageTopBar(
                 title = stringResource(R.string.settings_push_relay_title),
-                onNavigateBack = onNavigateBack,
+                onNavigateBack = handleNavigateBack,
                 scrollBehavior = scrollBehavior,
             )
         },
@@ -645,7 +969,7 @@ fun PushRelaySettingsScreen(
                                 value = serverUrl,
                                 onValueChange = {
                                     serverUrl = it
-                                    testStatus = null
+                                    actionResult = null
                                 },
                                 label = { Text(stringResource(R.string.settings_push_relay_url_label)) },
                                 placeholder = { Text(stringResource(R.string.settings_push_relay_url_placeholder)) },
@@ -671,7 +995,7 @@ fun PushRelaySettingsScreen(
                                 value = bearerToken,
                                 onValueChange = {
                                     bearerToken = it
-                                    testStatus = null
+                                    actionResult = null
                                 },
                                 label = { Text(stringResource(R.string.settings_push_relay_token_label)) },
                                 placeholder = { Text(stringResource(R.string.settings_push_relay_token_placeholder)) },
@@ -720,23 +1044,25 @@ fun PushRelaySettingsScreen(
                                     val targetUrl = validatedCurrentUrl ?: return@FilledTonalButton
                                     val targetToken = bearerToken.trim()
                                     isTesting = true
-                                    testStatus = null
+                                    actionResult = null
                                     scope.launch {
                                         val result = relayClient.testConnection(targetUrl, targetToken)
                                         isTesting = false
                                         when (result) {
                                             is PushRelayResult.Success -> {
                                                 healthInfo = PushRelayClient.parseHealthInfo(result.body)
-                                                testStatus = true to
-                                                    resources.getString(
-                                                        R.string.settings_push_relay_status_ok,
-                                                        result.statusCode,
+                                                actionResult =
+                                                    PushRelayActionResult.Success(
+                                                        resources.getString(
+                                                            R.string.settings_push_relay_status_ok,
+                                                            result.statusCode,
+                                                        ),
                                                     )
                                             }
 
                                             is PushRelayResult.Failure -> {
                                                 healthInfo = null
-                                                testStatus = false to formatFailure(result)
+                                                actionResult = PushRelayActionResult.Error(formatFailure(result))
                                             }
                                         }
                                     }
@@ -1025,27 +1351,7 @@ fun PushRelaySettingsScreen(
                                 containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f),
                                 contentColor = MaterialTheme.colorScheme.onErrorContainer,
                             ),
-                        onClick = {
-                            isClearing = true
-                            scope.launch {
-                                val res = relayClient.clearAccounts(savedUrl, savedBearerToken)
-                                isClearing = false
-                                when (res) {
-                                    is PushRelayResult.Success -> {
-                                        optedInAccountIds = emptySet()
-                                        settingsRepository.setPushRelayAccountIds(emptySet())
-                                        refreshHealth(savedUrl, savedBearerToken)
-                                        val msg = resources.getString(R.string.settings_push_relay_clear_success)
-                                        testStatus = true to msg
-                                    }
-
-                                    is PushRelayResult.Failure -> {
-                                        val msg = formatFailure(res)
-                                        testStatus = false to msg
-                                    }
-                                }
-                            }
-                        },
+                        onClick = { showClearConfirmDialog = true },
                         modifier =
                             Modifier
                                 .fillMaxWidth()

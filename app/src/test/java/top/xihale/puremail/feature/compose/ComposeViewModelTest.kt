@@ -146,7 +146,8 @@ class ComposeViewModelTest {
             assertEquals("105", sent.inReplyToEmailId)
             assertTrue(sent.bodyText.contains("Sounds good, see you at 10!"))
             assertTrue(sent.bodyText.contains("-- \nAlex Mercer\nSoluce"))
-            assertTrue(sent.bodyText.contains("On earlier message"))
+            assertTrue(sent.bodyText.contains("Samir Patel <samir@soluce.io> wrote:"))
+            assertFalse(sent.bodyText.contains("On earlier message"))
         }
 
     @Test
@@ -873,7 +874,12 @@ class ComposeViewModelTest {
 
             val quoted = vm.uiState.value.quotedText
             assertNotNull(quoted)
-            val expectedDate = formatFullDateTime(receivedAt, timeFormat = TimeFormatPreference.H24)
+            val expectedDate =
+                formatFullDateTime(
+                    epochMillis = receivedAt,
+                    timeFormat = TimeFormatPreference.H24,
+                    is24HourSystem = true,
+                )
             val expectedBlock =
                 buildString {
                     append("---------- Forwarded message ---------\n")
@@ -2230,5 +2236,293 @@ class ComposeViewModelTest {
             assertTrue(undoManager.undo())
             runCurrent()
             assertEquals(autosavedDraftId, reopenedParams?.draftEmailId)
+        }
+
+    @Test
+    fun `reply and replyAll to HTML-only email quote stripped HTML with formatted timestamp and entity decoding`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val receivedAt = 1_765_850_000_000.0
+            val emailId = "950"
+            gateway.seedEmail(
+                email =
+                    EmailSummary(
+                        id = emailId,
+                        accountId = "acc-2",
+                        threadId = "9950",
+                        subject = "Q4 Design Review Notes",
+                        from = listOf(Address("Maya Chen", "maya@studio.co")),
+                        to = listOf(Address("Alex Mercer", "alex.mercer@soluce.io")),
+                        cc = listOf(Address("Team", "eng@soluce.io")),
+                        preview = "Hi Alex, here are the Q4 notes.",
+                        receivedAt = receivedAt,
+                    ),
+                mailboxId = "11",
+                body =
+                    RenderedBody(
+                        html =
+                            "<style>p { color: #333; }</style>" +
+                                "<script>console.log('ignore')</script>" +
+                                "<p>Hi Alex, it&#39;s <b>ready</b>!</p>" +
+                                "<p>Let&apos;s confirm<br/>before Thursday.</p>",
+                        text = "",
+                    ),
+            )
+            val settings = InMemorySettingsRepository(UserSettings(timeFormat = TimeFormatPreference.H24))
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val expectedDate =
+                formatFullDateTime(
+                    receivedAt,
+                    timeFormat = TimeFormatPreference.H24,
+                    is24HourSystem = true,
+                )
+            val expectedQuote =
+                "On $expectedDate, Maya Chen <maya@studio.co> wrote:\n" +
+                    "> Hi Alex, it's ready!\n" +
+                    "> \n" +
+                    "> Let's confirm\n" +
+                    "> before Thursday."
+
+            val replyVm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.REPLY,
+                            replyToEmailId = emailId,
+                            threadId = "9950",
+                            mailboxId = "11",
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                )
+            advanceUntilIdle()
+            assertEquals(expectedQuote, replyVm.uiState.value.quotedText)
+
+            val replyAllVm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.REPLY_ALL,
+                            replyToEmailId = emailId,
+                            threadId = "9950",
+                            mailboxId = "11",
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                )
+            advanceUntilIdle()
+            assertEquals(expectedQuote, replyAllVm.uiState.value.quotedText)
+            assertEquals(
+                listOf("eng@soluce.io"),
+                replyAllVm.uiState.value.cc
+                    .map { it.email },
+            )
+        }
+
+    @Test
+    fun `reply falls back to earlier message attribution when receivedAt is zero or non-finite`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val emailId = "951"
+            gateway.seedEmail(
+                email =
+                    EmailSummary(
+                        id = emailId,
+                        accountId = "acc-1",
+                        threadId = "9951",
+                        subject = "No Timestamp",
+                        from = listOf(Address("Maya Chen", "maya@studio.co")),
+                        to = listOf(Address("Alex", "alex@openmailbox.dev")),
+                        preview = "Plain fallback",
+                        receivedAt = 0.0,
+                    ),
+                mailboxId = "1",
+                body = RenderedBody(html = "<p>Hello from HTML</p>", text = ""),
+            )
+            val settings = InMemorySettingsRepository()
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.REPLY,
+                            replyToEmailId = emailId,
+                            threadId = "9951",
+                            mailboxId = "1",
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                )
+            advanceUntilIdle()
+
+            assertEquals(
+                "On earlier message, Maya Chen <maya@studio.co> wrote:\n> Hello from HTML",
+                vm.uiState.value.quotedText,
+            )
+        }
+
+    @Test
+    fun `editing and clearing quoted text marks unsaved changes and updates both plain and HTML payloads`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val settings = InMemorySettingsRepository(UserSettings(undoSendDelaySeconds = 0))
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val vm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.REPLY,
+                            replyToEmailId = "105",
+                            threadId = "204",
+                            mailboxId = "11",
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                )
+            advanceUntilIdle()
+
+            assertNotNull(vm.uiState.value.quotedText)
+            assertFalse(vm.uiState.value.hasUnsavedChanges)
+
+            // Inline edit of quoted text marks unsaved changes and persists in saved draft.
+            vm.updateBody("Thanks **Samir**!")
+            vm.updateQuotedText("> Trimmed quote line")
+            assertTrue(vm.uiState.value.hasUnsavedChanges)
+            assertEquals("> Trimmed quote line", vm.uiState.value.quotedText)
+
+            vm.saveDraft()
+            advanceUntilIdle()
+            val savedWithTrimmedQuote = gateway.savedDrafts.last()
+            assertTrue(savedWithTrimmedQuote.bodyText.contains("> Trimmed quote line"))
+            assertTrue(savedWithTrimmedQuote.bodyHtml.orEmpty().contains("<blockquote"))
+            assertTrue(savedWithTrimmedQuote.bodyHtml.orEmpty().contains("&gt; Trimmed quote line"))
+
+            // Clearing quoted text removes it from both bodyText and bodyHtml on send.
+            vm.clearQuotedText()
+            assertNull(vm.uiState.value.quotedText)
+            assertTrue(vm.uiState.value.hasUnsavedChanges)
+
+            vm.send()
+            advanceUntilIdle()
+            val sent = gateway.sentDrafts.last()
+            assertFalse(sent.bodyText.contains("Trimmed quote line"))
+            assertFalse(sent.bodyHtml.orEmpty().contains("<blockquote"))
+        }
+
+    @Test
+    fun `rich-text reply draft save and EDIT_DRAFT reopen preserves formatting, signature, footer, and quote without duplication`() =
+        runTest(testDispatcher) {
+            val gateway = FakeMailCoreGateway(seedSampleData = true)
+            val replyTargetId = "952"
+            gateway.seedEmail(
+                email =
+                    EmailSummary(
+                        id = replyTargetId,
+                        accountId = "acc-1",
+                        threadId = "9952",
+                        subject = "Q4 Design Review Notes",
+                        from = listOf(Address("Maya Chen", "maya@studio.co")),
+                        to = listOf(Address("Alex", "alex@openmailbox.dev")),
+                        preview = "Hi Alex, here are the Q4 notes.",
+                        receivedAt = 1_765_850_000_000.0,
+                    ),
+                mailboxId = "1",
+                body = RenderedBody(html = "<p>Hi Alex, here are the Q4 notes.</p>", text = ""),
+            )
+            val settings =
+                InMemorySettingsRepository(
+                    UserSettings(
+                        signatures = mapOf("acc-1" to "Alex Rivera"),
+                        sentFromFooter = true,
+                    ),
+                )
+            val repo = MailRepository(gateway, InMemorySecretStore(), settings, UndoManager(backgroundScope), backgroundScope)
+            repo.boot()
+            advanceUntilIdle()
+
+            val richMarkdown =
+                "Thanks Maya — I reviewed the **updated slides** and added *two* notes:\n" +
+                    "- Ship the mobile prototype on Friday\n" +
+                    "- Share the [design specs](https://puremail.app/specs) with engineering"
+
+            val initialVm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.REPLY,
+                            replyToEmailId = replyTargetId,
+                            threadId = "9952",
+                            mailboxId = "1",
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                )
+            advanceUntilIdle()
+            val originalQuote = initialVm.uiState.value.quotedText
+            assertNotNull(originalQuote)
+
+            initialVm.updateBody(richMarkdown)
+            initialVm.saveDraft()
+            advanceUntilIdle()
+
+            val draftsMailbox = gateway.listMailboxes("acc-1").first { it.role == MailboxRole.DRAFTS }
+            val savedDraftId =
+                gateway
+                    .listThreads(
+                        scope =
+                            top.xihale.puremail.core.ThreadScope
+                                .Mailbox(draftsMailbox.id),
+                    ).threads
+                    .first()
+                    .latest.id
+
+            // Reopen the saved rich draft in EDIT_DRAFT mode.
+            val reopenedVm =
+                ComposeViewModel(
+                    mailRepository = repo,
+                    settingsRepository = settings,
+                    initialParams =
+                        ComposeInitialParams(
+                            mode = ComposeMode.EDIT_DRAFT,
+                            accountId = "acc-1",
+                            draftEmailId = savedDraftId,
+                            threadId = "9952",
+                            mailboxId = draftsMailbox.id,
+                        ),
+                    savedStateHandle = SavedStateHandle(),
+                )
+            advanceUntilIdle()
+
+            val reopened = reopenedVm.uiState.value
+            assertEquals(richMarkdown, reopened.body)
+            assertEquals("Alex Rivera", reopened.signature)
+            assertTrue(reopened.includeSentFromFooter)
+            assertEquals(originalQuote, reopened.quotedText)
+
+            // Re-saving must not duplicate signature, footer, or quoted block.
+            val firstSavedHtml = gateway.savedDrafts.last().bodyHtml
+            reopenedVm.updateBody("$richMarkdown\n\nReady to ship.")
+            reopenedVm.saveDraft()
+            advanceUntilIdle()
+
+            val resaved = gateway.savedDrafts.last()
+            assertNotNull(firstSavedHtml)
+            assertEquals(1, Regex("Alex Rivera").findAll(resaved.bodyText).count())
+            assertEquals(1, Regex("Sent from PureMail").findAll(resaved.bodyText).count())
+            assertEquals(1, Regex("<blockquote").findAll(resaved.bodyHtml.orEmpty()).count())
         }
 }

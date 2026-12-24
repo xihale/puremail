@@ -36,9 +36,8 @@ func TestProxyConfigHostRouting(t *testing.T) {
 	// Global proxy with NoProxy override
 	global := ProxyConfig{
 		ProxyURL: "http://127.0.0.1:7890",
-		NoProxy:  []string{"*.qq.com", ".163.com"},
+		NoProxy:  splitHostPatterns("*.qq.com,.163.com"),
 	}
-	global.NoProxy = splitHostPatterns("*.qq.com,.163.com")
 	if !global.ShouldProxy("imap.gmail.com") {
 		t.Fatal("expected global proxy for imap.gmail.com")
 	}

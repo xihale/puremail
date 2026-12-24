@@ -22,17 +22,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,11 +37,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.launch
 import top.xihale.puremail.R
 import top.xihale.puremail.core.InboxListItem
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.ui.components.StationeryIconBadgeShape
@@ -81,72 +74,14 @@ fun BurstBundleRow(
     isActiveDetail: Boolean = false,
 ) {
     val haptics = rememberPureMailHaptics(enabled = hapticsEnabled)
-    val coroutineScope = rememberCoroutineScope()
-    val currentOnSwipeAction by rememberUpdatedState(onSwipeAction)
-    val currentHaptics by rememberUpdatedState(haptics)
-    val currentSwipeLeftAction by rememberUpdatedState(swipeLeftAction)
-    val currentSwipeRightAction by rememberUpdatedState(swipeRightAction)
 
-    val dismissState =
-        rememberSwipeToDismissBoxState(
-            positionalThreshold = { totalDistance -> totalDistance * 0.40f },
-        )
-
-    val crossedThreshold by remember(dismissState) {
-        derivedStateOf { dismissState.targetValue != SwipeToDismissBoxValue.Settled }
-    }
-    if (crossedThreshold) {
-        LaunchedEffect(Unit) {
-            haptics.gestureStart()
-        }
-    }
-
-    if (isSelectionMode) {
-        LaunchedEffect(Unit) {
-            val anchorsReady =
-                try {
-                    dismissState.requireOffset()
-                    true
-                } catch (_: IllegalStateException) {
-                    false
-                }
-            if (anchorsReady) {
-                dismissState.snapTo(SwipeToDismissBoxValue.Settled)
-            }
-        }
-    }
-
-    val enableStartToEnd = !isSelectionMode && swipeRightAction != SwipeAction.NONE
-    val enableEndToStart = !isSelectionMode && swipeLeftAction != SwipeAction.NONE
-
-    SwipeToDismissBox(
-        state = dismissState,
-        enableDismissFromStartToEnd = enableStartToEnd,
-        enableDismissFromEndToStart = enableEndToStart,
-        onDismiss = { value ->
-            val action =
-                when (value) {
-                    SwipeToDismissBoxValue.EndToStart -> currentSwipeLeftAction
-                    SwipeToDismissBoxValue.StartToEnd -> currentSwipeRightAction
-                    SwipeToDismissBoxValue.Settled -> SwipeAction.NONE
-                }
-            if (action != SwipeAction.NONE) {
-                if (action == SwipeAction.DELETE || action == SwipeAction.REPORT_SPAM) {
-                    currentHaptics.reject()
-                } else {
-                    currentHaptics.confirm()
-                }
-                currentOnSwipeAction(action)
-            }
-            if (value != SwipeToDismissBoxValue.Settled) {
-                // Reset back to Settled so the row can be restored via Undo
-                // without retaining a stale dismissed state.
-                coroutineScope.launch {
-                    dismissState.reset()
-                }
-            }
-        },
-        backgroundContent = {
+    SwipeableInboxRow(
+        isSelectionMode = isSelectionMode,
+        swipeLeftAction = swipeLeftAction,
+        swipeRightAction = swipeRightAction,
+        haptics = haptics,
+        onSwipeAction = onSwipeAction,
+        backgroundContent = { dismissState ->
             val direction = dismissState.dismissDirection
             if (direction != SwipeToDismissBoxValue.Settled) {
                 Box(
@@ -215,12 +150,14 @@ private fun BurstBundleCardContent(
         }
 
     val yesterdayLabel = stringResource(R.string.inbox_yesterday)
+    val is24HourSystem = LocalIs24HourClock.current
     val windowText =
-        remember(bundle.windowStart, bundle.windowEnd, timeFormat, yesterdayLabel) {
+        remember(bundle.windowStart, bundle.windowEnd, timeFormat, is24HourSystem, yesterdayLabel) {
             formatTimeWindow(
                 windowStartMillis = bundle.windowStart,
                 windowEndMillis = bundle.windowEnd,
                 timeFormat = timeFormat,
+                is24HourSystem = is24HourSystem,
                 yesterdayLabel = yesterdayLabel,
             )
         }
@@ -248,15 +185,16 @@ private fun BurstBundleCardContent(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = OpenMailboxSpacing.md, vertical = 3.dp)
-                .semantics { contentDescription = accessibilityDesc },
+                .padding(horizontal = OpenMailboxSpacing.md, vertical = 3.dp),
     ) {
         Row(
             modifier =
                 Modifier
                     .fillMaxWidth()
                     .defaultMinSize(minHeight = 68.dp)
-                    .combinedClickable(
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = accessibilityDesc
+                    }.combinedClickable(
                         onClick = onClick,
                         onLongClick = if (isSelectionMode) null else onLongClick,
                     ).padding(

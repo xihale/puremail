@@ -280,6 +280,102 @@ fn migration_0035_rebuilds_fts5_with_prefixes_and_resets_cjk_reindex() {
                 i64::MAX
             ))
             .unwrap();
+        migrate_with(&connection, &MIGRATIONS[..35]).unwrap();
+        let fts_sql: String = connection
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'email_fts'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            fts_sql.contains("prefix = '2 3 4 5'"),
+            "expected prefix option on email_fts after migration 35, got: {fts_sql}"
+        );
+        for index_name in [
+            "email_flagged_by_search_key",
+            "email_attachment_by_search_key",
+            "email_unread_by_search_key",
+        ] {
+            let exists: bool = connection
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = ?1)",
+                    [index_name],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(exists, "missing expected index {index_name}");
+        }
+        let remaining_setting: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM store_setting WHERE key = 'search_text'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(remaining_setting, 0);
+    }
+
+    let store = Store::open(&path).unwrap();
+
+    // Backfilled Latin row is immediately searchable by prefix.
+    assert_eq!(store.search("factu", 10, &[]).unwrap()[0].email.id, 8);
+
+    // store_setting 'search_text' was cleared so CJK text is re-indexed cleanly.
+    while store.index_text_without_spaces().unwrap() {}
+    assert_eq!(store.search("お知らせ", 10, &[]).unwrap()[0].email.id, 7);
+
+    // email_after_delete trigger removes deleted emails from email_fts.
+    store.remove_uids(1, &[8]).unwrap();
+    assert!(store.search("factu", 10, &[]).unwrap().is_empty());
+
+    drop(store);
+    std::fs::remove_dir_all(&directory).ok();
+}
+
+#[test]
+fn migration_0040_removes_fts5_prefix_indexes_and_resets_cjk_reindex() {
+    let directory = std::env::temp_dir().join(format!("mail-store-mig40-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("mail.db");
+    let _ = std::fs::remove_file(&path);
+    let ts = mail_model::SearchDate::parse("2026-03-10")
+        .unwrap()
+        .to_utc_millis();
+    let key_cjk = (ts << 20) | 7;
+    let key_latin = ((ts + 1_000) << 20) | 8;
+    {
+        let connection = Connection::open(&path).unwrap();
+        migrate_with(&connection, &MIGRATIONS[..39]).unwrap();
+        let pre_fts_sql: String = connection
+            .query_row(
+                "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'email_fts'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            pre_fts_sql.contains("prefix = '2 3 4 5'"),
+            "expected prefix option before migration 40, got: {pre_fts_sql}"
+        );
+        connection
+            .execute_batch(&format!(
+                r#"INSERT INTO account (id, email, display_name, username, imap_host, imap_port, imap_security, smtp_host, smtp_port, smtp_security, color, created_at)
+                     VALUES ('a', 'a@x.org', 'A', 'a', 'h', 993, 'tls', 'h', 465, 'tls', 0, 0);
+                   INSERT INTO mailbox (id, account_id, remote_name, name, role) VALUES (1, 'a', 'INBOX', 'Inbox', 'inbox');
+                   INSERT INTO thread (id, account_id, root) VALUES (1, 'a', 'r@x');
+                   INSERT INTO email (id, account_id, thread_id, subject, from_json, to_json, cc_json, reply_to_json, received_at, preview, search_key)
+                     VALUES (7, 'a', 1, '会議のお知らせ', '[{{"name":"山田太郎","email":"y@x.jp"}}]', '[]', '[]', '[]', {ts}, '明日は10時です', {key_cjk}),
+                            (8, 'a', 1, 'Facture', '[]', '[]', '[]', '[]', {}, 'Bonjour', {key_latin});
+                   INSERT INTO email_body (email_id, html, text, attachments_json, has_remote_content)
+                     VALUES (8, '<p>Detailed quarterly statement</p>', 'Detailed quarterly statement', '[]', 0);
+                   INSERT INTO email_mailbox (mailbox_id, email_id, uid) VALUES (1, 7, 7), (1, 8, 8);
+                   INSERT INTO store_setting (key, value) VALUES ('search_text', {})
+                     ON CONFLICT (key) DO UPDATE SET value = excluded.value;"#,
+                ts + 1_000,
+                i64::MAX
+            ))
+            .unwrap();
     }
 
     let store = Store::open(&path).unwrap();
@@ -293,8 +389,14 @@ fn migration_0035_rebuilds_fts5_with_prefixes_and_resets_cjk_reindex() {
             )
             .unwrap();
         assert!(
-            fts_sql.contains("prefix = '2 3 4 5'"),
-            "expected prefix option on email_fts, got: {fts_sql}"
+            !fts_sql.contains("prefix"),
+            "expected email_fts to omit prefix option after migration 40, got: {fts_sql}"
+        );
+        assert!(
+            fts_sql.contains("content = ''")
+                && fts_sql.contains("contentless_delete = 1")
+                && fts_sql.contains("unicode61 remove_diacritics 2"),
+            "unexpected email_fts definition after migration 40: {fts_sql}"
         );
         for index_name in [
             "email_flagged_by_search_key",
@@ -312,12 +414,14 @@ fn migration_0035_rebuilds_fts5_with_prefixes_and_resets_cjk_reindex() {
         }
     }
 
-    // Backfilled Latin row is immediately searchable by prefix.
+    // Backfilled Latin row (subject and email_body.text) is immediately searchable by prefix.
     assert_eq!(store.search("factu", 10, &[]).unwrap()[0].email.id, 8);
+    assert_eq!(store.search("quart", 10, &[]).unwrap()[0].email.id, 8);
 
     // store_setting 'search_text' was cleared so CJK text is re-indexed cleanly.
     while store.index_text_without_spaces().unwrap() {}
     assert_eq!(store.search("お知らせ", 10, &[]).unwrap()[0].email.id, 7);
+    assert_eq!(store.search("太郎", 10, &[]).unwrap()[0].email.id, 7);
 
     // email_after_delete trigger removes deleted emails from email_fts.
     store.remove_uids(1, &[8]).unwrap();

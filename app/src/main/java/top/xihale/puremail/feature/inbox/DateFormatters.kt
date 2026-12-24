@@ -81,10 +81,20 @@ private fun resolveTodayBounds(
     ).also { cachedDayBounds = it }
 }
 
+internal fun resolveUse24HourClock(
+    timeFormat: TimeFormatPreference,
+    is24HourSystem: Boolean,
+): Boolean =
+    when (timeFormat) {
+        TimeFormatPreference.H24 -> true
+        TimeFormatPreference.H12 -> false
+        TimeFormatPreference.SYSTEM -> is24HourSystem
+    }
+
 internal fun formatThreadTimestamp(
     epochMillis: Double,
     timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
-    is24HourSystem: Boolean = true,
+    is24HourSystem: Boolean,
     nowMillis: Long = System.currentTimeMillis(),
     yesterdayLabel: String = "Yesterday",
 ): String {
@@ -95,12 +105,7 @@ internal fun formatThreadTimestamp(
     val date = zoned.toLocalDate()
     val formatters = formattersForDefaultLocale()
 
-    val use24h =
-        when (timeFormat) {
-            TimeFormatPreference.H24 -> true
-            TimeFormatPreference.H12 -> false
-            TimeFormatPreference.SYSTEM -> is24HourSystem
-        }
+    val use24h = resolveUse24HourClock(timeFormat = timeFormat, is24HourSystem = is24HourSystem)
 
     return when {
         date == bounds.today -> zoned.format(if (use24h) formatters.time24h else formatters.time12h)
@@ -113,17 +118,12 @@ internal fun formatThreadTimestamp(
 internal fun formatFullDateTime(
     epochMillis: Double,
     timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
-    is24HourSystem: Boolean = true,
+    is24HourSystem: Boolean,
 ): String {
     val zone = ZoneId.systemDefault()
     val zoned = Instant.ofEpochMilli(epochMillis.toLong()).atZone(zone)
     val formatters = formattersForDefaultLocale()
-    val use24h =
-        when (timeFormat) {
-            TimeFormatPreference.H24 -> true
-            TimeFormatPreference.H12 -> false
-            TimeFormatPreference.SYSTEM -> is24HourSystem
-        }
+    val use24h = resolveUse24HourClock(timeFormat = timeFormat, is24HourSystem = is24HourSystem)
     return zoned.format(if (use24h) formatters.full24h else formatters.full12h)
 }
 
@@ -131,7 +131,7 @@ internal fun formatTimeWindow(
     windowStartMillis: Double,
     windowEndMillis: Double,
     timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
-    is24HourSystem: Boolean = true,
+    is24HourSystem: Boolean,
     nowMillis: Long = System.currentTimeMillis(),
     yesterdayLabel: String = "Yesterday",
 ): String {
@@ -140,12 +140,7 @@ internal fun formatTimeWindow(
     val endZoned = Instant.ofEpochMilli(windowEndMillis.toLong()).atZone(zone)
     val bounds = resolveTodayBounds(nowMillis, zone)
     val formatters = formattersForDefaultLocale()
-    val use24h =
-        when (timeFormat) {
-            TimeFormatPreference.H24 -> true
-            TimeFormatPreference.H12 -> false
-            TimeFormatPreference.SYSTEM -> is24HourSystem
-        }
+    val use24h = resolveUse24HourClock(timeFormat = timeFormat, is24HourSystem = is24HourSystem)
     val timeFormatter = if (use24h) formatters.time24h else formatters.time12h
     val startTime = startZoned.format(timeFormatter)
     val endTime = endZoned.format(timeFormatter)
@@ -196,7 +191,7 @@ internal fun snoozeWakeBucket(
 internal fun formatSnoozeWakeTime(
     epochMillis: Double,
     timeFormat: TimeFormatPreference = TimeFormatPreference.SYSTEM,
-    is24HourSystem: Boolean = true,
+    is24HourSystem: Boolean,
     nowMillis: Long = System.currentTimeMillis(),
     todayLabel: String = "Today",
     tomorrowLabel: String = "Tomorrow",
@@ -206,12 +201,7 @@ internal fun formatSnoozeWakeTime(
     val bounds = resolveTodayBounds(nowMillis, zone)
     val date = zoned.toLocalDate()
     val formatters = formattersForDefaultLocale()
-    val use24h =
-        when (timeFormat) {
-            TimeFormatPreference.H24 -> true
-            TimeFormatPreference.H12 -> false
-            TimeFormatPreference.SYSTEM -> is24HourSystem
-        }
+    val use24h = resolveUse24HourClock(timeFormat = timeFormat, is24HourSystem = is24HourSystem)
     val timeText = zoned.format(if (use24h) formatters.time24h else formatters.time12h)
     val tomorrow = bounds.today.plusDays(1)
     val weekEnd = bounds.today.plusDays(6)

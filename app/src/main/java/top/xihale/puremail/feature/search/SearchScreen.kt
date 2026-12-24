@@ -1,6 +1,5 @@
 package top.xihale.puremail.feature.search
 
-import android.text.format.DateFormat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -61,7 +60,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
@@ -86,6 +84,7 @@ import top.xihale.puremail.feature.inbox.primarySenderEmail
 import top.xihale.puremail.feature.inbox.primarySenderLabel
 import top.xihale.puremail.feature.thread.ThreadNavQueue
 import top.xihale.puremail.feature.thread.ThreadQueueItem
+import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.LocalReduceMotion
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
@@ -131,7 +130,7 @@ fun SearchScreen(
     initialMailboxId: String? = null,
     viewModel: SearchViewModel =
         viewModel(
-            factory = SearchViewModel.Factory(mailRepository, settingsRepository, initialMailboxId),
+            factory = SearchViewModel.factory(mailRepository, settingsRepository, initialMailboxId),
         ),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -966,7 +965,7 @@ private fun SearchHitRow(
     val isUnread = !email.isSeen
     val unknownLabel = stringResource(R.string.inbox_unknown_sender)
     val yesterdayLabel = stringResource(R.string.inbox_yesterday)
-    val is24HourSystem = DateFormat.is24HourFormat(LocalContext.current)
+    val is24HourSystem = LocalIs24HourClock.current
     val senderName =
         remember(email.from, unknownLabel) {
             primarySenderLabel(email.from, unknownLabel = unknownLabel)
