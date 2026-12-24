@@ -12,7 +12,7 @@ import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.util.PickupCodeExtractor
 import top.xihale.puremail.util.ScheduleExtractor
 import top.xihale.puremail.util.VerificationCodeExtractor
-import java.util.Calendar
+import java.time.Instant
 import java.util.Locale
 import java.util.TimeZone
 
@@ -487,20 +487,25 @@ object NotificationPolicy {
         timeZone: TimeZone = TimeZone.getDefault(),
     ): Long {
         if (!settings.notificationQuietHoursEnabled) return timestampMs
-        val cal = Calendar.getInstance(timeZone).apply { timeInMillis = timestampMs }
-        val hour = cal.get(Calendar.HOUR_OF_DAY)
+        val zdt = Instant.ofEpochMilli(timestampMs).atZone(timeZone.toZoneId())
+        val hour = zdt.hour
         if (!isSilentNow(settings, hour)) return timestampMs
 
         val startHour = settings.quietHoursStartHour.coerceIn(0, 23)
         val endHour = settings.quietHoursEndHour.coerceIn(0, 23)
-        if (startHour > endHour && hour >= startHour) {
-            cal.add(Calendar.DAY_OF_YEAR, 1)
-        }
-        cal.set(Calendar.HOUR_OF_DAY, endHour)
-        cal.set(Calendar.MINUTE, 0)
-        cal.set(Calendar.SECOND, 0)
-        cal.set(Calendar.MILLISECOND, 0)
-        return cal.timeInMillis
+        val targetDate =
+            if (startHour > endHour && hour >= startHour) {
+                zdt.plusDays(1)
+            } else {
+                zdt
+            }
+        return targetDate
+            .withHour(endHour)
+            .withMinute(0)
+            .withSecond(0)
+            .withNano(0)
+            .toInstant()
+            .toEpochMilli()
     }
 
     /**
@@ -512,36 +517,34 @@ object NotificationPolicy {
         nowMs: Long,
         timeZone: TimeZone = TimeZone.getDefault(),
     ): Long {
+        val zoneId = timeZone.toZoneId()
+        val nowZdt = Instant.ofEpochMilli(nowMs).atZone(zoneId)
         val digestHour = settings.notificationDigestHour.coerceIn(0, 23)
         val digestMinute = settings.notificationDigestMinute.coerceIn(0, 59)
-        for (dayOffset in -1..1) {
+        for (dayOffset in -1L..1L) {
             val candidateMs =
-                Calendar
-                    .getInstance(timeZone)
-                    .apply {
-                        timeInMillis = nowMs
-                        add(Calendar.DAY_OF_YEAR, dayOffset)
-                        set(Calendar.HOUR_OF_DAY, digestHour)
-                        set(Calendar.MINUTE, digestMinute)
-                        set(Calendar.SECOND, 0)
-                        set(Calendar.MILLISECOND, 0)
-                    }.timeInMillis
+                nowZdt
+                    .plusDays(dayOffset)
+                    .withHour(digestHour)
+                    .withMinute(digestMinute)
+                    .withSecond(0)
+                    .withNano(0)
+                    .toInstant()
+                    .toEpochMilli()
             val adjustedMs = advancePastQuietHours(candidateMs, settings, timeZone)
             if (adjustedMs > nowMs) {
                 return adjustedMs
             }
         }
         val fallbackMs =
-            Calendar
-                .getInstance(timeZone)
-                .apply {
-                    timeInMillis = nowMs
-                    add(Calendar.DAY_OF_YEAR, 2)
-                    set(Calendar.HOUR_OF_DAY, digestHour)
-                    set(Calendar.MINUTE, digestMinute)
-                    set(Calendar.SECOND, 0)
-                    set(Calendar.MILLISECOND, 0)
-                }.timeInMillis
+            nowZdt
+                .plusDays(2L)
+                .withHour(digestHour)
+                .withMinute(digestMinute)
+                .withSecond(0)
+                .withNano(0)
+                .toInstant()
+                .toEpochMilli()
         return advancePastQuietHours(fallbackMs, settings, timeZone)
     }
 

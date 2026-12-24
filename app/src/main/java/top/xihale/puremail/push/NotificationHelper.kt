@@ -27,7 +27,7 @@ import top.xihale.puremail.data.UserSettings
 import top.xihale.puremail.util.PickupCodeExtractor
 import top.xihale.puremail.util.ScheduleExtractor
 import top.xihale.puremail.util.VerificationCodeExtractor
-import java.util.Calendar
+import java.time.LocalTime
 
 /**
  * Manages Android notification channels and rich new-mail notifications
@@ -891,7 +891,7 @@ class NotificationHelper(
         account: Account?,
         items: List<DigestItem>,
         settings: UserSettings,
-        currentHour: Int = Calendar.getInstance().get(Calendar.HOUR_OF_DAY),
+        currentHour: Int = LocalTime.now().hour,
     ) {
         if (items.isEmpty() || !settings.notificationsEnabled || !hasNotificationPermission()) return
         ensureChannels()
