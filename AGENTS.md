@@ -91,7 +91,7 @@ Notes:
   from `gradle.properties`:
 
 ```bash
-./gradlew :core-bridge:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug \
+./gradlew :core-bridge:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug :app:lintDebug :core-bridge:lintDebug \
   -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
   -Pkotlin.daemon.jvmargs="-Xmx2048m -XX:+UseParallelGC"
 ```
@@ -111,11 +111,25 @@ To auto-format Go code before re-running checks:
 cd push-relay && gofmt -w .
 ```
 
-### Pre-commit / Secret Scanning (repository root)
+### Pre-commit / Security Scanning (repository root)
 
 ```bash
 pre-commit run --all-files
+trivy fs --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 .
 ```
+
+### Required CI Status Check (`CI Gate`)
+
+The `main` branch ruleset requires the single **`CI Gate`** status check (`ci-gate` in
+`.github/workflows/test.yml`) to pass before merge. `ci-gate` runs with `if: always()`, depends on
+all CI jobs in `.github/workflows/test.yml` (`core`, `android`, `push-relay`,
+`push-relay-docker`), and fails if any upstream job does not conclude with `success`.
+
+- Whenever you add, rename, or remove a job in `.github/workflows/test.yml`, update `ci-gate`'s
+  `needs` list and result check in the same pull request so `CI Gate` stays in sync without
+  requiring manual GitHub ruleset changes.
+- Do not add fork-conditional jobs (such as `secrets-gitleaks` in `.github/workflows/security.yml`)
+  to the `main` required status checks, as fork pull requests would remain permanently pending.
 
 ## Rebuilding the Rust Core & Local Mail Server Tests
 
