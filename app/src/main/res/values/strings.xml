@@ -667,6 +667,7 @@
     <string name="help_diag_export_logs_title">Export logs</string>
     <string name="help_diag_export_logs_subtitle">Share sanitized .txt bundle (credentials stripped)</string>
     <string name="help_diag_export_button">Export</string>
+    <string name="help_diag_exporting_logs">Exporting diagnostic logs…</string>
     <string name="help_diag_export_chooser_title">Share diagnostic logs</string>
     <string name="help_diag_export_failed">Unable to export diagnostic logs</string>
     <string name="help_diag_clear_logs_title">Clear logs</string>

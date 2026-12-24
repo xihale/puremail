@@ -2909,7 +2909,16 @@ private fun buildQuotedBlock(
         } ?: "Unknown sender"
     val attribution =
         if (email.receivedAt > 0.0 && email.receivedAt.isFinite()) {
+<<<<<<< HEAD
+            val date =
+                formatFullDateTime(
+                    epochMillis = email.receivedAt,
+                    timeFormat = timeFormat,
+                    is24HourSystem = is24HourSystem,
+                )
+=======
             val date = formatFullDateTime(email.receivedAt, timeFormat = timeFormat, is24HourSystem = is24HourSystem)
+>>>>>>> origin/main
             "On $date, $sender wrote:"
         } else {
             "On earlier message, $sender wrote:"
