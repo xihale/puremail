@@ -8,6 +8,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.xihale.puremail.R
 import top.xihale.puremail.core.Account
 import top.xihale.puremail.core.Address
 import top.xihale.puremail.core.Authentication
@@ -17,6 +18,7 @@ import top.xihale.puremail.core.NewMessage
 import top.xihale.puremail.core.Security
 import top.xihale.puremail.core.SendingSignals
 import top.xihale.puremail.core.ServerEndpoint
+import top.xihale.puremail.data.NotificationTriageAction
 import top.xihale.puremail.data.UserSettings
 
 class NotificationHelperTest {
@@ -390,6 +392,22 @@ class NotificationHelperTest {
             NotificationHelper.CHANNEL_NEW_MAIL,
             NotificationHelper.resolveGroupSummaryChannelId(account = null, messages = mixedMessages),
         )
+    }
+
+    @Test
+    fun resolveTriageQuickAction_selectsArchiveOrDeleteFromUserSettings() {
+        val defaultConfig = NotificationHelper.resolveTriageQuickAction(UserSettings())
+        assertEquals(NotificationActionReceiver.ACTION_ARCHIVE, defaultConfig.broadcastAction)
+        assertEquals(NotificationPolicy.ACTION_SLOT_ARCHIVE, defaultConfig.actionSlot)
+        assertEquals(R.string.action_archive, defaultConfig.labelResId)
+
+        val deleteConfig =
+            NotificationHelper.resolveTriageQuickAction(
+                UserSettings(notificationPrimaryAction = NotificationTriageAction.DELETE),
+            )
+        assertEquals(NotificationActionReceiver.ACTION_DELETE, deleteConfig.broadcastAction)
+        assertEquals(NotificationPolicy.ACTION_SLOT_DELETE, deleteConfig.actionSlot)
+        assertEquals(R.string.action_delete, deleteConfig.labelResId)
     }
 
     @Test

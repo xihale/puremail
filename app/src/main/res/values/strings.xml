@@ -46,6 +46,7 @@
     <!-- Notification Actions & Content -->
     <string name="action_mark_read">Mark read</string>
     <string name="action_archive">Archive</string>
+    <string name="action_delete">Delete</string>
     <string name="action_reply">Reply</string>
     <string name="inline_reply_hint">Write a reply…</string>
     <string name="no_subject">(No subject)</string>
@@ -93,7 +94,19 @@
     <string name="settings_push_relay_save_and_sync_button">Save &amp; Sync</string>
     <string name="settings_push_relay_saved">Push relay settings saved.</string>
     <string name="settings_push_relay_result_ok_title">Done</string>
+    <string name="settings_push_relay_result_warning_title">Synced with Push Warning</string>
     <string name="settings_push_relay_result_error_title">Action Failed</string>
+    <string name="settings_push_relay_warning_no_distributor">UnifiedPush registration was skipped because no distributor (such as ntfy) is installed. Push notifications will not arrive until you install a distributor and sync again.</string>
+    <string name="settings_push_relay_warning_distributor_failed">Couldn\'t register with your UnifiedPush distributor. Push notifications will not arrive until registration succeeds — check your distributor app and sync again.</string>
+    <string name="settings_push_relay_warning_device_failed">Couldn\'t register this device\'s UnifiedPush endpoint with your relay (%1$s). Push notifications will not arrive until you sync again.</string>
+    <string name="settings_push_relay_install_guide">Install Guide</string>
+    <string name="settings_push_relay_clear_confirm_title">Clear Cloud Data?</string>
+    <string name="settings_push_relay_clear_confirm_body">All cloud-synced accounts will be removed from your relay server and background IMAP watchers will stop. You can sync them again at any time.</string>
+    <string name="settings_push_relay_clear_confirm_action">Clear Cloud Data</string>
+    <string name="settings_push_relay_discard_title">Discard Unsaved Changes?</string>
+    <string name="settings_push_relay_discard_body">Your edits to Push Relay settings haven\'t been saved yet. If you leave now, those changes will be lost.</string>
+    <string name="settings_push_relay_discard_keep">Keep Editing</string>
+    <string name="settings_push_relay_discard_confirm">Discard Changes</string>
     <string name="settings_push_relay_status_ok">Connected successfully (HTTP %1$d)</string>
     <string name="settings_push_relay_status_invalid_url">URL must start with https://</string>
     <string name="settings_push_relay_status_unauthorized">Unauthorized (HTTP %1$d)</string>
@@ -275,8 +288,11 @@
     <string name="attach_pdf_page_indicator">%1$d / %2$d</string>
     <string name="attach_pdf_page_cd">PDF page %1$d</string>
     <string name="attach_pdf_page_render_failed">Couldn\'t render this page</string>
+    <string name="attach_pdf_reset_zoom">Reset zoom</string>
     <string name="attach_pdf_encrypted_hint">Password-protected. Open in another app.</string>
     <string name="attach_pdf_preview_unavailable">Can\'t preview. Open in another app.</string>
+    <string name="attach_saving_to_downloads">Saving to Downloads…</string>
+    <string name="attach_text_truncated_notice">Showing first 64 KiB of this file.</string>
 
     <!-- Onboarding -->
     <string name="onboarding_brand_name">PureMail</string>
@@ -450,9 +466,11 @@
     <string name="remind_select_time">Select time</string>
     <string name="remind_set">Set reminder</string>
     <string name="remind_later_today">Later today</string>
+    <string name="remind_this_evening">This evening</string>
     <string name="remind_tomorrow">Tomorrow</string>
     <string name="remind_this_weekend">This weekend</string>
     <string name="remind_next_week">Next week</string>
+    <string name="remind_past_time_error">Choose a time in the future</string>
 
     <!-- Thread / CalendarInviteCard / MessageFileScreen / ThreadScreen / ThreadViewModel -->
     <string name="thread_invite_accept">Accept</string>
@@ -724,6 +742,11 @@
     <string name="settings_notifications_group_subtitle">Bundle notifications separately for each email account</string>
     <string name="settings_notifications_quick_actions_title">Quick actions</string>
     <string name="settings_notifications_quick_actions_subtitle">Reply, read, archive</string>
+    <string name="settings_notifications_quick_actions_subtitle_delete">Reply, read, delete</string>
+    <string name="settings_notifications_triage_action_title">Default triage action</string>
+    <string name="settings_notifications_triage_action_dialog">Default triage action</string>
+    <string name="settings_notifications_triage_action_archive_subtitle">Move message to Archive from notifications</string>
+    <string name="settings_notifications_triage_action_delete_subtitle">Move message to Trash from notifications</string>
     <string name="settings_notifications_live_updates_title">Live updates</string>
     <string name="settings_notifications_live_updates_subtitle">Show OTP codes in the status bar chip</string>
     <string name="settings_notifications_live_updates_subtitle_permission">Tap to allow promoted notifications in system settings</string>
@@ -788,6 +811,13 @@
     <string name="security_locked_headline">PureMail is locked</string>
     <string name="security_locked_subtitle">Verify to continue</string>
     <string name="security_unlock_button">Unlock</string>
+    <string name="security_screen_lock_required_headline">Screen lock required</string>
+    <string name="security_screen_lock_required_subtitle">Your device has no screen lock set. Add a PIN or biometric lock, or turn off App Lock to open your mail.</string>
+    <string name="security_setup_screen_lock_button">Set up screen lock</string>
+    <string name="security_turn_off_app_lock_button">Turn off App Lock</string>
+    <string name="security_turn_off_app_lock_dialog_title">Turn off App Lock?</string>
+    <string name="security_turn_off_app_lock_dialog_message">PureMail will open directly without asking for a device screen lock until you turn App Lock back on in Security settings.</string>
+    <string name="security_turn_off_app_lock_confirm">Turn off</string>
     <string name="security_biometric_title">Unlock PureMail</string>
     <string name="security_biometric_subtitle">Verify your identity to access your mail</string>
     <string name="security_biometric_not_recognized">Authentication not recognized. Try again.</string>

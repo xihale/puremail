@@ -75,10 +75,12 @@ import top.xihale.puremail.core.StreamRule
 import top.xihale.puremail.core.StreamScopeKind
 import top.xihale.puremail.data.AutoAdvanceBehavior
 import top.xihale.puremail.data.MailRepository
+import top.xihale.puremail.data.NotificationTriageAction
 import top.xihale.puremail.data.SettingsRepository
 import top.xihale.puremail.data.SwipeAction
 import top.xihale.puremail.data.ThemePreference
 import top.xihale.puremail.data.TimeFormatPreference
+import top.xihale.puremail.feature.inbox.resolveUse24HourClock
 import top.xihale.puremail.push.NotificationHelper
 import top.xihale.puremail.push.NotificationPolicy
 import top.xihale.puremail.push.canPostPromotedNotifications
@@ -87,6 +89,7 @@ import top.xihale.puremail.push.isPromotedNotificationsSupported
 import top.xihale.puremail.push.openAppNotificationPromotionSettings
 import top.xihale.puremail.push.openNotificationChannelSettings
 import top.xihale.puremail.push.requestIgnoreBatteryOptimizations
+import top.xihale.puremail.theme.LocalIs24HourClock
 import top.xihale.puremail.theme.OpenMailboxSpacing
 import top.xihale.puremail.theme.accountColorFromArgb
 import top.xihale.puremail.ui.components.SectionCard
@@ -107,6 +110,7 @@ import top.xihale.puremail.ui.components.thingsPaperShadowElevation
 import top.xihale.puremail.ui.components.thingsSheetItemContainerColor
 import top.xihale.puremail.ui.haptics.rememberPureMailHaptics
 import top.xihale.puremail.ui.icons.AlternateEmail
+import top.xihale.puremail.ui.icons.Archive
 import top.xihale.puremail.ui.icons.Bedtime
 import top.xihale.puremail.ui.icons.BrightnessAuto
 import top.xihale.puremail.ui.icons.CloudSync
@@ -817,6 +821,7 @@ fun NotificationsSettingsScreen(
     var pickingQuietEnd by remember { mutableStateOf(false) }
     var pickingDigestTime by remember { mutableStateOf(false) }
     var pickingBurstWindow by remember { mutableStateOf(false) }
+    var pickingTriageAction by remember { mutableStateOf(false) }
     var editingStreamRule by remember { mutableStateOf<StreamRule?>(null) }
     var expandedAccountId by rememberSaveable { mutableStateOf<String?>(null) }
 
@@ -878,7 +883,7 @@ fun NotificationsSettingsScreen(
         DigestTimePickerDialog(
             initialHour = settings.notificationDigestHour,
             initialMinute = settings.notificationDigestMinute,
-            is24Hour = settings.timeFormat != TimeFormatPreference.H12,
+            is24Hour = resolveUse24HourClock(settings.timeFormat, LocalIs24HourClock.current),
             onConfirm = { hour, minute ->
                 viewModel.setNotificationDigestTime(hour, minute)
                 pickingDigestTime = false
@@ -895,6 +900,17 @@ fun NotificationsSettingsScreen(
                 pickingBurstWindow = false
             },
             onDismiss = { pickingBurstWindow = false },
+        )
+    }
+
+    if (pickingTriageAction) {
+        NotificationTriageActionPickerDialog(
+            selectedAction = settings.notificationPrimaryAction,
+            onSelect = { action ->
+                viewModel.setNotificationPrimaryAction(action)
+                pickingTriageAction = false
+            },
+            onDismiss = { pickingTriageAction = false },
         )
     }
 
@@ -1023,13 +1039,15 @@ fun NotificationsSettingsScreen(
             val canPromoteLiveUpdates by rememberOnResumeState(context, settings.liveUpdatesEnabled) {
                 canPostPromotedNotifications(context)
             }
+            val showTriageAction = settings.notificationShowQuickActions
+            val behaviorItemCount = 3 + (if (showTriageAction) 1 else 0) + (if (liveUpdatesSupported) 1 else 0)
             SectionHeader(stringResource(R.string.settings_notifications_section_behavior))
             SectionCard(
-                itemCount = if (liveUpdatesSupported) 4 else 3,
+                itemCount = behaviorItemCount,
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
             ) { index ->
-                when (index) {
-                    0 -> {
+                when {
+                    index == 0 -> {
                         SectionSwitchItem(
                             title = stringResource(R.string.settings_notifications_hide_content_title),
                             subtitle = stringResource(R.string.settings_notifications_hide_content_subtitle),
@@ -1040,7 +1058,7 @@ fun NotificationsSettingsScreen(
                         )
                     }
 
-                    1 -> {
+                    index == 1 -> {
                         SectionSwitchItem(
                             title = stringResource(R.string.settings_notifications_group_title),
                             subtitle = stringResource(R.string.settings_notifications_group_subtitle),
@@ -1051,14 +1069,38 @@ fun NotificationsSettingsScreen(
                         )
                     }
 
-                    2 -> {
+                    index == 2 -> {
+                        val quickActionsSubtitle =
+                            when (settings.notificationPrimaryAction) {
+                                NotificationTriageAction.DELETE -> {
+                                    stringResource(R.string.settings_notifications_quick_actions_subtitle_delete)
+                                }
+
+                                NotificationTriageAction.ARCHIVE -> {
+                                    stringResource(R.string.settings_notifications_quick_actions_subtitle)
+                                }
+                            }
                         SectionSwitchItem(
                             title = stringResource(R.string.settings_notifications_quick_actions_title),
-                            subtitle = stringResource(R.string.settings_notifications_quick_actions_subtitle),
+                            subtitle = quickActionsSubtitle,
                             icon = Icons.Rounded.Quickreply,
                             checked = settings.notificationShowQuickActions,
                             onCheckedChange = viewModel::setNotificationShowQuickActions,
                             enabled = settings.notificationsEnabled,
+                        )
+                    }
+
+                    index == 3 && showTriageAction -> {
+                        SectionItem(
+                            title = stringResource(R.string.settings_notifications_triage_action_title),
+                            subtitle = settings.notificationPrimaryAction.displayLabel(),
+                            icon =
+                                when (settings.notificationPrimaryAction) {
+                                    NotificationTriageAction.DELETE -> Icons.Rounded.DeleteOutline
+                                    NotificationTriageAction.ARCHIVE -> Icons.Outlined.Archive
+                                },
+                            enabled = settings.notificationsEnabled,
+                            onClick = { pickingTriageAction = true },
                         )
                     }
 
@@ -1806,6 +1848,78 @@ private fun BurstWindowPickerDialog(
         confirmButton = {
             TextButton(onClick = onDismiss, shape = CircleShape) {
                 Text(stringResource(R.string.settings_close))
+            }
+        },
+    )
+}
+
+@Composable
+private fun NotificationTriageAction.displayLabel(): String =
+    when (this) {
+        NotificationTriageAction.ARCHIVE -> stringResource(R.string.action_archive)
+        NotificationTriageAction.DELETE -> stringResource(R.string.action_delete)
+    }
+
+@Composable
+private fun NotificationTriageAction.displaySubtitle(): String =
+    when (this) {
+        NotificationTriageAction.ARCHIVE -> stringResource(R.string.settings_notifications_triage_action_archive_subtitle)
+        NotificationTriageAction.DELETE -> stringResource(R.string.settings_notifications_triage_action_delete_subtitle)
+    }
+
+@Composable
+private fun NotificationTriageActionPickerDialog(
+    selectedAction: NotificationTriageAction,
+    onSelect: (NotificationTriageAction) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = MaterialTheme.shapes.extraLarge,
+        containerColor = thingsDialogContainerColor(),
+        title = {
+            Text(
+                text = stringResource(R.string.settings_notifications_triage_action_dialog),
+                style = MaterialTheme.typography.headlineSmall,
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                NotificationTriageAction.entries.forEach { action ->
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(action) }
+                                .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = action == selectedAction,
+                            onClick = { onSelect(action) },
+                        )
+                        Column(
+                            modifier = Modifier.padding(start = OpenMailboxSpacing.sm),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = action.displayLabel(),
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = action.displaySubtitle(),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss, shape = CircleShape) {
+                Text(stringResource(R.string.settings_cancel))
             }
         },
     )
